@@ -1,0 +1,29 @@
+node_modules/
+.DS_Store
+*.log
+
+# 数据库、视频原片、大模型和钥匙不进 Git（兜底）
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.mp4
+*.mov
+*.mkv
+*.m4v
+*.gguf
+*.safetensors
+*.ckpt
+*.onnx
+*.keystore
+*.jks
+*.p12
+*.pem
+.env
+.env.*
+
+# Python 缓存与虚拟环境（跑测试会生出来）
+__pycache__/
+*.pyc
+.venv/
