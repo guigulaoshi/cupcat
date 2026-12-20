@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
@@ -14,6 +15,12 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
+
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 try:
     from zoneinfo import ZoneInfo
@@ -88,7 +95,7 @@ def find_main_root() -> Path:
     try:
         common = subprocess.run(
             ["git", "-C", str(TEMPLATE_DIR), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True, text=True, timeout=5, check=False,
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=5, check=False,
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         common = ""
@@ -1286,7 +1293,8 @@ def migrate_v1(connection: sqlite3.Connection) -> None:
 
 
 def iter_jsonl(path: str) -> Iterable[tuple[int, dict[str, Any]]]:
-    stream = sys.stdin if path == "-" else open(path, "r", encoding="utf-8")
+    # 标准输入也按 UTF-8 读：Windows 上默认是系统代码页
+    stream = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8") if path == "-" else open(path, "r", encoding="utf-8")
     try:
         for line_number, line in enumerate(stream, start=1):
             if not line.strip():
@@ -1299,7 +1307,7 @@ def iter_jsonl(path: str) -> Iterable[tuple[int, dict[str, Any]]]:
                 raise ValueError(f"line {line_number}: record must be a JSON object")
             yield line_number, value
     finally:
-        if stream is not sys.stdin:
+        if path != "-":
             stream.close()
 
 

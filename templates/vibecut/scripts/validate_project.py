@@ -3,21 +3,31 @@ import argparse,hashlib,json,re
 from pathlib import Path
 import opentimelineio as otio
 import jsonschema
+import sys
+
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 def digest(p):
  h=hashlib.sha256()
  with p.open('rb') as f:
   for b in iter(lambda:f.read(4*1024*1024),b''):h.update(b)
  return h.hexdigest()
+# 素材路径（相对工程目录）里有缓存、渲染、审片、历史这几类目录：只看相对路径，工程本身放在哪个目录下不算
+CACHE_DIRS={'.cache','cache','renders','qa','history'}
+def cache_reference(rel):return any(x in CACHE_DIRS for x in Path(rel).parts)
 def validate(path,schema):
- p=Path(path).resolve();raw=json.loads(p.read_text());d=raw['metadata']['vibecut'];jsonschema.validate(d,json.loads(Path(schema).read_text()));base=p.parent;assets=d['assets'];ids={a['id']:a for a in assets};assert len(ids)==len(assets),'Duplicate asset id'
+ p=Path(path).resolve();raw=json.loads(p.read_text(encoding='utf-8'));d=raw['metadata']['vibecut'];jsonschema.validate(d,json.loads(Path(schema).read_text(encoding='utf-8')));base=p.parent;assets=d['assets'];ids={a['id']:a for a in assets};assert len(ids)==len(assets),'Duplicate asset id'
  sources=[a for a in assets if a['role']=='source'];assert sources,'Missing source recording'
  assert len({a['sha256'] for a in sources})==len(sources),'Duplicate copy of a source recording'
  paths={a['path'] for a in assets};assert len(paths)==len(assets),'Duplicate asset path'
  for a in assets:
   q=base/a['path'];assert q.resolve().is_relative_to(base),'Escaping asset path';assert not q.is_symlink(),'Symlink asset';assert q.is_file(),q
   assert q.stat().st_size==a['bytes'] and digest(q)==a['sha256'],q
-  assert not any(x in q.parts for x in ['.cache','cache','renders','qa','history']),'Cache reference'
+  assert not cache_reference(a['path']),'Cache reference'
  tl=otio.adapters.read_from_file(str(p));external=0
  for c in tl.find_clips():
   ref=c.media_reference

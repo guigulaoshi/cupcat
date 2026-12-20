@@ -69,8 +69,8 @@ test('align_captions.py：能从 OTIO 工程提取字幕并跳过隐藏轨与装
 import json, sys, importlib.util
 spec = importlib.util.spec_from_file_location('align_captions', ${JSON.stringify(alignScript)})
 mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
-fps, caps = mod.load_captions(json.loads(sys.stdin.read()))
-print(json.dumps({'fps': fps, 'caps': caps}, ensure_ascii=False))
+fps, caps = mod.load_captions(json.loads(sys.stdin.buffer.read().decode('utf-8')))
+sys.stdout.buffer.write(json.dumps({'fps': fps, 'caps': caps}, ensure_ascii=False).encode('utf-8'))
 `;
   const got = JSON.parse(execFileSync(py, ['-c', code], { input: JSON.stringify(otio), encoding: 'utf8' }));
   assert.equal(got.fps, 30);

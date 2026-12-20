@@ -33,7 +33,7 @@ DEFAULT_MODEL = ".local/media/models/ggml-large-v3-turbo-q5_0.bin"
 
 def run(cmd):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        return subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors="replace")
     except FileNotFoundError as exc:
         sys.stderr.write(f"缺少命令：{cmd[0]}（{exc}）\n")
         sys.exit(2)
@@ -148,7 +148,7 @@ def main():
     ap.add_argument("--report")
     a = ap.parse_args()
 
-    doc = json.load(open(a.project))
+    doc = json.load(open(a.project, encoding='utf-8'))
     doc_fps, caps = load_captions(doc)
     fps = a.fps or doc_fps or 30
     frame = lambda t: round(round(t * fps) / fps, 6)
@@ -222,11 +222,11 @@ def main():
         else:
             print("%s %-12s %6.2f  %s  —— %s" % (mark, r["id"], r["start"], r["text"], r["problem"]))
     if a.patch_out:
-        json.dump({"text": "字幕按实际语音逐条对齐", "ops": ops}, open(a.patch_out, "w"), ensure_ascii=False, indent=1)
+        json.dump({"text": "字幕按实际语音逐条对齐", "ops": ops}, open(a.patch_out, "w", encoding='utf-8'), ensure_ascii=False, indent=1)
     if a.report:
         json.dump({"revision": doc.get("revision"), "audio": a.audio, "tolerance": a.tolerance,
                    "passed": not problems, "captions": rows,
-                   "note": "机器核对，不代替实际听看"}, open(a.report, "w"), ensure_ascii=False, indent=1)
+                   "note": "机器核对，不代替实际听看"}, open(a.report, "w", encoding='utf-8'), ensure_ascii=False, indent=1)
     print("\n%d 条字幕，%d 条有问题（容差 %.2f 秒）。" % (len(rows), len(problems), a.tolerance))
     return 1 if problems else 0
 

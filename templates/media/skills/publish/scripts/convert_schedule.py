@@ -9,6 +9,13 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import sys
+
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 
 ZONEINFO_MARKER = "zoneinfo/"
@@ -45,7 +52,7 @@ def system_zone_name() -> str:
     timezone_file = Path("/etc/timezone")
     if timezone_file.is_file():
         try:
-            candidates.append(valid_zone_name(timezone_file.read_text().strip()))
+            candidates.append(valid_zone_name(timezone_file.read_text(encoding='utf-8').strip()))
         except OSError:
             pass
 

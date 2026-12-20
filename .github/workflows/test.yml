@@ -8,6 +8,7 @@ permissions:
 jobs:
   studio:
     runs-on: macos-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: templates/media/media
@@ -24,6 +25,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: templates/vibecut

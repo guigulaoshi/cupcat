@@ -13,6 +13,13 @@ import re
 import subprocess
 import tempfile
 import urllib.request
+import sys
+
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 def _workspace_root():
     # 工作区根目录：向上找到含 .local/audio-tools 的目录（兼容在 git worktree 里运行），否则取仓库根。
@@ -39,13 +46,13 @@ def digest(path):
 
 
 def run(args):
-    return subprocess.run(args, check=True, capture_output=True, text=True)
+    return subprocess.run(args, check=True, capture_output=True, text=True, encoding='utf-8', errors='replace')
 
 
 @contextlib.contextmanager
 def lock(path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a') as f:
+    with open(path, 'a', encoding='utf-8') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -205,7 +212,7 @@ def process(args):
             shutil.copyfile(cleaned, args.output)
             if args.normalized_output:
                 shutil.copyfile(final, args.normalized_output)
-            args.report.write_text(json.dumps(record, ensure_ascii=False, indent=2))
+            args.report.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
             print(json.dumps({'output': str(args.output), 'report': str(args.report),
                               'samples': count, 'sync': record['sync']}, ensure_ascii=False))
 

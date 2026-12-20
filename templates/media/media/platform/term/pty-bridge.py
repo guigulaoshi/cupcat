@@ -61,7 +61,7 @@ def main():
     # 这个会话用的是哪个终端（收掉时按它找还活着的进程）；子进程刚起来时可能还查不到，查几次
     tty = ''
     for _ in range(10):
-        tty = subprocess.run(['/bin/ps', '-o', 'tty=', '-p', str(pid)], capture_output=True, text=True).stdout.strip()
+        tty = subprocess.run(['/bin/ps', '-o', 'tty=', '-p', str(pid)], capture_output=True, text=True, encoding='utf-8', errors='replace').stdout.strip()
         if tty and tty != '??':
             break
         time.sleep(0.05)

@@ -17,6 +17,13 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
+import sys
+
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 HOSTS={'youtube':('studio.youtube.com',),'tiktok':('tiktok.com','www.tiktok.com'),'x':('x.com','analytics.x.com'),'douyin':('creator.douyin.com',),'xiaohongshu':('creator.xiaohongshu.com',),'bilibili':('member.bilibili.com',),'weibo':('weibo.com','data.weibo.com'),'wechat':('channels.weixin.qq.com',),'github':('github.com',)}
 LABELS={'view_count':'播放','like_count':'点赞','comment_count':'评论','favorite_count':'收藏','share_count':'分享'}
@@ -199,7 +206,7 @@ def main():
     elif args.format in ('douyin-export','bilibili-export','youtube-export'):
         if not args.observed_at:parser.error('Official export requires --observed-at')
         raw=creator_export(args.input,args.format.split('-')[0],args.observed_at,args.timezone)
-    else:raw=json.loads(args.input.read_text())
+    else:raw=json.loads(args.input.read_text(encoding='utf-8'))
     if args.format not in ('json','tiktok-export') and (args.start or args.end):
         if not args.start or not args.end or date.fromisoformat(args.start)>date.fromisoformat(args.end):parser.error('Expected valid --start and --end together')
         for report in raw['reports']:
@@ -210,9 +217,9 @@ def main():
         for report in raw.get('reports',[]):report.update(completedThrough=args.completed_through,completionEvidence=args.completion_evidence)
     if args.format!='json':
         args.output.parent.mkdir(parents=True,exist_ok=True)
-        args.output.with_suffix('.raw.json').write_text(json.dumps(raw,ensure_ascii=False,indent=2)+'\n')
+        args.output.with_suffix('.raw.json').write_text(json.dumps(raw,ensure_ascii=False,indent=2)+'\n', encoding='utf-8')
     result=normalize(raw);rows=records(result)
-    args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(''.join(json.dumps(r,ensure_ascii=False,allow_nan=False)+'\n' for r in rows))
+    args.output.parent.mkdir(parents=True,exist_ok=True);args.output.write_text(''.join(json.dumps(r,ensure_ascii=False,allow_nan=False)+'\n' for r in rows), encoding='utf-8')
     print(json.dumps(dict(platforms=len(result['platforms']),metrics=len(rows))))
 
 if __name__=='__main__':main()

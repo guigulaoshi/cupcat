@@ -60,7 +60,7 @@ def main_root():
     env = os.environ.get('CUPCAT_MAIN_ROOT')
     if env:
         return env
-    common = sh('git', '-C', HERE, 'rev-parse', '--path-format=absolute', '--git-common-dir', text=True).stdout.strip()
+    common = sh('git', '-C', HERE, 'rev-parse', '--path-format=absolute', '--git-common-dir', text=True, encoding='utf-8', errors='replace').stdout.strip()
     repo = os.path.dirname(common)
     return find_media_chat(os.path.join(repo, 'chats')) or repo
 
@@ -79,7 +79,7 @@ def load_live(want):
               "const s = createLiveStore({ db: storeDb(), account: normalizeProfile(loadProfile()).account }), want = process.argv[1];"
               "const all = s.lives().filter(m => m.end).sort((a, b) => a.start - b.start), m = want ? all.find(x => x.id === want) : all.at(-1);"
               "console.log(JSON.stringify(m ? { ...s.read(m.id), ...m } : null));")
-        live = json.loads(sh('node', '--input-type=module', '-e', js, want or '', text=True).stdout or 'null')
+        live = json.loads(sh('node', '--input-type=module', '-e', js, want or '', text=True, encoding='utf-8', errors='replace').stdout or 'null')
         if not live:
             sys.exit(f'数据库里没有这场直播：{want or "最近一场"}')
         rd = os.path.join(main_root(), 'videos/直播录像')
@@ -96,7 +96,7 @@ def load_live(want):
 
 
 def duration(path):
-    out = sh('ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path, text=True).stdout.strip()
+    out = sh('ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path, text=True, encoding='utf-8', errors='replace').stdout.strip()
     try:
         return float(out)
     except ValueError:
@@ -126,7 +126,7 @@ def transcribe(wav, base):
         # -mc 0：不带上文，碎段之间的静音里少编、少复读
         sh('whisper-cli', '-m', model, '-l', 'zh', '-t', '8', '-mc', '0', '--prompt', WHISPER_PROMPT, '-oj', '-of', base, '-f', wav)
     segs = []
-    for s in json.load(open(base + '.json'))['transcription']:
+    for s in json.load(open(base + '.json', encoding='utf-8'))['transcription']:
         t = s['offsets']
         text = HALLUCINATION.sub('', s['text']).strip()
         segs.append({'from': t['from'] / 1000, 'to': t['to'] / 1000, 'text': text})
@@ -160,14 +160,14 @@ def grab_strips(live, spans, d):
 
 
 def ocr(shots, cache):
-    done = json.load(open(cache)) if os.path.exists(cache) else {}
+    done = json.load(open(cache, encoding='utf-8')) if os.path.exists(cache) else {}
     todo = [p for _, p in shots if p not in done]
     for i in range(0, len(todo), 200):
-        out = sh('swift', os.path.join(HERE, 'ocr.swift'), *todo[i:i + 200], text=True).stdout
+        out = sh('swift', os.path.join(HERE, 'ocr.swift'), *todo[i:i + 200], text=True, encoding='utf-8', errors='replace').stdout
         for line in out.splitlines():
             p, _, s = line.partition('\t')
             done[p] = s
-    json.dump(done, open(cache, 'w'), ensure_ascii=False)
+    json.dump(done, open(cache, 'w', encoding='utf-8'), ensure_ascii=False)
     return [(t, clean(done.get(p, ''))) for t, p in shots]
 
 
@@ -248,7 +248,7 @@ def write_md(live, topics, spans, path):
         if tp['live_said'] and tp['coverage'] < 0.9:
             lines += ['', f"（实时转写）{tp['live_said']}"]
         lines.append('')
-    open(path, 'w').write('\n'.join(lines))
+    open(path, 'w', encoding='utf-8').write('\n'.join(lines))
 
 
 def main():
@@ -259,10 +259,10 @@ def main():
     wav = os.path.join(out, 'audio.wav')
     spans_f = os.path.join(out, 'spans.json')
     if os.path.exists(wav) and os.path.exists(spans_f):
-        spans = [tuple(s) for s in json.load(open(spans_f))]
+        spans = [tuple(s) for s in json.load(open(spans_f, encoding='utf-8'))]
     else:
         spans = build_audio(live, wav)
-        json.dump(spans, open(spans_f, 'w'), ensure_ascii=False)
+        json.dump(spans, open(spans_f, 'w', encoding='utf-8'), ensure_ascii=False)
     print('转写…', flush=True)
     segs = transcribe(wav, os.path.join(out, 'transcript'))
     print('读上屏话题…', flush=True)
@@ -270,7 +270,7 @@ def main():
     reads = ocr(shots, os.path.join(out, 'ocr.json'))
     topics = fill(group(reads, (live['end'] - live['start']) / 1000), segs, live, spans)
     meta = {'id': live['id'], 'start': live['start'], 'end': live['end'], 'recordDir': live['recordDir'], 'spans': spans}
-    json.dump({**meta, 'topics': topics}, open(os.path.join(out, 'topics.json'), 'w'), ensure_ascii=False, indent=1)
+    json.dump({**meta, 'topics': topics}, open(os.path.join(out, 'topics.json'), 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
     write_md(live, topics, spans, os.path.join(out, 'topics.md'))
     print(os.path.join(out, 'topics.md'))
 

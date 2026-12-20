@@ -20,7 +20,7 @@ class ActivityEvidence(unittest.TestCase):
             with self.assertRaises(ValueError):normalize(dict(reports=[r]))
     def test_tiktok_csv_preserves_exact_values_and_rejects_missing_days(self):
         with tempfile.TemporaryDirectory() as folder:
-            path=Path(folder)/'Overview.csv';path.write_text('Date,Video Views,Likes,Comments,Shares\nOctober 20,1542,47,4,7\nOctober 21,821,18,3,2\n')
+            path=Path(folder)/'Overview.csv';path.write_text('Date,Video Views,Likes,Comments,Shares\nOctober 20,1542,47,4,7\nOctober 21,821,18,3,2\n', encoding='utf-8')
             raw=tiktok_export(path,'2026-10-20','2026-10-21','2026-10-23T10:30:00-07:00')
             evidence=normalize(raw);self.assertEqual(evidence['platforms'][0]['activity'][0]['value'],1542)
             self.assertEqual(evidence['platforms'][0]['activity'][0]['window']['timezone'],'platform-local')
@@ -42,10 +42,10 @@ class ActivityEvidence(unittest.TestCase):
 
     def test_bilibili_export_skips_total_and_maps_reordered_columns(self):
         with tempfile.TemporaryDirectory() as folder:
-            p=Path(folder)/'official.csv';p.write_text('时间,评论,分享,播放量,收藏,点赞\n累计,30,40,1000,50,60\n2026/10/21,3,4,100,5,6\n2026/10/22,7,8,200,9,10\n')
+            p=Path(folder)/'official.csv';p.write_text('时间,评论,分享,播放量,收藏,点赞\n累计,30,40,1000,50,60\n2026/10/21,3,4,100,5,6\n2026/10/22,7,8,200,9,10\n', encoding='utf-8')
             rows=creator_export(p,'bilibili','2026-10-24T10:00:00-07:00','Asia/Shanghai')['reports'][0]['rows']
             self.assertEqual(len(rows),2);self.assertEqual(rows[0]['metrics']['comment_count'],3);self.assertEqual(rows[0]['metrics']['share_count'],4)
-            p.write_text(p.read_text().replace('2026/10/22','2026/10/23'))
+            p.write_text(p.read_text(encoding='utf-8').replace('2026/10/22','2026/10/23'), encoding='utf-8')
             with self.assertRaises(ValueError):creator_export(p,'bilibili','2026-10-24T10:00:00-07:00')
 
     def test_douyin_xlsx_maps_headers_and_rejects_wrong_report_type(self):
@@ -73,7 +73,7 @@ class ActivityEvidence(unittest.TestCase):
 
     def test_negative_bilibili_adjustment_is_a_gap_not_zero_or_negative_activity(self):
         with tempfile.TemporaryDirectory() as folder:
-            p=Path(folder)/'official.csv';p.write_text('时间,评论,分享,播放量,收藏,点赞\n2026/10/21,-19,4,100,5,6\n')
+            p=Path(folder)/'official.csv';p.write_text('时间,评论,分享,播放量,收藏,点赞\n2026/10/21,-19,4,100,5,6\n', encoding='utf-8')
             row=creator_export(p,'bilibili','2026-10-24T10:00:00-07:00')['reports'][0]['rows'][0]
             self.assertNotIn('comment_count',row['metrics'])
             self.assertEqual(row['unavailableMetrics']['comment_count']['reported'],-19)
@@ -95,9 +95,9 @@ class ActivityEvidence(unittest.TestCase):
     def test_daily_numbers_land_in_the_database_once_per_day(self):
         # 导出的逐日数进库：每天一行、带上是哪一天；同一份导出再导一次不多出行
         with tempfile.TemporaryDirectory() as folder:
-            path=Path(folder)/'Overview.csv';path.write_text('Date,Video Views,Likes,Comments,Shares\nOctober 20,1542,47,4,7\nOctober 21,821,18,3,2\n')
+            path=Path(folder)/'Overview.csv';path.write_text('Date,Video Views,Likes,Comments,Shares\nOctober 20,1542,47,4,7\nOctober 21,821,18,3,2\n', encoding='utf-8')
             rows=records(normalize(tiktok_export(path,'2026-10-20','2026-10-21','2026-10-23T10:30:00-07:00')))
-            jsonl=Path(folder)/'r.jsonl';jsonl.write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows))
+            jsonl=Path(folder)/'r.jsonl';jsonl.write_text(''.join(json.dumps(r,ensure_ascii=False)+'\n' for r in rows), encoding='utf-8')
             db=Path(folder)/'db.sqlite3';store=Path(__file__).with_name('interaction_store.py')
             for _ in range(2):subprocess.run([sys.executable,str(store),'--db',str(db),'ingest','--input',str(jsonl)],check=True,capture_output=True)
             con=sqlite3.connect(db)

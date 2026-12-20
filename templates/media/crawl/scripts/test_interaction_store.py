@@ -200,7 +200,7 @@ def ingest(db, records, expect_ok=True):
     run = subprocess.run(
         [sys.executable, "-B", str(SCRIPT), "--db", str(db), "ingest", "--input", "-"],
         input="\n".join(json.dumps(r, ensure_ascii=False) for r in records) + "\n",
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding='utf-8', errors='replace',
     )
     if expect_ok:
         assert run.returncode == 0, run.stderr[-800:]
@@ -414,7 +414,7 @@ class WriteTests(Base):
 
     def test_checkpoint_never_moves_backwards(self):
         def cli(*args):
-            return subprocess.run([sys.executable, "-B", str(SCRIPT), "--db", str(self.db), "checkpoint", *args], capture_output=True, text=True)
+            return subprocess.run([sys.executable, "-B", str(SCRIPT), "--db", str(self.db), "checkpoint", *args], capture_output=True, text=True, encoding='utf-8', errors='replace')
         where = ["--source", "douyin", "--account-key", "示例小主播", "--stream", "content-comments"]
         self.assertEqual(cli("set", *where, "--high-watermark", "2026-12-02T00:00:00Z", "--cursor", "p2").returncode, 0)
         self.assertNotEqual(cli("set", *where, "--high-watermark", "2026-12-01T00:00:00Z").returncode, 0, "抓到哪了不许往回改")

@@ -5,6 +5,12 @@ Does not recognize phonemes or replace listening. Exit 0=reviewed, 2=pending, 1=
 import argparse, hashlib, json, math, sys
 from pathlib import Path
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 
 def audit(snapshot, ledger):
     doc = snapshot.get('document', snapshot)
@@ -56,11 +62,11 @@ def main():
     ap.add_argument('snapshot', type=Path); ap.add_argument('ledger', type=Path)
     ap.add_argument('--output', type=Path)
     args = ap.parse_args()
-    result = audit(json.loads(args.snapshot.read_text()), json.loads(args.ledger.read_text()))
+    result = audit(json.loads(args.snapshot.read_text(encoding='utf-8')), json.loads(args.ledger.read_text(encoding='utf-8')))
     result['snapshotSha256'] = hashlib.sha256(args.snapshot.read_bytes()).hexdigest()
     rendered = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True); args.output.write_text(rendered + '\n')
+        args.output.parent.mkdir(parents=True, exist_ok=True); args.output.write_text(rendered + '\n', encoding='utf-8')
     print(rendered)
     return {'failed': 1, 'pending': 2, 'passed': 0}[result['status']]
 

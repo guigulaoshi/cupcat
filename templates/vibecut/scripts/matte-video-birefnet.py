@@ -17,6 +17,12 @@ import sys
 
 import numpy as np
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 
 def workspace_root():
     here = os.path.abspath(os.path.dirname(__file__))
@@ -27,7 +33,7 @@ def workspace_root():
         cand = os.path.dirname(cand)
     # worktree：回到主仓库
     out = subprocess.run(["git", "-C", here, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                         capture_output=True, text=True).stdout.strip()
+                         capture_output=True, text=True, encoding='utf-8', errors='replace').stdout.strip()
     repo = os.path.dirname(out)
     sub = os.path.join(repo, "projects", "media")
     return sub if os.path.isdir(os.path.join(sub, "skills", "media")) else repo
@@ -36,7 +42,7 @@ def workspace_root():
 def probe(path):
     r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                         "stream=width,height:stream_side_data=rotation", "-of", "json", path],
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True, encoding='utf-8', errors='replace', check=True)
     s = json.loads(r.stdout)["streams"][0]
     w, h = s["width"], s["height"]
     rot = 0

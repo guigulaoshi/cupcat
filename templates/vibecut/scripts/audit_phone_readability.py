@@ -53,7 +53,7 @@ def audit(document, project_dir):
     subs = ed.get('subtitles', {})
     ass = subs.get('content')
     if ass is None and subs.get('path'):
-        ass = (project_dir / subs['path']).read_text()
+        ass = (project_dir / subs['path']).read_text(encoding='utf-8')
     if subs and subs.get('format') != 'ass':
         pending.append(dict(code='unsupported_subtitle_format', format=subs.get('format')))
     if subs.get('format') == 'ass' and not isinstance(ass, str):
@@ -128,7 +128,7 @@ def audit(document, project_dir):
     typography = {}
     if policy.get('manifest_path'):
         manifest_path = project_dir / policy['manifest_path']
-        manifest = json.loads(manifest_path.read_text())
+        manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
         if not isinstance(manifest.get('assets'), dict):
             raise ValueError('typography manifest must contain an assets mapping')
         typography.update(manifest['assets'])
@@ -259,10 +259,10 @@ def main():
     try:
         if args.output and args.output.resolve() == args.project.resolve():
             raise ValueError('--output must not overwrite the project')
-        report = audit(json.loads(args.project.read_text()), args.project.resolve().parent)
+        report = audit(json.loads(args.project.read_text(encoding='utf-8')), args.project.resolve().parent)
         payload = json.dumps(report, ensure_ascii=False, indent=2) + '\n'
         if args.output:
-            args.output.write_text(payload)
+            args.output.write_text(payload, encoding='utf-8')
         print(payload, end='')
         return 0 if report['passed'] else 1
     except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:

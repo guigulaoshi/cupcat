@@ -57,7 +57,7 @@ def digest(path):
 @contextlib.contextmanager
 def lock():
     TOOL.mkdir(parents=True, exist_ok=True)
-    with open(TOOL / '.lock', 'a') as f:
+    with open(TOOL / '.lock', 'a', encoding='utf-8') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         yield
 
@@ -185,7 +185,7 @@ def process(a):
                         'MossFormer2 本身基本保留换气；风噪主要靠高通去除。', '未做响度归一化，项目音量链在后面单独执行并复测。'],
     }
     rep.parent.mkdir(parents=True, exist_ok=True)
-    rep.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+    rep.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps(report['measurements'], ensure_ascii=False), 'lags', lags)
 
 

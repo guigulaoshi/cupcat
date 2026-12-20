@@ -186,14 +186,14 @@ def main():
             raise ValueError('invalid minimum duration or percentage range')
         if args.output and args.output.resolve() == args.project.resolve():
             raise ValueError('--output must not overwrite the input project')
-        report = audit(json.loads(args.project.read_text()), minimum, low, high)
+        report = audit(json.loads(args.project.read_text(encoding='utf-8')), minimum, low, high)
     except (OSError, KeyError, TypeError, ValueError) as error:
         print(f'无法审计：{error}', file=sys.stderr)
         return 2
     payload = json.dumps(report, ensure_ascii=False, indent=2) + '\n'
     if args.output:
         try:
-            args.output.write_text(payload)
+            args.output.write_text(payload, encoding='utf-8')
         except OSError as error:
             print(f'无法写报告：{error}', file=sys.stderr)
             return 2
