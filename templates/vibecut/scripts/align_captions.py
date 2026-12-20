@@ -23,6 +23,11 @@ import subprocess
 import sys
 import tempfile
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 DEFAULT_MODEL = ".local/media/models/ggml-large-v3-turbo-q5_0.bin"
 
 

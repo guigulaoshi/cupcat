@@ -11,6 +11,11 @@ import re
 import sys
 from pathlib import Path
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 def positive(value, label):
     if isinstance(value, bool):
@@ -94,7 +99,7 @@ def audit(document, project_dir):
                     for block in re.findall(r'\{([^}]*)\}', row.get('text', '')):
                         # Also inspect tags inside animation overrides: a brief
                         # small-font phase is not a minimum-size exemption.
-                        for tag in re.finditer(r'\\(fscx|fscy|fs(?![a-zA-Z])|r(?![a-zA-Z]))([+-]?(?:\d+(?:\.\d*)?|\.\d+)|[^\\()]*)', block):
+                        for tag in re.finditer(r'\\(fscx|fscy|fs(?![a-zA-Z])|r)([+-]?(?:\d+(?:\.\d*)?|\.\d+)|[^\\()]*)', block):
                             kind, value = tag.groups()
                             if kind == 'r':
                                 reset = styles.get(value.strip(), base)

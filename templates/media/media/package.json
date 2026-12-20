@@ -9,9 +9,9 @@
   },
   "scripts": {
     "start": "scripts/start.sh",
-    "test": "node --test $(ls test/*.test.mjs | grep -v -e /ui- -e /phone-)",
-    "test:phone": "node --test test/ui-m-edit.test.mjs",
-    "test:ui": "node --test test/ui-*.test.mjs",
-    "test:all": "node --test test/"
+    "test": "node --import ./test/_tmp.mjs --test $(ls test/*.test.mjs | grep -v -e /ui- -e /phone-)",
+    "test:phone": "node --import ./test/_tmp.mjs --test test/ui-m-edit.test.mjs",
+    "test:ui": "node --import ./test/_tmp.mjs --test test/ui-*.test.mjs",
+    "test:all": "node --import ./test/_tmp.mjs --test test/"
   }
 }

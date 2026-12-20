@@ -22,7 +22,7 @@ const COVER_HOSTS = /(^|\.)(douyinpic\.com|hdslb\.com|xhscdn\.com|qpic\.cn|sinai
 // lives：直播记录（日历用）；account：数据库里的账号名；hints：这位创作者发视频的习惯（给 Agent 的线索，写在主播资料里）。
 // apis：走官方接口读数的平台（现在只有 youtube，见 youtube-api.mjs）：授权过了就用接口读到的那一份顶替应用从网页读的
 // collectHours()：CatBox 定时任务「抓各平台数据」隔几小时（0 是没开），太久没读到时顶栏报警用
-export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Agent', lives, plans = null, account, hints = '', apis = {}, collectHours = async () => 0 }) {
+export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Agent', lives, plans = null, account, hints = '', apis = {}, collectHours = async () => 0, log = (...a) => console.log(...a) }) {
   // 认同一个视频：几个平台各发一次的同一个视频要把数据汇在一起，哪几条是同一个交给 Agent 判断。对照表是
   // { groups: [[编号…]…], judged: [认过的编号], at, error }。认法是增量、分批的：只把没认过的视频交给 Agent，一批最多 BATCH 条（从最新的往前），
   // 同时带上这批日期前后几天里已经认好的组，让它说新视频并进哪一组、还是另起一组；一批一存，中途出错已认的不丢。
@@ -214,7 +214,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       if (!PLATFORM_NAMES[p] || !snap || typeof snap !== 'object') continue;
       const { videos, ...rest } = snap;
       recs.push(platformReadRecord(p, { ...rest, ...(Array.isArray(videos) ? { videoCount: videos.length } : {}) }, at, account));
-      console.log(`读数：${PLATFORM_NAMES[p]}${snap.login === false ? '登录失效了' : snap.fans != null ? `粉丝 ${snap.fans}` : `没读到粉丝（${String(snap.error || '').slice(0, 120)}）`}${Array.isArray(videos) ? `，作品 ${videos.length} 条` : ''}${snap.videosError ? `，作品没读到（${String(snap.videosError).slice(0, 120)}）` : ''}`);
+      log(`读数：${PLATFORM_NAMES[p]}${snap.login === false ? '登录失效了' : snap.fans != null ? `粉丝 ${snap.fans}` : `没读到粉丝（${String(snap.error || '').slice(0, 120)}）`}${Array.isArray(videos) ? `，作品 ${videos.length} 条` : ''}${snap.videosError ? `，作品没读到（${String(snap.videosError).slice(0, 120)}）` : ''}`);
     }
     await ingest([...recs, ...toRecords(stats, at, { account })], { db });
     if (match) void matchVideos().catch(() => {});
@@ -310,7 +310,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
           try { stats[p] = await api.collect(); } catch (e) { stats[p] = { error: e.message.slice(0, 200), via: 'api' }; }
         }
         try { await saveStats(stats, at, { match: !b.partial }); } catch (e) { return reply(500, { error: `写数据库没成：${e.message}`.slice(0, 300) }); }
-        if (!b.partial) console.log('读数：这一轮交齐了');
+        if (!b.partial) log('读数：这一轮交齐了');
         return reply(200, { ok: true });
       }
       default: return false;

@@ -21,7 +21,7 @@ Everything runs on your computer. Platform logins and Google access live in CatB
 
 ```bash
 git clone https://github.com/guigulaoshi/cupcat.git $HOME/CupCat
-node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run from one of its chats; otherwise $HOME/CatBox) and creates the Creator chat (editor only on Windows)
+node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run from one of its chats; otherwise $HOME/CatBox) and creates the Creator chat (editor only on Windows); for another CatBox add `--port <its main port>` or pass its root, which wins over inherited variables
 ```
 
 Open the Creator chat in the CatBox sidebar. Its pages (Stats, Past streams, Settings) start their services on their own; create Live and Edit chats under it with "+ New chat". Fill in your profile and live rooms in Settings, then sign in to the platforms you use in CatBox under Settings › Connections.

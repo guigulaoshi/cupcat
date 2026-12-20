@@ -21,7 +21,7 @@ CupCat 是 [猫窝 CatBox](https://github.com/guigulaoshi/catbox) 的一组模�
 
 ```bash
 git clone https://github.com/guigulaoshi/cupcat.git $HOME/CupCat
-node $HOME/CupCat/install.mjs      # 链进正在用的这套 CatBox（在它的对话里跑就是那一套，否则 $HOME/CatBox），建「自媒体」对话（Windows 上只装剪辑）
+node $HOME/CupCat/install.mjs      # 链进正在用的这套 CatBox（在它的对话里跑就是那一套，否则 $HOME/CatBox），建「自媒体」对话（Windows 上只装剪辑）；装另一套加 `--port <它的主服务端口>` 或给根目录，以给的为准
 ```
 
 在猫窝左栏打开「自媒体」对话：右栏的数据、直播记录、设置几页会自己把服务拉起来；直播、剪辑在它下面用「+ 新对话」建。先在「设置」里填主播资料和各平台直播间，再到猫窝「设置 › 连接」登录要用的平台。

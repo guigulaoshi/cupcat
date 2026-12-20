@@ -45,6 +45,11 @@ function findHeadlessShell() {
 export const CHROME = process.env.CUPCAT_CHROME || findHeadlessShell();
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
+// 反复读到满足为止（读的时候页面出错当没读到），给的时间按机器忙时算宽；到点了也返回最后读到的，交给后面的断言报出具体哪不对
+export async function settle(read, ok, ms = 20000) {
+  const end = Date.now() + ms; let got;
+  for (;;) { got = await Promise.resolve().then(read).catch(() => undefined); if (ok(got)) return got; if (Date.now() > end) return got; await sleep(100); }
+}
 
 // 一个只为这条测试起的服务：OBS 是假的（连着、有摄像头）。
 // mainRoot：换一个对话数据主目录（规范页读它的 AGENTS.md 和 .catbox/docs/）；不给就是这台电脑上的
@@ -65,7 +70,7 @@ export async function serve({ connected = true, cameras, mics, warm, dj, mainRoo
 export async function browser({ args = [], lang = 'zh-CN' } = {}) {
   const profile = await mkdtemp(path.join(tmpdir(), 'cupcat-chrome-'));
   const headless = path.basename(CHROME).includes('headless-shell') ? ['--headless'] : ['--headless=new'];
-  const child = spawn(CHROME, [...headless, '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--window-size=1512,950', ...args, 'about:blank'], { stdio: 'ignore' });
+  const child = spawn(CHROME, [...headless, '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1512,950', ...args, 'about:blank'], { stdio: 'ignore' });
   // 测试进程被打断时一起收掉，不留没人管的 Chrome
   process.once('exit', () => child.kill());
   let port = 0; for (let i = 0; i < 80 && !port; i++) { await sleep(125); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
@@ -77,6 +82,8 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
   const send = (method, params = {}) => new Promise(resolve => { const id = ++n; waiting.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
   const run = async expression => { const r = (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result; if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || '页面里出错'); return r?.result?.value; };
   await send('Runtime.enable'); await send('Page.enable');
+  // 几个测试的 Chrome 同时跑、机器忙时页面别被当成后台页：后台页的 requestAnimationFrame 停帧、定时器被拖慢，动画定不下来
+  await send('Page.bringToFront'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   if (lang) {
     const userAgent = await run('navigator.userAgent');
     await send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: lang });

@@ -147,7 +147,7 @@ test('录像：收视频分块，存成作品 sources/ 里的「口播-…」（
     assert.equal(saved.video, true); assert.ok(saved.duration > 2.5 && saved.peaks.length > 10);
     assert.ok((await readdir(path.join(root, 'sources'))).includes(session.name));
     const probe = spawnSync(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', path.join(root, 'sources', session.name)]);
-    assert.deepEqual(probe.stdout.toString().trim().split('\n').sort(), ['audio', 'video']);
+    assert.deepEqual(probe.stdout.toString().trim().split(/\r?\n/).sort(), ['audio', 'video']);
     const list = await (await request('/api/recordings')).json();
     assert.equal(list.recordings[0].name, session.name); assert.equal(list.recordings[0].video, true);
     const media = await request('/audio/' + saved.id, { headers: { Range: 'bytes=0-9' } });

@@ -1,11 +1,13 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { checkDeps, missingHint } from '../compat/deps.mjs';
 
-const binDir = names => { const d = mkdtempSync(path.join(tmpdir(), 'deps-')); for (const n of names) { writeFileSync(path.join(d, n), '#!/bin/sh\n'); chmodSync(path.join(d, n), 0o755); } return d; };
+const made = [];
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+const binDir = names => { const d = mkdtempSync(path.join(tmpdir(), 'deps-')); made.push(d); for (const n of names) { writeFileSync(path.join(d, n), '#!/bin/sh\n'); chmodSync(path.join(d, n), 0o755); } return d; };
 
 test('ffmpeg、ffprobe 都在、Node 够新：齐了，不出提示', () => {
   const d = binDir(['ffmpeg', 'ffprobe', 'chrome']);

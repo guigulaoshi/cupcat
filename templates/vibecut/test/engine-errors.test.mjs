@@ -6,6 +6,7 @@ import { readdirSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 
 const engine = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine');
@@ -41,7 +42,7 @@ test('VIBECUT_CHROME 指到不能跑的文件：openPage 报一句起不来，�
   try {
     const fake = path.join(dir, 'not-a-browser');
     await writeFile(fake, 'x', { mode: 0o644 });
-    const code = `import('${path.join(engine, 'tools', 'chrome.mjs').replace(/\\/g, '/')}').then(m => m.openPage()).then(() => console.log('OPENED'), e => console.log('REJECTED ' + e.message));`;
+    const code = `import(${JSON.stringify(pathToFileURL(path.join(engine, 'tools', 'chrome.mjs')).href)}).then(m => m.openPage()).then(() => console.log('OPENED'), e => console.log('REJECTED ' + e.message));`;
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30000, env: { ...process.env, VIBECUT_CHROME: fake } });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^REJECTED .*起不来/);

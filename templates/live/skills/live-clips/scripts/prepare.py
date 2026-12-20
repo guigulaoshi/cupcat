@@ -15,6 +15,11 @@
 """
 import array, datetime, difflib, json, os, re, subprocess, sys, urllib.request, wave
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 STEP = 10            # 截话题区的间隔（秒）
 SR = 16000
 BAND = (0.06, 0.22)  # 竖屏话题区在画面高度里的上下位置

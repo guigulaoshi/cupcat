@@ -11,6 +11,11 @@ import math
 import sys
 from pathlib import Path
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 def number(value, name):
     result = float(value)

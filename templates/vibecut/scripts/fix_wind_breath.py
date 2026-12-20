@@ -14,6 +14,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 def _workspace_root():
     # 工作区根目录：向上找到含 .local/audio-tools 的目录（兼容在 git worktree 里运行），否则取仓库根。
     here = Path(__file__).resolve()

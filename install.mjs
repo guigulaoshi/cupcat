@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // 把自媒体全家装进 CatBox（macOS / Windows 通用）：
-//   node install.mjs [CatBox 根目录]        默认：在 CatBox 的对话里跑就是那一套（CATBOX_EDIT_DIR 往上找），否则 ~/CatBox
+//   node install.mjs [CatBox 根目录] [--port <主服务端口> | --api <地址>]
+//   装到哪一套：给了根目录就是它；给了 --port / --api（或命令前写了 CATBOX_PORT=…）就问那一套自己在哪；
+//   都没给：在 CatBox 的对话里跑就是那一套（CATBOX_EDIT_DIR 往上找），否则 ~/CatBox。
+//   在对话里替另一套装时，对话继承来的 CATBOX_API、CATBOX_EDIT_DIR 指的是外面这一套，一律让位给明确给的参数
 // macOS：把自媒体、直播、剪辑三个模板和审稿技能链进 <根>/templates、<根>/skills，建「自媒体」对话，CatBox 在跑就加进左栏。
 // Windows：自媒体与直播暂只支持 macOS，只链剪辑和审稿技能；剪辑照 templates/vibecut/SKILL.md 单独用。
 // 已存在的同名实体目录不动，只提示。Windows 上用目录联接（junction），不要管理员权限。
@@ -16,7 +19,21 @@ function rootOfChat(dir) {
   for (let d = dir ? path.resolve(dir) : ''; d && path.dirname(d) !== d; d = path.dirname(d)) if (existsSync(path.join(d, 'platform', 'server.mjs'))) return d;
   return '';
 }
-const root = path.resolve(process.argv[2] || rootOfChat(process.env.CATBOX_EDIT_DIR) || path.join(homedir(), 'CatBox'));
+const args = process.argv.slice(2), flag = name => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] || '' : ''; };
+const portArg = flag('--port'), apiArg = flag('--api'), rootArg = args[0] || '';
+// 对话里继承来的 CATBOX_API 是对话所在那一套；命令前另写了 CATBOX_PORT 而它跟 CATBOX_API 的端口不一样，就是要装另一套
+const inherited = process.env.CATBOX_API || '', envPort = process.env.CATBOX_PORT || '';
+const portOf = u => { try { return new URL(u).port; } catch { return ''; } };
+const envPicked = envPort && !(inherited && portOf(inherited) === String(envPort));
+const target = apiArg || (portArg && `http://127.0.0.1:${portArg}`) || (envPicked && `http://127.0.0.1:${envPort}`) || '';
+const base = (target || inherited || `http://127.0.0.1:${envPort || 4500}`).replace(/\/$/, '');
+// 指了另一套又没给根目录：问那一套它的对话放在哪，往上找到它的根
+async function rootOfServer(api) {
+  try { const t = await (await fetch(`${api}/api/tree`, { signal: AbortSignal.timeout(3000) })).json(); return rootOfChat(t?.chats); } catch { return ''; }
+}
+const asked = !rootArg && target ? await rootOfServer(base) : '';
+if (!rootArg && target && !asked) { console.error(`连不上 ${base}，不知道那一套装在哪：先把它起来，或者直接给根目录（node install.mjs <CatBox 根目录> --port …）`); process.exit(1); }
+const root = path.resolve(rootArg || asked || rootOfChat(process.env.CATBOX_EDIT_DIR) || path.join(homedir(), 'CatBox'));
 if (!existsSync(path.join(root, 'platform'))) { console.error(`找不到 ${path.join(root, 'platform')}，先装 CatBox：https://github.com/guigulaoshi/catbox`); process.exit(1); }
 
 function link(part) {
@@ -48,10 +65,13 @@ if (!existsSync(profile)) {
   cpSync(path.join(here, 'templates/media/media/config/profile.example.json'), profile);
   console.log(`已放主播资料模板：${profile}（填名字和各平台直播间地址，第一次起服务时导入）`);
 }
-const explicitCustom = Boolean(process.argv[2]) && root !== path.resolve(homedir(), 'CatBox') && !process.env.CATBOX_API && !process.env.CATBOX_PORT;
+// 只给了根目录、没说是哪一套的服务：不去登记（登记到别的服务上，对话会记进那一套）
+const explicitCustom = Boolean(rootArg) && !target && root !== path.resolve(homedir(), 'CatBox') && root !== rootOfChat(process.env.CATBOX_EDIT_DIR);
 if (explicitCustom) { console.log(`已安装到自定义目录：起好那套 CatBox 后在左栏「+ 新对话」选目录 ${chatDir} 即可`); process.exit(0); }
-const base = (process.env.CATBOX_API || `http://127.0.0.1:${process.env.CATBOX_PORT || 4500}`).replace(/\/$/, '');
 try {
+  // 登记前核对：那一套的对话目录得是这里，不然不登记（免得记进别的那一套）
+  const there = await rootOfServer(base);
+  if (there && path.resolve(there) !== root) { console.log(`${base} 是另一套（${there}），没登记：起好 ${root} 那一套后在左栏「+ 新对话」选目录 ${chatDir} 即可`); process.exit(0); }
   const tree = await (await fetch(`${base}/api/tree`, { signal: AbortSignal.timeout(3000) })).json();
   if (JSON.stringify(tree).includes(JSON.stringify(chatDir).slice(1, -1))) console.log('CatBox 里已有这个对话');
   else {

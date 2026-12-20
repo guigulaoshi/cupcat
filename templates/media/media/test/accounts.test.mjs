@@ -21,6 +21,8 @@ async function setup({ ask, ...more } = {}) {
     db: path.join(root, 'store.sqlite3'), cacheDir: path.join(root, 'cache'), account: '测试账号',
     ask: async prompt => { asked.push(prompt); return answer(prompt); },   // answer 可以是异步的
     lives: { list: async () => [{ id: 'live-1', start: T0 }] },
+    // 读数日志收在这里不打到标准输出：Node 22 的测试运行器会把子进程标准输出里的中文日志误当成它的消息去解析
+    log: () => {},
     ...more,
   });
   const settle = async () => { for (let i = 0; i < 750; i++) { await new Promise(r => setTimeout(r, 20)); if (!(await accounts.readStats()).match.running) return; } };

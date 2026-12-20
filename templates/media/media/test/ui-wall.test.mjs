@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { CHROME, sleep, serve, browser, box } from './browser.mjs';
+import { CHROME, sleep, settle, serve, browser, box } from './browser.mjs';
 
 test('上屏页面：观众发言上屏时上面一行是「用户名：」（平台的颜色，不放平台的标），下面是说的话；勾了不写用户名就是「网友：」', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
   const site = await serve(), b = await browser();
@@ -15,28 +15,29 @@ test('上屏页面：观众发言上屏时上面一行是「用户名：」（�
     assert.equal((await post('control', { action: 'stack', op: 'add', id: rec.id })).status, 200);
     await b.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false });
     await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` });
-    let got; for (let i = 0; i < 60; i++) { await sleep(100); got = await b.run(`(() => { const f = document.querySelector('#topic .from'); return f ? { logo: !!f.querySelector('img'), line: f.textContent, color: getComputedStyle(f).color, said: document.querySelector('#topic .said')?.textContent } : null; })()`).catch(() => null); if (got?.said && !/[ｦ-ﾝ]/.test(got.said)) break; }
-    await sleep(1500); got = await b.run(`(() => { const f = document.querySelector('#topic .from'); return { logo: !!f.querySelector('img'), line: f.textContent, color: getComputedStyle(f).color, said: document.querySelector('#topic .said')?.textContent }; })()`);
+    // 换句时字先乱跳再定下来：中文乱跳换的也是汉字，要等到字和原话一样、没有还在跳的字（.glitch）才算定下来
+    const got = await settle(() => b.run(`(() => { const f = document.querySelector('#topic .from'); return f ? { logo: !!f.querySelector('img'), line: f.textContent, color: getComputedStyle(f).color, said: document.querySelector('#topic .said')?.textContent, glitch: !!document.querySelector('#topic .glitch') } : null; })()`), g => g?.said === '三十五岁转行还来得及吗' && !g.glitch);
+    delete got?.glitch;
     assert.deepEqual(got, { logo: false, line: '路过的人：', color: 'rgb(255, 122, 140)', said: '三十五岁转行还来得及吗' });
     assert.equal((await post('control', { action: 'settings', anon: true })).status, 200);
-    let hid; for (let i = 0; i < 40; i++) { await sleep(100); hid = await b.run(`(() => { const f = document.querySelector('#topic .from'); return [f.textContent, getComputedStyle(f).color]; })()`); if (hid[0] === '网友：') break; }
+    const hid = await settle(() => b.run(`(() => { const f = document.querySelector('#topic .from'); return [f.textContent, getComputedStyle(f).color]; })()`), h => h?.[0] === '网友：');
     assert.deepEqual(hid, ['网友：', 'rgb(255, 122, 140)'], '勾了不写用户名：只写网友，颜色还是小红书的');
     assert.equal(site.app.snapshot().settings.anon, true);
     assert.equal((await post('control', { action: 'settings', anon: false })).status, 200);
-    for (let i = 0; i < 40; i++) { await sleep(100); if ((await b.run(`document.querySelector('#topic .from').textContent`)) === '路过的人：') break; }
-    assert.equal(await b.run(`document.querySelector('#topic .from').textContent`), '路过的人：', '取消勾选：用户名回来');
+    assert.equal(await settle(() => b.run(`document.querySelector('#topic .from').textContent`), t => t === '路过的人：'), '路过的人：', '取消勾选：用户名回来');
     // 一摞：提问、回答不分两块，每次上屏都往同一块里叠；再上一条接在后面，各带各的用户名；撤下一条只少那一条
     await post('source', { platform: 'xiaohongshu', room: { id: 'x1', title: '直播间' }, reader: 'dom', visible: true, messages: [{ externalId: 'm2', kind: 'chat', uid: 'u2', author: '过来人', text: '来得及，先从副业开始' }] });
     const ans = (await (await fetch(`${base}/api/feed`)).json()).records.find(r => r.text === '来得及，先从副业开始');
     assert.equal((await post('control', { action: 'stack', op: 'add', id: ans.id })).status, 200);
     const items = `[...document.querySelectorAll('#topic .item')].map(n => [n.querySelector('.from')?.textContent, n.querySelector('.said').textContent])`;
-    let two; for (let i = 0; i < 40; i++) { await sleep(100); two = await b.run(items); if (two.length === 2 && two[1][1] === '来得及，先从副业开始') break; }
+    const two = await settle(() => b.run(items), t => t?.length === 2 && t[1][1] === '来得及，先从副业开始');
     assert.deepEqual(two, [['路过的人：', '三十五岁转行还来得及吗'], ['过来人：', '来得及，先从副业开始']], '接在后面');
     const below = await b.run(`(() => { const [q, a] = [...document.querySelectorAll('#topic .item')].map(n => n.getBoundingClientRect()); return a.top >= q.bottom - 1 && a.bottom <= innerHeight * .6; })()`);
     assert.equal(below, true, '后上的在下面，不往下压到人脸');
     assert.equal(await b.run(`document.getElementById('reply').classList.contains('on')`), false, '话题下面那块回答（#reply）不用');
     assert.equal((await post('control', { action: 'stack', op: 'drop', id: rec.id })).status, 200);
-    let left; for (let i = 0; i < 40; i++) { await sleep(100); left = await b.run(items); if (left.length === 1) break; }
+    // 撤下一条后剩下那条会重播文字乱跳的动画：等文字定下来，不只等到剩一条
+    const left = await settle(() => b.run(items), l => l?.length === 1 && l[0][1] === '来得及，先从副业开始');
     assert.deepEqual(left, [['过来人：', '来得及，先从副业开始']], '单独撤下第一条');
   } finally { await b.close(); await site.done(); }
 });
@@ -46,7 +47,7 @@ test('上屏页面横屏：话题在右边一栏、三套特效都是；名牌�
   const site = await serve(), b = await browser();
   try {
     const base = site.url.replace('/studio', '');
-    const load = async (w, h, q) => { await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await b.send('Page.navigate', { url: `${base}/wall?${q}` }); for (let i = 0; i < 60 && !(await b.run(`typeof show === 'function' && typeof events === 'object'`).catch(() => false)); i++) await sleep(100); await sleep(300); await b.run('events.close()'); };
+    const load = async (w, h, q) => { await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await b.send('Page.navigate', { url: `${base}/wall?${q}` }); await settle(() => b.run(`typeof show === 'function' && typeof events === 'object'`), Boolean); await sleep(300); await b.run('events.close()'); };
     const topic = `(() => { const r = document.getElementById('topic').getBoundingClientRect(); return { left: r.left / innerWidth, right: r.right / innerWidth, top: r.top / innerHeight, bottom: r.bottom / innerHeight, wide: document.body.classList.contains('wide') }; })()`;
     await load(1920, 1080, 'backdrop=1');
     for (const theme of ['matrix', 'board', 'mirror', 'night', 'noir', 'paper', 'retro', 'tv']) {
@@ -83,11 +84,10 @@ test('上屏页面的背景层：黑客帝国那套是数字雨（真的在落�
     const base = site.url.replace('/studio', '');
     await b.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false });
     await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` });
-    for (let i = 0; i < 60 && !(await b.run(`document.getElementById('rain').width > 0 && typeof show === 'function'`).catch(() => false)); i++) await sleep(100);
+    await settle(() => b.run(`document.getElementById('rain').width > 0 && typeof show === 'function'`), Boolean);
     await sleep(500);
     assert.deepEqual(await b.run(`[document.getElementById('topic').childNodes.length, getComputedStyle(document.getElementById('topic'), '::after').content]`), [0, 'none'], '开场话题是空的：画面上不写字，连光标也没有');
     await b.run(`events.close(); show('自媒体正在读弹幕')`); await sleep(1700);
-    await b.send('Page.bringToFront'); await b.send('Emulation.setFocusEmulationEnabled', { enabled: true });   // 几个测试的 Chrome 同时跑时别被当成后台页、不刷新画面
     const sample = `(() => { const c = document.getElementById('rain'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lit = 0, sum = 0; for (let i = 3; i < d.length; i += 4 * 7) if (d[i] > 20) { lit++; sum += i; } return [lit, sum, getComputedStyle(c).display, c.width]; })()`;
     const one = await b.run(sample); await sleep(500); const two = await b.run(sample);
     assert.ok(one[2] === 'block' && one[3] === 540, `雨铺满画面：${one}`);
@@ -110,20 +110,17 @@ test('上屏页面的背景层：黑客帝国那套是数字雨（真的在落�
     await b.run(`setTheme('matrix', .35)`);
     // 换一句：先乱跳（还没定下来的字绿得发白），一秒多以后整句定下来
     await b.run(`events.close(); show('一千万美金，在美国算财务自由了吗？')`);
-    await sleep(120);
-    const mid = await b.run(`[!!document.querySelector('#topic .glitch'), document.getElementById('topic').textContent]`);
+    const mid = await settle(() => b.run(`[!!document.querySelector('#topic .glitch'), document.getElementById('topic').textContent]`), m => m?.[0], 5000);
     assert.ok(mid[0] && mid[1] !== '一千万美金，在美国算财务自由了吗？', `换句时字在乱跳：${mid}`);
     assert.equal(mid[1].length, '一千万美金，在美国算财务自由了吗？'.length, '乱跳的时候字数不变');
-    await sleep(1700);
-    assert.deepEqual(await b.run(`[document.getElementById('topic').textContent, document.querySelectorAll('#topic .glitch').length]`), ['一千万美金，在美国算财务自由了吗？', 0], '定下来就是那句话');
+    assert.deepEqual(await settle(() => b.run(`[document.getElementById('topic').textContent, document.querySelectorAll('#topic .glitch').length]`), x => x?.[1] === 0), ['一千万美金，在美国算财务自由了吗？', 0], '定下来就是那句话');
     // 没有读心术那行提示（旧版自动接话在想下一句）
     assert.equal(await b.run(`typeof showReading`), 'undefined');
     // 换话题的样子每套各有各的特色，不都学黑客帝国的乱跳
-    await b.run(`setTheme('board', .35); show('粉笔写的话题')`); await sleep(150);
-    const board = await b.run(`[document.querySelectorAll('#topic .ck').length, document.querySelectorAll('#topic .glitch').length, getComputedStyle(document.querySelector('#topic .ck')).animationName]`);
+    await b.run(`setTheme('board', .35); show('粉笔写的话题')`);
+    const board = await settle(() => b.run(`[document.querySelectorAll('#topic .ck').length, document.querySelectorAll('#topic .glitch').length, getComputedStyle(document.querySelector('#topic .ck')).animationName]`), x => x?.[0] === 6, 5000);
     assert.deepEqual(board, [6, 0, 'chalk-write'], `博主小讲堂：粉笔一个字一个字写出来，不乱跳：${board}`);
-    await sleep(2000);
-    assert.deepEqual(await b.run(`[document.getElementById('topic').textContent, document.querySelectorAll('#topic .ck').length]`), ['粉笔写的话题', 0], '写完换回纯文字');
+    assert.deepEqual(await settle(() => b.run(`[document.getElementById('topic').textContent, document.querySelectorAll('#topic .ck').length]`), x => x?.[1] === 0), ['粉笔写的话题', 0], '写完换回纯文字');
     // 场景那几套（魔镜、星空、黑白、旧报纸、90年代）：背景是生图静图垫底、上面放循环视频（本机运行目录 scenes/ 里的素材），没有数字雨；换话题各有各的样子：
     // 魔镜的字从紫光里亮起来；星空是星星聚成字（starForm，字先藏着、星星画在 #starfx 上）；黑白、旧报纸是铅字压下来
     // 素材没有（服务报的 sceneStamp 里没有这个文件）就不去要：不垫静图、不放视频、电视机图空着，免得一直 404
@@ -152,9 +149,9 @@ test('上屏页面的在线人数图：在人前面那一层，正好铺满直�
     for (const [w, h, which] of [[540, 960, 'tall'], [1280, 720, 'wide']]) {
       await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false });
       await b.send('Page.navigate', { url: `${base}/wall?front=1` });
-      for (let i = 0; i < 40 && !(await b.run(`typeof showCrowd === 'function' && typeof events === 'object'`).catch(() => false)); i++) await sleep(100);
+      await settle(() => b.run(`typeof showCrowd === 'function' && typeof events === 'object'`), Boolean);
       await b.run(`events.close(); showCrowd({ on: true, ${which}: { x: .1, y: .5, w: .4 } })`);
-      for (let i = 0; i < 40 && !(await b.run(`!!document.querySelector('#crowd-svg .panel')`)); i++) await sleep(100);
+      await settle(() => b.run(`!!document.querySelector('#crowd-svg .panel')`), Boolean);
       const got = await b.run(`(() => { const r = e => { const x = e.getBoundingClientRect(); return [x.left, x.top, x.width, x.height].map(v => Math.round(v)); }; return { box: r(document.getElementById('crowd')), panel: r(document.querySelector('#crowd-svg .panel')), sum: document.querySelector('#crowd-svg .sum')?.textContent }; })()`);
       const W = Math.round(w * .4), H = Math.round(w * .4 / 1.6);
       assert.deepEqual(got.box, [Math.round(w * .1), Math.round(h * .5), W, H], `${which}：框在拖好的地方，高按 1.6 的比例算：${JSON.stringify(got)}`);
@@ -174,7 +171,7 @@ test('上屏页面上电视：人前面那一层摆两台电视；背景层在�
   const site = await serve(), b = await browser();
   try {
     const base = site.url.replace('/studio', ''), { tvRects } = await import('../server.mjs'), tv = JSON.stringify(tvRects());
-    const load = async q => { await b.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false }); await b.send('Page.navigate', { url: `${base}/wall?${q}` }); for (let i = 0; i < 60 && !(await b.run(`typeof showTv === 'function' && typeof events === 'object'`).catch(() => false)); i++) await sleep(100); await b.run('events.close()'); };
+    const load = async q => { await b.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false }); await b.send('Page.navigate', { url: `${base}/wall?${q}` }); await settle(() => b.run(`typeof showTv === 'function' && typeof events === 'object'`), Boolean); await b.run('events.close()'); };
     const rect = sel => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); })()`;
     await load('front=1'); await b.run(`showTv(${tv})`);
     const t = tvRects().tall;
@@ -197,7 +194,7 @@ test('上屏页面的贴图：在人前面那一层、画面中间那一大块�
     const base = site.url.replace('/studio', '');
     await b.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false });
     await b.send('Page.navigate', { url: `${base}/wall?front=1` });
-    for (let i = 0; i < 40 && !(await b.run(`document.getElementById('plate').classList.contains('on')`).catch(() => false)); i++) await sleep(100);
+    await settle(() => b.run(`document.getElementById('plate').classList.contains('on')`), Boolean);
     await b.run(`events.close(); showSticker({ id: 'v1', kind: 'image', title: '黄叶', by: '某人', license: 'CC BY 4.0', url: '/icon.svg' })`);
     await sleep(600);
     const got = await b.run(`(() => { const box = el => { const x = el.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.top), Math.round(x.right), Math.round(x.bottom)]; }, img = document.querySelector('#sticker-media img');
@@ -242,7 +239,7 @@ test('上屏页面透明背景：一条一条往下叠，每一条都在、字�
     const look = `[...document.querySelectorAll('#topic .item')].map(n => { const r = n.getBoundingClientRect(); return [n.querySelector('.said').textContent, Math.round(r.height), Math.round(r.top), getComputedStyle(n.querySelector('.said')).fontSize]; })`;
     for (let n = 1; n <= said.length; n++) {
       assert.equal((await post('control', { action: 'stack', op: 'add', id: records.find(r => r.text === said[n - 1]).id })).status, 200);
-      let got; for (let i = 0; i < 50; i++) { await sleep(100); got = await b.run(look).catch(() => []); if (got.length === n) break; }
+      const got = await settle(() => b.run(look), g => g?.length === n) || [];
       assert.deepEqual(got.map(x => x[0]), said.slice(0, n), `叠到第 ${n} 条：前面的都还在`);
       assert.ok(got.every(x => x[1] > 20), `每一条都看得见（没有被藏起来）：${JSON.stringify(got)}`);
       assert.ok(got.every((x, i) => i === 0 || x[2] > got[i - 1][2]), `后上的在下面：${JSON.stringify(got)}`);
@@ -250,7 +247,7 @@ test('上屏页面透明背景：一条一条往下叠，每一条都在、字�
       if (n > 1) assert.equal(got[0][3], first, '再叠也不缩字');
       var first = got[0][3];
     }
-    let snap; for (let i = 0; i < 40; i++) { await sleep(100); snap = site.app.snapshot(); if (snap.stackBoxes.length === said.length && snap.stackType) break; }
+    const snap = await settle(() => site.app.snapshot(), x => x.stackBoxes.length === said.length && x.stackType);
     assert.equal(snap.stackBoxes.length, said.length, '四条的位置都报上来了');
     assert.ok(Math.abs(snap.stackType.width - .8) < .01 && Math.abs(snap.stackType.left - .1) < .01 && snap.stackType.font > .02 && snap.stackType.from > .01, `字的排法报上来了：${JSON.stringify(snap.stackType)}`);
   } finally { await b.close(); await site.done(); }
