@@ -1,0 +1,86 @@
+{
+  "name": "自媒体直播间读评论脚本",
+  "description": "自媒体应用照 content_scripts 把这些脚本插进各平台直播间网页（app/room-common.mjs）；不是独立装进浏览器的插件。",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://live.douyin.com/*"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://live.douyin.com/*"
+      ],
+      "js": [
+        "stage.js",
+        "segmenter.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://live.bilibili.com/*"
+      ],
+      "js": [
+        "stage.js",
+        "reader.js",
+        "bilibili.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.xiaohongshu.com/*"
+      ],
+      "js": [
+        "stage.js",
+        "reader.js",
+        "xiaohongshu.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/live_chat*",
+        "https://studio.youtube.com/live_chat*"
+      ],
+      "js": [
+        "stage.js",
+        "reader.js",
+        "youtube.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.tiktok.com/*"
+      ],
+      "js": [
+        "stage.js",
+        "reader.js",
+        "tiktok.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://channels.weixin.qq.com/*"
+      ],
+      "js": [
+        "stage.js",
+        "reader.js",
+        "weixin.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

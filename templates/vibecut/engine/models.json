@@ -1,0 +1,53 @@
+[
+  {
+    "id": "deepfilternet3",
+    "name": "DeepFilterNet3 降噪（deep-filter 0.5.6）",
+    "path": ".local/audio-tools/deepfilternet3/deep-filter",
+    "url": "https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin",
+    "sha256": "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
+    "size": 27877081,
+    "license": "MIT OR Apache-2.0",
+    "commercial": true,
+    "executable": true
+  },
+  {
+    "id": "mossformer2-se-48k",
+    "name": "ClearerVoice MossFormer2_SE_48K",
+    "path": ".local/audio-tools/clearvoice/checkpoints/MossFormer2_SE_48K/last_best_checkpoint.pt",
+    "url": "https://huggingface.co/alibabasglab/MossFormer2_SE_48K/resolve/main/last_best_checkpoint.pt",
+    "sha256": "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6",
+    "size": 221552019,
+    "license": "Apache-2.0",
+    "commercial": true
+  },
+  {
+    "id": "htdemucs",
+    "name": "Demucs htdemucs",
+    "path": ".local/audio-tools/torch/hub/checkpoints/955717e8-8726e21a.th",
+    "url": "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th",
+    "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+    "size": 84141911,
+    "license": "MIT",
+    "commercial": true
+  },
+  {
+    "id": "birefnet-portrait",
+    "name": "BiRefNet-portrait",
+    "path": ".local/cover-matting/models/BiRefNet-portrait/model.safetensors",
+    "url": "https://huggingface.co/ZhengPeng7/BiRefNet-portrait/resolve/main/model.safetensors",
+    "sha256": "4a4eb3a5469b75f0cccaec6772c22fc30e6c12ed429c2c0ba71b43e3d8d97182",
+    "size": 884878856,
+    "license": "MIT",
+    "commercial": true
+  },
+  {
+    "id": "whisper-large-v3-turbo-q5_0",
+    "name": "Whisper large-v3-turbo（ggml q5_0）",
+    "path": ".local/media/models/ggml-large-v3-turbo-q5_0.bin",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+    "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    "size": 574041195,
+    "license": "MIT",
+    "commercial": true
+  }
+]

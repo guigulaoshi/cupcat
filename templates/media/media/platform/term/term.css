@@ -1,0 +1,32 @@
+/* 终端页：颜色跟自媒体的白色 / 深色（数值照 web/studio.css 的 --paper、--ink、--line、--honey） */
+:root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey: #f5b92e; --honey-deep: #fde9b0; }
+:root[data-mode=dark] { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-deep: #5b4a1c; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 14px/1.4 -apple-system, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+#screen { flex: 1; min-height: 0; padding: 8px 4px 4px 12px; overflow: hidden; }
+#screen.drop { outline: 3px solid var(--honey); outline-offset: -3px; }
+.xterm { height: 100%; }
+/* 终端自带的底是纯黑的，没铺满的边上会露出来：跟页面一个颜色 */
+.xterm .xterm-viewport { background-color: var(--paper) !important; }
+/* 盖在终端上的一层：打开、恢复时一行字慢慢呼吸；起不来、在 Claude 应用里正聊着时多一个按钮 */
+.cover { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: var(--paper); z-index: 5; }
+.cover[hidden] { display: none; }
+.cover p { margin: 0; color: var(--mute); font-size: 16px; letter-spacing: .04em; }
+/* 在等（正在打开、正在恢复）：只转蜂蜜色的圈（loading.svg，和 CatBox 外壳同一个），字留给读屏 */
+.cover.wait p { font-size: 0; }
+.cover.wait p::after { content: ""; display: block; width: 26px; height: 26px; background: url(loading.svg) center / contain no-repeat; }
+.cover button { border: 0; border-radius: 12px; padding: 11px 30px; background: var(--honey); color: #2b1f00; font: 700 16px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
+/* 手机上（phone=1）：底下的输入框和一排常用键 */
+.say { flex: none; padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); }
+.say .keys { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+.say .keys button { flex: none; min-width: 44px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--wash); color: var(--ink); font: 600 14px -apple-system, "PingFang SC", sans-serif; }
+.say .line { display: flex; gap: 6px; align-items: flex-end; }
+.say textarea { flex: 1; min-height: 42px; max-height: 140px; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--wash); color: var(--ink); font: 16px/1.4 -apple-system, "PingFang SC", sans-serif; outline: none; }
+.say textarea:focus { border-color: var(--honey); }
+.say .go { flex: none; height: 42px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--honey); color: #2b1f00; font: 700 15px -apple-system, "PingFang SC", sans-serif; }
+:root[data-phone] #screen { padding: 4px 2px 2px 6px; }
+/* 右上角换成对话 */
+.mode { position: fixed; top: 8px; right: 22px; z-index: 4; width: 30px; height: 30px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); color: var(--mute); cursor: pointer; opacity: .75; }
+.mode:hover { color: var(--ink); opacity: 1; }
+.mode svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }

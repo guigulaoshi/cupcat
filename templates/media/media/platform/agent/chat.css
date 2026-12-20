@@ -1,0 +1,129 @@
+/* 对话页：颜色和终端页一样跟自媒体的白色 / 深色走 */
+:root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey: #f5b92e; --honey-deep: #fde9b0; --honey-ink: #2b1f00; --code: #f6f6f8; }
+:root[data-mode=dark] { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-deep: #5b4a1c; --code: #1d1f25; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 15px/1.6 -apple-system, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
+
+
+#log { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 8px; overscroll-behavior: contain; }
+#log.drop { outline: 3px solid var(--honey); outline-offset: -3px; }
+.row { max-width: 760px; margin: 0 auto 12px; }
+.me { display: flex; justify-content: flex-end; }
+.me .bubble { max-width: 85%; padding: 8px 13px; border-radius: 16px 16px 4px 16px; background: var(--wash); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ai { overflow-wrap: anywhere; }
+.ai > :first-child { margin-top: 0; }
+.ai > :last-child { margin-bottom: 0; }
+.ai p, .ai ul, .ai ol, .ai pre, .ai table, .ai h3 { margin: 0 0 .6em; }
+.ai h3 { font-size: 15px; font-weight: 700; }
+.ai ul, .ai ol { padding-left: 1.4em; }
+.ai code { padding: 1px 5px; border-radius: 5px; background: var(--code); font: 13px/1.5 Menlo, monospace; }
+.ai pre { padding: 10px 12px; border-radius: 10px; background: var(--code); overflow-x: auto; }
+.ai pre code { padding: 0; background: none; }
+.ai table { border-collapse: collapse; font-size: 14px; display: block; overflow-x: auto; }
+.ai th, .ai td { border: 1px solid var(--line); padding: 4px 9px; text-align: left; vertical-align: top; }
+.ai th { background: var(--wash); font-weight: 600; }
+.ai a { color: inherit; text-decoration-color: var(--honey); text-underline-offset: 2px; }
+
+.tools { color: var(--mute); font-size: 13px; }
+.tools summary { cursor: pointer; list-style: none; display: flex; gap: 6px; align-items: baseline; }
+.tools summary::-webkit-details-marker { display: none; }
+.tools summary::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--line); transform: translateY(-1px); }
+.tools summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools summary b { flex: none; font-weight: 500; }
+.tools ol { margin: 4px 0 0; padding-left: 18px; }
+.note { text-align: center; color: var(--mute); font-size: 13px; }
+
+.ask { border: 1.5px solid var(--honey); border-radius: 14px; padding: 12px 14px; background: color-mix(in srgb, var(--honey-deep) 35%, var(--paper)); }
+.ask h4 { margin: 0 0 8px; font-size: 15px; }
+.ask .head { color: var(--mute); font-size: 12px; margin-bottom: 2px; }
+.ask .q + .q { margin-top: 12px; }
+.ask pre { margin: 0 0 10px; max-height: 320px; overflow: auto; white-space: pre-wrap; font: 13px/1.5 -apple-system, "PingFang SC", sans-serif; }
+.ask .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.ask .opt { border: 1px solid var(--line); border-radius: 10px; padding: 7px 13px; background: var(--paper); cursor: pointer; text-align: left; }
+.ask .opt small { display: block; color: var(--mute); font-size: 12px; line-height: 1.4; }
+.ask .opt[aria-pressed=true] { border-color: var(--honey); background: var(--honey-deep); }
+.ask .opt.main { border-color: var(--honey); background: var(--honey); color: var(--honey-ink); font-weight: 700; }
+.ask .done { margin-top: 10px; }
+.ask.closed { border-color: var(--line); background: none; padding: 8px 14px; color: var(--mute); font-size: 13px; }
+
+.say { flex: none; position: relative; padding: 8px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); }
+.say .busy { position: absolute; left: 0; right: 0; top: -1px; height: 2px; overflow: hidden; visibility: hidden; }
+.say .busy::after { content: ""; position: absolute; inset: 0; width: 30%; background: var(--honey); animation: sweep 1.4s ease-in-out infinite; }
+:root[data-phase=run] .say .busy { visibility: visible; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+@media (prefers-reduced-motion: reduce) { .say .busy::after { animation: none; width: 100%; opacity: .6; } }
+.say .line { display: flex; gap: 8px; align-items: flex-end; max-width: 760px; margin: 0 auto; }
+.say textarea { flex: 1; min-height: 86px; max-height: 200px; resize: none; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--wash); color: var(--ink); font: 15px/1.4 -apple-system, "PingFang SC", sans-serif; outline: none; }
+.say textarea:focus { border-color: var(--honey); }
+.say .under { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 760px; margin: 6px auto 0; }
+.say .go { flex: none; height: 42px; min-width: 64px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--honey); color: var(--honey-ink); font-weight: 700; cursor: pointer; }
+.say .go.stop { background: var(--wash); color: var(--ink); border: 1px solid var(--line); }
+
+.cover { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: var(--paper); z-index: 5; }
+.cover[hidden] { display: none; }
+.cover p { margin: 0; color: var(--mute); font-size: 16px; letter-spacing: .04em; }
+/* 在等（正在打开、正在恢复）：只转蜂蜜色的圈（loading.svg，和 CatBox 外壳同一个），字留给读屏 */
+.cover.wait p { font-size: 0; }
+.cover.wait p::after { content: ""; display: block; width: 26px; height: 26px; background: url(loading.svg) center / contain no-repeat; }
+.cover button { border: 0; border-radius: 12px; padding: 11px 30px; background: var(--honey); color: var(--honey-ink); font: 700 16px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
+:root[data-phone] #log { padding: 10px 12px 6px; }
+:root[data-phone] .say textarea { min-height: 42px; font-size: 16px; }
+
+.say .stuck { display: flex; align-items: center; gap: 8px; max-width: 760px; margin: 0 auto 8px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--wash); color: var(--ink); font-size: 14px; }
+.say .stuck[hidden] { display: none; }
+.say .stuck span { flex: 1; }
+.say .stuck button { padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: inherit; cursor: pointer; }
+.say .stuck button:hover { border-color: var(--honey); }
+.say .stuck button:disabled { opacity: .5; cursor: progress; }
+.sure { width: min(340px, calc(100% - 40px)); padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); color: var(--ink); box-shadow: 0 12px 40px rgba(0, 0, 0, .25); }
+.sure::backdrop { background: rgba(0, 0, 0, .35); }
+.sure h3 { margin: 0 0 8px; font-size: 16px; }
+.sure p { margin: 0 0 16px; color: var(--mute); font-size: 14px; line-height: 1.5; }
+.sure .acts { display: flex; justify-content: flex-end; gap: 8px; }
+.sure button { padding: 7px 16px; border: 1px solid var(--line); border-radius: 9px; background: none; color: var(--ink); font: 14px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
+.sure button.main { border-color: var(--honey); background: var(--honey); color: var(--honey-ink); font-weight: 700; }
+.row img.pic { display: block; max-width: min(100%, 420px); max-height: 360px; margin: 6px 0; border-radius: 10px; border: 1px solid var(--line); background: var(--wash); }
+
+.say .usage { display: inline-flex; gap: 10px; align-items: center; margin-left: 6px; }
+
+.say .under[hidden], .say .raw { display: none; }
+/* 厂商、模型：自己画的菜单按钮，和额度圆环一样高 */
+.say .pick { display: inline-flex; align-items: center; gap: 4px; height: 22px; max-width: 40%; padding: 0 8px; border: 0; border-radius: 11px; background: none; color: var(--mute); font: 13px/22px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
+.say .pick .plabel { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.say .pick:hover, .say .pick:focus-visible, .say .pick[aria-expanded="true"] { background: var(--wash); color: var(--ink); outline: none; }
+.say .pick:disabled { opacity: .6; cursor: progress; }
+.menu { position: fixed; z-index: 20; overflow-y: auto; max-width: 240px; padding: 5px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); box-shadow: 0 10px 32px rgba(0, 0, 0, .22); }
+.menu[hidden] { display: none; }
+.menu .item { display: block; width: 100%; padding: 6px 10px 6px 26px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: 13.5px/1.35 -apple-system, "PingFang SC", sans-serif; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; position: relative; }
+.menu .item:hover, .menu .item:focus-visible { background: var(--wash); outline: none; }
+.menu .item[aria-selected="true"] { font-weight: 600; }
+.menu .item[aria-selected="true"]::before { content: ""; position: absolute; left: 10px; top: 50%; width: 4px; height: 8px; margin-top: -6px; border: solid var(--honey); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+/* 电脑上没有发送键（回车送出）；干活时输入框里右下角出「停」 */
+:root:not([data-phone]) .say .go { display: none; }
+.say .line { position: relative; }
+/* 停：圆底里一个实心方块 */
+.say .stopit { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: var(--ink); cursor: pointer; }
+.say .stopit::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--paper); }
+.say .stopit:hover { background: var(--honey); }
+.say .stopit:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
+.say .stopit[hidden], :root[data-phone] .say .stopit { display: none; }
+:root:not([data-phone])[data-phase=run] .say textarea, :root:not([data-phone])[data-phase=ask] .say textarea { padding-right: 58px; }
+
+/* 额度：两个圆环，中间写「5」「周」；环的长短和颜色是还剩多少：绿、黄、红 */
+.ring { --c: #3fae5a; position: relative; isolation: isolate; flex: none; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: conic-gradient(var(--c) var(--left, 0%), var(--line) 0); color: var(--mute); font: 600 10px -apple-system, "PingFang SC", sans-serif; cursor: default; }
+.ring::before { content: ""; position: absolute; inset: 3px; z-index: -1; border-radius: 50%; background: var(--paper); }
+.ring.half { --c: #e0a321; }
+.ring.out { --c: #d64541; color: #d64541; }
+.tip { position: fixed; z-index: 30; padding: 5px 9px; border-radius: 7px; background: var(--ink); color: var(--paper); font: 12.5px/1.3 -apple-system, "PingFang SC", sans-serif; white-space: nowrap; pointer-events: none; }
+.tip[hidden] { display: none; }
+/* 菜单里每个模型旁边的两个小圆环 */
+.menu { max-width: 300px; }
+.menu .item { display: flex; align-items: center; gap: 10px; }
+.menu .item .iname { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu .irings { display: inline-flex; gap: 4px; }
+.menu .ring { width: 18px; height: 18px; font-size: 8.5px; }
+.menu .ring::before { inset: 2.5px; background: var(--paper); }
+.menu .item:hover .ring::before, .menu .item:focus-visible .ring::before { background: var(--wash); }

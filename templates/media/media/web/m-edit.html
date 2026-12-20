@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="theme-color" content="#ffffff">
+<title>自媒体 · 剪辑</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/m-edit.webmanifest">
+<link rel="stylesheet" href="/m-edit.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/loading.css">
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</head>
+<body>
+<!-- 剪辑的手机版（phone.mjs）：不带直播，能看全部项目、预览、开新项目、上传素材、录音，语音输入和 Agent 聊天（经电脑上的服务中转）。
+     一页两层：项目清单；点开一条是它的对话（电脑上那个终端会话，经局域网入口的 /term/ 转过来）、预览（和电脑剪辑页右栏同一套标签）、素材（看、下载、上传、录音）。 -->
+<header class="bar">
+  <button id="back" class="back" type="button" aria-label="返回" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <h1 id="title" class="title"><img class="mark" src="/icon.svg" alt="">剪辑</h1>
+  <button id="gear" class="gear" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<main id="list" class="list" aria-label="视频"><div class="cb-loading" role="status" aria-label="正在读"></div></main>
+<section id="detail" class="detail" hidden>
+  <nav class="tabs" role="tablist" aria-label="这一条">
+    <button type="button" role="tab" data-tab="talk" aria-selected="true">对话</button>
+    <button type="button" role="tab" data-tab="view" aria-selected="false">预览</button>
+    <button type="button" role="tab" data-tab="files" aria-selected="false">素材</button>
+  </nav>
+  <div id="talk" class="pane talk">
+    <div class="agentbar"><button id="agent" class="chip" type="button"></button><button id="restart" class="chip" type="button">重开</button></div>
+    <div id="termbox" class="termbox"></div>
+    <div id="revive" class="revive" hidden><p class="revnote" hidden>已归档</p><button type="button">复活</button></div>
+  </div>
+  <div id="view" class="pane view" hidden>
+    <nav id="vtabs" class="vtabs" role="tablist" aria-label="版本"></nav>
+    <div id="vstage" class="vstage"></div>
+  </div>
+  <div id="files" class="pane files" hidden>
+    <div class="actions">
+      <label class="act"><input id="pick" type="file" multiple hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg>上传</label>
+      <button id="rec" class="act rec" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>录音</span></button>
+      <input id="recfile" type="file" accept="audio/*" capture hidden>
+    </div>
+    <ul id="jobs" class="jobs"></ul>
+    <div id="filelist" class="filelist"><div class="cb-loading" role="status" aria-label="正在读"></div></div>
+  </div>
+</section>
+<div id="viewer" class="viewer" hidden><button class="close" type="button" aria-label="关上"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="stage"></div></div>
+<script src="/m-edit.js"></script>
+<script src="/settings.js"></script>
+</body>
+</html>

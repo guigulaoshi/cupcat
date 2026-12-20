@@ -1,0 +1,7 @@
+# 模板目录不收任何本机配置、运行状态、依赖或构建产物
+**/node_modules/
+**/__pycache__/
+**/.cache/
+**/.env*
+**/*.private.*
+media/config/profile.json

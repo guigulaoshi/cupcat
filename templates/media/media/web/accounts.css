@@ -1,0 +1,175 @@
+/* 账号页：顶栏用 studio.css 的；顶部一排平台标签，下方汇总（三联概览卡 + 每期视频列表/日历）或平台后台网页 */
+body.accounts { height: 100vh; overflow: hidden; }
+.acctabs { flex: none; display: flex; align-items: stretch; gap: 22px; flex-wrap: wrap; margin: 0; padding: 0; box-shadow: inset 0 -1px 0 var(--line); }
+.acctabs button { display: flex; align-items: center; gap: 7px; padding: 2px 0 8px; border: 0; border-radius: 0; border-bottom: 2.5px solid transparent; background: transparent; font-size: 15px; color: var(--mute); white-space: nowrap; }
+.acctabs button img { width: 18px; height: 18px; border-radius: 5px; }
+.acctabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--honey); }   /* 和直播管理信息流的标签一样：不铺底色，选中的加粗、下面一道蜂蜜色 */
+.acctabs .tools { margin-left: auto; display: flex; gap: 4px; }
+.acctabs .tools { align-self: center; padding-bottom: 6px; }
+.acctabs .tools button { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; color: var(--ink); font-size: 13.5px; }
+.slot { flex: 1; min-height: 0; display: grid; place-items: center; color: var(--mute); font-size: 14px; }
+.summary { align-self: stretch; justify-self: stretch; min-height: 0; display: flex; flex-direction: column; color: var(--ink); overflow: hidden; }
+.acc { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px 24px 0; color: var(--ink); }
+.accright { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.sumright { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sumright > .col.right { flex: 1; }
+.col { min-height: 0; overflow-y: auto; padding-bottom: 32px; }
+.col.right { padding-left: 0; padding-right: 4px; scrollbar-gutter: stable; }   /* 右边给滚动条留出空白，内容不贴着滚动条 */
+.summary[hidden] { display: none; }
+/* 顶部三联概览卡：全网粉丝、热度、发布频次并排放一排 */
+.overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0 0 22px; align-items: stretch; }
+.overview-card { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--wash) 42%, var(--paper)); }
+.overview-card.block { margin: 0; }
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+.card-head h2 { margin: 0; font: 700 14px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; letter-spacing: .02em; color: var(--ink); }
+.card-num { font: 800 20px/1 var(--song); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.card-sub { font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.block { margin: 0 0 28px; }
+.block h2 { margin: 0 0 12px; font: 900 19px/1.2 var(--song); letter-spacing: .06em; }
+.block .note { margin: 4px 0 8px; font-size: 12.5px; color: var(--mute); }
+.hero { margin: 0 0 12px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.hero b { font: 900 52px/1 var(--song); font-variant-numeric: tabular-nums; }
+.hero span { color: var(--mute); font-size: 14px; }
+.hero em { font-style: normal; font-size: 13px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.up { color: #12a150; } .down { color: #d23b2a; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 13.5px; }
+th { font-weight: 600; color: var(--mute); white-space: nowrap; }
+th small, td small { display: block; font-size: 11.5px; font-weight: 400; color: var(--mute); }
+td small.up { color: #12a150; } td small.down { color: #d23b2a; }
+.acctabs button[hidden] { display: none; }   /* 按钮自己是 display:flex，压过了 hidden：汇总标签上只留「刷新数据」 */
+/* 分视频的卡：左边封面（竖的 3:4），右边名字、合计，下面五个小图 */
+/* 封面在这张卡里上下居中 */
+/* 屏幕外的卡先不画，滚到了再画：几百张卡、上万个小元素，全画的话一拖就整页重排、很卡 */
+.vcard { content-visibility: auto; contain-intrinsic-size: auto 150px; display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }   /* 名字只占一行，每行矮一点，封面跟着缩到和五个小图差不多高 */
+.thumb { width: 84px; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: var(--wash); align-self: center; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vhead { display: flex; align-items: baseline; gap: 10px; }
+.vhead b { font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vtotal { flex: none; font-weight: 800; font-variant-numeric: tabular-nums; }
+.vdate { flex: none; font-size: 12px; color: var(--mute); }
+.vhead { margin-bottom: 6px; }
+.vhead .vtotal { font-size: 13px; padding: 1px 8px; border-radius: 999px; background: var(--honey-wash); color: #8a5a00; }   /* 热度：名字旁边一块淡蜂蜜色 */
+.vhead .pending { flex: none; font-style: normal; font-size: 11.5px; padding: 1px 7px; border-radius: 999px; background: var(--honey-wash); color: #a8650a; }
+/* 概览卡片内的粉丝分布条：紧凑清晰 */
+.fanchart { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; row-gap: 2px; margin-top: auto; margin-bottom: auto; }
+.fanrow { display: contents; }
+.fname { font-size: 12.5px; line-height: 22px; white-space: nowrap; color: var(--ink); }
+.fanchart .cbar { height: 22px; }
+.fanchart .cbar b { line-height: 22px; font-size: 12px; }
+.fanchart .fanrow:first-child .cbar { border-radius: 5px 5px 0 0; } .fanchart .fanrow:last-child .cbar { border-radius: 0 0 5px 5px; }
+.fanrow em { grid-column: 1 / -1; font-style: normal; font-size: 12px; }
+/* 视频卡里：播放、点赞、收藏、转发、评论五个小图并排（窄了自动换行），图里一个平台一根条，条后面是数 */
+.vcharts { display: grid; gap: 8px 16px; }
+/* 所有平台排成一行，平台多了每个就窄一点，不换行 */
+.vcharts.platform { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px 10px; }
+.crow.gap { background: transparent; }
+.vchart h4 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--mute); }
+/* 条粗一点（18）、四根上下贴着（一个平台一根，整组只在外面四角圆），数字写在条上 */
+.vchart { display: flex; flex-direction: column; }
+.crow { height: 18px; }
+.cbar { position: relative; display: block; height: 100%; background: var(--wash); }
+.crow:first-of-type .cbar { border-radius: 5px 5px 0 0; } .crow:last-child .cbar { border-radius: 0 0 5px 5px; } .crow:first-of-type:last-child .cbar { border-radius: 5px; }
+.cbar i { position: relative; display: block; height: 100%; }
+.cbar b { position: absolute; top: 0; font-style: normal; line-height: 18px; font-size: 11.5px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cbar b.in { right: 5px; }
+.cbar b.out { color: var(--ink); }
+/* 平台颜色：直播画面上观众名字的那一组（wall.css：小红书 #ff7a8c、B站 #6fd3ff、视频号 #ffd23f、抖音黑）；深色页面上抖音的黑看不见，换成近白 */
+:root { --pc-douyin: #14151a; --pc-weixin: #ffd23f; --pc-xiaohongshu: #ff7a8c; --pc-bilibili: #6fd3ff; --pc-youtube: #b3121b; --pc-tiktok: #8b5cf6;
+  --pc-douyin-ink: #fff; --pc-weixin-ink: #2b1f00; --pc-xiaohongshu-ink: #3a0a12; --pc-bilibili-ink: #062a3a; --pc-youtube-ink: #fff; --pc-tiktok-ink: #fff; }   /* -ink：写在这个颜色的条上面的字。小红书粉红、YouTube 深红、TikTok 紫 */
+:root[data-mode="dark"] { --pc-douyin: #8a8d99; --pc-douyin-ink: #14151a; }   /* 深色页面上抖音的条用中灰，别那么亮白 */
+/* 「分视频」标题旁边的切换：按指标 / 按平台（选中的是蜂蜜黄，和顶栏一样） */
+.vtitle { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }
+.vtitle h2 { margin: 0; }
+/* 按平台：条前面写是哪一项 */
+.crow.labeled { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 6px; }
+/* 英文界面字长（Comments、Shares），左边那栏放宽，不被裁 */
+html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
+.clabel { font-size: 11px; color: var(--mute); line-height: 18px; }
+.vchart h4 .dot { margin-right: 5px; }
+/* 认视频的小指示：字上扫过一道光，后面三个点一跳一跳 */
+.matchspin { display: inline-flex; align-items: baseline; gap: 2px; font-size: 12.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.matchspin[hidden] { display: none; }
+.matchspin b { color: var(--ink); }
+.matchspin .shine { background: linear-gradient(90deg, var(--mute) 0%, var(--mute) 40%, #f5b92e 50%, var(--mute) 60%, var(--mute) 100%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 1.8s linear infinite; }
+@keyframes shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+.matchspin .dots { font-style: normal; font-weight: 700; letter-spacing: 1px; }
+.matchspin .dots span { animation: blink 1.2s infinite; opacity: .2; }
+.matchspin .dots span:nth-child(2) { animation-delay: .2s; } .matchspin .dots span:nth-child(3) { animation-delay: .4s; }
+@keyframes blink { 0%, 100% { opacity: .2; } 40% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .matchspin .shine, .matchspin .dots span { animation: none; opacity: 1; } }
+/* 热度与发布频次趋势卡：顶部三联并排，可左右拖看历史 */
+.heatblock { margin-top: 0; }
+.heatwrap { position: relative; flex: 1; display: flex; align-items: center; }
+.heatblock, .heatwrap { contain: layout paint; }
+.heatsvg { display: block; width: 100%; height: auto; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.heatsvg.grab { cursor: grabbing; }
+.hline { fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linejoin: round; }
+.harea { fill: var(--mute); opacity: .12; }
+.heatblock.is-heat .hline { stroke: #d89614; }
+.heatblock.is-heat .harea { fill: var(--honey); opacity: .18; }
+:root[data-mode="dark"] .heatblock.is-heat .hline { stroke: var(--honey); }
+.hgrid { stroke: var(--line); stroke-width: .6; }
+.hylabel { font-size: 8px; fill: var(--mute); text-anchor: end; }
+.hxlabel { font-size: 8px; fill: var(--mute); text-anchor: middle; }
+.hcursor { stroke: var(--edge); stroke-width: .8; }
+.hdot { fill: var(--ink); stroke: var(--paper); stroke-width: 1.5; }
+.heattip { position: absolute; top: -6px; transform: translate(-50%, -100%); padding: 4px 8px; border-radius: 6px; background: var(--ink); color: var(--paper); font-size: 11.5px; white-space: nowrap; pointer-events: none; }
+.heattip[hidden] { display: none; }
+.scrolldate { position: fixed; z-index: 20; padding: 4px 10px; border-radius: 8px; background: var(--ink); color: var(--paper); font-size: 12.5px; font-weight: 600; pointer-events: none; transition: opacity .3s ease; font-variant-numeric: tabular-nums; }
+.scrolldate[hidden] { display: none; } .scrolldate.fade { opacity: 0; }   /* 右栏滚动时滚动条旁边的日期 */
+
+/* 发布管理里也列还没发的视频。定时发布、还没发的卡：虚线框，名字旁边“定时”，下面每个平台几点发 */
+.schedbox { border: 1.5px dashed #e0a100; border-radius: 0; padding: 0 8px; margin-bottom: 8px; }
+.schedbox .vcard:last-child { border-bottom: 0; }
+.vcard.scheduled .vbody { align-self: start; padding-top: 4px; }   /* 名字那一块贴着封面顶上，不上下居中 */
+.schedtag { font-style: normal; font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; background: #fff5a6; color: #8a6400; }
+.schedrows { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
+.schedrows .dot { width: 12px; height: 12px; margin: 0; }
+/* 分视频的日历（calendar.js 画在 .calbox 里）：跟着右栏上下滚，不另占满高 */
+.calbox .caltools { padding: 4px 0 10px; }
+.calbox .caltools h3 { margin: 0 0 0 8px; font: 900 18px/1.2 var(--song); }
+.calbox .calgrid { padding: 0; }
+.calbox .calgrid.month { overflow: visible; }
+.calbox .calgrid.year { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: none; overflow: visible; }
+.calbox .mgrid.mini .days { grid-auto-rows: 26px; }
+
+.fansblock .hero { align-items: baseline; gap: 14px; }
+.fansblock .hero h2 { margin: 0; }
+
+#acctabs .tools button.busy { opacity: .55; cursor: progress; }
+
+/* 标签那一排和下面内容之间留适度呼吸感 */
+.summary { padding-top: 14px; }
+.vtitle:not(:has(.matchspin:not([hidden]))) { display: none; }
+
+/* 平台后台上面那一条：后退、回首页、地址、刷新，后面是常去的地方 */
+.webbar { flex: none; display: flex; align-items: center; gap: 6px; margin: 8px 0 0; min-width: 0; }
+.webbar[hidden] { display: none; }
+.webbar input { flex: 1 1 220px; min-width: 120px; font: inherit; font-size: 12.5px; color: var(--mute); background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 6px 10px; }
+.webbar input:focus { color: var(--ink); outline: 2px solid var(--honey); outline-offset: -1px; }
+.webbar button.icon { flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; color: var(--ink); }
+.webbar button.icon:hover { background: var(--wash); }
+.webbar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 嵌在 CatBox 里不再占顶部空白条 */
+:root[data-cupcat="1"] body.accounts > header.bar { display: none; }
+/* 深色模式下蜂蜜黄徽章文字保持高对比度 */
+:root[data-mode="dark"] .vhead .vtotal, :root[data-mode="dark"] .vhead .pending, :root[data-mode="dark"] .schedtag { background: var(--honey-wash); color: #f5b92e; }
+/* 手机端「数据」页紧凑竖排适配 */
+@media (max-width: 760px) {
+  .acc { padding: 8px 14px 0; }
+  .acctabs { margin: 0; gap: 16px; }
+  .col.right { padding-right: 0; }
+  .summary { padding-top: 12px; }
+  .overview-grid { grid-template-columns: 1fr; gap: 10px; margin-bottom: 16px; }
+  .overview-card { padding: 12px 14px; }
+  .vcard { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; }
+  .thumb { width: 64px; }
+}
+
+/* 直播卡：左边不放封面，写「直播」和时长 */
+.livethumb { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: color-mix(in srgb, var(--rec, #e5342b) 12%, var(--wash)); color: var(--rec, #e5342b); white-space: nowrap; }
+.livethumb b { font-size: 15px; font-weight: 700; }
+.livethumb small { font-size: 12px; color: var(--mute, #7b7f8c); }

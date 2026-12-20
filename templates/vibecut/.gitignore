@@ -1,0 +1,12 @@
+node_modules/
+.local/
+dist/
+*.log
+.env*
+!.env.example
+.DS_Store
+coverage/
+.runtime/
+config/local.json
+
+# Personal non-secret config is backed up by the private workspace repository.

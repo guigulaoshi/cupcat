@@ -1,0 +1,9 @@
+/* 等数据的加载动画（平台规矩：读的不是页面本地就有的信息，等的时候一律显示）：和 CatBox 外壳同一个蜂蜜色转圈（/loading.svg）。
+   用法：在要填数据的地方先放 <div class="cb-loading"></div>（行内小的用 <span class="cb-loading inline"></span>），数据来了整个换掉；
+   读完是空的再显示空白默认态；读失败放 .cb-fail（一句「没连上」加「重试」），不画成「没有」。 */
+.cb-loading { display: flex; align-items: center; justify-content: center; min-height: 96px; }
+.cb-loading::before { content: ""; width: 26px; height: 26px; background: url(/loading.svg) center / contain no-repeat; }
+.cb-loading.inline { display: inline-flex; min-height: 0; vertical-align: middle; }
+.cb-loading.inline::before { width: 16px; height: 16px; }
+.cb-fail { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 96px; color: var(--muted, #8a8a8a); font-size: 13px; }
+.cb-fail button { white-space: nowrap; font: inherit; padding: 3px 12px; border-radius: 6px; border: 1px solid var(--line, #ccc); background: transparent; color: inherit; cursor: pointer; }

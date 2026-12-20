@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自媒体 · 直播台</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/loading.css">
+</head>
+<body>
+<!-- 顶上一条通栏：左边是名字，接着是版本切换，再往右是现在在干什么（在转写、在听、歇着；忙的时候小圆点会闪）。
+     版本切换让桌面版和手机版合在一个应用里切；状态那行字小一点，放在它右边。只在 Mac 应用里有（靠应用换页面），浏览器里打开不显示。 -->
+<header class="bar">
+  <h1 class="brand"><img class="mark" src="/icon.svg" alt="">自媒体</h1>
+  <nav id="modes" class="modes" role="tablist" aria-label="Tab" hidden></nav>
+  <button id="gear" class="gear" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+  <p id="agent" class="agent" aria-live="polite"><i></i><span></span></p>
+  <p id="alarm" class="alarm" role="alert" hidden></p>
+</header>
+<main>
+  <!-- 横屏时预览挪到这里，占左栏加中栏那么宽，下面还是左、中两栏；竖屏时空着、不显示。 -->
+  <div id="widebox" class="widebox" hidden></div>
+  <!-- 左栏是直播操作（DJ 台），中栏是直播画面，右栏信息流：画面挨着信息流，发言好往画面上拖。
+       两条分栏线的名字没换：data-col="mid" 管直播操作那一栏的宽，data-col="left" 管画面那一栏的宽（记住的宽度照旧能用）。 -->
+  <section class="ops" aria-label="直播操作">
+    <!-- Tab 里的几页：topbar.js 放进来，只在 Mac 应用里有 -->
+    <div id="pageslot" class="pageslot" hidden></div>
+    <!-- 各平台推流放在这一栏最上面：一个平台一行，状态、开始/停止、贴推流码。 -->
+    <ul id="push" class="push" aria-label="往各平台推流"></ul>
+    <!-- 各平台在线人数：最近十分钟，一层一层叠起来的面积图，自己往前滑。 -->
+    <div class="heat">
+      <p class="heat-title"><b id="heat-total"></b><button id="crowdcast" type="button" class="heat-cast" aria-pressed="false" title="把这张图放到直播画面上（在预览上拖框挪位置、拖角改大小）">上屏</button></p>
+      <div id="heat-plot" class="heat-plot"><svg id="heat-svg" role="img" aria-label="各平台最近十分钟的在线人数，叠在一起"></svg><div id="heat-tip" class="heat-tip" hidden></div></div>
+    </div>
+    <div class="hsplit" role="separator" aria-orientation="horizontal" aria-label="调整曲线图和 DJ 台各占多高" tabindex="0" title="按住上下拖，改上下两块各占多高；双击回到默认"></div>
+    <!-- 音量是一个喇叭按钮，和画笔一样点开才出拖条，再点收起；音量是 0 时喇叭打叉。
+         总音量在左栏人数图（右上角有「上屏」）下面，右边是画笔：管我听到的所有声音——朗读、DJ 视频、特效声一起调，不含自己的麦克风；拖着改，0～100 -->
+    <div class="devrow ttsrow"><button id="volbtn" class="icon" type="button" title="音量" aria-label="音量" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="wave" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="mute" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button><span id="volpop" class="volpop" hidden><input id="ttsvol" type="range" min="0" max="100" step="1" value="100" aria-label="音量"><output id="ttsvolnum">100</output></span><button id="pen" class="icon pen" title="画笔" aria-label="画笔" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1.2-4.6L15.6 5a2.1 2.1 0 0 1 3 3L8.2 18.4z"/><path d="M13.8 6.8l3 3"/></svg></button><button id="cdbtn" class="icon" type="button" title="倒计时" aria-label="倒计时" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.5" r="7"/><path d="M12 10v3.5l2.3 1.6M5 4.5 2.8 6.7M19 4.5l2.2 2.2M7.5 19.5 6 21.5M16.5 19.5l1.5 2"/></svg></button><span id="cdpop" class="volpop cdpop" hidden><input id="cdmin" type="number" min="1" max="1440" step="1" value="60" inputmode="numeric" aria-label="倒计时多少分钟"><span id="cdunit">分钟</span><output id="cdleft" hidden></output><button id="cdgo" type="button">开始</button></span><button id="danbtn" class="icon" type="button" title="弹幕" aria-label="弹幕" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h11M8 12h13M3 17h9"/><path d="M18 5.5 20.5 7 18 8.5M15 15.5l2.5 1.5-2.5 1.5"/></svg></button></div>
+    <!-- DJ 台：一个框，打字、贴图片、贴链接都在这里（studio.js）。图片在框里照原样显示；链接的预览在框下面；字回车上屏。再下面是正放着的那一样，视频带播放 / 暂停和进度条。
+ -->
+    <div id="dj" class="dj" aria-label="DJ 台">
+      <div class="djtop"><div id="djq" contenteditable="true" role="textbox" aria-multiline="true" data-hold="打字、粘贴图片或链接" aria-label="打字、粘贴图片或链接" spellcheck="false"></div></div>
+      <p id="djnote" class="hint"></p>
+      <div id="djpick" class="dj-pick" hidden>
+        <div id="djview" class="dj-view"></div>
+        <div class="dj-pick-bar"><div class="meta"><b></b><span></span></div><button id="djgo" type="button" class="primary">上屏</button></div>
+      </div>
+      <div id="djnow" class="dj-now" hidden></div>
+    </div>
+    <p id="notice" class="notice"></p>
+    <button id="unpin" class="quiet" hidden>撤下</button>
+  </section>
+  <div class="split" data-col="mid" role="separator" aria-orientation="vertical" aria-label="调整左栏宽度" tabindex="0" title="按住左右拖，改这一栏的宽度；双击回到默认"></div>
+  <section class="stage" aria-label="直播画面和各平台">
+    <div class="screen">
+      <img id="preview" alt="正在出去的画面">
+      <!-- OBS 没开时垫上直播画面的两层（背景、人前面），上屏的字照样看得见，方便不开播时试；没有摄像头那一层 -->
+      <iframe id="lookback" class="obsless" title="" tabindex="-1" hidden></iframe>
+      <iframe id="lookfront" class="obsless" title="" tabindex="-1" hidden></iframe>
+      <p id="nosignal" hidden></p>
+      <!-- 画面上的字各有一块热区：鼠标移上去（或点一下）出按钮，改字的小框也开在预览上。位置照 wall.css 里那几个数。 -->
+      <!-- OBS 没连上时预览里垫着直播画面那两层，热区也一直在，朗读等按钮照样能用 -->
+      <div id="zones">
+        <!-- 上屏那一摞：屏上每一条各一块热区（#itemzones，studio.js paintStack 按位置画），鼠标指到哪条，虚线框哪条，上面一个「撤下」只管那一条。 -->
+        <div id="itemzones"></div>
+        <div class="zone" data-where="plate" style="top: 78.1%; height: 10.2%" tabindex="0" aria-label="名牌"><span class="tools"><button type="button" data-do="edit">改名牌</button><button type="button" data-do="clear" hidden>清掉</button></span></div>
+      </div>
+      <!-- 拖着一条发言时的落点，开始拖时按屏上那一摞现在的位置画（studio.js startDrop）：屏上每一条是一块「替换」，最后一条下面到画面底是「新添」 -->
+      <div id="drops" class="drops" hidden></div>
+      <!-- 上屏的图、视频那一块：拖里面挪位置，拖四个角改大小，双击回默认。 -->
+      <div id="crowdbox" class="stickbox crowdbox" hidden title="人数图：拖动挪位置，拖角改大小（长宽比不变），双击回到默认" aria-label="人数图在画面上的位置和大小"><i class="corner" data-corner="nw"></i><i class="corner" data-corner="ne"></i><i class="corner" data-corner="sw"></i><i class="corner" data-corner="se"></i></div>
+      <div id="stickbox" class="stickbox" hidden title="拖动挪位置，拖角改大小，双击回到默认" aria-label="上屏那一块的位置和大小"><button id="unsticker" type="button" class="ico" title="撤下" aria-label="撤下"></button><i class="corner" data-corner="nw"></i><i class="corner" data-corner="ne"></i><i class="corner" data-corner="sw"></i><i class="corner" data-corner="se"></i></div>
+      <!-- 画笔：开着的时候在预览上按住拖就是画，笔迹同时出现在直播画面上；下面一条是颜色、粗细、撤一笔；关上这一条就把笔迹全擦掉，所以不另设删除按钮。 -->
+      <canvas id="inkpad" class="inkpad" aria-label="在直播画面上画"></canvas>
+      <div id="inkbar" class="inkbar" hidden>
+        <div id="inkcolors" class="inkcolors" role="radiogroup" aria-label="颜色"></div>
+        <div id="inksizes" class="inksizes" role="radiogroup" aria-label="粗细"></div>
+        <button id="inkundo" type="button" class="icon" title="撤一笔" aria-label="撤一笔"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9a5 5 0 0 1 0 10h-3"/></svg></button>
+      </div>
+      <form id="editor" hidden>
+        <textarea id="edit" rows="3"></textarea>
+      </form>
+    </div>
+    <!-- 预览下面两行，按设备分：
+         一、摄像头：开关、选哪个摄像头、摄像头控制台（取景、变焦、色调、旋转）；二、麦克风：选哪个麦克风、实时波形。画笔在中栏 DJ 台上面。 -->
+    <div class="devrow camrow"><button id="camera">关摄像头</button><select id="lens" aria-label="选摄像头" disabled></select><button id="relens" class="icon" title="重接摄像头：画面卡住时点一下，断开再接上（人会消失两三秒）" aria-label="重接摄像头" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 0 1-13.2 4.9"/><path d="M4.5 12a7.5 7.5 0 0 1 13.2-4.9"/><path d="M18 3.5v4h-4"/><path d="M6 20.5v-4h4"/></svg></button><button id="lensbtn" class="icon" title="摄像头控制台" aria-label="摄像头控制台" aria-haspopup="dialog" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg></button>
+      <div id="console" class="console" role="dialog" aria-label="摄像头控制台" hidden>
+        <div id="framer" class="framer"><div id="raw" class="raw"><img id="lensshot" alt="" draggable="false"><div id="frame" class="frame"><i class="grip" data-corner="nw"></i><i class="grip" data-corner="ne"></i><i class="grip" data-corner="sw"></i><i class="grip" data-corner="se"></i></div></div></div>
+        <label class="knob"><span>变焦</span><input id="zoom" type="range" min="30" max="400" step="5" value="100"><output id="zoomval">1.0×</output></label>
+        <label class="knob"><span>色调</span><input id="tintpick" type="range" min="-100" max="100" step="1" value="60"><output></output></label>
+        <!-- 抠像用哪个：自己跑的 RVM / 苹果，后面写现在的情况（RVM 每秒几帧，或者为什么先用着苹果）。 -->
+        <div class="knob matterow"><span>抠像</span><div id="mattepick" class="segmented" role="radiogroup" aria-label="抠像用哪个"><button type="button" data-v="rvm" role="radio">RVM</button><button type="button" data-v="apple" role="radio">苹果</button></div><output id="matteval"></output></div>
+        <div class="console-actions"><button id="turn" type="button" class="icon" title="画面顺时针转 90°" aria-label="画面顺时针转 90°"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v4.6h-4.6"/></svg></button><button id="reframe" type="button" class="quiet">复位取景</button></div>
+      </div>
+    </div>
+    <!-- 麦克风：开关（静音）、OBS 里推出去的声音用哪个麦克风；后面是实时波形（OBS 报的这个麦克风的音量，一直往左走）。
+         开关的颜色同时表示静音和连接状态：绿——开着、有声音进来；灰——开着但几秒一点声音都没有（接收器没插好或发射器没连上）；红、划一道——静音。 -->
+    <div class="devrow microw"><button id="micbtn" type="button" class="icon" title="麦克风" aria-label="麦克风" disabled></button><select id="mic" aria-label="选麦克风" disabled></select><canvas id="micwave" aria-hidden="true"></canvas></div>
+    <!-- OBS 连没连上：在特效上面。 -->
+    <p class="obsline"><span id="obs" class="lamp"><i></i><span>OBS</span></span><button id="setup" class="quiet">打开 OBS</button><button id="reopen" class="quiet" hidden>重开 OBS</button><span class="orient" role="group" aria-label="竖屏还是横屏"><button id="tall" type="button" aria-pressed="true">竖屏</button><button id="wide" type="button" aria-pressed="false">横屏</button></span></p>
+    <!-- 特效：每个特效有自己的设置；特效多，一排排开放不下，所以左栏只留一个「滤镜」按钮，写着现在用的是哪个；点开是一格一格的图标，
+         点一格就换成它；格子右上角的齿轮展开这个特效自己的设置（在格子下面）。每一格的底色、字照这个特效自己的样子；黑板那套叫“博主小讲堂”，田园那套叫“魔镜”。 -->
+    <div class="lookbar"><button id="lookbtn" type="button" class="lookbtn" aria-haspopup="true" aria-expanded="false" aria-controls="looks"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="10" r="5.5"/><circle cx="15" cy="10" r="5.5"/><circle cx="12" cy="15" r="5.5"/></svg><span>滤镜</span><b id="lookname"></b><svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button></div>
+    <section id="looks" class="looks" aria-label="选滤镜" role="radiogroup" hidden>
+      <div class="look" data-theme="matrix"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/matrix.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v6M6 13v8M11 3v10M11 17v4M16 3v3M16 10v11M20 6v8"/></svg><span>黑客帝国</span></button><button type="button" class="icon lookgear" title="黑客帝国的设置" aria-label="黑客帝国的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="matrix" hidden></div>
+      <div class="look" data-theme="board"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/board.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M7 8.5h6M7 11.5h9M8 20l2-4M16 20l-2-4"/></svg><span>博主小讲堂</span></button><button type="button" class="icon lookgear" title="博主小讲堂的设置" aria-label="博主小讲堂的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="board" hidden></div>
+      <div class="look" data-theme="mirror"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/mirror.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 9.5C6 9.5 9 7.5 12 4c3 3.5 6 5.5 9.5 5.5"/><path d="M5 9.2V13M19 9.2V13"/><path d="M3.5 13.5c3 0 5.5-1 8.5-3 3 2 5.5 3 8.5 3"/><path d="M7 14v7h10v-7M10.5 21v-4h3v4"/></svg><span>魔镜</span></button><button type="button" class="icon lookgear" title="魔镜的设置" aria-label="魔镜的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="mirror" hidden></div>
+      <div class="look" data-theme="night"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/night.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5a7.5 7.5 0 1 0 5 12.6 6.2 6.2 0 0 1-5-12.6z"/><path d="M6 3.5v3.5M4.25 5.25h3.5"/></svg><span>星空</span></button><button type="button" class="icon lookgear" title="星空的设置" aria-label="星空的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="night" hidden></div>
+      <div class="look" data-theme="noir"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/noir.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 21h20M4 21V10h4v11M8 21V4h6v17M14 21v-9h6v9"/><path d="M10 7h2M10 10h2M10 13h2M16 15h2"/></svg><span>黑白</span></button><button type="button" class="icon lookgear" title="黑白的设置" aria-label="黑白的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="noir" hidden></div>
+      <div class="look" data-theme="paper"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/paper.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h13v15a2 2 0 0 0 2 2H6a2 2 0 0 1-2-2z"/><path d="M17 8h3v11a2 2 0 0 1-2 2"/><path d="M7 7.5h7M7 10.5h3M7 13.5h3M7 16.5h7"/><rect x="11.5" y="10" width="3" height="4"/></svg><span>旧报纸</span></button><button type="button" class="icon lookgear" title="旧报纸的设置" aria-label="旧报纸的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="paper" hidden></div>
+      <div class="look" data-theme="retro"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/retro.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h11v9a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4z"/><path d="M16 9h1.5a2.5 2.5 0 0 1 0 5H16"/><path d="M4.5 7h12"/><path d="M8.5 11.5c.8-1 2.2-1 3 0s2.2 1 3 0"/></svg><span>90年代</span></button><button type="button" class="icon lookgear" title="90年代的设置" aria-label="90年代的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="retro" hidden></div>
+      <div class="look" data-theme="tv"><button type="button" class="lookpick" role="radio" aria-checked="false"><img class="lookshot" src="/look/tv.jpg" alt="" loading="lazy"><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v10H4z"/><path d="M8 11v4M6 13h4M15 12h1M17 14h1"/></svg><span>上电视</span></button><button type="button" class="icon lookgear" title="上电视的设置" aria-label="上电视的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.4"/></svg></button></div>
+      <div class="lookset" data-theme="tv" hidden></div>
+      <!-- 透明背景：不换背景、不抠像，话题白字黑影写在上方、名牌在下面。格子里是一张“示意图”：灰白棋盘格（透明的意思）上一句白字黑影的话。选它先弹窗问一句。 -->
+      <div class="look" data-theme="clear"><button type="button" class="lookpick" role="radio" aria-checked="false"><span class="lookshot clearshot" aria-hidden="true"><b>今晚聊点什么？</b></span><svg class="lookicon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/></svg><span>透明背景</span></button><button type="button" class="icon lookgear" title="透明背景的设置" aria-label="透明背景的设置" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/></svg></button></div>
+      <div class="lookset" data-theme="clear" hidden></div>
+    </section>
+    <!-- 选透明背景会把身后真实的房间露出来，所以先弹窗问一句，确认了才换。默认停在「先不换」。 -->
+    <div id="clearbox" class="modalbox" role="alertdialog" aria-modal="true" aria-labelledby="cleartitle" aria-describedby="clearnote" hidden>
+      <div class="modalcard clearcard">
+        <h2 id="cleartitle">换成透明背景？</h2>
+        <p id="clearnote">不换背景、也不抠像，你身后真实的房间会直接出现在直播画面里。话题和名牌改成白字黑影：话题在画面上方，名牌在下面。</p>
+        <div class="clearbtns"><button id="clearno" type="button">先不换</button><button id="clearyes" type="button" class="clearyes">露出背景</button></div>
+      </div>
+    </div>
+    <p id="error" class="notice"></p>
+  </section>
+  <div class="split" data-col="left" role="separator" aria-orientation="vertical" aria-label="调整中间栏宽度" tabindex="0" title="按住左右拖，改这一栏的宽度；双击回到默认"></div>
+  <section class="feed" aria-label="观众">
+    <nav id="tabs" class="tabs">
+      <button data-tab="all" class="on">全部</button>
+      <button data-tab="chat">发言</button>
+      <button data-tab="gift">礼物</button>
+      <button data-tab="givers">送礼的人</button>
+      <button data-tab="said">我说的</button>
+      <!-- 直播间窗口（只在 Mac 应用里有）：一个平台一个标签，点开就是应用里开着的那个直播间网页，弹幕就是从它读的。 -->
+      <span id="roomtabs" class="roomtabs" hidden></span>
+    </nav>
+    <div class="filters">
+      <select id="where" aria-label="平台"><option value="">所有平台</option><option value="douyin">抖音</option><option value="bilibili">B站</option><option value="xiaohongshu">小红书</option><option value="weixin">视频号</option></select>
+      <input id="find" type="search" placeholder="搜昵称或内容" aria-label="搜昵称或内容">
+      <button id="person" class="chip" hidden></button>
+      <!-- 上屏不写用户名：勾上后只写「网友」，颜色是那个平台的 -->
+      <label class="anon" title="勾上以后，直播画面上的观众发言只写「网友：」，颜色还是那个平台的；打赏写「感谢 这位朋友 送的……」"><input id="anon" type="checkbox">上屏不写用户名</label>
+    </div>
+    <ol id="stream-list"><li class="cb-loading" role="status" aria-label="正在读"></li></ol>
+    <p id="empty" class="hint"></p>
+    <!-- 我说的：声音转成的文字，信息流里的一个标签，新的在上面。 -->
+    <div id="saidbox" class="said" hidden><ol id="said"></ol></div>
+    <!-- 直播间窗口的那一页：上面一条地址和刷新，下面那一块由应用把网页窗口盖上来。 -->
+    <div id="roombox" class="roombox" hidden>
+      <div class="roombar"><button id="roomback" type="button" class="icon" title="后退" aria-label="后退"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button><button id="roomhome" type="button" class="icon" title="回直播间" aria-label="回直播间"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.5l8 6.7"/><path d="M6.5 9.8V19.5h11V9.8"/></svg></button><input id="roomurl" type="url" aria-label="直播间地址" spellcheck="false" autocomplete="off"><button id="roomreload" type="button" class="icon" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v4.6h-4.6"/></svg></button></div>
+      <div id="roomplaces"></div>
+      <div id="roomslot" class="roomslot"></div>
+    </div>
+  </section>
+</main>
+<script src="/platforms.js"></script>
+<script src="/topbar.js"></script>
+<script src="/ink.js"></script>
+<script src="/crowd.js"></script>
+<script src="/places.js"></script>
+<script src="/studio.js"></script>
+<script src="/settings.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>

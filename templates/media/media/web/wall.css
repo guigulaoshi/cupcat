@@ -1,0 +1,363 @@
+/* 直播画面上的字（OBS 的背景层、前景层和直播台的预览）。不带参数时是纯黑底白字，是下面各层的底；不跟系统的浅色模式走。 */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; align-items: center; padding: 4vmin 5vmin; overflow: hidden; background: #000; color: #fff; cursor: none; -webkit-font-smoothing: antialiased; }
+/* 字号由 wall.js 按整个画面算出来，放得下的前提下取最大；这里的字号只是脚本没跑时的底。 */
+/* 自己写的话题里的换行照样换行（pre-line）。 */
+#topic { width: 100%; white-space: pre-line; font-family: "Songti SC", "STSongti-SC-Black", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", serif; font-weight: 900; line-height: 1.26; font-size: 10vw; text-wrap: pretty; overflow-wrap: anywhere; }
+/* 地址后面加 ?mirror=1：整幅画面左右反过来，给背投或镜头里是反的时候用。 */
+body.mirrored { transform: scaleX(-1); }
+/* 地址后面加 ?overlay=1：给 OBS 的浏览器来源用，叠在摄像头画面上。底是透明的，字居中贴着画面下沿、最多占下面三分之一；
+   没有底板，靠粗黑描边和投影在任何画面上都看得清。 */
+body.overlay { align-items: flex-end; padding: 0 4vw 4vh; background: transparent; }
+body.overlay #topic { text-align: center; -webkit-text-stroke: .16em #000; paint-order: stroke fill; text-shadow: 0 .05em .28em rgb(0 0 0 / .85), 0 0 .6em rgb(0 0 0 / .55); }
+/* 主播挑上屏的观众发言：上面一行小字“用户名：”（勾了不写用户名就是“网友：”），字是那个平台的颜色（在文件最后），下面是那句话。 */
+#topic .from { display: block; font-size: .62em; font-weight: 700; color: #f5b92e; margin-bottom: .3em; }
+/* 上屏是一摞：一条一块，上下隔开一点；太多放不下时最早的先藏起来 */
+#topic .item + .item { margin-top: .45em; }
+#topic .item[hidden] { display: none; }
+
+/* ———— 数字雨（黑客帝国背景：不像卖课的布景那么假，上方不断有变幻的字往下落）————
+   垫在人身后的那一层（OBS 里的“自媒体话题”，地址 /wall?backdrop=1）：纯黑底，一列一列绿色的字往下落、落的时候一直在变（wall.js 的 rain，画在 #rain 上）；
+   远近两层，远的字小、暗、落得慢。落的字里掺着现在这句话题里的字。
+   话题写在顶上那一块、人头顶的位置，在人身后（人是抠出来的，挡住一点没关系），人可以占满整个画面。
+   顶上压一层从上往下变淡的暗影（#shade），雨在字后面淡下去，字看得清。 */
+#rain, #shade { display: none; }
+body.backdrop { align-items: flex-start; padding: 5vh 10vw 0; background: #000; }   /* 话题上面只留 5% */
+body.backdrop #rain { display: block; position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; }
+body.backdrop #shade { display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(180deg, rgb(0 0 0 / .74) 0, rgb(0 0 0 / .62) 20vh, rgb(0 0 0 / .26) 32vh, rgb(0 0 0 / 0) 40vh); }   /* 暗影不太浓，雨更明显 */
+/* —— 黑客帝国和黑板两套特效：body 上 matrix 或 board，服务的设置 settings.theme 定。——
+   黑客帝国（matrix）：数字雨、琥珀色终端字的话题（上面这些）。
+   黑板（board）：没有数字雨。底下是一张昏暗书房的照片（服务给的 /theme/room.png，生图画的空黑板房间），照片里的黑板本身从顶上一直到七成高，
+   这里只露顶上写话题的那一段（到画面高 --board，默认 35%），下沿补一道木头粉笔槽，
+   再往下用和照片里墙一样的暗棕色接到 72% 高，露出照片原来的柜子、书和花瓶。话题用黄粉笔写在这块矮黑板上。 */
+:root { --board: .35; }
+#room, #wall { display: none; }
+body.backdrop.board #rain, body.backdrop.board #shade { display: none; }
+body.backdrop.board { background: #2a221d; }
+body.backdrop.board #room { display: block; position: fixed; inset: 0; z-index: 0; background: #2a221d url("/theme/room.png") top center / 100% auto no-repeat; }
+body.backdrop.board #wall { display: block; position: fixed; z-index: 1; left: 0; right: 0; top: calc(var(--board) * 100vh); bottom: 26vh;   /* 盖到照片里黑板原来的下沿和槽（照片高的 72%）下面一点 */
+  background: linear-gradient(180deg, #241d18 0, #2e251f 30%, #382d26 92%, rgb(56 45 38 / 0) 100%); }
+body.backdrop.board #wall i { position: absolute; left: 0; right: 0; top: -1.2vh; height: 2.2vh; border-radius: .3vh;
+  background: linear-gradient(180deg, #8a5f36, #5a3a1f 55%, #3d2714); box-shadow: 0 .8vh 1.6vh rgb(0 0 0 / .55); }   /* 黑板下沿的木头粉笔槽 */
+/* 话题：琥珀色的终端字，和黑客帝国的风格搭，又不跟绿雨同色，一眼就分得出来。
+   字从画面高 8% 的地方开始（手机上最顶上那一条是平台自己的主播头像和观众列表；下边不用给图片让位置，字可以大一点、往下一点），
+   左对齐，最多占画面高的 24%（三行），字最大画面宽的 9.6%，字多了自己缩小（wall.js 的 fit）。
+   换一句时字先乱跳、从左到右一个一个定下来（wall.js 的 decode）；句子后面一个一闪一闪的方块光标。 */
+body.backdrop #topic { position: relative; z-index: 2; text-align: left; font-family: "SF Mono", Menlo, "PingFang SC", "Heiti SC", monospace; font-weight: 700; line-height: 1.3; letter-spacing: .03em; color: #ffc845;
+  -webkit-text-stroke: .05em rgb(0 0 0 / .85); paint-order: stroke fill; text-shadow: 0 0 .16em rgb(255 190 60 / .75), 0 0 .55em rgb(255 150 20 / .45), 0 .06em .3em rgb(0 0 0 / .9); }
+body.backdrop.matrix #topic:not(.reading) .item:last-child::after { content: "▋"; margin-left: .08em; animation: blink 1.06s steps(1) infinite; }   /* 黑客帝国：句尾一个一闪一闪的方块光标 */
+@media (prefers-reduced-motion: reduce) { body.backdrop.matrix #topic:not(.reading) .item:last-child::after { animation: none; } }
+/* 黑板那套：话题是黄粉笔写的：手写体（系统自带的手札体），带粉笔的颗粒和断笔，不描边、没有光标。换句时字先乱跳再定下来，照旧。 */
+body.backdrop.board #topic { font-family: "Hannotate SC", "HanziPen SC", "Kaiti SC", cursive; line-height: 1.24; letter-spacing: .02em; color: #f6d36b; -webkit-text-stroke: 0; text-shadow: 0 0 .06em rgb(246 211 107 / .35); filter: url(#chalk); }
+
+/* —— 换话题的样子（每套特效有自己的换字动画，不都学黑客帝国）：wall.js 把每个字包成一小块、按顺序播 ——
+   博主小讲堂（.ck）：粉笔写字——每个字从左往右露出来，刚写上时白一点、带一圈粉笔灰，再落成黄粉笔色。 */
+#topic .ck { display: inline-block; white-space: pre; }
+#topic .ck { clip-path: inset(-20% 100% -20% 0); animation: chalk-write .28s steps(6, end) both; }
+@keyframes chalk-write { 0% { clip-path: inset(-20% 100% -20% 0); color: #fff7d6; text-shadow: 0 0 .25em rgb(255 255 255 / .7); }
+  70% { color: #fff3c4; text-shadow: 0 0 .2em rgb(255 255 255 / .45); } 100% { clip-path: inset(-20% -5% -20% 0); } }
+
+@keyframes blink { 50% { opacity: 0; } }
+body.backdrop.matrix #topic .from { color: #5dff9c; font-weight: 700; text-shadow: 0 0 .3em rgb(60 255 140 / .6), 0 .06em .3em rgb(0 0 0 / .9); }   /* 黑客帝国：用户名那一行的颜色按平台（文件最后），这里只管字重和光晕 */
+body.backdrop.board #topic .from { color: #f3f1ea; font-weight: 700; text-shadow: none; }   /* 黑板：用白粉笔 */
+body.backdrop #topic .glitch { color: #9ff5c0; text-shadow: none; }   /* 正在乱跳、还没定下来的字：绿得发白 */
+
+/* ———— 叠在人前面的那一层（OBS 里的“自媒体前景”，地址 /wall?front=1）：透明底，只有脸下面那一行字、贴图、名牌、画笔和特效 ———— */
+#line { display: none; }
+body.front { background: transparent; padding: 0; }
+body.front #topic { display: none; }
+/* 脸下面那一行（鸣谢、带货之类）：从 77vh 起，居中，琥珀色的字直接压在画面上，没有底色，靠描边和发光在任何画面上都看得清。 */
+body.front #line { display: block; position: absolute; z-index: 2; top: 77vh; left: 50%; transform: translateX(-50%); max-width: 92vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: .1em .3em;
+  font: 900 4.8vw/1.3 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; letter-spacing: .02em; color: #ffd35c;
+  -webkit-text-stroke: .12em rgb(0 0 0 / .92); paint-order: stroke fill; text-shadow: 0 0 .25em rgb(255 170 30 / .55), 0 .06em .3em rgb(0 0 0 / .9); }
+body.front #line:empty { display: none; }
+
+/* —— 贴图：贴在前景，可以挡住脸，一键就能取消 ——
+   DJ 台上屏的图放在人前面：画面中间那一大块（左右各留 5%，从 16% 高到 76% 高，脸一般就在这一块里），整张放得下就整张放，不裁；
+   一圈琥珀色的细边和光晕，像终端里弹出的一张图。淡进淡出（0.45 秒）。右下角一行小字写出处，自己粘贴、拖进来的文件不写。 */
+#sticker { display: none; }
+body.front #sticker.on { display: flex; flex-direction: column; position: fixed; z-index: 1; left: 5vw; right: 5vw; top: 16vh; bottom: 24vh; }
+#sticker-media { position: relative; flex: 1; min-height: 0; }
+#sticker-media img { position: absolute; inset: 0; margin: auto; box-sizing: border-box; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: .8vw; border: .3vw solid rgb(255 200 69 / .85); background: #000;
+  box-shadow: 0 0 2.4vw rgb(255 170 30 / .4), 0 1.2vw 3vw rgb(0 0 0 / .6); animation: fx-in .45s ease both; }
+#sticker-media > .leaving { animation: fx-out .45s ease forwards; }
+#sticker-media iframe.tube { position: absolute; inset: 0; margin: auto; box-sizing: border-box; width: 100%; aspect-ratio: 16 / 9; height: auto; max-width: 100%; max-height: 100%; border: .3vw solid rgb(255 200 69 / .85); border-radius: .8vw; background: #000; }   /* YouTube：16:9 撑满贴图那一块的宽、上下居中 */
+#sticker-cap { position: absolute; top: 100%; right: 0; margin: 1vh 0 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 600 2.2vw/1.3 "SF Mono", Menlo, "PingFang SC", monospace; color: rgb(255 210 110 / .85); text-shadow: 0 0 .3em rgb(0 0 0 / .9); }
+#sticker-cap:empty { display: none; }
+/* 后台播放：视频那一块透明度 0、照放照响；回来淡入。不用 display:none，免得 YouTube 停播 */
+#sticker { transition: opacity .4s ease; }
+#sticker.ghost { opacity: 0; }
+
+/* —— 上电视：两台老电视。背景层：屏幕后面垫显像管的黑玻璃（中间微微发蓝、边上暗）、话题写在上面那块里（白里带青的显像管字，发一点光）；回答不显示。
+   人前面那一层：两台电视机的图（屏幕透明），上面那块屏幕上盖一层扫描线、一条慢慢往下走的亮带。 */
+
+#tvglass, #tvset { display: none; }
+body.backdrop.tv #tvglass, body.front.tv #tvset { display: block; }
+#tvglass i, #tvset img, #tvset .scan { position: fixed; display: block; }
+#tvglass i { z-index: 0; border-radius: 6% / 8%; background: radial-gradient(120% 110% at 50% 45%, #1c2a30 0, #0b1216 60%, #030506 100%); box-shadow: inset 0 0 3vw rgb(120 200 255 / .18); }
+#tvglass i.top { z-index: 2; }
+/* 测试卡在上面那台：没话题的时候显示，有话题就换成字。色调压成显像管那样：颜色更艳、微微发糊、稍暗 */
+/* 上电视：主播那台屏幕里人身后是新闻演播室（生图画的，没有台标和字），压成显像管那样有点糊、偏暗 */
+body.backdrop.tv #tvglass i.bottom { background: var(--newsroom, url("/scene/newsroom.jpg")) center / cover no-repeat; filter: saturate(1.15) brightness(.85) blur(.4px); box-shadow: inset 0 0 4vw rgb(0 0 0 / .6); }
+body.backdrop.tv.notopic #tvglass i.top { background: var(--testcard, url("/scene/testcard.jpg")) center / cover no-repeat; filter: saturate(1.3) contrast(1.06) brightness(.9) blur(.5px); box-shadow: inset 0 0 4vw rgb(0 0 0 / .55); }
+body.backdrop.tv #topic { z-index: 3; text-align: center; color: #e9fbff; -webkit-text-stroke: 0; text-shadow: 0 0 .15em rgb(160 230 255 / .9), 0 0 .5em rgb(80 180 255 / .5), .06em 0 rgb(255 60 90 / .45), -.06em 0 rgb(60 200 255 / .45);
+  font-family: "PingFang SC", "Heiti SC", sans-serif; font-weight: 700; }   /* 不抖，免得像跳帧 */
+body.backdrop.tv #topic .from { color: #9fe8ff; }
+body.backdrop.tv #reply { display: none; }
+body.backdrop.tv #shade { background: none; }
+#tvset img { z-index: 2; object-fit: fill; filter: drop-shadow(0 1.2vh 1.6vh rgb(0 0 0 / .55)); }
+#tvset .scan.low { z-index: 4; }   /* 下面那台也盖扫描线：人、测试卡、名牌字幕条一起像在显像管里 */
+#tvset .scan { z-index: 3; border-radius: 6% / 8%; pointer-events: none; overflow: hidden;
+  background: repeating-linear-gradient(180deg, rgb(0 0 0 / .28) 0 2px, transparent 2px 4px), radial-gradient(130% 120% at 50% 50%, transparent 55%, rgb(0 0 0 / .55) 100%); }
+#tvset .scan::after { content: ""; position: absolute; left: 0; right: 0; height: 22%; background: linear-gradient(180deg, transparent, rgb(200 240 255 / .08), transparent); animation: tv-roll 4.5s linear infinite; }
+@keyframes tv-roll { from { top: -25%; } to { top: 105%; } }
+@media (prefers-reduced-motion: reduce) { #tvset .scan::after { animation: none; } }
+
+/* 旧报纸的报头（报名在主播资料 config/profile.json 的 paper.head）：背景层上，粗宋体、旧油墨的棕黑、字距拉开，像铅字印的 */
+#paperhead { position: fixed; z-index: 1; display: flex; align-items: center; justify-content: center; white-space: nowrap; overflow: hidden; pointer-events: none;
+  font-family: "Songti SC", "STSongti-SC-Black", serif; font-weight: 900; letter-spacing: .3em; text-indent: .3em; color: #241c10; text-shadow: 0 0 .02em rgb(36 28 16 / .5); }
+body.backdrop.paper #topic { text-align: center; }
+/* 旧报纸的名牌就是报头（“某某日报”那个位置）：大号粗宋体，没有框 */
+body.front.paper #plate.on { display: flex; align-items: center; justify-content: center; border: 0; border-radius: 0; padding: 0; box-shadow: none; background: radial-gradient(130% 160% at 50% 50%, #e9d6a6 55%, rgb(233 214 166 / 0) 100%); }   /* 照片框底下的图注：一条报纸色的底盖住原来印的那行，名牌印在上面 */
+body.front.paper #plate-text { font-family: "Songti SC", "STSongti-SC-Black", serif; font-weight: 900; letter-spacing: .12em; color: #241c10; -webkit-text-stroke: 0; text-shadow: 0 0 .02em rgb(36 28 16 / .5); white-space: nowrap; }
+
+/* —— 在线人数图：直播台上点「上屏」才有；框的位置大小由 wall.js 写，图（480×300 的 SVG）正好铺满框。深色半透明的底，字是白的，各套特效通用。 */
+#crowd { display: none; }
+body.front #crowd.on { display: block; position: fixed; z-index: 1; animation: fx-in .45s ease both; }
+#crowd-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+#crowd-svg .panel { fill: rgb(8 10 20 / .62); stroke: rgb(255 255 255 / .28); stroke-width: 1.2; }
+#crowd-svg .grid { stroke: rgb(255 255 255 / .16); stroke-width: 1; }
+#crowd-svg .axis { fill: rgb(255 255 255 / .7); font: 600 10.5px "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+#crowd-svg .band { stroke: rgb(8 10 20 / .6); stroke-width: 1; stroke-linejoin: round; opacity: .92; }
+#crowd-svg .total { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; opacity: .8; }
+#crowd-svg .tag .name { fill: #fff; font: 700 12px "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+#crowd-svg .sum { fill: #fff; font: 800 15px "PingFang SC", sans-serif; font-variant-numeric: tabular-nums; }
+
+/* 画笔的笔迹：铺满整幅画面，只在人前面那一层显示，压在贴图、字和名牌上面。 */
+#ink { display: none; }
+body.front #ink { display: block; position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 3; pointer-events: none; }
+
+/* —— 前景名牌：终端风格，块高、字大 ——
+   在人前面那一层，底边在画面高 93% 的地方、居中，不贴着最底下：
+   底是透明的，只有一圈细边和光晕；粗字发着光、带黑描边（透明底上在任何画面上都看得清）。名牌没有闪烁的光标（话题后面那个留着）。
+   颜色是数字雨的那种绿：上面话题琥珀黄、下面名牌绿。
+   上下留得多，字最大画面宽的 6.4%，整块最宽占画面宽的 92%，字多了字号自己缩小（wall.js 的 fitPlate）。写空就不显示。 */
+#plate { display: none; }
+body.front #plate.on { display: block; position: absolute; left: 50%; bottom: 7vh; transform: translate(-50%, -50%);   /* 再往上半个名牌高：三套名牌高矮不一样，都正好半个 */
+  z-index: 2; width: max-content; padding: 2.3vh 4.6vw 2.5vh; white-space: nowrap;
+  border-radius: .9vw; border: .32vw solid rgb(70 255 140 / .9); background: transparent;
+  box-shadow: 0 0 0 .15vw rgb(0 0 0 / .45), 0 0 2.2vw rgb(40 255 120 / .4), inset 0 0 1.6vw rgb(40 255 120 / .14); }
+#plate-text { position: relative; font: 800 6.4vw/1.2 "SF Mono", Menlo, "PingFang SC", "Heiti SC", monospace; letter-spacing: .06em; color: #4dff91;
+  -webkit-text-stroke: .1em rgb(0 0 0 / .88); paint-order: stroke fill; text-shadow: 0 0 .16em rgb(60 255 140 / .85), 0 0 .6em rgb(20 220 100 / .45), 0 .06em .3em rgb(0 0 0 / .8); }
+/* —— 博主小讲堂（黑板那套）的前景名牌：金属铭牌 ——
+   位置和另外两套一样（底边在 93% 再往上半个名牌）；一块拉丝黄铜牌：上亮下暗的金属渐变、一道一道横向细拉丝、斜面高光、外圈深一点的包边、四角四颗铆钉，
+   字是深色宋体、像刻进去的（上面一道暗、下面一道亮）。整块最宽占画面宽的 80%（wall.js 的 fitPlate，别的两套是 92%），字多了字号自己缩小。 */
+body.front.board #plate.on { border: .28vw solid #6e5320; border-radius: .9vw; padding: 2.2vh 6.4vw 2.4vh;
+  background:
+    radial-gradient(circle at 1.9vw 1.9vw, #fff6d0 0 .18vw, #b08a3e .35vw .55vw, #5e4516 .6vw .7vw, transparent .75vw),
+    radial-gradient(circle at calc(100% - 1.9vw) 1.9vw, #fff6d0 0 .18vw, #b08a3e .35vw .55vw, #5e4516 .6vw .7vw, transparent .75vw),
+    radial-gradient(circle at 1.9vw calc(100% - 1.9vw), #fff6d0 0 .18vw, #b08a3e .35vw .55vw, #5e4516 .6vw .7vw, transparent .75vw),
+    radial-gradient(circle at calc(100% - 1.9vw) calc(100% - 1.9vw), #fff6d0 0 .18vw, #b08a3e .35vw .55vw, #5e4516 .6vw .7vw, transparent .75vw),
+    repeating-linear-gradient(180deg, rgb(255 255 255 / .07) 0 1px, rgb(0 0 0 / .05) 1px 2px, transparent 2px 4px),
+    linear-gradient(180deg, #f7e3a3 0, #e2c06a 18%, #c79a3f 48%, #b4862f 52%, #d9b55c 78%, #f0d68a 100%);
+  box-shadow: inset 0 .3vw 0 rgb(255 248 220 / .75), inset 0 -.3vw 0 rgb(90 65 20 / .55), inset .3vw 0 0 rgb(255 240 200 / .35), inset -.3vw 0 0 rgb(90 65 20 / .35),
+    0 0 0 .25vw #3f2f10, 0 1vh 1.8vh rgb(0 0 0 / .6); }
+body.front.board #plate-text { font-family: "Songti SC", "STSongti-SC-Black", "Source Han Serif SC", serif; font-weight: 900; letter-spacing: .1em; color: #4a3612;
+  -webkit-text-stroke: 0; text-shadow: 0 -.03em 0 rgb(40 28 5 / .7), 0 .04em 0 rgb(255 245 210 / .75); }
+
+@keyframes fx-in { from { opacity: 0; } to { opacity: 1; } }   /* 贴图淡进淡出 */
+@keyframes fx-out { from { opacity: 1; } to { opacity: 0; } }
+
+/* —— 横屏：人在左边，话题在右边。OBS 画布 1920×1080，摄像头只铺左半边（obs.mjs 的 WIDE），这一页 body 加 wide —— */
+body.backdrop.wide { align-items: center; padding: 0 4vw 0 53vw; }   /* 话题在右边一栏，上下居中 */
+body.backdrop.wide #shade { background: linear-gradient(90deg, rgb(0 0 0 / 0) 36vw, rgb(0 0 0 / .55) 50vw, rgb(0 0 0 / .72) 100%); }   /* 右边压暗一点，字看得清 */
+/* 横屏的黑板：人身后整面都是黑板。横屏用另一张生图（/theme/room-wide.jpg，整面墙都是黑板、木框贴着画面四边），铺满画面，人坐在黑板前左边、话题写在黑板右边；
+   不拿竖屏那张书房照片按宽铺开再补褐墙，那样看着像侧面挂了一块板。 */
+body.backdrop.board.wide #room { background: #2a221d url("/theme/room-wide.jpg") center / cover no-repeat; }
+body.backdrop.board.wide #wall { display: none; }
+body.backdrop.board.wide { padding: 0 5.5vw 0 54.5vw; }
+
+body.front.wide #plate.on { left: 25vw; }   /* 名牌在左半边、人的下面 */
+body.front.board.wide #plate.on { padding: 2.2vh 3.6vw 2.4vh; }
+
+body.front.wide #line { left: 25vw; max-width: 46vw; }
+body.front.wide #sticker.on { left: 52vw; right: 3vw; top: 10vh; bottom: 10vh; }   /* 贴图在右半边，不挡人 */
+body.front.wide #sticker-cap { font-size: 1.2vw; }
+
+/* 话题下面那一句（和话题一问一答）：只在背景那一层，位置由 wall.js 的 placeReply 贴在话题下面；字和颜色跟着特效走 */
+#reply { display: none; }
+body.backdrop #reply.on { display: block; position: absolute; z-index: 2; white-space: pre-line; line-height: 1.32; font-weight: 700; animation: reply-in .5s ease both; }
+#reply .from { display: block; font-size: .78em; margin-bottom: .2em; }
+body.backdrop.matrix #reply { font-family: "SF Mono", Menlo, "PingFang SC", "Heiti SC", monospace; color: #d9ffe8; text-shadow: 0 0 .3em rgb(60 255 140 / .45), 0 .06em .3em rgb(0 0 0 / .9); }
+body.backdrop.matrix #reply .from { color: #5dff9c; }
+body.backdrop.board #reply { font-family: "Hannotate SC", "HanziPen SC", "Kaiti SC", cursive; color: #f3f1ea; }
+body.backdrop.board #reply .from { color: #f6d36b; }
+
+@keyframes reply-in { from { opacity: 0; transform: translateY(.3em); } to { opacity: 1; transform: none; } }
+body.backdrop.board:not(.wide) { padding-top: 6vh; }
+
+/* ———— 生图场景那几套（魔镜、星空、黑白、旧报纸、90年代、上电视）：背景用生图、不用程序画，要有真实的沉浸感 ————
+   背景层：#scene 铺满画面，底是那张生图静图，上面是首尾相接的循环视频（wall.js 的 showScene），视频能放了才淡进来。
+   没有桌子、前景层什么都不放（桌子接不到画面底边，腿露不出来显得怪）：背景是空地面一直铺到画面底边。
+   没有数字雨；#shade 换成各自的压暗，话题看得清。 */
+#scene { display: none; }
+body.backdrop.mirror #scene, body.backdrop.night #scene, body.backdrop.noir #scene, body.backdrop.paper #scene, body.backdrop.retro #scene, body.backdrop.tv #scene { display: block; position: fixed; inset: 0; z-index: 0; background: #000 center / cover no-repeat; }
+#scene-video { width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .6s ease; }
+#scene-video.on { opacity: 1; }
+body.backdrop.mirror #rain, body.backdrop.night #rain, body.backdrop.noir #rain, body.backdrop.paper #rain, body.backdrop.retro #rain, body.backdrop.tv #rain { display: none; }
+
+body.backdrop.mirror:not(.wide) #shade { background: none; }
+body.backdrop.night:not(.wide) #shade { background: linear-gradient(180deg, rgb(0 0 8 / .3) 0, rgb(0 0 8 / 0) 30vh); }
+
+body.backdrop.mirror.wide #shade { background: none; }
+body.backdrop.night.wide #shade { background: linear-gradient(90deg, rgb(0 0 8 / 0) 46vw, rgb(0 0 8 / .3) 56vw, rgb(0 0 8 / .35) 100%); }
+body.backdrop.noir:not(.wide) #shade { background: linear-gradient(180deg, rgb(0 0 0 / .45) 0, rgb(0 0 0 / .2) 24vh, rgb(0 0 0 / 0) 34vh); }
+body.backdrop.noir.wide #shade { background: linear-gradient(90deg, rgb(0 0 0 / 0) 46vw, rgb(0 0 0 / .4) 56vw, rgb(0 0 0 / .5) 100%); }
+body.backdrop.mirror, body.backdrop.night, body.backdrop.noir, body.backdrop.paper, body.backdrop.retro, body.backdrop.tv { background: #000; }
+
+body.backdrop.retro:not(.wide) #shade { background: linear-gradient(180deg, rgb(40 25 10 / .45) 0, rgb(40 25 10 / .2) 24vh, rgb(40 25 10 / 0) 34vh); }
+body.backdrop.retro.wide #shade { background: linear-gradient(90deg, rgb(40 25 10 / 0) 46vw, rgb(40 25 10 / .4) 56vw, rgb(40 25 10 / .5) 100%); }
+body.backdrop.paper #shade { background: none; }   /* 旧报纸：纸本来就亮，话题是黑墨字，不用压暗 */
+
+body.backdrop.mirror #topic { font-family: "Kaiti SC", "STKaiti", "Xingkai SC", serif; font-weight: 700; line-height: 1.22; letter-spacing: .05em; color: #fbefff; text-align: center;
+  -webkit-text-stroke: 0; text-shadow: 0 0 .06em #fff, 0 0 .18em #d17bff, 0 0 .45em #a24bff, 0 0 .9em #4fd8ff; }   /* 魔镜：霓虹魔法字（白芯、紫光、外面一圈青） */
+body.backdrop.mirror #topic .from { color: #9ff0ff; text-shadow: 0 0 .2em #4fd8ff; }
+body.backdrop.mirror #reply { font-family: "Kaiti SC", serif; color: #f4e8ff; text-shadow: 0 0 .2em #a24bff; }
+body.backdrop.mirror #reply .from { color: #9ff0ff; }
+#topic .mg { display: inline-block; white-space: pre; animation: mirror-in .8s ease-out both; }
+@keyframes mirror-in { 0% { opacity: 0; filter: blur(.2em); text-shadow: 0 0 .6em #d17bff, 0 0 1.4em #a24bff; transform: scale(.85); } 50% { opacity: 1; filter: blur(0); color: #fff; text-shadow: 0 0 .3em #fff, 0 0 .9em #d17bff, 0 0 1.6em #4fd8ff; transform: scale(1.08); } 100% { opacity: 1; transform: none; } }
+/* 星空的话题：宋体，银白，淡淡的蓝光 */
+body.backdrop.night #topic { font-family: "Songti SC", "STSongti-SC-Black", serif; font-weight: 900; line-height: 1.26; letter-spacing: .05em; color: #f1f4ff;
+  -webkit-text-stroke: 0; text-shadow: 0 0 .25em rgb(150 180 255 / .55), 0 0 .8em rgb(120 150 255 / .25); }
+body.backdrop.night #topic .from { color: #c8d6ff; }
+body.backdrop.night #reply { font-family: "Songti SC", serif; color: #dfe6ff; text-shadow: 0 0 .3em rgb(150 180 255 / .45); }
+body.backdrop.night #reply .from { color: #a9bcff; }
+#topic .nr, #topic .tp { display: inline-block; white-space: pre; }
+
+/* 90年代：录像带放出来的字——红蓝重影、上下抖一下再稳住 */
+#topic .tp { animation: tape-in .5s steps(8, end) both; }
+@keyframes tape-in { 0% { opacity: 0; transform: translateY(.12em) skewX(-8deg); text-shadow: -.08em 0 rgb(255 40 60 / .9), .08em 0 rgb(40 200 255 / .9); } 40% { opacity: 1; transform: translateY(-.05em); text-shadow: -.05em 0 rgb(255 40 60 / .8), .05em 0 rgb(40 200 255 / .8); } 70% { transform: translateY(.02em); } 100% { opacity: 1; transform: none; } }
+
+/* 黑白：铅字压下来——从大一圈、歪一点“啪”地落到纸上 */
+#topic .nr { animation: press-in .32s cubic-bezier(.2, 1.4, .4, 1) both; }
+@keyframes press-in { 0% { opacity: 0; transform: scale(1.8) rotate(var(--tilt, 0deg)); } 70% { opacity: 1; transform: scale(.94) rotate(calc(var(--tilt, 0deg) / -2)); } 100% { opacity: 1; transform: none; } }
+/* 星空：星星聚成字（wall.js 的 starForm），这一层画星星，盖在话题上面 */
+#starfx { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 5; pointer-events: none; }
+#topic .sf { transition: none; }
+
+/* 黑白的话题：老报纸头条——粗宋体白字、黑色粗描边、一道硬阴影；“[平台的标]用户名：”是浅灰 */
+body.backdrop.noir #topic { font-family: "Songti SC", "STSongti-SC-Black", serif; font-weight: 900; line-height: 1.2; letter-spacing: .04em; color: #f4f2ec;
+  -webkit-text-stroke: .08em #0b0b0b; paint-order: stroke fill; text-shadow: .06em .06em 0 #000; }
+body.backdrop.noir #topic .from { color: #c9c6be; }
+body.backdrop.noir #reply { font-family: "Songti SC", serif; color: #ecebe6; -webkit-text-stroke: .06em #0b0b0b; paint-order: stroke fill; }
+body.backdrop.noir #reply .from { color: #bdbab2; }
+/* 旧报纸的话题：就是报纸的大标题——粗宋体、旧油墨的棕黑，印在纸上（没有光、没有描边，一点点墨晕）；“[平台的标]用户名：”是褪色的墨 */
+body.backdrop.paper #topic { font-family: "Songti SC", "STSongti-SC-Black", serif; font-weight: 900; line-height: 1.18; letter-spacing: .02em; color: #2b2418;
+  -webkit-text-stroke: 0; text-shadow: 0 0 .02em rgb(43 36 24 / .6); }
+body.backdrop.paper #topic .from { color: #5b4a30; }
+body.backdrop.paper #reply { font-family: "Songti SC", serif; color: #3a2f1f; text-shadow: none; -webkit-text-stroke: 0; }
+body.backdrop.paper #reply .from { color: #6b5636; }
+/* 90年代的话题：那时候的美术字——粗黑体，米白字、红色硬投影，像墙上的标语和老电视片头 */
+body.backdrop.retro #topic { font-family: "Heiti SC", "STHeiti", "PingFang SC", sans-serif; font-weight: 900; line-height: 1.22; letter-spacing: .06em; color: #fff4d6;
+  -webkit-text-stroke: .04em #4a1a0c; paint-order: stroke fill; text-shadow: .07em .07em 0 #c4261d, .1em .1em .18em rgb(0 0 0 / .45); }
+body.backdrop.retro #topic .from { color: #ffd27a; }
+body.backdrop.retro #reply { font-family: "Heiti SC", "PingFang SC", sans-serif; color: #fff4d6; -webkit-text-stroke: .04em #4a1a0c; paint-order: stroke fill; text-shadow: .05em .05em 0 #c4261d; }
+body.backdrop.retro #reply .from { color: #ffd27a; }
+/* 90年代的前景名牌：红底白字的搪瓷牌（门牌那种），圆角、白边 */
+body.front.retro #plate.on { border: .35vw solid #f7f2e6; border-radius: 1.2vw; background: linear-gradient(180deg, #d1352a, #a9231b); box-shadow: 0 0 0 .2vw #7a1a12, .4vw .5vw 1vw rgb(0 0 0 / .45); }
+body.front.retro #plate-text { font-family: "Heiti SC", "PingFang SC", sans-serif; font-weight: 900; letter-spacing: .14em; color: #fbf6ea; -webkit-text-stroke: 0; text-shadow: 0 .04em 0 rgb(80 10 5 / .6); }
+
+/* 上电视的前景名牌：老电视台的台标条——深蓝底、白字、左边一道红 */
+body.front.tv #plate.on { z-index: 3; display: flex; align-items: center; padding: 0 1.2vmin; border: 0; border-left: 1.2vmin solid #e2312a; border-radius: 0; background: linear-gradient(180deg, rgb(32 70 160 / .92), rgb(18 41 95 / .92)); box-shadow: none; }   /* 名牌在“我”那台屏幕里左下角，老电视台的字幕条 */
+body.front.tv #plate-text { font-family: "Heiti SC", "PingFang SC", sans-serif; font-weight: 900; letter-spacing: .1em; color: #fff; -webkit-text-stroke: 0; white-space: nowrap; text-shadow: 0 0 .15em rgb(200 230 255 / .8), .05em 0 rgb(255 60 90 / .5), -.05em 0 rgb(60 200 255 / .5); }
+/* 黑白的前景名牌：一条剪下来的报纸——米白纸底、黑字、细黑框，有一点网点 */
+body.front.noir #plate.on { border: 0; border-radius: 0; background: none; box-shadow: none; }   /* 黑白的名牌不要底，只要白字加黑影 */
+body.front.noir #plate-text { font-family: "Songti SC", serif; font-weight: 900; letter-spacing: .12em; color: #f4f2ec; -webkit-text-stroke: 0; text-shadow: .07em .07em 0 #000, 0 0 .25em rgb(0 0 0 / .8); }
+/* 魔镜、星空的前景名牌：魔镜只要刻在铜牌上的字；星空是深色玻璃（细银边、银白宋体） */
+
+body.front.mirror #plate.on { display: flex; align-items: center; justify-content: center; border: 0; border-radius: 0; padding: 0; background: none; box-shadow: none; }   /* 魔镜：名牌刻在镜子底下的铜牌上（牌子是背景图里的），只要字 */
+body.front.mirror #plate-text { font-family: "Songti SC", "STSongti-SC-Black", serif; font-weight: 900; letter-spacing: .14em; white-space: nowrap; color: #3a2408; -webkit-text-stroke: 0; text-shadow: 0 .05em 0 rgb(255 230 170 / .55), 0 -.03em 0 rgb(0 0 0 / .45); }   /* 刻进去的字：下边一道亮、上边一道暗 */
+body.front.night #plate.on { border: .15vw solid rgb(210 225 255 / .7); border-radius: 1vw; background: rgb(8 12 30 / .45); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  box-shadow: 0 0 2vw rgb(140 170 255 / .3), inset 0 0 1.2vw rgb(140 170 255 / .15); }
+body.front.night #plate-text { font-family: "Songti SC", serif; font-weight: 900; letter-spacing: .14em; color: #eef2ff; -webkit-text-stroke: 0; text-shadow: 0 0 .3em rgb(150 180 255 / .6); }
+
+/* 所有特效的话题都左对齐：放在最后，压过各套特效里写的居中 */
+body.backdrop #topic, body.backdrop #reply { text-align: left !important; }
+
+/* ———— 透明背景：不换背景、不抠像，字用白字黑影打在画面上方 ————
+   不抠像，摄像头整幅画面铺满（身后真实的房间就是背景），背景层什么都不画（反正被挡住）；名牌、话题、回答都在人前面那一层，位置是服务的 THEME_LAYOUT.clear。
+   话题：白字黑影、没有底板；左对齐、固定宽 80%，不居中；最后一行短就短着，不平均折行。网友名字和平台标大一点，也左对齐。
+   字体：名牌兰亭黑 特粗（Lantinghei SC Heavy）、黄字黑影，
+   不立体、不描边，只是字加一道阴影；话题手札体 粗（Hannotate SC Bold），网友名字那一行翩翩体 粗（HanziPen SC Bold），都是白字黑影。
+   这几款都是苹果按需下载的系统字体：先按名字找本机的，找不到用服务 /font/lantinghei、/font/hanzipen、/font/hannotate（fonts.mjs 从系统字体集里取出那一款）。 */
+body.backdrop.clear #rain, body.backdrop.clear #shade { display: none; }
+body.backdrop.clear #topic, body.backdrop.clear #reply { visibility: hidden; }
+body.front.clear #topic { display: block; z-index: 3; text-align: left; text-wrap: wrap; font-family: CupcatHannotate, "Hannotate SC", "PingFang SC", sans-serif; font-weight: 400; font-synthesis: none; line-height: 1.28; letter-spacing: .02em; color: #fff;
+  text-shadow: .035em .035em 0 #000, -.035em .035em 0 #000, .035em -.035em 0 #000, -.035em -.035em 0 #000, 0 .07em .1em #000, 0 .1em .35em rgb(0 0 0 / .95), 0 0 .7em rgb(0 0 0 / .85); }   /* 黑影要重，在什么画面上都压得住：四个斜角各一道实黑（像一圈黑边）、往下一道实黑、外面一层浓黑和一大片黑晕 */
+body.front.clear #topic .from { color: #fff; font-size: 4.4vmin; font-weight: 400; margin-bottom: .25em; }   /* 网友名字固定大小（画面短边的 4.4%），不跟着话题缩放，和话题的字不一样大 */
+/* 用户名用翩翩体粗；按平台上的颜色在文件最后，所有特效都一样。 */
+body.front.clear #topic .from, body.front.clear #reply .from { font-family: CupcatHanzipen, "HanziPen SC", "PingFang SC", sans-serif; font-weight: 400; font-synthesis: none; }
+body.front.clear #reply.on { display: block; position: absolute; z-index: 3; white-space: pre-line; text-align: left; line-height: 1.32; font-family: "PingFang SC", "Heiti SC", sans-serif; font-weight: 500; color: #fff;
+  text-shadow: .035em .035em 0 #000, -.035em .035em 0 #000, .035em -.035em 0 #000, -.035em -.035em 0 #000, 0 .07em .1em #000, 0 .1em .35em rgb(0 0 0 / .95), 0 0 .7em rgb(0 0 0 / .85); animation: reply-in .5s ease both; }
+body.front.clear #plate.on { display: flex; align-items: flex-end; justify-content: center; border: 0; border-radius: 0; padding: 0; background: none; box-shadow: none; }
+@font-face { font-family: CupcatLantinghei; src: local("Lantinghei SC Heavy"), local("FZLTTHK--GBK1-0"), url("/font/lantinghei"); font-display: block; }   /* 兰亭黑 特粗：名牌 */
+@font-face { font-family: CupcatHanzipen; src: local("HanziPen SC Bold"), local("HanziPenSC-W5"), url("/font/hanzipen"); font-display: block; }   /* 翩翩体 粗：网友名字那一行 */
+@font-face { font-family: CupcatHannotate; src: local("Hannotate SC Bold"), local("HannotateSC-W7"), url("/font/hannotate"); font-display: block; }   /* 手札体 粗：话题 */
+/* 名牌多行，高度不限：只在主播按的换行处断行（white-space: pre），不自动折行；
+   每行居中，底边贴着名牌那一块的底，多一行往上长一行；字号只看最宽那一行别超过 75%，不按高度缩（wall.js 的 fitPlate）。 */
+body.front.clear #plate-text { display: inline-block; white-space: pre; text-align: center; line-height: 1.2; font-family: CupcatLantinghei, "Lantinghei SC", "PingFang SC", sans-serif; font-weight: 400; font-synthesis: none;
+  letter-spacing: .04em; color: #ffd23f; -webkit-text-stroke: 0; text-shadow: .035em .035em 0 #000, -.035em .035em 0 #000, .035em -.035em 0 #000, -.035em -.035em 0 #000, 0 .07em .1em #000, 0 .1em .35em rgb(0 0 0 / .95), 0 0 .7em rgb(0 0 0 / .85); }   /* 黄字黑影，和话题一样深 */
+/* 名牌隔一会儿闪过一道光：
+   同样的字叠一层在上面，字是透明的，只透出一条斜着的白光，3 秒一轮，前 1.2 秒从左扫到右，其余时间不动；光只在字里面，不压黑影、不影响名牌大小。 */
+body.front.clear #plate-text { position: relative; }
+body.front.clear #plate-text::after { content: attr(data-text); position: absolute; inset: 0; pointer-events: none; color: transparent; text-shadow: none;
+  background: linear-gradient(105deg, transparent 42%, rgb(255 255 255 / .55) 47%, rgb(255 255 255 / .98) 50%, rgb(255 255 255 / .55) 53%, transparent 58%) 100% 0 / 250% 100% no-repeat;
+  -webkit-background-clip: text; background-clip: text; animation: plate-shine 3s ease-in-out infinite; }
+@keyframes plate-shine { 0% { background-position: 100% 0; } 40%, 100% { background-position: 0 0; } }
+
+/* ———— 上屏的用户名按平台上色，所有特效都一样：小红书红、B站浅蓝、视频号黄、抖音黑；不上平台图标，只上用户名；
+   勾了不写用户名就写“网友”，“网友”也是那个平台的颜色 ————
+   放在文件最后、和各特效的 .from 一样的权重，所以颜色一律听这里的。红、浅蓝、黄、YouTube 红压一圈黑边；抖音、TikTok 是黑字，改成一圈白边加白晕。 */
+body:is(.backdrop, .front, .overlay) :is(#topic, #reply) .from[data-platform] { text-shadow: .04em .04em 0 #000, -.04em .04em 0 #000, .04em -.04em 0 #000, -.04em -.04em 0 #000, 0 .07em .1em #000, 0 .1em .35em rgb(0 0 0 / .9); }
+body:is(.backdrop, .front, .overlay) :is(#topic, #reply) .from[data-platform="xiaohongshu"] { color: #ff7a8c; }   /* 淡一点的红 */
+body:is(.backdrop, .front, .overlay) :is(#topic, #reply) .from[data-platform="bilibili"] { color: #6fd3ff; }
+body:is(.backdrop, .front, .overlay) :is(#topic, #reply) .from[data-platform="weixin"] { color: #ffd23f; }
+body:is(.backdrop, .front, .overlay) :is(#topic, #reply) .from[data-platform="youtube"] { color: #ff5a52; }
+body:is(.backdrop, .front, .overlay) :is(#topic, #reply) .from:is([data-platform="douyin"], [data-platform="tiktok"]) { color: #000;
+  text-shadow: .04em .04em 0 #fff, -.04em .04em 0 #fff, .04em -.04em 0 #fff, -.04em -.04em 0 #fff, 0 .06em 0 #fff, 0 -.06em 0 #fff, 0 0 .35em rgb(255 255 255 / .9); }
+/* 念上屏的问题时的进度（wall.js 的 along）：没念到的字淡着，念过的亮起来 */
+#topic.aloud .said .ch { opacity: .32; transition: opacity .18s ease-out; }
+#topic.aloud .said .ch.done { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { #topic.aloud .said .ch { transition: none; } }
+
+/* 弹幕：只在人前面那一层。竖屏飞在话题下面那一段，横屏飞在上面一段（避开最顶上一条和下面被平台盖住的地方）。字是平台的颜色，带黑边，压在什么背景上都看得清。 */
+#danmaku { display: none; }
+body.front #danmaku.on { display: block; position: fixed; left: 0; right: 0; top: 34vh; height: 22vh; z-index: 2; overflow: hidden; pointer-events: none; }
+body.front.wide #danmaku.on { top: 8vh; height: 30vh; }
+#danmaku .fly { position: absolute; left: 0; white-space: nowrap; will-change: transform; color: #fff; font: 800 4.4vw/1.5 "PingFang SC", sans-serif;
+  text-shadow: .05em .05em 0 #000, -.05em .05em 0 #000, .05em -.05em 0 #000, -.05em -.05em 0 #000, 0 .08em .14em rgb(0 0 0 / .8); }
+body.wide #danmaku .fly { font-size: 2.3vw; }
+#danmaku .fly[data-platform="xiaohongshu"] { color: #ff9aa8; }
+#danmaku .fly[data-platform="bilibili"] { color: #8fdcff; }
+#danmaku .fly[data-platform="weixin"] { color: #ffe07a; }
+#danmaku .fly[data-platform="youtube"] { color: #ff8a84; }
+
+/* 倒计时闹钟：只在人前面那一层，右上角。到点整只钟左右晃、顶上的小锤来回敲。 */
+#alarm { display: none; }
+body.front #alarm.on { display: block; position: fixed; right: 4vw; top: 8vh; width: 24vw; z-index: 3; pointer-events: none; animation: fx-in .45s ease both; filter: drop-shadow(0 .6vw 1.2vw rgb(0 0 0 / .45)); }
+body.front.wide #alarm.on { width: 11vw; right: 3vw; top: 7vh; }
+#alarm svg { display: block; width: 100%; height: auto; overflow: visible; }
+#alarm .bells path { fill: #f5b92e; stroke: #3a2a05; stroke-width: 5; stroke-linejoin: round; }
+#alarm .hammer, #alarm .legs { fill: none; stroke: #3a2a05; stroke-width: 9; stroke-linecap: round; }
+#alarm .rim { fill: #e8483c; stroke: #3a2a05; stroke-width: 5; }
+#alarm .face { fill: #fffaf0; stroke: #3a2a05; stroke-width: 3; }
+#alarm .left { fill: #2a1c02; font: 800 40px "SF Mono", ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+#alarm.long .left { font-size: 30px; }
+#alarm.ring { animation: alarm-shake .12s linear infinite; }
+#alarm.ring .left { fill: #e8483c; }
+#alarm.ring .hammer { transform-origin: 100px 30px; animation: alarm-hammer .12s linear infinite alternate; }
+@keyframes alarm-shake { 0%, 100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
+@keyframes alarm-hammer { from { transform: rotate(-28deg); } to { transform: rotate(28deg); } }
+@media (prefers-reduced-motion: reduce) { #alarm.ring, #alarm.ring .hammer { animation: none; } }

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>资料</title>
+<link rel="stylesheet" href="/pane.css">
+<link rel="stylesheet" href="/loading.css">
+</head>
+<body class="materials">
+<!-- 每条视频的「资料」页：资料清单（AGENTS.md 的「资料」一节）、文档（sources/ 和 .catbox/docs/ 的 .md、.txt）、图片（sources/ 下按目录分组）；见 edit/edit-materials.mjs -->
+<main id="list" class="mat-list" aria-label="资料"><div class="cb-loading" role="status" aria-label="正在读"></div></main>
+<section id="reader" class="mat-reader" hidden aria-label="文档">
+  <header class="mat-bar"><button id="back" type="button" class="mat-back">返回</button><b id="doc-name" translate="no"></b></header>
+  <article id="doc" class="mat-doc" translate="no"></article>
+</section>
+<div id="zoom" class="mat-zoom" hidden role="dialog" aria-label="看大图">
+  <img id="zoom-img" alt="">
+  <p id="zoom-name" class="mat-zoom-name" translate="no"></p>
+</div>
+<script src="/materials.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>

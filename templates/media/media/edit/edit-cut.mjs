@@ -1,0 +1,509 @@
+// 剪辑页右栏的编辑器：FableCut 的网页部分（cut/vendor/fablecut，原样不改），工程和素材都在剪辑后台。
+// 这里只做三件事：把编辑器页面和它的文件发出去；替它向剪辑后台取这一条的当前版本、取素材；
+// 把它改出来的东西（一组片段操作）交给剪辑后台，由剪辑后台校验后存成一个新版本（不可变版本，见 SKILL.md「剪辑页」）。
+// 剪辑后台的地址和口令只在服务端用，不进网页。
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
+import { findMainRoot } from '../common/paths.mjs';
+import { LOADING_CSS, loading, loadingInline } from '../common/loading.mjs';
+
+const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm',
+  '.mp3': 'audio/mpeg', '.webm': 'video/webm', '.gif': 'image/gif', '.aac': 'audio/aac', '.flac': 'audio/flac', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.md': 'text/plain; charset=utf-8' };
+// 交给剪辑后台的操作只用这三种：片段整段换掉（先删后加）就够表达编辑器里的任何片段改动，外加工程的几项设置
+export const CUT_OPS = new Set(['addClip', 'removeClip', 'setProject']);
+// 手机端判定：显式 ?phone=1 或手机 UA / Client Hints（绝不误伤 Mac 桌面端窄窗口）
+export const isMobileReq = (req, url) =>
+  url?.searchParams?.get('phone') === '1' ||
+  req?.headers?.['sec-ch-ua-mobile'] === '?1' ||
+  /Android|iPhone|iPod|Mobile/i.test(String(req?.headers?.['user-agent'] || ''));
+const PAGE_HEAD = '<script src="/edit/cut/web/boot.js"></script>';
+
+// 录音室是剪辑后台里自己写的那个（templates/vibecut/scripts/voice-recorder.mjs，固定 127.0.0.1:64979）：把它切到这个项目的目录，回带口令的地址。
+// 别的项目有没存完的录音时它不让切，报的话原样给页面。
+const RECORDER = path.resolve(here, '..', '..', 'vibecut', 'scripts', 'voice-recorder.mjs');
+// 项目里的稿子放在哪：先找到哪个有字就用哪个（录音室提词找的也是这几处，见 vibecut 的 src/voice-recorder.mjs）
+const SCRIPT_FILES = ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'], SCRIPT_MAX = 200000;
+const recorderOf = async () => RECORDER;
+const openRecorder = async dir => new Promise(async (done, fail) => execFile(process.execPath, [await recorderOf(dir), 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
+  const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
+  if (url) done(url); else if (/Cannot find module|ERR_MODULE_NOT_FOUND/.test(String(err || '') + (error?.message || ''))) fail(new Error('录音室没找到，请检查剪辑模板是否装好')); else fail(new Error((String(err || '').trim().split('\n').filter(l => /Error|错误|：/.test(l)).at(-1) || error?.message || '录音室没开起来').replace(/^.*Error:\s*/, '').slice(0, 200)));
+}));
+// 加进项目的文件：剪辑后台认的那几种，一个最大 8 GB
+const IMPORT_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.aac', '.png', '.jpg', '.jpeg', '.webp']);
+const IMPORT_MAX = 8 * 1024 ** 3;
+export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, streams = null, recorder = openRecorder, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
+  // 手机改稿：同一个文件排队写，记住写到第几次（seq）
+  const scriptSeq = new Map(), scriptWrites = new Map();
+  // 只在 vendorDir / webDir 里面的文件
+  const inside = (dir, rel) => { const file = path.resolve(dir, rel); return file.startsWith(dir + path.sep) ? file : null; };
+  const call = async (hit, api, init = {}) => {
+    const r = await fetchImpl(`${hit.origin}/api/${api}`, { ...init, headers: { Authorization: `Bearer ${hit.token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}) }, signal: AbortSignal.timeout(init.wait || 8000) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(data.error || `剪辑后台回 ${r.status}`), { status: r.status });
+    return data;
+  };
+  const latest = async hit => {
+    const p = (await call(hit, 'projects')).find(x => x.id === hit.project);
+    if (!p) throw Object.assign(new Error('剪辑后台里没有这个项目'), { status: 404 });
+    return p.latest;
+  };
+  // 一个视频的几个版本（横屏、竖屏……）：剪辑后台项目设置里的 reviewVariants，一个版本指着一个版本号，右栏一个版本一个标签。
+  // 没有就只有一个，跟着最新版本走
+  const settingsOf = hit => call(hit, `projects/${encodeURIComponent(hit.project)}/settings`);
+  const variantsOf = async hit => { const v = (await settingsOf(hit)).reviewVariants; return Array.isArray(v?.variants) ? v : null; };
+  // 这个标签现在该看哪个版本号
+  const head = async (hit, variant) => { if (variant) { const v = (await variantsOf(hit))?.variants.find(x => x.id === variant); if (v && Number.isInteger(v.revision)) return v.revision; } return latest(hit); };
+
+  // —— 右栏除了视频的几个版本，还有「发布」（每条都有），和 Agent 按需要加的标签（比如 HTML 动画实时播放）——
+  // 都读项目目录里剪辑后台的交付清单 project/deliverables.json：covers（名字、图片路径）、copy（名字、正文）、tags（标签），
+  // 加上 views（Agent 写的：名字、type、路径；type 是 html / video / image）。没有清单时封面只认 final/ 里固定名字的图（封面.png 或三种比例），
+  // 文案找库里这个项目的发布记录：标题和各平台的文字。
+  const VIEW_TYPES = new Set(['html', 'video', 'image']);
+  const FINAL_COVERS = [['封面', '封面.png'], ['竖版 3:4', '封面-3x4.png'], ['横版 4:3', '封面-4x3.png'], ['横版 16:9', '封面-16x9.png']];
+  async function manifest(id) {
+    const where = await dirFor(id);
+    if (!where) return null;
+    let m = {};
+    try { m = JSON.parse(await readFile(path.join(where.dir, 'project', 'deliverables.json'), 'utf8')) || {}; } catch { m = {}; }
+    const clean = x => String(x ?? '').trim();
+    let covers = (Array.isArray(m.covers) ? m.covers : []).map(c => ({ name: clean(c.name), path: clean(c.path) })).filter(c => c.path);
+    let copy = (Array.isArray(m.copy) ? m.copy : []).map(c => ({ name: clean(c.name), text: clean(c.text) })).filter(c => c.text);
+    const views = (Array.isArray(m.views) ? m.views : []).map(v => ({ name: clean(v.name), type: clean(v.type), path: clean(v.path) })).filter(v => v.name && v.path && VIEW_TYPES.has(v.type));
+    let tags = (Array.isArray(m.tags) ? m.tags : []).map(clean).filter(Boolean);
+    // 没有清单：只认 final/ 里固定名字的封面，不去 drafts/ 里翻（那里是候选旧稿）
+    // 规范见 templates/vibecut/SKILL.md「项目和目录」
+    if (!covers.length) for (const [name, file] of FINAL_COVERS) {
+      try { if ((await stat(path.join(where.dir, 'final', file))).isFile()) covers.push({ name, path: `final/${file}` }); } catch { /* 没有这一张 */ }
+    }
+    if (!copy.length) {
+      const seen = new Set();
+      const add = (name, text) => { text = clean(text); if (text && !seen.has(text)) { seen.add(text); copy.push({ name, text }); } };
+      for (const r of (await where.records?.()) || []) {
+        add(r.target ? `${r.target} 标题` : '标题', r.title);
+        const d = r.data || {};
+        add('标题', d.title);
+        for (const [k, v] of Object.entries(d.platforms && typeof d.platforms === 'object' && !Array.isArray(d.platforms) ? d.platforms : {})) {
+          for (const f of ['title', 'text', 'desc', 'description']) if (typeof v?.[f] === 'string') add(`${k} ${f}`, v[f]);
+          if (Array.isArray(v?.tags) && !tags.length) tags = [...new Set(v.tags.map(clean).filter(Boolean))];
+        }
+        for (const f of ['text', 'desc', 'description']) if (typeof d[f] === 'string') add(r.target ? `${r.target} ${f}` : f, d[f]);
+      }
+    }
+    return { dir: where.dir, covers, copy, views, tags };
+  }
+  // 项目目录里的一个文件（不许出目录、不许点开头的）
+  async function inProject(dir, rel) {
+    if (!rel || rel.includes('\\') || rel.split(/[\\/]/).some(x => !x || x.startsWith('.'))) return null;
+    try { const root = await realpath(dir), file = await realpath(path.join(dir, rel)); return file.startsWith(root + path.sep) ? file : null; } catch { return null; }
+  }
+  const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  // 字幕轨（role: captions）上的字，按时间连起来
+  const captionText = p => p.tracks.filter(t => t.role === 'captions' && !t.hidden).flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
+    .sort((a, b) => a.start - b.start).map(c => String(c.props?.text || '').trim()).filter(Boolean).join('\n');
+  // 手机端「剪辑」极简低清预览页（/edit/cut/film）：只放远端 720p 预览视频、可选版本切换和进度提示；参数由 cut/film.js 从地址里读，不拼进 HTML
+  const themeVars = tone => {
+    const light = '--bg:#fff;--ink:#14151a;--mute:#7b7f8c;--line:#e7e8ec;--wash:#f4f5f7;--honey:#f5b92e;--honey-ink:#8a5600;--rec:#e5342b;';
+    const dark = '--bg:#16171c;--ink:#eceef3;--mute:#9a9cab;--line:#2a2c35;--wash:#22242c;--honey:#f5b92e;--honey-ink:#f5b92e;--rec:#ef4444;';
+    if (tone === 'dark') return `:root{${dark}color-scheme:dark}`;
+    if (tone === 'light') return `:root{${light}color-scheme:light}`;
+    return `:root{${light}color-scheme:light dark}@media(prefers-color-scheme:dark){:root{${dark}}}`;
+  };
+  const film = tone => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title>
+<style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
+body{display:flex;flex-direction:column;min-height:100dvh}[hidden]{display:none!important}
+#vtabs{display:flex;gap:8px;padding:10px 14px;overflow-x:auto;border-bottom:1px solid var(--line);flex:none}
+#vtabs button{flex:none;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mute);font:inherit;font-size:13.5px;padding:5px 14px;cursor:pointer}
+#vtabs button[aria-selected="true"]{border-color:var(--honey);color:var(--honey-ink);font-weight:600}
+.stage{flex:1;display:flex;align-items:center;justify-content:center;background:#000;min-height:0}
+video{display:block;width:100%;max-height:78dvh;background:#000;object-fit:contain}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
+#note{color:var(--mute);font-size:13.5px;min-width:0;flex:1}
+#note.click{color:var(--ink);cursor:pointer;text-decoration:underline}
+#reload{border:1px solid var(--line);border-radius:99px;background:var(--wash);color:var(--ink);font:inherit;font-size:13px;padding:5px 12px;cursor:pointer;flex:none}
+body.empty .stage,body.empty #vtabs{display:none!important}
+body.empty .bar{flex:1;flex-direction:column;justify-content:center;border:0}
+body.empty #note{flex:none;text-align:center}
+${LOADING_CSS}
+</style></head><body class="empty">
+<div id="vtabs" role="tablist" hidden></div>
+<div class="stage"><video id="v" controls playsinline preload="none"></video></div>
+<div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button></div>
+<script src="/edit/cut/web/film.js"></script></body></html>`;
+  // 手机端纯录音页（/edit/cut/recorder 手机访问时）：不要摄像头和录像。提词稿占满中间，录音的几样挤在最下面一条，录好的在「已录音频」页签里试听（存回本项目 sources/）；参数由 cut/mobile-audio.js 从地址里读
+  const mobileAudio = (tone, lang = '') => {
+    const en = lang === 'en';
+    return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
+<style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif}[hidden]{display:none!important}
+body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+.head{display:flex;align-items:center;gap:10px;padding:10px 14px 0;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.badge{font-size:12.5px;padding:3px 10px;border-radius:99px;background:var(--wash);color:var(--mute);flex:none;white-space:nowrap}.recording .badge{background:var(--rec);color:#fff}
+.tabs{display:flex;gap:6px;padding:10px 14px 8px;border-bottom:1px solid var(--line);flex:none;align-items:center}
+.tabs button{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mute);font:inherit;font-size:13.5px;padding:4px 14px;cursor:pointer;white-space:nowrap}
+.tabs button[aria-selected="true"]{border-color:var(--honey);color:var(--ink);font-weight:600}
+.tabs .spacer{flex:1}.tabs label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px;color:var(--mute)}.tabs input{width:84px;accent-color:var(--honey)}
+.panel{flex:1;min-height:0;display:flex;flex-direction:column}
+#script-box{padding:12px 16px 0}
+.script-note{color:var(--mute);font-size:12.5px;white-space:nowrap;min-height:1.4em}
+#script-body{flex:1;min-height:0;width:100%;margin:0;padding:0 0 16px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-weight:500;line-height:1.65;overflow-y:auto}#script-body::placeholder{color:var(--mute);font-weight:400}#script-body[readonly]{opacity:.85}
+#takes-box{overflow-y:auto;padding:4px 16px 16px}
+.take{border-bottom:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}
+.take-top{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}.take-top b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.take-top span{color:var(--mute);flex:none}
+.take audio{width:100%;height:38px}.empty{margin:12px 0;color:var(--mute);font-size:13.5px}
+.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);padding:8px 14px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px}
+.deck-row{display:flex;align-items:center;gap:12px}
+.clock{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;min-width:3.2em}
+#meter{flex:1;min-width:0;height:6px;border-radius:99px;background:var(--line)}
+.rec{width:52px;height:52px;border-radius:50%;border:3px solid var(--ink);background:transparent;position:relative;cursor:pointer;padding:0;font-size:0;flex:none}
+.rec::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--rec);transition:inset .15s,border-radius .15s}
+.recording .rec::after{inset:14px;border-radius:5px}.rec:disabled{opacity:.4;cursor:default}
+.btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;white-space:nowrap;flex:none}.btn:disabled{opacity:.4}
+.err{margin:0;color:var(--rec);font-size:13px}.prog{width:100%;accent-color:var(--honey)}
+${LOADING_CSS}
+</style></head><body>
+<header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1><span id="status" class="badge" role="status" aria-live="polite">${en ? 'Ready' : '准备好了'}</span></header>
+<nav class="tabs" role="tablist"><button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Script' : '提词稿'}</button><button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button><span class="spacer"></span><label id="font-wrap"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label></nav>
+<section id="script-box" class="panel" role="tabpanel">
+  <span id="script-note" class="script-note" role="status" aria-live="polite"></span>
+  <div id="script-loading">${loading(en ? 'Loading' : '正在读')}</div>
+  <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Script' : '提词稿'}" placeholder="${en ? 'Write or paste the script here; it saves to this video automatically' : '在这里写或贴上要念的稿子，自动存进这个视频的文案'}"></textarea>
+</section>
+<section id="takes-box" class="panel" role="tabpanel" hidden><div id="list">${loading(en ? 'Loading' : '正在读')}</div></section>
+<section id="deck" class="deck" aria-label="${en ? 'Audio recording' : '纯录音'}">
+  <progress id="progress" class="prog" max="1" value="0" hidden></progress>
+  <p id="error" class="err" role="alert" hidden></p>
+  <div class="deck-row">
+    <div id="time" class="clock">00:00</div>
+    <canvas id="meter" width="200" height="6" aria-label="${en ? 'Volume' : '音量'}"></canvas>
+    <button id="pause" class="btn" type="button" hidden>${en ? 'Pause' : '暂停'}</button>
+    <button id="pick" class="btn" type="button">${en ? 'Choose audio file' : '选音频文件'}</button>
+    <input id="file" type="file" accept="audio/*" capture hidden>
+    <button id="toggle" class="rec" type="button" aria-label="${en ? 'Start recording' : '开始录音'}">${en ? 'Start recording' : '开始录音'}</button>
+  </div>
+</section>
+<script src="/edit/cut/web/mobile-audio.js"></script></body></html>`;
+  };
+  // 「发布」那一页：上面三版封面并排（一样高、按比例分满一行，名字写在底下），下面是文案——标题最大，各平台的配文一条一块，最后是标签；
+  // 每块右上角「复制」，字也能直接选中。发布照这一页原样填，不另加字（见 templates/media/skills/publish/SKILL.md）
+  function sheet(id, m, tone) {
+    const fileUrl = rel => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+    const dark = tone === 'dark', title = m.copy.find(c => c.name === '标题'), rest = m.copy.filter(c => c !== title);
+    const copyBtn = text => `<button type="button" class="cp" data-text="${esc(text)}">复制</button>`;
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>发布</title><style>
+:root { --paper: ${dark ? '#16171c' : '#fff'}; --ink: ${dark ? '#eceef3' : '#14151a'}; --mute: ${dark ? '#9a9cab' : '#7b7f8c'}; --line: ${dark ? '#2a2c35' : '#e7e8ec'}; --wash: ${dark ? '#22242c' : '#f4f5f7'}; --honey: #f5b92e; }
+* { box-sizing: border-box; } body { margin: 0; padding: 22px 24px 40px; background: var(--paper); color: var(--ink); font: 15px/1.6 -apple-system, "PingFang SC", sans-serif; }
+section + section { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
+.covers { display: flex; gap: 16px; align-items: flex-start; }
+figure { margin: 0; flex: 1 1 0; min-width: 0; } figure img { display: block; width: 100%; height: auto; border-radius: 10px; background: var(--wash); box-shadow: 0 1px 4px rgb(0 0 0 / .18); }
+figcaption { margin-top: 8px; color: var(--mute); font-size: 13px; text-align: center; }
+.none { color: var(--mute); font-size: 14px; margin: 0; }
+.block { position: relative; padding: 12px 70px 12px 16px; border-radius: 12px; background: var(--wash); } .block + .block { margin-top: 10px; }
+.block h3 { margin: 0 0 2px; color: var(--mute); font-size: 13px; font-weight: 600; } .block p { margin: 0; white-space: pre-wrap; user-select: text; }
+.block.title p { font-size: 20px; font-weight: 700; line-height: 1.45; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; } .tags span { padding: 3px 12px; border-radius: 99px; border: 1px solid var(--honey); font-size: 14px; user-select: text; }
+.cp { position: absolute; top: 10px; right: 10px; font: inherit; font-size: 12.5px; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
+.cp:hover { border-color: var(--ink); } .cp[data-done] { background: var(--honey); border-color: var(--honey); color: #14151a; }
+</style></head><body>
+<section><div class="covers">${m.covers.length ? m.covers.map(c => `<figure><img src="${esc(fileUrl(c.path))}" alt="${esc(c.name)}"><figcaption>${esc(c.name)}</figcaption></figure>`).join('') : '<p class="none">还没有封面</p>'}</div></section>
+<section>${title ? `<div class="block title"><h3>标题</h3><p>${esc(title.text)}</p>${copyBtn(title.text)}</div>` : ''}${rest.map(c => `<div class="block"><h3>${esc(c.name)}</h3><p>${esc(c.text)}</p>${copyBtn(c.text)}</div>`).join('')}${!m.copy.length ? '<p class="none">还没有文案</p>' : ''}${m.tags?.length ? `<div class="block"><h3>标签</h3><div class="tags">${m.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>${copyBtn(m.tags.join(' '))}</div>` : ''}</section>
+<script>for (const img of document.querySelectorAll('figure img')) { const fit = () => { if (img.naturalHeight) img.parentNode.style.flexGrow = img.naturalWidth / img.naturalHeight; }; img.complete ? fit() : img.addEventListener('load', fit); }
+document.addEventListener('click', e => { const b = e.target.closest('.cp'); if (!b) return; navigator.clipboard.writeText(b.dataset.text).then(() => { b.dataset.done = ''; b.textContent = '已复制'; setTimeout(() => { delete b.dataset.done; b.textContent = '复制'; }, 1500); }, () => {}); });</script>
+</body></html>`;
+  }
+
+  async function page(res, id) {
+    let html = await readFile(path.join(vendorDir, 'index.html'), 'utf8');
+    html = html.replace('<head>', `<head>${PAGE_HEAD}`).replace('</head>', '<link rel="stylesheet" href="/edit/cut/web/cut.css"></head>');
+    res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    res.end(html);
+  }
+
+  // 素材原样转给剪辑后台（带上拖进度要的 Range），回来的也原样转回去
+  async function media(req, res, hit, rel) {
+    const headers = { Authorization: `Bearer ${hit.token}` };
+    if (req.headers.range) headers.Range = req.headers.range;
+    let r;
+    try { r = await fetchImpl(`${hit.origin}/media/${rel}`, { headers }); } catch { res.writeHead(502); return res.end(); }
+    const out = { 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' };
+    for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified']) { const v = r.headers.get(k); if (v) out[k] = v; }
+    res.writeHead(r.status, out);
+    if (!r.body) return res.end();
+    // 拖进度条时浏览器会半路掐掉请求：pipeline 跟着收，不会卡在等 drain、也不留着剪辑后台那条连接
+    await pipeline(Readable.fromWeb(r.body), res).catch(() => {});
+  }
+
+  async function handle({ req, res, url, send, body }) {
+    const p = url.pathname;
+    if (!p.startsWith('/edit/cut/')) return false;
+    if (req.headers['sec-fetch-site'] === 'cross-site') { send(403, { error: '只能从自媒体的剪辑页打开' }); return true; }
+    let rel;
+    try { rel = decodeURIComponent(p.slice('/edit/cut/'.length)); } catch { send(400, { error: '请求地址无效' }); return true; }
+    try {
+      if (p.startsWith('/edit/cut/web/')) {
+        const file = inside(webDir, rel.slice(4));
+        if (!file || !/\.(js|css)$/.test(file)) { send(404, { error: '没有这个文件' }); return true; }
+        await sendFile(req, res, file, TYPES[path.extname(file)]);
+        return true;
+      }
+      // 素材地址：/edit/cut/media/<这一条>/<剪辑后台里的素材路径>
+      if (p.startsWith('/edit/cut/media/')) {
+        // 后面跟的是剪辑后台里的素材地址（/media/<剪辑后台项目>/…）去掉开头的 /media；只许取这一条自己那个项目的素材
+        const [id, project, ...parts] = rel.slice('media/'.length).split('/');
+        const hit = await vibecutFor(id);
+        if (!hit || project !== hit.project || !parts.length || parts.includes('..')) { send(404, { error: '没有这个素材' }); return true; }
+        await media(req, res, hit, [project, ...parts].map(encodeURIComponent).join('/'));
+        return true;
+      }
+      // 项目目录里的文件（封面图、Agent 加的 HTML 动画和它引的东西、视频）：/edit/cut/file/<这一条>/<项目里的路径>
+      if (p.startsWith('/edit/cut/file/') && req.method === 'GET') {
+        const [id, ...parts] = rel.slice('file/'.length).split('/');
+        const where = await dirFor(id), file = where ? await inProject(where.dir, parts.join('/')) : null;
+        if (!file) { send(404, { error: '没有这个文件' }); return true; }
+        await sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()] || (/\.(mp4|m4v)$/i.test(file) ? 'video/mp4' : /\.mov$/i.test(file) ? 'video/quicktime' : 'application/octet-stream'));
+        return true;
+      }
+      // 手机 App 的「成片」：能放的视频（Agent 加的视频标签、final/ 里的、drafts/ 第一层最近几个）、封面、文案，都是 JSON
+      if (p === '/edit/cut/deliver' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '', m = await manifest(id);
+        if (!m) { send(200, { videos: [], covers: [], copy: [], tags: [] }); return true; }
+        const fileUrl = rel => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+        const VIDEO = /\.(mp4|m4v|mov)$/i, videos = [], seen = new Set();
+        const add = (name, rel, at = 0) => { if (!seen.has(rel)) { seen.add(rel); videos.push({ name, url: fileUrl(rel), at }); } };
+        for (const v of m.views.filter(v => v.type === 'video')) add(v.name, v.path);
+        for (const [sub, most] of [['final', 6], ['drafts', 3]]) {
+          const got = [];
+          for (const n of await readdir(path.join(m.dir, sub)).catch(() => [])) {
+            if (n.startsWith('.') || !VIDEO.test(n)) continue;
+            const at = await stat(path.join(m.dir, sub, n)).then(s => (s.isFile() ? s.mtimeMs : 0), () => 0);
+            if (at) got.push({ n, at });
+          }
+          for (const g of got.sort((a, b) => b.at - a.at).slice(0, most)) add(g.n.replace(VIDEO, ''), `${sub}/${g.n}`, Math.round(g.at));
+        }
+        send(200, { videos, covers: m.covers.map(c => ({ name: c.name, url: fileUrl(c.path) })), copy: m.copy, tags: m.tags });
+        return true;
+      }
+      if (p === '/edit/cut/sheet' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '', m = (await manifest(id)) || { covers: [], copy: [], tags: [] };
+        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(sheet(id, m, url.searchParams.get('tone')));
+        return true;
+      }
+      // 右栏「工具」里的录像机（开成一个标签）：本机有目录的项目才有；手机端只留纯录音（不调摄像头、不跳 64979），桌面端照旧跳录音室页面
+      if (p === '/edit/cut/recorder' && req.method === 'GET') {
+        const where = await dirFor(url.searchParams.get('id') || '');
+        const rawLang = url.searchParams.get('lang');
+        const lang = rawLang === 'en' ? 'en' : rawLang === 'zh' ? 'zh' : '';
+        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;color:#888}</style><p>${esc(text)}</p></html>`); };
+        if (!where) { page(404, lang === 'en' ? 'No local project directory for this item' : '这一条本机没有项目目录'); return true; }
+        if (isMobileReq(req, url)) {
+          res.writeHead(200, {
+            'Content-Type': TYPES['.html'],
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Permissions-Policy': 'microphone=(self)',
+            'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
+          });
+          res.end(mobileAudio(url.searchParams.get('tone'), lang));
+          return true;
+        }
+        let to;
+        try { to = await recorder(where.dir); } catch (e) { page(409, e.message); return true; }
+        // 白色还是深色跟着剪辑页走；浏览器里套在剪辑页框里的（embed=1、parent 是本机的剪辑页）一并带过去，录音室才报在不在录、听睡下叫醒
+        const tone = url.searchParams.get('tone') === 'dark' ? 'dark' : 'light', q = new URLSearchParams({ tone });
+        if (lang) q.set('lang', lang);
+        const parent = url.searchParams.get('parent') || '';
+        if (url.searchParams.get('embed') === '1' && /^http:\/\/127\.0\.0\.1:\d+$/.test(parent)) { q.set('embed', '1'); q.set('parent', parent); }
+        res.writeHead(302, { Location: `${to}${to.includes('?') ? '&' : '?'}${q}`, 'Cache-Control': 'no-store' }); res.end();
+        return true;
+      }
+      // 右栏上面那排标签：Agent 加的那几个（视频的几个版本见 variants，「发布」每条都有）
+      if (p === '/edit/cut/views' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '', m = await manifest(id);
+        send(200, { views: (m?.views || []).map(v => ({ name: v.name, type: v.type, url: `/edit/cut/${v.type === 'html' ? 'file' : 'show'}/${encodeURIComponent(id)}/${v.path.split('/').map(encodeURIComponent).join('/')}` })) });
+        return true;
+      }
+      // 视频、图片包一层页面放（不自动播放）
+      if (p.startsWith('/edit/cut/show/') && req.method === 'GET') {
+        const [id, ...parts] = rel.slice('show/'.length).split('/');
+        const src = `/edit/cut/file/${encodeURIComponent(id)}/${parts.map(encodeURIComponent).join('/')}`, video = /\.(mp4|m4v|mov|webm)$/i.test(parts.at(-1) || '');
+        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(`<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;display:grid;place-items:center}video,img{max-width:100%;max-height:100%}</style>${video ? `<video src="${esc(src)}" controls preload="metadata"></video>` : `<img src="${esc(src)}" alt="">`}`);
+        return true;
+      }
+      // 手机「成片」（edit-stream.mjs）：这一条剪辑工程的这一版（variant 是版本，空的是 剪辑.otio）的串流，没出就开始出
+      if (p === '/edit/cut/stream' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '', vs = await versions(id), variant = url.searchParams.get('variant') || '';
+        const v = vs.find(x => x.id === variant) || vs.find(x => x.id === '') || vs[0];
+        if (!v || !streams) { send(200, { status: 'none' }); return true; }
+        const got = await streams.status(v.file, { retry: url.searchParams.get('retry') === '1' });
+        const base = got.key ? `/edit/cut/stream/${encodeURIComponent(id)}/${got.key}` : '';
+        send(200, base ? { ...got, url: `${base}/index.m3u8`, ...(got.mp4 ? { mp4Url: `${base}/preview.mp4` } : {}) } : got);
+        return true;
+      }
+      const piece = /^\/edit\/cut\/stream\/([^/]+)\/([a-f0-9]{64})\/(index\.m3u8|part-\d{6}\.ts|preview\.mp4)$/.exec(p);
+      if (piece && ['GET', 'HEAD'].includes(req.method)) {
+        const vs = await versions(decodeURIComponent(piece[1]));
+        if (!vs.length || !streams) { send(404, { error: '没有这个预览' }); return true; }
+        await streams.serve(req, res, vs[0].file, piece[2], piece[3]);
+        return true;
+      }
+      // 手机网页的「成片」标签：放上面那个串流，没出完就边出边放
+      if (p === '/edit/cut/film' && req.method === 'GET') {
+        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*" });
+        res.end(film(url.searchParams.get('tone')));
+        return true;
+      }
+      // 手机「录音室」要的稿子：项目里的 文案.txt / 口播稿.txt（和剪辑后台手机版找的是同几处），都没有就拿成片里的字幕连起来。
+      // 文件里的原样给、带上是哪个文件（from），手机改完整份存回去；太长的只给前面一段、标 partial，手机就不让改，免得存回去把后面截掉
+      if (p === '/edit/cut/script' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '', where = await dirFor(id);
+        let text = '';
+        for (const rel of where ? SCRIPT_FILES : []) {
+          try { text = await readFile(path.join(where.dir, rel), 'utf8'); } catch { text = ''; }
+          if (text.trim()) { send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel }); return true; }
+        }
+        text = '';
+        // 剪辑工程里字幕轨（role: captions）的字
+        if (!text) {
+          const vs = await versions(id), v = vs.find(x => x.id === '') || vs[0];
+          try { if (v) text = captionText(fromOtio(JSON.parse(await readFile(v.file, 'utf8')))); } catch { text = ''; }
+        }
+        if (!text) {
+          const hit = await vibecutFor(id);
+          if (hit) {
+            try {
+              const doc = (await call(hit, `projects/${encodeURIComponent(hit.project)}/revisions/${await latest(hit)}`)).document;
+              const subs = (doc?.clips || []).filter(c => c.kind === 'text' && c.enabled !== false && [c.name, c.id].some(v => /^(字幕|sub[-_]|subtitle|caption)/i.test(v || '')));
+              text = subs.sort((a, b) => a.start - b.start).map(c => String(c.props?.text || '').trim()).filter(Boolean).join('\n');
+            } catch { text = ''; }
+          }
+        }
+        send(200, { text: text.slice(0, SCRIPT_MAX), from: '' });
+        return true;
+      }
+      // 手机上改了稿子：存回读出来的那个文件（不是这几个之一、或原来是拿字幕拼的，就存 project/文案.txt）；按 seq 只认更新的，旧的晚到不盖新的
+      if (p === '/edit/cut/script' && req.method === 'POST') {
+        const got = await body(), where = await dirFor(String(got?.id || ''));
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
+        const { text, from, seq } = got;
+        if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) { send(400, { error: '稿子无效' }); return true; }
+        const rel = SCRIPT_FILES.includes(from) ? from : SCRIPT_FILES[0], file = path.join(where.dir, rel);
+        const run = (scriptWrites.get(file) || Promise.resolve()).then(async () => {
+          if (seq < (scriptSeq.get(file) || 0)) return { ok: true, from: rel, stale: true };
+          scriptSeq.set(file, seq);
+          await mkdir(path.dirname(file), { recursive: true });
+          const temp = `${file}.${process.pid}.${Date.now()}.tmp`; await writeFile(temp, text); await rename(temp, file);
+          return { ok: true, from: rel };
+        });
+        scriptWrites.set(file, run.catch(() => {}));
+        send(200, await run);
+        return true;
+      }
+      // 几个版本：有剪辑工程的按它的版本（剪辑版本.json），source 是 vibecut
+      if (p === '/edit/cut/api/variants' && req.method === 'GET') {
+        const vs = await versions(url.searchParams.get('id') || '');
+        if (vs.length) { send(200, { variants: vs.map(v => ({ id: v.id, label: v.label })), default: (vs.find(v => v.id === '') || vs[0]).id, source: 'vibecut' }); return true; }
+      }
+      if (p.startsWith('/edit/cut/api/')) {
+        const id = url.searchParams.get('id') || '';
+        const hit = await vibecutFor(id);
+        if (!hit) { send(404, { error: '这一条在剪辑后台里还没有工程' }); return true; }
+        const what = p.slice('/edit/cut/api/'.length);
+        const variant = url.searchParams.get('variant') || '';
+        if (req.method === 'GET' && what === 'variants') {
+          const v = await variantsOf(hit);
+          send(200, { variants: (v?.variants || []).filter(x => typeof x.id === 'string' && Number.isInteger(x.revision)).map(x => ({ id: x.id, label: String(x.label || x.id) })), default: v?.default || '' });
+          return true;
+        }
+        if (req.method === 'GET' && what === 'doc') {
+          const n = await head(hit, variant);
+          const r = await call(hit, `projects/${encodeURIComponent(hit.project)}/revisions/${n}?preview`);
+          send(200, { latest: n, document: r.document });
+          return true;
+        }
+        if (req.method === 'GET' && what === 'state') {
+          const job = url.searchParams.get('job');
+          if (!job) { send(200, { latest: await head(hit, variant) }); return true; }
+          const full = await call(hit, `projects/${encodeURIComponent(hit.project)}`, { wait: 15000 });
+          const j = (full.jobs || []).find(x => x.id === job);
+          send(200, { latest: full.latest, job: j ? { status: j.status, message: j.error || j.progress || '', result: j.result } : null });
+          return true;
+        }
+        if (req.method === 'POST' && what === 'save') {
+          const got = await body();
+          const ops = got?.ops;
+          if (!Number.isInteger(got?.base) || !Array.isArray(ops) || !ops.length || ops.length > 500 || ops.some(o => !CUT_OPS.has(o?.op))) { send(400, { error: '改动无效' }); return true; }
+          // 剪辑后台的任务按交上去时的那个版本改、存在当时的最新版本后面：中间别人（Agent）存过新版本，就会把它盖掉，所以先在这里挡住
+          // 有几个版本的：看的是这个版本现在指着的版本号（任务按它改，存成最新版本，存完再把这个版本指过去，见 pin）
+          if (await head(hit, variant) !== got.base) { send(409, { error: '作品已有新版本' }); return true; }
+          const label = variant ? (await variantsOf(hit))?.variants.find(x => x.id === variant)?.label : '';
+          const job = await call(hit, `projects/${encodeURIComponent(hit.project)}/jobs`, { method: 'POST', body: JSON.stringify({ type: 'edit', text: `在剪辑页手动修改${label ? `（${label}）` : ''}`, base: got.base, ops }) });
+          send(200, { job: job.id });
+          return true;
+        }
+        // 存完了：这个版本改指新存的那个版本号（还指着原来那个才改，别人动过就不动）
+        if (req.method === 'POST' && what === 'pin') {
+          const got = await body(), v = await variantsOf(hit), mine = v?.variants.find(x => x.id === variant);
+          if (!mine || !Number.isInteger(got?.from) || !Number.isInteger(got?.to)) { send(400, { error: '没有这个版本' }); return true; }
+          if (mine.revision !== got.from) { send(409, { error: '这个版本已经指到别处' }); return true; }
+          await call(hit, `projects/${encodeURIComponent(hit.project)}/settings`, { method: 'POST', body: JSON.stringify({ reviewVariants: { ...v, variants: v.variants.map(x => (x.id === variant ? { ...x, revision: got.to } : x)) } }) });
+          send(200, {});
+          return true;
+        }
+        // 加素材（拖进编辑器的文件）：文件先落在临时目录（带着原来的名字），交给剪辑后台导入——它自己拷进项目的 sources/、登记、存成新版本，这里不另留一份。
+        // 有几个版本的：这个版本原来指着最新版本才跟着指到新版本；指着旧版本的不动它，素材进了项目但这个标签里看不到，照实说
+        if (req.method === 'POST' && what === 'import') {
+          const name = path.basename(String(url.searchParams.get('name') || '')).replace(/[\x00-\x1f:\\]/g, '').trim();
+          if (!name || name.startsWith('.') || !IMPORT_EXT.has(path.extname(name).toLowerCase())) { req.resume(); send(400, { error: '这种文件加不进来' }); return true; }
+          const tmp = await mkdtemp(path.join(tmpdir(), 'cupcat-import-')), file = path.join(tmp, name);
+          try {
+            let size = 0;
+            req.on('data', d => { size += d.length; if (size > IMPORT_MAX) req.destroy(new Error('太大了')); });
+            try { await pipeline(req, createWriteStream(file, { mode: 0o644 })); } catch (e) { send(400, { error: e.message === '太大了' ? '文件太大了' : '没传完' }); return true; }
+            const before = await latest(hit);
+            await call(hit, `projects/${encodeURIComponent(hit.project)}/import`, { method: 'POST', body: JSON.stringify({ path: file }), wait: 600000 });
+            const to = await latest(hit);
+            if (variant) {
+              const v = await variantsOf(hit), mine = v?.variants.find(x => x.id === variant);
+              if (mine && mine.revision !== before) { send(409, { error: '素材已经进了项目，但这个版本不在最新版本上，这里看不到' }); return true; }
+              if (mine) await call(hit, `projects/${encodeURIComponent(hit.project)}/settings`, { method: 'POST', body: JSON.stringify({ reviewVariants: { ...v, variants: v.variants.map(x => (x.id === variant ? { ...x, revision: to } : x)) } }) });
+            }
+            send(200, { latest: to, name });
+          } finally { await rm(tmp, { recursive: true, force: true }).catch(() => {}); }
+          return true;
+        }
+        send(404, { error: '没有这个接口' });
+        return true;
+      }
+      if (req.method !== 'GET') return false;
+      if (rel === '') {
+        const id = url.searchParams.get('id') || '';
+        if (!(await vibecutFor(id))) {
+          res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' });
+          res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;background:${url.searchParams.get('tone') === 'dark' ? '#16171c' : '#fff'}"></body>`);
+          return true;
+        }
+        await page(res, id);
+        return true;
+      }
+      const file = inside(vendorDir, rel);
+      if (!file) { send(404, { error: '没有这个文件' }); return true; }
+      await sendFile(req, res, file, TYPES[path.extname(file)] || 'application/octet-stream');
+      return true;
+    } catch (e) {
+      if (!res.headersSent) send(e.status === 409 ? 409 : e.status === 404 ? 404 : 502, { error: e.message });
+      else res.end();
+      return true;
+    }
+  }
+  return { handle };
+}

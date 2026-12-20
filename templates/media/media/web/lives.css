@@ -1,0 +1,89 @@
+/* 直播管理：左边历次直播一列，右边选中那一场 */
+.livemain { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--lleft, 260px) 9px var(--lmid, 320px) 9px minmax(0, 1fr); color: var(--ink); }   /* 顶栏下面不画分隔线，和其他页一样 */
+/* 三栏中间两条线能拖，中栏默认窄：按住左右拖改宽度，松手记住，双击回默认，聚焦后左右方向键也能调 */
+.lsplit { position: relative; cursor: col-resize; touch-action: none; }
+.lsplit::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: var(--line); transition: background .15s ease, width .15s ease, left .15s ease; }
+.lsplit:hover::after, .lsplit.dragging::after, .lsplit:focus-visible::after { background: var(--honey); width: 3px; left: 3px; }
+.lsplit:focus-visible { outline: none; }
+.livelist { min-height: 0; overflow-y: auto; padding: 16px 10px 32px 20px; }
+.livelist h2, .livedetail h2 { margin: 0 0 12px; font: 900 19px/1.2 var(--song); letter-spacing: .06em; }
+.liveitem { display: grid; gap: 3px; width: 100%; text-align: left; margin: 0 0 4px; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); cursor: pointer; font-size: 13px; }
+.liveitem:hover { background: var(--wash); }
+.liveitem[aria-pressed="true"] { font-weight: 700; box-shadow: inset 3px 0 0 var(--honey); border-radius: 0 12px 12px 0; }   /* 选中：不铺底色，左边一道蜂蜜色（竖着排的，照信息流标签那种） */
+.liveitem[aria-pressed="true"] .lnums { opacity: .85; }
+.lday { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.lnums { color: inherit; opacity: .75; font-variant-numeric: tabular-nums; }
+.onair { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: #e5352b; color: #fff; }
+.livedetail { min-height: 0; overflow-y: auto; padding: 16px 14px 32px; display: flex; flex-direction: column; gap: 18px; }
+/* 中栏窄，几个数竖着排，一行一项：左边是什么，右边数 */
+.lstats { display: grid; gap: 0; }
+.lstats div { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.lstats b { order: 2; font: 900 22px/1.1 var(--song); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lstats span { order: 1; color: var(--mute); font-size: 13px; }
+.livedetail h3 { margin: 0 0 8px; font-size: 14px; }
+.lchart .note, .livedetail .note { color: var(--mute); font-size: 13px; margin: 4px 0; }
+.llegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--mute); margin-bottom: 6px; }
+.llegend i, .ltip i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+.lplot { position: relative; height: 200px; }
+.lplot.empty { display: grid; place-items: center; background: var(--wash); border-radius: 6px; color: var(--mute); font-size: 13px; text-align: center; padding: 0 16px; }   /* 还没有人数：灰框占着位置 */
+.lplot.empty p { margin: 0; }
+.lnone { margin: 24px 0; color: var(--mute); font-size: 13px; text-align: center; }   /* 一场都还没播过 */
+.lplot .area { width: 100%; height: 100%; display: block; cursor: crosshair; background: var(--wash); border-radius: 6px; }
+.lplot .cursor { stroke: var(--ink); stroke-width: 1; vector-effect: non-scaling-stroke; opacity: .6; }
+/* 鼠标在图上才出：上面写了 display: grid，会盖掉 hidden，所以单独写一条 */
+.ltip[hidden] { display: none; }
+.ltip { position: absolute; top: 8px; display: grid; gap: 2px; padding: 6px 10px; border-radius: 8px; background: var(--paper); box-shadow: 0 6px 20px -6px rgb(0 0 0 / .35); font-size: 12.5px; pointer-events: none; white-space: nowrap; }
+.laxis { display: flex; justify-content: space-between; color: var(--mute); font-size: 12px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.lcol { max-height: 60vh; overflow-y: auto; padding-right: 8px; }
+.lcol .line { margin: 0; padding: 5px 6px; border-radius: 6px; font-size: 13.5px; line-height: 1.55; display: grid; grid-template-columns: 44px auto; column-gap: 8px; }
+.lcol .line time { color: var(--mute); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 1px; grid-row: span 2; }
+#livefeed .line { grid-template-columns: 44px minmax(0, 1fr); }
+#livefeed .line b { font-weight: 700; font-size: 12.5px; }
+#livefeed .line b[data-p="douyin"] { color: var(--ink); }
+#livefeed .line b[data-p="weixin"] { color: #b88a00; }
+#livefeed .line b[data-p="xiaohongshu"] { color: #e0475c; }
+#livefeed .line b[data-p="bilibili"] { color: #1d9bd1; }
+#livefeed .line span { grid-column: 2; }
+.said .line span { grid-column: 2; }
+.lcol .line.gift { margin: 0; }   /* 礼物在信息流里不高亮 */
+:root[data-mode="dark"] .lcol .line.flash { background: rgb(245 185 46 / .3); }
+/* 右栏信息流：上面一排标签（全部 / 各平台 / 礼物 / 我说的话），下面一条一条，整栏自己上下滚 */
+.livefeed { min-height: 0; display: flex; flex-direction: column; padding: 14px 18px 0 12px; }
+.ftabs { flex: none; display: flex; flex-wrap: wrap; gap: 4px 20px; box-shadow: inset 0 -1px 0 var(--line); }
+.ftabs button { display: flex; align-items: baseline; gap: 5px; padding: 2px 0 8px; border: 0; border-radius: 0; border-bottom: 2.5px solid transparent; background: transparent; color: var(--mute); font-size: 15px; cursor: pointer; white-space: nowrap; }
+.ftabs button small { color: var(--mute); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.ftabs button:hover { color: var(--ink); }
+.ftabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--honey); }   /* 和直播管理信息流的标签一样 */
+#livefeed .lcol { flex: 1; min-height: 0; max-height: none; overflow-y: auto; padding: 8px 6px 32px 0; }
+#livefeed .line.me { grid-template-columns: 44px minmax(0, 1fr); }
+/* 窄的时候（比如嵌在 CatBox 右栏）：三块上下排，各按自己的高度，整页滚；信息流自己一屏高、里面滚 */
+@media (max-width: 900px) { .lsplit { display: none; } .livemain { display: flex; flex-direction: column; overflow-y: auto; } .livelist, .livedetail { flex: none; } .livefeed { flex: none; height: 85vh; } .livelist { border-right: 0; max-height: 30vh; overflow-y: auto; } .livedetail { overflow: visible; } .livefeed { border-left: 0; border-top: 1px solid var(--line); min-height: 70vh; } }
+
+.lday .lclock { font-weight: inherit; font-variant-numeric: tabular-nums; }
+/* 「提取口播」标签里的录像：竖屏录像按高度放，横屏的按宽度；下面一排是分段（OBS 切成好几段时才有） */
+.lplayer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px 0; }
+.lplayer:empty { display: none; }
+.lplayer video { display: block; width: 100%; max-height: 42vh; border-radius: 10px; background: #000; object-fit: contain; }
+.ltools { display: flex; align-items: center; gap: 8px; }
+.lfiles { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.lfiles button, .clipgo, .clipcut, .clipwhen { border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; background: transparent; color: var(--ink); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.lfiles button[aria-pressed="true"] { border-color: var(--honey); font-weight: 700; }
+.cliptop { display: flex; align-items: center; gap: 10px; }
+.cliperr { color: var(--mute); font-size: 12.5px; }
+.clipgo { padding: 6px 16px; border: 0; background: var(--honey); color: #1b1300; font-weight: 700; font-size: 13px; }
+.clipgo:disabled { background: var(--wash); color: var(--mute); cursor: default; }
+.clipgo[aria-busy="true"] { color: var(--ink); }
+/* 口播候选：一条一张，标题、等级、观点、时间（点了录像跳过去）、缺什么和风险、「剪这条」 */
+#livefeed .lcol.clips { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+.clip { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; justify-items: start; }
+.cliphead { display: flex; align-items: baseline; gap: 10px; width: 100%; }
+.cliphead b { font-size: 14.5px; line-height: 1.4; }
+.lvl { flex: none; margin-left: auto; font-size: 12px; color: var(--mute); }
+.lvl.l0 { color: #2f7d4f; font-weight: 700; }
+:root[data-mode="dark"] .lvl.l0 { color: #7fd3a0; }
+.clippoint { margin: 0; font-size: 13.5px; line-height: 1.55; }
+.clipnote { margin: 0; font-size: 12.5px; color: var(--mute); line-height: 1.5; }
+.clipwhen { padding: 2px 10px; color: var(--mute); }
+.clipwhen:hover, .lfiles button:hover, .clipcut:hover:not(:disabled) { border-color: var(--edge); color: var(--ink); }
+.clipcut { margin-top: 2px; font-weight: 700; }
+.clipcut:disabled { color: var(--mute); cursor: default; }

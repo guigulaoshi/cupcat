@@ -1,0 +1,117 @@
+{
+  "name": "自媒体",
+  "description": "自媒体工作台：多平台粉丝与互动数据、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑）和直播。",
+  "requiresTools": [
+    {
+      "id": "ffmpeg",
+      "optional": true
+    }
+  ],
+  "welcome": "这里管整个自媒体账号。可以：\n· 看各平台粉丝、播放和互动（「数据」页面），抓最新数据\n· 看直播记录、发布日历，管账号和平台设置\n· 开一条新视频或一场直播（左栏「+」）",
+  "en": {
+    "name": "Creator",
+    "description": "A creator desk: follower and engagement stats across platforms, a publishing calendar, past streams, account and platform settings, with each video (Edit) and live streaming underneath.",
+    "tabs": {
+      "stats": {
+        "name": "Stats",
+        "description": "Followers, views and engagement across platforms, plus the publishing calendar"
+      },
+      "lives": {
+        "name": "Past streams",
+        "description": "Viewer curve, comments, gifts, transcript and recording playback for each stream, plus pulling talk clips from recordings"
+      },
+      "settings": {
+        "name": "Settings",
+        "description": "Backup, platform accounts and publishing switches"
+      }
+    },
+    "welcome": "Manage the whole creator account here:\n· Check followers, views and engagement on every platform (Stats) and refresh the data\n· Review past streams and the publishing calendar; manage accounts and platform settings\n· Start a new video or live stream with “+”"
+  },
+  "connections": [
+    "google:drive",
+    "google:photos",
+    "google:youtube",
+    "bilibili",
+    "douyin",
+    "weixin",
+    "xiaohongshu",
+    "youtube-studio",
+    "tiktok"
+  ],
+  "icon": "icon.svg",
+  "iconMotion": {
+    "layers": [
+      {
+        "src": "icon-cup.png"
+      },
+      {
+        "src": "icon-head.png",
+        "motion": "shake",
+        "origin": "41.99% 46.88%",
+        "clip": "polygon(0% 0%, 100% 0%, 100% 37.11%, 78.12% 39.06%, 72.27% 43.36%, 66.99% 45.12%, 64.45% 45.9%, 56.64% 47.07%, 48.83% 47.66%, 41.02% 48.05%, 33.2% 47.66%, 25.39% 46.88%, 18.16% 45.12%, 13.67% 43.36%, 7.81% 38.09%, 0% 37.11%)"
+      }
+    ]
+  },
+  "requiresTemplates": [
+    "vibecut"
+  ],
+  "childrenIn": "videos",
+  "suggests": [
+    "vibecut"
+  ],
+  "groups": [
+    "草稿",
+    "定时",
+    "已发布"
+  ],
+  "tabs": [
+    {
+      "id": "stats",
+      "name": "数据",
+      "description": "各平台粉丝、播放和互动数据汇总，发布日历",
+      "url": "http://127.0.0.1:4319/accounts"
+    },
+    {
+      "id": "lives",
+      "name": "直播记录",
+      "description": "每场直播的人数走势、评论、礼物、转写和录像回放，从录像里提取口播",
+      "url": "http://127.0.0.1:4319/lives",
+      "mobile": false
+    },
+    {
+      "id": "settings",
+      "name": "设置",
+      "description": "备份、各平台账号和发布开关",
+      "url": "http://127.0.0.1:4319/settings",
+      "mobile": false
+    }
+  ],
+  "app": "{template}/media/app/shell.mjs",
+  "busy": "http://127.0.0.1:4319/api/live",
+  "services": [
+    {
+      "name": "自媒体服务",
+      "port": 4319,
+      "command": "CATBOX_CONNECTIONS=1 zsh {template}/media/scripts/start.sh server"
+    },
+    {
+      "name": "终端服务",
+      "port": 4359,
+      "command": "zsh {template}/media/scripts/start.sh term"
+    }
+  ],
+  "list": "node {template}/media/bin/videos.mjs",
+  "inventory": "node {template}/media/bin/inventory.mjs",
+  "test": {
+    "command": "npm test",
+    "push": "npm run test:all",
+    "cwd": "{template}/media"
+  },
+  "backup": {
+    "keep": [
+      ".local/media/media.sqlite3",
+      ".local/ai-cut/preferences.json",
+      ".local/ai-cut/layout.json"
+    ]
+  }
+}

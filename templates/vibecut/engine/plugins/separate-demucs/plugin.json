@@ -1,0 +1,16 @@
+{
+  "id": "separate-demucs",
+  "name": "人声分离",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "audio": { "rate": 44100, "stereo": true },
+  "apply": "sound",
+  "outputs": { "vocals": "人声", "music": "伴奏" },
+  "refuse": ["separate-demucs"],
+  "models": ["htdemucs"],
+  "license": "MIT",
+  "about": "把声音分成人声和伴奏（Demucs htdemucs），片段的声音换成其中一份"
+}

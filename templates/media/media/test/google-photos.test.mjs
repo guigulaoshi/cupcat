@@ -1,0 +1,146 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createPhotos } from '../manage/google-photos.mjs';
+import { createDrive } from '../common/google-drive.mjs';
+
+const json = (body, status = 200, headers = {}) => new Response(JSON.stringify(body), { status, headers });
+
+// 假的 Photos：记下收到的每一块，相册和条目放在内存里
+function fakePhotos({ processing = 0 } = {}) {
+  const albums = [], items = [], chunks = [];
+  let left = processing, upload = null;
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url), h = init.headers || {};
+    if (u.pathname === '/v1/albums' && init.method === 'POST') { const a = { id: `a${albums.length + 1}`, title: JSON.parse(init.body).album.title, productUrl: 'https://photos/album' }; albums.push(a); return json(a); }
+    if (u.pathname === '/v1/albums') { assert.equal(u.searchParams.get('excludeNonAppCreatedData'), 'true'); return json({ albums }); }
+    if (u.pathname === '/v1/uploads') { assert.equal(h['X-Goog-Upload-Protocol'], 'resumable'); upload = { size: Number(h['X-Goog-Upload-Raw-Size']), got: [] }; return new Response('', { headers: { 'x-goog-upload-url': 'https://up/session', 'x-goog-upload-chunk-granularity': '4' } }); }
+    if (url === 'https://up/session') { chunks.push({ cmd: h['X-Goog-Upload-Command'], offset: Number(h['X-Goog-Upload-Offset']), len: init.body.length }); upload.got.push(Buffer.from(init.body)); return new Response(h['X-Goog-Upload-Command'].includes('finalize') ? 'TOKEN' : ''); }
+    if (u.pathname === '/v1/mediaItems:batchCreate') {
+      const b = JSON.parse(init.body), n = b.newMediaItems[0];
+      assert.equal(n.simpleMediaItem.uploadToken, 'TOKEN');
+      const it = { id: `m${items.length + 1}`, filename: n.simpleMediaItem.fileName, description: n.description, productUrl: 'https://photos/item', albumId: b.albumId, mediaMetadata: { video: { status: 'PROCESSING' } } };
+      items.push(it); return json({ newMediaItemResults: [{ status: { message: 'Success' }, mediaItem: it }] });
+    }
+    if (u.pathname === '/v1/mediaItems:search') {
+      const b = JSON.parse(init.body);
+      for (const it of items) if (left-- <= 0) it.mediaMetadata.video.status = 'READY';
+      return json({ mediaItems: items.filter(i => i.albumId === b.albumId) });
+    }
+    throw new Error(`没想到的请求 ${url}`);
+  };
+  return { fetch, albums, items, chunks, body: () => Buffer.concat(upload.got) };
+}
+
+test('Photos：分块传进应用自己建的相册，相册里看到了就算核验完（不等转码）；再传同名的不重传', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'photos-'));
+  const file = path.join(dir, '成片.mp4'), data = Buffer.from('0123456789abcdefghij');
+  await writeFile(file, data);
+  const fake = fakePhotos({ processing: 2 });
+  const p = createPhotos({ access: async () => 'x', fetch: fake.fetch, chunk: 8, wait: async () => {} });
+  const r = await p.backup(file, { title: '网红成片' });
+  assert.equal(r.status, 'verified');
+  assert.equal(r.ready, true);
+  assert.equal(fake.albums.length, 1);
+  assert.deepEqual(fake.chunks.map(c => [c.cmd, c.offset, c.len]), [['upload', 0, 8], ['upload', 8, 8], ['upload, finalize', 16, 4]]);
+  assert.deepEqual(fake.body(), data);
+  const again = await p.backup(file, { title: '网红成片' });
+  assert.equal(again.already, true);
+  assert.equal(fake.items.length, 1);
+  assert.equal(fake.albums.length, 1);
+});
+
+test('Photos：能指定相册里的文件名；给了说明的，同名还得说明一样才算传过（不同视频的原片可能同名）', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'photos-'));
+  const file = path.join(dir, 'a.mov'); await writeFile(file, Buffer.from('x'));
+  const fake = fakePhotos();
+  const p = createPhotos({ access: async () => 'x', fetch: fake.fetch, chunk: 8, wait: async () => {} });
+  const one = await p.backup(file, { name: '新品开箱-sources-a.mov', description: '新品开箱 sources/a.mov sha256:1' });
+  assert.equal(one.name, '新品开箱-sources-a.mov');
+  assert.equal(fake.items[0].filename, '新品开箱-sources-a.mov');
+  assert.equal((await p.backup(file, { name: '新品开箱-sources-a.mov', description: '新品开箱 sources/a.mov sha256:1' })).already, true);
+  const other = await p.backup(file, { name: '新品开箱-sources-a.mov', description: '新品开箱 sources/a.mov sha256:2' });
+  assert.equal(other.already, false, '同名不同内容：再传一个');
+  assert.equal(fake.items.length, 2);
+});
+
+test('Photos：谷歌还在转码也算传好了；相册里看不到、或者谷歌报处理失败，才算没核验完', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'photos-'));
+  const file = path.join(dir, 'a.mp4');
+  await writeFile(file, 'abc');
+  const fake = fakePhotos({ processing: 1e9 });
+  const r = await createPhotos({ access: async () => 'x', fetch: fake.fetch, wait: async () => {} }).backup(file, { limit: -1 });
+  assert.equal(r.status, 'verified');
+  fake.items[0].mediaMetadata.video.status = 'FAILED';
+  const bad = await createPhotos({ access: async () => 'x', fetch: fake.fetch, wait: async () => {} }).backup(file, { limit: -1 });
+  assert.equal(bad.status, 'uploaded');
+  assert.match(bad.error, /失败/);
+});
+
+test('Drive：大文件分块传，每块带 Content-Range，中间回 308', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'drive-'));
+  await writeFile(path.join(dir, 'youtube-client.json'), JSON.stringify({ installed: { client_id: 'c' } }));
+  await writeFile(path.join(dir, 'drive-token.json'), JSON.stringify({ refresh_token: 'r', access_token: 'a', expires_at: Date.now() + 3600e3, scope: 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/photoslibrary.appendonly https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata' }));
+  const big = path.join(dir, 'big.bin'), size = 32 * 1024 * 1024 + 10;
+  await writeFile(big, Buffer.alloc(size, 7));
+  const ranges = [];
+  const fetch = async (url, init = {}) => {
+    if (url.includes('uploadType=resumable')) return new Response('', { headers: { location: 'https://up/drive' } });
+    if (url.includes('/files?')) return json({ files: [] });
+    if (url === 'https://up/drive') {
+      const r = init.headers['Content-Range']; ranges.push(r);
+      const end = Number(/-(\d+)\//.exec(r)[1]);
+      return end + 1 < size ? new Response('', { status: 308, headers: { range: `bytes=0-${end}` } }) : json({ id: 'f', md5Checksum: 'm', size: String(size) });
+    }
+    throw new Error(`没想到的请求 ${url}`);
+  };
+  const d = createDrive({ dir, fetch });
+  assert.equal((await d.status()).photos, true);
+  const r = await d.upload(big, 'p');
+  assert.equal(r.size, size);
+  assert.deepEqual(ranges, [`bytes 0-${32 * 1024 * 1024 - 1}/${size}`, `bytes ${32 * 1024 * 1024}-${size - 1}/${size}`]);
+});
+
+test('Drive：CatBox 里从平台取令牌和连接状态', async t => {
+  const before = process.env.CATBOX_CONNECTIONS;
+  process.env.CATBOX_CONNECTIONS = '1';
+  t.after(() => { if (before == null) delete process.env.CATBOX_CONNECTIONS; else process.env.CATBOX_CONNECTIONS = before; });
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), headers: init.headers || {} });
+    if (String(url).includes('/api/connections/token?')) return json({ access_token: 'platform-token', expires_at: Date.now() + 3600000 });
+    if (String(url).includes('/api/connections')) return json({ list: [{ id: 'google', connected: true, client: true, scopes: ['drive', 'photos'] }] });
+    throw new Error(`没想到的请求 ${url}`);
+  };
+  const d = createDrive({ dir: '/missing/local/google-keys', fetch });
+  assert.deepEqual(await d.status(), { client: true, authorized: true, photos: true, error: '' });
+  assert.equal(await d.access(['photos']), 'platform-token');
+  assert.ok(calls.every(x => x.headers['X-Catbox'] === '1'));
+  assert.match(calls.at(-1).url, /scopes=photos/);
+});
+
+test('Drive：平台连接按范围分行（google:drive / google:photos）也认得', async t => {
+  const before = process.env.CATBOX_CONNECTIONS;
+  process.env.CATBOX_CONNECTIONS = '1';
+  t.after(() => { if (before == null) delete process.env.CATBOX_CONNECTIONS; else process.env.CATBOX_CONNECTIONS = before; });
+  const list = [
+    { id: 'google:drive', kind: 'google', scope: 'drive', connected: true, client: true, error: '' },
+    { id: 'google:photos', kind: 'google', scope: 'photos', connected: false, client: true, error: '' },
+    { id: 'google:youtube', kind: 'google', scope: 'youtube', connected: true, client: true, error: '' },
+  ];
+  const fetch = async url => (String(url).includes('/api/connections') ? json({ list }) : (() => { throw new Error(String(url)); })());
+  const d = createDrive({ dir: '/missing/local/google-keys', fetch });
+  assert.deepEqual(await d.status(), { client: true, authorized: true, photos: false, error: '' });
+  const { googleScope } = await import('../common/catbox-connections.mjs');
+  assert.deepEqual(googleScope(list, 'youtube'), { client: true, connected: true, error: '' });
+  assert.deepEqual(googleScope([{ id: 'google', connected: true, client: true, scopes: ['drive'] }], 'photos'), { client: true, connected: false, error: '' });
+  assert.equal(googleScope([], 'drive'), null);
+});
+
+test('manage/part：脱离 CatBox 独立运行时 /api/connections 返回空列表而非 404', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../manage/part.mjs', import.meta.url), 'utf8');
+  assert.match(src, /url\.pathname === '\/api\/connections'\)\s*\{\s*if \(!usesCatboxConnections\(\)\) \{ send\(200, \{ list: \[\], standalone: true \}\); return true; \}/);
+});

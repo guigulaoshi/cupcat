@@ -1,0 +1,24 @@
+{
+  "plate": "你的名字",
+  "title": "",
+  "glyphs": "直播间观众弹幕互动频道",
+  "rooms": {
+    "douyin": "https://live.douyin.com/你的房间号",
+    "bilibili": "https://live.bilibili.com/你的房间号",
+    "xiaohongshu": "https://www.xiaohongshu.com/search_result/?keyword=你的小红书号&type=user",
+    "weixin": "https://channels.weixin.qq.com/platform",
+    "youtube": "https://www.youtube.com/@你的频道/live",
+    "tiktok": "https://www.tiktok.com/@你的账号/live"
+  },
+  "paper": {
+    "head": "直播日报"
+  },
+  "account": "你的名字",
+  "matchHints": "（可以不写）比如：通常先发视频号，第二天早上再发抖音、小红书、B站",
+  "platforms": [
+    "douyin",
+    "bilibili",
+    "xiaohongshu",
+    "weixin"
+  ]
+}

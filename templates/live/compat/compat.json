@@ -1,0 +1,25 @@
+{
+  "about": "这个模板在各家 Agent App 的兼容设置。改了这里跑 node platform/bin/compat-sync.mjs 重新生成 README.md 的表；CatBox「开发 › 依赖」里的小标和总表也读它。status：ok 可用、warn 有兼容限制、untested 未验证、no 不支持。没写 install/open 的用各家默认做法。",
+  "page": "直播",
+  "needs": "自媒体模板服务（templates/media，端口 4319）",
+  "hosts": {
+    "catbox": {
+      "status": "ok"
+    },
+    "claude-desktop": {
+      "status": "untested"
+    },
+    "doubao": {
+      "status": "untested"
+    },
+    "codex": {
+      "status": "untested"
+    },
+    "antigravity": {
+      "status": "untested"
+    },
+    "workbuddy": {
+      "status": "untested"
+    }
+  }
+}

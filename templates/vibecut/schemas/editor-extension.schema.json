@@ -1,0 +1,14 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "title":"vibecut OTIO metadata v1",
+ "type":"object",
+ "required":["version","canvas","assets","subtitles","render","archive"],
+ "properties":{
+  "version":{"const":1},
+  "canvas":{"type":"object","required":["width","height","fps","duration_seconds"],"properties":{"width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"fps":{"type":"number","exclusiveMinimum":0},"duration_seconds":{"type":"number","exclusiveMinimum":0}}},
+  "assets":{"type":"array","items":{"type":"object","required":["id","path","role","bytes","sha256"],"properties":{"id":{"type":"string","minLength":1},"path":{"type":"string","pattern":"^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"},"role":{"enum":["source","used_asset","font","final","cover"]},"bytes":{"type":"integer","minimum":0},"sha256":{"type":"string","pattern":"^[0-9a-f]{64}$"}}}},
+  "subtitles":{"type":"object","required":["format","content"],"properties":{"format":{"const":"ass"},"content":{"type":"string","pattern":"\\[Events\\]"}}},
+  "render":{"type":"object","required":["version"],"properties":{"version":{"const":1}}},
+  "archive":{"type":"object","required":["include_cache"],"properties":{"include_cache":{"const":false}}}
+ }
+}

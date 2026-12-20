@@ -1,0 +1,17 @@
+{
+  "name": "media",
+  "private": true,
+  "description": "自媒体：一个人做多平台直播用的本机工具",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "scripts/start.sh",
+    "test": "node --test $(ls test/*.test.mjs | grep -v -e /ui- -e /phone-)",
+    "test:phone": "node --test test/ui-m-edit.test.mjs",
+    "test:ui": "node --test test/ui-*.test.mjs",
+    "test:all": "node --test test/"
+  }
+}

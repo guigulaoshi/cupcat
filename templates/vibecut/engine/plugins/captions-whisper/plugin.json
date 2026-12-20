@@ -1,0 +1,14 @@
+{
+  "id": "captions-whisper",
+  "name": "识别字幕",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "mix",
+  "apply": "captions",
+  "params": { "lang": { "type": "string", "default": "zh", "name": "语言" } },
+  "models": ["whisper-large-v3-turbo-q5_0"],
+  "license": "MIT",
+  "about": "把成片的声音识别成字幕（whisper.cpp），放进一条新文字轨"
+}

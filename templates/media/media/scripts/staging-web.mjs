@@ -1,0 +1,29 @@
+// 试用版（前端）：在工作树里改了自媒体的页面（web/），不碰正在用的服务就能看。
+// 开一个转发口（默认 4519）：页面、脚本、样式从这份工作树的 web/ 给，接口和别的照转给正在用的自媒体服务（4319）；拿掉不许被嵌的头，嵌进 CatBox 试用版也能看。
+// 用法：node templates/media/media/scripts/staging-web.mjs [端口]（在工作树里跑），打开 http://127.0.0.1:4519/<页面>；改服务端代码的不在这里试。
+import http from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const port = Number(process.argv[2] || 4519);
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+// /accounts → web/accounts.html，/topbar.js → web/topbar.js；工作树里没有的照转
+async function local(p) {
+  const name = path.basename(p);
+  if (!/^[\w.-]+$/.test(name) || path.dirname(p) !== '/') return '';
+  for (const f of [name, `${name}.html`]) { const at = path.join(web, f); if (TYPES[path.extname(f)] && (await stat(at).catch(() => null))?.isFile()) return at; }
+  return '';
+}
+http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://x'), mine = req.method === 'GET' ? await local(u.pathname) : '';
+  if (mine) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(mine)], 'Cache-Control': 'no-store' }); return res.end(await readFile(mine)); }
+  const up = http.request({ host: '127.0.0.1', port: 4319, path: req.url, method: req.method, headers: { ...req.headers, host: '127.0.0.1:4319' } }, r => {
+    const h = { ...r.headers }; delete h['x-frame-options'];
+    if (h['content-security-policy']) h['content-security-policy'] = String(h['content-security-policy']).replace(/frame-ancestors[^;]*;?/g, '');
+    res.writeHead(r.statusCode, h); r.pipe(res);
+  });
+  up.on('error', () => { res.writeHead(502); res.end(); });
+  req.pipe(up);
+}).listen(port, '127.0.0.1', () => console.log(`试用版（前端）：http://127.0.0.1:${port}/`));

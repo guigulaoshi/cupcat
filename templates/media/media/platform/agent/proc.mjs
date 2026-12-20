@@ -1,0 +1,139 @@
+// 起一个按行说 JSON 的子进程（Claude 的 stream-json、Codex 的 app-server、ACP 都是这样），再在上面搭 JSON-RPC。
+// 驱动只管协议里的意思，进程、拆行、请求编号、对方发来的请求都在这里。
+import { execFileSync, spawn } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import path from 'node:path';
+
+// 子进程的环境：别把起这个服务的那个 Agent 的会话变量带进去；PATH 补上常见位置（从图形程序里起来时没有 Homebrew）
+export function agentEnv(base = process.env, extra = {}) {
+  const env = {};
+  for (const [k, v] of Object.entries(base)) {
+    if (/^(CLAUDE|ANTHROPIC)_/.test(k) || ['CLAUDECODE', 'AI_AGENT', 'BAGGAGE', 'CLAUDE_PID'].includes(k)) continue;
+    env[k] = v;
+  }
+  const parts = new Set([path.join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH || '').split(':').filter(Boolean), '/usr/bin', '/bin', '/usr/sbin', '/sbin']);
+  return { ...env, PATH: [...parts].join(':'), LANG: env.LANG || 'zh_CN.UTF-8', ...extra };
+}
+
+const MAX_LINE = 32 << 20;
+
+// 起的 Agent 进程都记一笔（进程编号 → 命令），各自单独一个进程组：收的时候连它开的子进程一起收；
+// 记在运行目录的文件里，终端服务意外退出留下的，下次启动时清掉（reapStale）
+const live = new Map();
+let book = '';
+const saveBook = () => { if (book) try { writeFileSync(book, JSON.stringify(Object.fromEntries(live))); } catch { /* 写不进去下次再写 */ } };
+const killGroup = (pid, sig) => { try { process.kill(-pid, sig); return true; } catch { try { process.kill(pid, sig); return true; } catch { return false; } } };
+export function usePidBook(file) { book = file; saveBook(); }
+// 上次留下、还活着、命令也对得上的进程组收掉；回收了几个
+export function reapStale(file) {
+  let old = {};
+  try { old = JSON.parse(readFileSync(file, 'utf8')); } catch { return 0; }
+  let n = 0;
+  for (const [pid, { cmd } = {}] of Object.entries(old)) {
+    let now = '';
+    try { now = execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { continue; }
+    if (cmd && now.includes(path.basename(cmd)) && killGroup(Number(pid), 'SIGKILL')) n++;
+  }
+  try { writeFileSync(file, '{}'); } catch { /* 下次再清 */ }
+  return n;
+}
+// 马上收掉所有 Agent 进程组（终端服务退出时）
+export function killAll() { for (const pid of live.keys()) killGroup(Number(pid), 'SIGKILL'); live.clear(); saveBook(); }
+
+// 退出时记进日志的一行：退出码、信号、它最后说的几行错误
+export function exitLine(info = {}) {
+  const tail = String(info.stderr || '').trim().split('\n').slice(-8).join(' ⏎ ');
+  return `退出：${info.error || `退出码 ${info.code ?? '无'}${info.signal ? `，信号 ${info.signal}` : ''}`}${tail ? `；最后的错误输出：${tail.slice(-1200)}` : ''}`;
+}
+
+// 起进程，一行一个 JSON 交给 onMessage；不是 JSON 的行交给 onText。write(对象) 写一行。
+export function spawnLines(command, args, { cwd, env = agentEnv(), onMessage, onText = () => {}, onExit = () => {}, onError = () => {} }) {
+  const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  if (child.pid) { live.set(String(child.pid), { cmd: command, at: Date.now() }); saveBook(); }
+  const forget = () => { if (live.delete(String(child.pid))) saveBook(); };
+  let buf = '', err = '', gone = false;
+  const take = line => {
+    line = line.trim();
+    if (!line) return;
+    let m;
+    try { m = JSON.parse(line); } catch { onText(line); return; }
+    try { onMessage(m); } catch (e) { onError(e); }
+  };
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', d => {
+    buf += d;
+    for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) { take(buf.slice(0, i)); buf = buf.slice(i + 1); }
+    // 一行长得离谱（没有换行一直来）：丢掉，别把内存撑爆
+    if (buf.length > MAX_LINE) { onText(`（丢掉一行 ${buf.length} 字的输出）`); buf = ''; }
+  });
+  // 退出前最后半行（没换行就退了）也要读
+  child.stdout.on('end', () => { if (buf) { take(buf); buf = ''; } });
+  child.stderr.on('data', d => { err = (err + d).slice(-4000); });
+  child.stdin.on('error', () => {});
+  child.on('error', e => { forget(); if (gone) return; gone = true; onExit({ code: null, error: e.code === 'ENOENT' ? `找不到命令 ${command}` : e.message, stderr: err }); });
+  // 它自己退了：它开的子进程（还在同一组里的）也收掉
+  child.on('exit', (code, signal) => { killGroup(child.pid, 'SIGKILL'); forget(); if (gone) return; gone = true; onExit({ code, signal, stderr: err }); });
+  return {
+    child,
+    write: obj => { if (!gone && child.stdin.writable) child.stdin.write(`${JSON.stringify(obj)}\n`); },
+    alive: () => !gone,
+    stderr: () => err,
+    kill: () => {
+      if (gone) return;
+      // 先关它的输入、请它退（整组），三秒还不退就硬收
+      child.stdin.end();
+      const hard = setTimeout(() => { if (!gone) killGroup(child.pid, 'SIGKILL'); }, 3000);
+      hard.unref();
+      killGroup(child.pid, 'SIGTERM');
+    },
+  };
+}
+
+// JSON-RPC：call 发请求等回答；notify 发通知；对方发来的请求交给 onRequest（回的值就是 result，抛错就回 error）；对方的通知交给 onNotify。
+// jsonrpc：ACP 要带 "jsonrpc": "2.0"，Codex 不带也认。
+export function createRpc({ command, args, cwd, env, jsonrpc = true, onNotify = () => {}, onRequest = async () => null, onExit = () => {}, onText }) {
+  let next = 0;
+  const pending = new Map();
+  const tag = jsonrpc ? { jsonrpc: '2.0' } : {};
+  const proc = spawnLines(command, args, {
+    cwd, env, onText,
+    onMessage: m => {
+      if (m.id != null && !m.method) {
+        const p = pending.get(m.id);
+        if (!p) return;
+        pending.delete(m.id);
+        if (m.error) p.reject(Object.assign(new Error(String(m.error.message || '出错了')), { code: m.error.code, data: m.error.data }));
+        else p.resolve(m.result);
+        return;
+      }
+      // 请求当场交给驱动（不挪到下一拍）：它跟后面紧跟着的通知（这一轮完了）先后不能乱
+      if (m.method && m.id != null) {
+        let got;
+        try { got = onRequest(m.method, m.params || {}, m.id); } catch (e) { got = Promise.reject(e); }
+        Promise.resolve(got).then(
+          result => proc.write({ ...tag, id: m.id, result: result ?? null }),
+          e => proc.write({ ...tag, id: m.id, error: { code: -32603, message: String(e?.message || e) } }));
+        return;
+      }
+      if (m.method) onNotify(m.method, m.params || {});
+    },
+    onExit: info => {
+      for (const p of pending.values()) p.reject(new Error(info.error || 'Agent 退出了'));
+      pending.clear();
+      onExit(info);
+    },
+  });
+  return {
+    proc,
+    call: (method, params) => new Promise((resolve, reject) => {
+      if (!proc.alive()) return reject(new Error('Agent 已经退出'));
+      const id = ++next;
+      pending.set(id, { resolve, reject });
+      proc.write({ ...tag, id, method, params });
+    }),
+    notify: (method, params) => proc.write({ ...tag, method, params }),
+    kill: () => proc.kill(),
+    alive: () => proc.alive(),
+  };
+}

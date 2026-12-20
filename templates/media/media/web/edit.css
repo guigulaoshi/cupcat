@@ -1,0 +1,91 @@
+/* 剪辑页：三栏——项目、终端、审片。分隔线和左栏条目的样子在 lives.css（.lsplit、.liveitem） */
+.editmain { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--eleft, 200px) 9px var(--emid, 560px) 9px minmax(0, 1fr); color: var(--ink); }
+.editlist { overflow-y: auto; padding: 8px 6px 16px 10px; }
+.editem { grid-template-columns: 30px minmax(0, 1fr) 8px; align-items: center; gap: 10px; padding: 6px 10px 6px 8px; }
+.editem .thumb { width: 30px; height: 40px; border-radius: 6px; object-fit: cover; background: var(--wash); }
+.editem .name { overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+/* 没有小图的：名字的头一个字；「新开」是一个加号 */
+.editem .thumb.letter { display: grid; place-items: center; color: var(--mute); font: 700 15px/1 var(--sans); }
+/* 「新开」点开以后的输入框 */
+.editnew { margin: 0 0 4px; padding: 6px 10px 6px 8px; }
+.editnew input { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 10px; background: var(--paper); color: var(--ink); font: inherit; }
+.editnew input:focus { outline: 2px solid var(--honey); outline-offset: 1px; }
+.editnew input[aria-invalid="true"] { border-color: var(--live); }
+/* 已经发布的头一条：上面一道线，和正在剪的隔开 */
+.edsec { display: flex; align-items: center; gap: 4px; width: 100%; margin: 12px 0 2px; padding: 8px 10px 4px; border: 0; border-top: 1px solid var(--line); background: none; color: var(--mute); font: 600 12px/1.2 var(--sans); text-align: left; }
+button.edsec { cursor: pointer; }
+button.edsec:hover { color: var(--ink); }
+.edsec .chev { display: inline-block; font-size: 14px; transition: transform .15s; }
+.edsec[aria-expanded="true"] .chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .edsec .chev { transition: none; } }
+.editem { position: relative; }
+/* Agent 在干活：整条底下一道蜂蜜色的光从左往右扫；在等你：右边实心点；在等别的东西（上传、后台任务、定时）：右边空心圈 */
+.editem[data-phase="run"] { background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--honey) 26%, transparent) 50%, transparent 70%) var(--wash); background-size: 300% 100%; animation: edit-run 2.2s linear infinite; }
+@keyframes edit-run { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .editem[data-phase="run"] { animation: none; background: color-mix(in oklab, var(--honey) 16%, transparent); } }
+.editem .on, .editem .hold { width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
+.editem .on { background: var(--honey); }
+.editem .hold { border: 2px solid var(--honey); }
+.editpane { min-width: 0; min-height: 0; display: flex; }
+.editpane { position: relative; }
+.editpane iframe { flex: 1; width: 100%; height: 100%; border: 0; background: var(--paper); }
+/* 中间的终端框：点开过的都叠在这儿，只有选中的那个露出来（不用 display: none——那样框没了大小，终端要重新排一遍） */
+.editpane iframe.term, .editpane iframe.view { position: absolute; inset: 0; }
+.editpane iframe.term[data-off], .editpane iframe.view[data-off] { visibility: hidden; pointer-events: none; }
+/* 拖分隔线时别让两个框把鼠标吃掉 */
+.editmain.dragging iframe { pointer-events: none; }
+@media (max-width: 900px) { .editmain { grid-template-columns: 1fr; grid-auto-rows: minmax(60vh, auto); overflow-y: auto; } .editlist { max-height: 30vh; } }
+/* 没有可接的会话时中栏只有一个「复活」按钮，居中 */
+.revive { position: absolute; inset: 0; display: grid; place-items: center; }
+.revive[hidden] { display: none; }
+.revive:not([hidden]) { align-content: center; gap: 14px; }
+.revnote { margin: 0; color: var(--mute); font-size: 15px; }
+.revnote[hidden] { display: none; }
+.revive button { border: 0; border-radius: 12px; padding: 12px 34px; background: var(--honey); color: #2b1f00; font-size: 17px; font-weight: 700; cursor: pointer; }
+.revive button:disabled { opacity: .55; cursor: progress; }
+/* 右栏：上面一排标签（最左「工具」，后面是开着的应用，× 关，能拖），下面是露着的那个应用；标签样式同直播记录信息流的标签（lives.css 的 .ftabs） */
+.editview { flex-direction: column; }
+.vtabs { flex: none; display: flex; align-items: stretch; gap: 2px; padding: 6px 10px 0; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line); }
+.vtabs::-webkit-scrollbar { display: none; }
+.vtabs[hidden] { display: none; }
+.vtab { position: relative; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 10px; border-bottom: 2.5px solid transparent; color: var(--mute); }
+.vtab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--honey); }
+.vtab button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.vtab .vlabel { padding: 4px 0 8px; font-size: 15px; white-space: nowrap; }
+.vtab:hover .vlabel { color: var(--ink); }
+.vtab[aria-selected="true"] .vlabel { font-weight: 700; }
+/* 剪辑标签上的版本：一个小胶囊，有几个版本时带个下拉三角 */
+.vtab .vver { margin: 0 0 4px 4px; padding: 1px 8px; border-radius: 99px; background: var(--wash); color: var(--ink); font-size: 12.5px; white-space: nowrap; }
+.vtab .vver[aria-haspopup]::after { content: ""; display: inline-block; margin-left: 5px; vertical-align: 2px; border: 4px solid transparent; border-top: 5px solid currentColor; border-bottom: 0; }
+.vtab .vver:hover { background: color-mix(in oklab, var(--honey) 22%, var(--wash)); }
+/* 在录的：没有 ×，换成一个红点（录完才关得掉） */
+.vtab[data-busy]::after { content: ""; width: 8px; height: 8px; margin: 0 6px 4px 6px; border-radius: 50%; background: #e5342b; }
+/* 换版本的小菜单 */
+.vmenu { position: absolute; z-index: 5; display: grid; min-width: 140px; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); box-shadow: 0 10px 26px rgb(0 0 0 / .16); }
+.vmenu[hidden] { display: none; }
+.rowmenu { position: fixed; z-index: 30; }
+.rowmenu button { padding-left: 12px; }
+.vmenu button { padding: 7px 12px 7px 28px; border: 0; border-radius: 7px; background: none; color: var(--ink); font: 14px/1.3 var(--sans); text-align: left; cursor: pointer; position: relative; }
+.vmenu button:hover, .vmenu button:focus-visible { background: var(--wash); outline: 0; }
+.vmenu button[aria-checked="true"]::before { content: ""; position: absolute; left: 11px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--honey); }
+/* 「工具」：一格一格的应用 */
+.vstage { flex: 1; min-height: 0; position: relative; }
+/* 右栏露出来的框还没加载完时转圈（框透明，转圈在它底下透出来）；没有框的（已归档）不转 */
+.vstage[data-loading]:not([data-blank])::before { content: ''; position: absolute; left: 50%; top: 40%; width: 26px; height: 26px; margin: -13px 0 0 -13px; background: url(/loading.svg) center / contain no-repeat; }
+
+/* 中栏顶上一条：选中的这条视频叫什么；终端框在它下面 */
+#editterm .midbar { position: absolute; top: 0; left: 0; right: 0; height: 40px; display: flex; align-items: center; padding: 0 18px; box-shadow: inset 0 -1px 0 var(--line); background: var(--paper); }
+#editterm .midtitle { margin: 0; min-width: 0; font-size: 15px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#editterm > iframe.term, #editterm > .revive { top: 40px; }
+/* 嵌进来的框高度写 auto 只有 150px：要明写减掉标题栏的高度 */
+#editterm > iframe.term { height: calc(100% - 40px); }
+#editterm .midbtn { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 8px; margin-left: -8px; border: 0; border-radius: 8px; background: none; color: var(--ink); cursor: pointer; }
+#editterm .midbtn:hover { background: var(--wash); }
+#editterm .midbtn .chev { flex: none; color: var(--mute); font-size: 17px; line-height: 1; transition: transform .12s; }
+#editterm .midbtn[aria-expanded="true"] .chev { transform: rotate(90deg); }
+#editterm .midinfo { position: absolute; top: 40px; left: 0; right: 0; z-index: 3; margin: 0; padding: 12px 18px 14px; display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; background: var(--paper); box-shadow: inset 0 -1px 0 var(--line), 0 8px 18px rgb(0 0 0 / .08); font-size: 13.5px; }
+#editterm .midinfo[hidden] { display: none; }
+#editterm .midinfo dt { color: var(--mute); }
+#editterm .midinfo dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#editterm .midinfo dd.sel { user-select: all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+@media (prefers-reduced-motion: reduce) { #editterm .midbtn .chev { transition: none; } }

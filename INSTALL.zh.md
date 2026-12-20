@@ -1,0 +1,48 @@
+# 安装 CupCat 自媒体
+
+CupCat 是 [猫窝 CatBox](https://github.com/guigulaoshi/catbox) 的一组模板：
+
+| 模板 | 目录 | 页面 | 是什么 |
+|---|---|---|---|
+| 自媒体 | `templates/media/` | 数据、直播记录、设置 | 上级模板：共享数据库和本机服务，各平台粉丝播放汇总，发布日历 |
+| 直播 | `templates/live/` | 直播、设置 | 「自媒体」下的对话：多平台同时开播（OBS），评论礼物汇成一条信息流并上屏 |
+| 剪辑 | `templates/vibecut/` | 剪辑、录像 | 「自媒体」下的对话，一个视频一段：Agent 驱动的剪辑和提词录像（OpenTimelineIO 时间轴）；离开猫窝也能单独跑 |
+| 审稿技能 | `skills/video-writing/` | — | 审口播稿：开头抓不抓人、结构顺不顺、依据够不够 |
+
+全部在你自己电脑上跑。平台登录和 Google 授权统一在猫窝「设置 › 连接」。
+
+## 环境
+
+- macOS、Node.js 22.5+、Python 3、[猫窝 CatBox](https://github.com/guigulaoshi/catbox)。Windows 上只有剪辑能用，单独跑（见 `templates/vibecut/SKILL.md`）。
+- 直播另需 OBS Studio（开 WebSocket 服务器并设密码）、obs-shaderfilter 插件，以及 `brew install mediamtx ffmpeg`。
+- 剪辑需要 `ffmpeg`；Agent 用你已登录的 Claude Code、Codex 或 Antigravity。
+
+## 安装
+
+```bash
+git clone https://github.com/guigulaoshi/cupcat.git $HOME/CupCat
+node $HOME/CupCat/install.mjs      # 链进正在用的这套 CatBox（在它的对话里跑就是那一套，否则 $HOME/CatBox），建「自媒体」对话（Windows 上只装剪辑）
+```
+
+在猫窝左栏打开「自媒体」对话：右栏的数据、直播记录、设置几页会自己把服务拉起来；直播、剪辑在它下面用「+ 新对话」建。先在「设置」里填主播资料和各平台直播间，再到猫窝「设置 › 连接」登录要用的平台。
+
+只用剪辑：`cd templates/vibecut && npm install && npm start`（见 [templates/vibecut/README.md](templates/vibecut/README.md)）。
+
+降噪（DeepFilterNet3）、人声分离、抠图、本地转写要用本机模型，默认没装：缺了 Agent 会跳过这一步并说明，剪口头禅、加字幕和导出照常。先看哪些就绪：
+
+```bash
+node templates/vibecut/features/check.mjs            # 列出每个功能就绪与否；show <id> 看安装方法
+```
+
+模型统一装在 `~/CatBox/tools/<名>/`，不进 Git。
+
+## 测试
+
+```bash
+cd templates/media/media && npm install && npm test        # 自媒体与直播（不联网、不碰真数据）
+cd templates/vibecut && npm install && npm test            # 剪辑
+```
+
+第三方声明见 `templates/vibecut/THIRD_PARTY_NOTICES.md`。许可：MIT。
+
+[English](INSTALL.md) · [回到 README](README.zh.md)

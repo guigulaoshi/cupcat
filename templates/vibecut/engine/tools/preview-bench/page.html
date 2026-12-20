@@ -1,0 +1,52 @@
+<!doctype html>
+<meta charset="utf-8">
+<canvas id="c" width="1080" height="1440"></canvas>
+<script>
+// 实测用的页面：跳帧量的是从设 currentTime 到这一帧真画出来（requestVideoFrameCallback）的时间；叠播量的是三个 <video> 一起放、每一帧往画布上画，一秒里画了多少帧、解码器丢了多少帧。
+const src = new URLSearchParams(location.search).get('video');
+const make = () => { const v = document.createElement('video'); v.src = src; v.muted = true; v.preload = 'auto'; v.playsInline = true; document.body.append(v); return v; };
+const ready = v => new Promise(r => v.readyState >= 2 ? r() : v.addEventListener('loadeddata', r, { once: true }));
+const frame = v => new Promise(r => v.requestVideoFrameCallback(() => r()));
+async function seekTimes(v, n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const t = Math.random() * (v.duration - 1);
+    const t0 = performance.now();
+    const shown = frame(v);
+    v.currentTime = t;
+    await new Promise(r => v.addEventListener('seeked', r, { once: true }));
+    await Promise.race([shown, new Promise(r => setTimeout(r, 1000))]);
+    out.push(performance.now() - t0);
+  }
+  out.sort((a, b) => a - b);
+  return { n, median: Math.round(out[n >> 1]), p90: Math.round(out[Math.floor(n * .9)]), max: Math.round(out.at(-1)) };
+}
+async function stacked(count, seconds) {
+  const vids = Array.from({ length: count }, make);
+  await Promise.all(vids.map(ready));
+  vids.forEach((v, i) => { v.currentTime = 5 + i * 7; });
+  await Promise.all(vids.map(v => new Promise(r => v.addEventListener('seeked', r, { once: true }))));
+  const c = document.getElementById('c'), g = c.getContext('2d');
+  const before = vids.map(v => v.getVideoPlaybackQuality());
+  const seen = vids.map(() => 0);
+  vids.forEach((v, i) => { const on = () => { seen[i]++; v.requestVideoFrameCallback(on); }; v.requestVideoFrameCallback(on); });
+  await Promise.all(vids.map(v => v.play()));
+  let draws = 0;
+  const t0 = performance.now();
+  await new Promise(r => { const tick = () => { vids.forEach((v, i) => { g.globalAlpha = i ? .5 : 1; g.drawImage(v, i * 40, i * 40, 1080 - i * 80, 1440 - i * 80); }); draws++; if (performance.now() - t0 < seconds * 1000) requestAnimationFrame(tick); else r(); }; requestAnimationFrame(tick); });
+  const elapsed = (performance.now() - t0) / 1000;
+  vids.forEach(v => v.pause());
+  const after = vids.map(v => v.getVideoPlaybackQuality());
+  return { count, seconds: +elapsed.toFixed(2), framesShownPerVideo: seen, dropped: after.map((q, i) => q.droppedVideoFrames - before[i].droppedVideoFrames), canvasDraws: draws };
+}
+async function bench() {
+  const v = make();
+  await ready(v);
+  await seekTimes(v, 3);
+  const seek = await seekTimes(v, 40);
+  v.remove();
+  const one = await stacked(1, 2);
+  const three = await stacked(3, 3);
+  return { userAgent: navigator.userAgent.match(/Chrome\/[\d.]+/)?.[0], seek, one, three };
+}
+</script>

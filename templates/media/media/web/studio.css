@@ -1,0 +1,702 @@
+/* 直播台。整页是屏幕能给出的最亮的白：这个应用全屏开在主播面前时，屏幕本身就是一盏柔光灯，所以底色只用 #fff
+   （要暖色就在 OBS 里摄像头的画面上加，见 obs.mjs 的 WARM，页面本身不调黄），
+   不跟系统深色模式走，深色的东西（预览画面、粗字）都尽量小、尽量少。结构靠留白和很淡的细线，不用色块和卡片。 */
+:root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --edge: #cfd2da; --wash: #f1f2f5; --honey-wash: #fff6dc; --honey-deep: #fde9b0; --honey: #f5b92e; --gift-wash: #fff5a6; --live: #e5342b; --go: #12a150;
+  --song: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", serif; --sans: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color-scheme: light; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }   /* 整页只有一屏，不滚动；要滚的只有各栏里面的列表 */
+body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* 顶上一条通栏，三栏都不通顶：
+   左边是自媒体的名字，右边紧跟着是 Agent 现在在干什么。三栏都从这条下面开始。 */
+.bar { flex: none; display: flex; align-items: center; gap: 28px; padding: 16px 32px 4px; min-width: 0; position: relative; }
+/* 标题栏右上角的齿轮：点开一张设置卡片，放不用直播中随手调的东西（比如背后用哪个 Agent）。 */
+/* 摄像头控制台里“抠像 RVM / 苹果”那一行：开关占中间，后面一小段状态字 */
+.matterow { grid-template-columns: 5.2em auto 1fr; }
+.matterow .segmented button { padding: 5px 10px; font-size: 13px; }
+.matterow output { font-size: 12px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.segmented { display: flex; padding: 3px; gap: 3px; border-radius: 12px; background: var(--wash); }
+.segmented button { flex: 1; padding: 8px 6px; border: 0; border-radius: 9px; background: transparent; font-size: 14px; color: var(--mute); }
+.segmented button.on { background: var(--paper); color: var(--ink); font-weight: 700; box-shadow: 0 1px 4px rgb(0 0 0 / .12); }
+.brand { flex: none; margin: 0; font: 900 21px/1 var(--song); letter-spacing: .06em; display: flex; align-items: center; gap: 9px; white-space: nowrap; }
+:root[data-cupcat="1"] .bar .brand { display: none; }
+:root[data-cupcat="1"] .bar { display: none; } /* 项目页已经有统一页签和设置，嵌入页不再占一整行放刷新按钮 */
+.brand .mark { width: 30px; height: 30px; margin: -6px 0 -6px -4px; }   /* 自媒体的图标，和程序坞里的是同一张 */
+.obsline { flex: none; margin: 0; padding-top: 8px; border-top: 1px solid var(--line); display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
+.obsline button, .orient button { white-space: nowrap; }   /* OBS 连没连上，旁边是打开它的入口；紧跟在摄像头那一行下面，不沉到左栏最下面 */
+.lamp { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12.5px; color: var(--mute); white-space: nowrap; }
+.lamp i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--edge); transform: translateY(-1px); }
+.lamp.on { color: var(--ink); }
+.lamp.on i { background: var(--go); border-color: var(--go); }
+@keyframes pulse { 50% { opacity: .35; } }
+
+/* 三栏：最左是直播画面、各平台、OBS；中间是直播时要按的操作（自己配图、特效；换下一条在预览的话题上点）；画面上的字直接在预览上改；右边是观众信息流。栏和栏之间一条很淡的竖线。 */
+/* 三栏的宽度能拖：栏和栏之间那条细线就是把手，按住左右拖；宽度记在这台电脑上，下次打开还是这么宽。双击那条线回到默认。 */
+main { flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: var(--mid, 300px) 17px var(--left, max(250px, calc(min(52vh, 520px) * 9 / 16))) 17px minmax(280px, 1fr); gap: 0 12px; padding: 12px 32px 24px; }
+.split { position: relative; cursor: col-resize; touch-action: none; }
+.split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 8px; width: 1px; background: var(--line); transition: background .15s ease, width .15s ease, left .15s ease; }
+.split:hover::after, .split.dragging::after, .split:focus-visible::after { background: var(--honey); width: 3px; left: 7px; }
+.split:focus-visible { outline: none; }
+body.resizing { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+.ops { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ops .quiet { line-height: 1.5; }
+.stage #camera { font-size: 14px; padding: 9px 12px; }
+/* 摄像头开关旁边一直有一个下拉，选用哪个摄像头。开关占大头，下拉在右边。 */
+/* 开关摄像头、转画面：图标按钮；下拉占剩下的地方。OBS 没连上时开关那个按钮写「打开 OBS」，不是图标。 */
+.camrow #lensbtn, .camrow #relens, .ttsrow #pen, .ttsrow #volbtn, .ttsrow #cdbtn, .ttsrow #danbtn { flex: none; width: 42px; height: 36px; padding: 0; display: grid; place-items: center; }   /* #camera 那条（写字时占满）优先级更高，这里也写上 id 才压得住 */
+.camrow #lensbtn svg, .camrow #relens svg, .ttsrow #pen svg, .ttsrow #volbtn svg, .ttsrow #cdbtn svg, .ttsrow #danbtn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 摄像头控制台（旋转、数码变焦取景、色调都在同一张弹出卡片里）：
+   一个图标按钮，点开在这一行上面弹出一张卡片：上面是摄像头原画面的小图（按现在的旋转、镜像摆，和直播里看到的方向一样），上面一个取景框，拖它选要哪一块；
+   下面变焦、色调两根滑杆，再下面旋转和复位取景。点卡片外面或按 Esc 收起。 */
+.camrow { position: relative; }
+.djtop { display: flex; gap: 8px; align-items: flex-start; }   /* DJ 台顶上：粘贴框 + 画笔 */
+.djtop #djq { flex: 1; min-width: 0; }
+.console { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 5; width: min(100%, 300px); display: grid; gap: 8px; padding: 10px; border-radius: 14px; background: var(--paper); border: 1px solid var(--edge);
+  box-shadow: 0 18px 44px rgb(0 0 0 / .32), 0 4px 12px rgb(0 0 0 / .14); }   /* 窄一点、阴影深一点：一眼看得出是浮在上面的一层 */
+.console[hidden] { display: none; }
+.framer { position: relative; width: 100%; height: 160px; margin: 0 auto;   /* 宽高由 studio.js 按画面比例算（横的竖的都不变形）、最高 190px */
+  overflow: hidden; border-radius: 10px; background: #14151a; }
+.raw { position: absolute; left: 50%; top: 50%; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.raw.dragging { cursor: grabbing; }
+.raw img { display: block; width: 100%; height: 100%; object-fit: fill; opacity: .75; pointer-events: none; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }   /* 小图本身不能被拖走（Mac 应用里按住拖图片会变成“把图片拖出去”，拖取景框就被打断了） */
+.frame { position: absolute; border: 2px solid var(--honey); border-radius: 4px; box-shadow: 0 0 0 999px rgb(0 0 0 / .45); cursor: move; }   /* 取景框：框里拖是挪，四个角拖是改大小，框外面按住拖是重新画一个 */
+.raw { cursor: crosshair; }
+.raw.dragging, .raw.dragging .frame { cursor: grabbing; }
+.grip { position: absolute; width: 12px; height: 12px; margin: -7px; border-radius: 3px; background: var(--honey); border: 2px solid var(--paper); box-shadow: 0 0 0 1px rgb(0 0 0 / .35); }
+.grip[data-corner="nw"] { left: 0; top: 0; cursor: nwse-resize; } .grip[data-corner="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+.grip[data-corner="ne"] { left: 100%; top: 0; cursor: nesw-resize; } .grip[data-corner="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+/* 特效：左栏摄像头那一行下面。一行一个特效（选中的那行左边实心圆点、底色灰），行尾齿轮展开它的设置：一行一项，左边名字、中间滑块、右边数；人物边缘那一行是三个按钮。 */
+/* 滤镜（一个按钮弹出菜单，每个滤镜是一个图标）：左栏一个「滤镜」按钮，写着现在用的是哪个；点开浮出一张图标格子（贴着按钮，放不下就往上开），
+   点一格就换；齿轮在格子右上角，展开的设置排在所有格子下面。点别处、按 Esc 收起。 */
+.lookbar { padding: 8px 4px 4px; border-top: 1px solid var(--line); flex: none; align-items: stretch; }
+.lookbar { display: flex; gap: 6px; }
+.lookbtn { flex: 1; min-width: 0; width: auto; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; font-size: 14px; font-weight: 600; }
+.lookbtn .lookicon { width: 20px; height: 20px; }
+.lookbtn b { margin-left: auto; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lookbtn .caret { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s ease; }
+.lookbtn[aria-expanded="true"] .caret { transform: rotate(180deg); }
+.lookicon { flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.looks { position: fixed; z-index: 40; width: min(540px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 12px;
+  border-radius: 16px; background: var(--paper); border: 1px solid var(--line); box-shadow: 0 12px 36px rgb(0 0 0 / .22), 0 2px 8px rgb(0 0 0 / .12); }
+.looks[hidden] { display: none; }
+.look { position: relative; border-radius: 12px; min-height: 84px; overflow: visible; outline: 2px solid transparent; outline-offset: 2px; transition: outline-color .15s ease; }
+.look.on { outline-color: var(--ink); }
+.lookpick { width: 100%; height: 100%; min-height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 10px 6px 8px; border: 0; border-radius: 12px; background: transparent; color: inherit; font: inherit; font-size: 13.5px; line-height: 1.2; text-align: center; }
+.lookpick .lookicon { width: 28px; height: 28px; }
+/* 每格上面是这套特效的直播画面截图（scripts/look-shots.mjs 截的，16:9），下面一条是名字（底色、字体照这套特效）；没有截图时退回线条小图标 */
+.lookshot { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px 10px 0 0; background: #000; }
+.lookshot ~ .lookicon { display: none; }
+.lookpick:has(.lookshot) { padding: 0 0 8px; gap: 7px; justify-content: flex-start; }
+.look:has(.lookshot) .lookgear { top: 5px; right: 5px; color: #fff; background: rgb(0 0 0 / .45); opacity: 1; }
+.look:has(.lookshot) .lookgear:hover, .look:has(.lookshot) .lookgear[aria-expanded="true"] { background: rgb(0 0 0 / .7); }
+.lookpick span { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; word-break: break-all; }   /* 名字长的折成两行，不截断 */
+.lookgear { position: absolute; top: 2px; right: 2px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; color: inherit; opacity: .8; }
+.lookgear svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.lookgear:hover, .lookgear[aria-expanded="true"] { opacity: 1; background: rgb(255 255 255 / .18); }
+/* 每一行照自己那个特效的样子，颜色也用那个特效的色调：
+   黑客帝国——黑底、雨的绿、等宽字，淡淡一层竖条像数字雨；博主小讲堂——墨绿黑板、黄粉笔手写字、底下一道木头槽。 */
+.look[data-theme="matrix"] { background: repeating-linear-gradient(90deg, rgb(77 255 145 / .07) 0 2px, transparent 2px 13px), #04120a; color: #4dff91; }
+.look[data-theme="matrix"] .lookpick { font-family: "SF Mono", Menlo, monospace; font-weight: 700; letter-spacing: .04em; text-shadow: 0 0 8px rgb(77 255 145 / .55); }
+.look[data-theme="board"] { background: radial-gradient(120% 140% at 30% 20%, #3d5245 0, #26352c 70%); color: #f6d36b; box-shadow: inset 0 -5px 0 #8a5f36; }
+.look[data-theme="board"] .lookpick { font-family: "Hannotate SC", "HanziPen SC", "Kaiti SC", cursive; font-size: 15px; font-weight: 700; }
+/* 魔镜、星空没有可调的（背景是做好的视频），不放齿轮 */
+.look[data-theme="mirror"] .lookgear, .look[data-theme="night"] .lookgear { display: none; }
+.lookset { grid-column: 1 / -1; order: 1; display: grid; gap: 4px; padding: 6px 4px 2px; border-top: 1px solid var(--line); }
+/* 星空：深蓝夜空里几颗星、宋体银白 */
+.look[data-theme="night"] { background: radial-gradient(circle at 72% 28%, #fff 0 1px, transparent 1.6px), radial-gradient(circle at 58% 70%, #cfe0ff 0 1px, transparent 1.6px), radial-gradient(circle at 86% 62%, #fff 0 .8px, transparent 1.4px), radial-gradient(circle at 92% 24%, #fffbe0 0 2.6px, transparent 3.2px), linear-gradient(160deg, #050a22, #16224e); color: #eef2ff; }
+.look[data-theme="night"] .lookpick { font-family: "Songti SC", serif; font-weight: 900; letter-spacing: .1em; text-shadow: 0 0 6px rgb(150 180 255 / .6); }
+/* 旧报纸：发黄的纸、棕墨、一点网点 */
+.look[data-theme="paper"] { background: radial-gradient(circle, rgb(60 40 15 / .22) 0 1px, transparent 1.4px) 0 0 / 5px 5px, radial-gradient(120% 90% at 30% 20%, #f1e3b8, #d6bd84); color: #2b2418; box-shadow: inset 0 0 0 1px rgb(90 60 20 / .5); }
+.look[data-theme="paper"] .lookpick { font-family: "Songti SC", serif; font-weight: 900; letter-spacing: .1em; }
+.look[data-theme="paper"] .lookgear { display: none; }
+/* 90年代：搪瓷白底、红边，暖黄的光 */
+.look[data-theme="retro"] { background: #f7f0dc; color: #a9231b; box-shadow: inset 0 0 0 2px #c4261d; }   /* 搪瓷白底、红字红边 */
+.look[data-theme="retro"] .lookgear { display: none; }
+.look[data-theme="retro"] .lookpick { font-family: "Heiti SC", "PingFang SC", sans-serif; font-weight: 900; letter-spacing: .06em; text-shadow: 0 1px 0 #fff; }
+/* 上电视：老电视台的深蓝、白字 */
+.look[data-theme="tv"] { background: linear-gradient(180deg, #1c3f8f, #12295f); color: #fff; box-shadow: inset 4px 0 0 #e2312a; }
+.look[data-theme="tv"] .lookpick { font-family: "Heiti SC", "PingFang SC", sans-serif; font-weight: 900; letter-spacing: .08em; }
+.look[data-theme="tv"] .lookgear { display: none; }
+/* 黑白：钢笔排线和粗墨线 */
+.look[data-theme="noir"] { background: radial-gradient(circle, rgb(0 0 0 / .28) 0 1px, transparent 1.4px) 0 0 / 5px 5px, linear-gradient(180deg, #f1efe8, #bdbab2); color: #111; box-shadow: inset 0 0 0 2px #111; }
+.look[data-theme="noir"] .lookpick { font-family: "Songti SC", serif; font-weight: 900; letter-spacing: .12em; }
+.look[data-theme="noir"] .lookgear { display: none; }
+.look[data-theme="mirror"] { background: radial-gradient(70% 90% at 50% 40%, #6a3ca8, #22113f 75%); color: #fbefff; box-shadow: inset 0 0 0 2px #c49a4a; }   /* 魔镜：深紫、铜边、霓虹字 */
+
+.look[data-theme="mirror"] .lookpick { font-family: "Kaiti SC", serif; font-weight: 700; text-shadow: 0 0 6px #d17bff, 0 0 12px #a24bff; }
+.lookset[hidden] { display: none; }
+.lookset .knob { grid-template-columns: 5.2em 1fr 2.8em; font-size: 12.5px; }
+.lookset .knob input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: var(--ink); }
+.lookset .edges { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mute); }
+.lookset .edges > span { width: 5.2em; flex: none; }
+.lookset .edges .segmented { flex: 1; } .lookset .edges .segmented button { padding: 5px 4px; font-size: 12.5px; }
+.knob { display: grid; grid-template-columns: 2.6em 1fr 3.2em; align-items: center; gap: 8px; font-size: 13px; color: var(--mute); }
+.knob output { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); }
+#zoom { width: 100%; accent-color: var(--ink); }
+.console-actions { display: flex; align-items: center; gap: 14px; }
+.console-actions button.icon { width: 42px; height: 38px; padding: 0; display: grid; place-items: center; }
+.console-actions button.icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* 色调是一根滑杆，不是几个按钮：左边偏冷（淡蓝）、中间原色、右边偏暖（暖黄），轨道就画着这条渐变。 */
+#tintpick { flex: 1; min-width: 0; height: 30px; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; }
+#tintpick::-webkit-slider-runnable-track { height: 12px; border-radius: 6px; background: linear-gradient(90deg, #c4d9ff, #ffffff 50%, #ffcb5e); box-shadow: inset 0 0 0 1px var(--edge); }
+#tintpick::-webkit-slider-thumb { -webkit-appearance: none; width: 24px; height: 24px; margin-top: -6px; border-radius: 50%; background: var(--tint, #fff); border: 2px solid var(--ink); }
+#tintpick:focus-visible { outline: none; } #tintpick:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--honey); }
+/* 第二行（摄像头）：开关 + 选摄像头；第三行（麦克风）：小图标 + 选麦克风 + 实时波形。 */
+.devrow { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.camrow #camera { flex: none; }
+.camrow #camera:not(.icon) { flex: 1 1 auto; }
+.camrow #camera.icon { width: 42px; height: 36px; padding: 0; display: grid; place-items: center; }
+.camrow #camera.icon svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#micbtn { flex: none; width: 42px; height: 36px; padding: 0; display: grid; place-items: center; }
+#micbtn svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#micbtn.quiet-mic { background: var(--wash); border-color: var(--edge); color: var(--mute); }   /* 选的设备不在了：灰（开着就是绿，不看有没有声音） */
+.microw #mic { flex: 0 1 45%; }
+#micwave { flex: 1 1 0; min-width: 0; height: 36px; border-radius: 10px; background: var(--wash); }
+#lens, #mic { flex: 1 1 0; width: 0; min-width: 0; height: 36px; font: inherit; font-size: 13.5px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 12px; padding: 0 10px; text-overflow: ellipsis; cursor: pointer; }
+#lens:hover:not(:disabled), #mic:hover:not(:disabled) { border-color: var(--ink); }
+#lens:disabled, #mic:disabled { opacity: .4; cursor: default; }
+/* 预览上的三块热区：平时看不见；鼠标移上去（或键盘聚焦）描一圈蜂蜜色的虚线，右上角出几个小按钮。改字的小框是一张白卡片，开在热区下面。 */
+#zones[hidden], #editor[hidden], .zone [hidden] { display: none; }
+.zone { position: absolute; left: 4%; right: 4%; border-radius: 8px; outline: 1.5px dashed transparent; cursor: pointer; }
+.zone:hover, .zone:focus-within, .zone:focus-visible { outline-color: var(--honey); background: rgb(245 185 46 / .14); z-index: 2; }
+.zone .tools { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: none; gap: 4px; }
+.zone:hover .tools, .zone:focus-within .tools, .zone:focus-visible .tools { display: flex; }
+/* 屏上有东西时，右上角改字、朗读、撤下三个图标一直露着 */
+
+.zone .tools button { font-size: 12px; line-height: 1; padding: 6px 9px; border-radius: 9px; border-color: transparent; box-shadow: 0 1px 6px rgb(0 0 0 / .35); white-space: nowrap; }
+.zone .tools button:hover { background: var(--honey); }
+/* 按钮是图标：方的一小块，线条图 */
+.zone .tools .ico, .zone .ico, .stickbox .ico { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; border: 0; background: var(--paper); color: var(--ink); box-shadow: 0 1px 6px rgb(0 0 0 / .35); cursor: pointer; }
+.zone .tools .ico[hidden] { display: none; }
+/* 屏上每一条一块：平时什么都不画；鼠标到了（或键盘聚焦）蜂蜜色虚线正好框住这一条，三个图标在它右上角 */
+.zone.item { border-radius: 4px; outline-offset: 3px; }
+.zone.item:hover, .zone.item:focus-within, .zone.item:focus-visible { background: none; outline: 2px dashed var(--honey); z-index: 3; }
+/* 图标骑在框的右上角上，一半在框外，少挡字 */
+.zone.item .tools { top: -16px; right: 0; transform: none; }
+/* 另写一句的那一块在最后一条下面：只有鼠标到了才露出笔 */
+.zone .ico:hover, .zone .ico[aria-pressed="true"] { background: var(--honey); color: #2b1f00; }
+.zone .ico svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#editor { position: absolute; left: 3%; right: 3%; z-index: 3; display: grid; gap: 6px; padding: 8px; border-radius: 14px; background: var(--paper); box-shadow: 0 6px 24px rgb(0 0 0 / .45); }
+#editor textarea { width: 100%; min-width: 0; resize: vertical; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 7px 9px; }
+#editor textarea:focus-visible { outline: 2px solid var(--honey); outline-offset: 1px; }
+#editor div { display: flex; align-items: center; gap: 12px; }
+#editor .hint { margin: 0; font-size: 12px; }
+/* 中间栏放不下时只在栏里滚，不带动整页。 */
+.ops { overflow-y: auto; }
+/* 中间栏分上下：上面是各平台热度的曲线图，下面是你说的话。
+   曲线的颜色是按“色弱也分得清”验证过的一组，不用各平台的品牌色（品牌色里两个太淡、一个太黑）；谁是谁靠图例里的平台标志和线尾的名字，不只靠颜色。 */
+/* 人数图一块垫很浅的灰底，和上下分开 */
+/* 灰底是直角、左右顶到两边的竖线，上下不画分隔线（灰底本身就把上下分开了）：
+   推流最后一行不画下边线，人数图下面那条拖动条平时不画线，鼠标移上去、拖着、聚焦时照旧显出蜂蜜色 */
+.heat { flex: 0 0 var(--heat, 38%); min-height: 150px; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding: 8px 20px 6px; margin: 0 -20px; border-radius: 0; background: var(--wash);
+  --p-douyin: #eda100; --p-bilibili: #2a78d6; --p-xiaohongshu: #eb6834; --p-weixin: #1baf7a; --p-youtube: #8b5cf6; --p-tiktok: #d1468f; }   /* 六平台（含 YouTube、TikTok）：相邻两色色弱也分得清；六条线两两全分开做不到，所以线尾标名字、悬停有数 */
+.heat-title { margin: 0; min-height: 24px; font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+/* 人数图「上屏」：标题右边一个小钮，上屏着时是蜂蜜色 */
+.heat-cast { margin-left: auto; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 8px; }
+.heat-cast[aria-pressed="true"] { background: var(--honey); border-color: var(--honey); }
+.heat-title span { margin-left: 6px; font-size: 12.5px; font-weight: 600; color: var(--mute); font-variant-numeric: tabular-nums; }
+#heat-svg .sum { fill: var(--ink); font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }   /* 合计：图里面右上角 */
+.heat-plot { position: relative; flex: 1; min-height: 0; }
+#heat-svg { display: block; width: 100%; height: 100%; overflow: visible; }
+#heat-svg .grid { stroke: var(--line); stroke-width: 1; }
+#heat-svg .axis { fill: var(--mute); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+#heat-svg .band { stroke: var(--paper); stroke-width: 1; stroke-linejoin: round; opacity: .9; }   /* 层和层之间一道白缝 */
+#heat-svg .total { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linejoin: round; opacity: .55; }   /* 最上面那条边：几个平台加起来的总人数 */
+#heat-svg .end { stroke: var(--paper); stroke-width: 2; }
+#heat-svg .name { fill: var(--ink); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#heat-svg .cross { stroke: #9a9eab; stroke-width: 1; }
+.heat-tip { position: absolute; top: 4px; pointer-events: none; padding: 6px 9px; border-radius: 10px; background: var(--paper); border: 1px solid var(--edge); box-shadow: 0 4px 14px rgb(0 0 0 / .12); font-size: 12px; line-height: 1.5; white-space: nowrap; z-index: 2; }
+.heat-tip[hidden] { display: none; }
+.heat-tip i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.heat-tip b { font-variant-numeric: tabular-nums; }
+.heat-tip .sum { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--line); }
+/* 曲线图和转写之间那条线：按住上下拖。 */
+.hsplit { flex: none; position: relative; height: 15px; cursor: row-resize; touch-action: none; }
+.hsplit::after { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 1px; background: var(--line); transition: background .15s ease, height .15s ease, top .15s ease; }
+.push li:last-child { border-bottom: 0; }
+.hsplit:not(:hover, .dragging, :focus-visible)::after { background: transparent; }
+.hsplit:hover::after, .hsplit.dragging::after, .hsplit:focus-visible::after { background: var(--honey); height: 3px; top: 6px; }
+.hsplit:focus-visible { outline: none; }
+body.resizing-rows { cursor: row-resize; user-select: none; -webkit-user-select: none; }
+/* 我说的（语音转写）：信息流里的一页，占住剩下的高度，自己滚动；一段一条，上面一行小字是时间。 */
+.said { flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+.said[hidden], .filters[hidden], #stream-list[hidden] { display: none; }
+.said .hint { margin: 0; position: sticky; top: 0; background: var(--paper); padding-bottom: 6px; }
+#said { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+#said li p { margin: 0; font-size: 14px; line-height: 1.6; }
+#said time { display: block; font-size: 11.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
+#said li.none { font-size: 13px; color: var(--mute); }
+.zone[hidden] { display: none; }
+/* 最左一栏：预览，下面是各平台一行一个，再下面是打开 OBS 的入口。现在的话题不在这里重复——它已经在预览的画面里了。 */
+.stage { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow: hidden; }   /* 宽度跟着这一栏走。整页只有一屏、不滚动：预览的大小由下面那条规则管 */
+
+/* 预览：只为看构图，故意做小——它是整页唯一一大块深色。 */
+/* 预览上方一行小字：Agent 现在在干什么。忙的时候圆点是蜂蜜色、一闪一闪；闲着是灰的。 */
+/* 版本切换：现在这个版本是深色实心的那一格。 */
+/* 页面切换是一排文件夹标签，坐在顶栏底下那道线上：没选的浅灰底，选中的白底、和下面连成一片，字是蜂蜜色；设置齿轮紧跟在这一排后面 */
+.bar:has(.modes:not([hidden]))::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--honey); z-index: 1; pointer-events: none; }   /* 横线压在没选的标签上面，选中的那格盖住它、和下面连成一片 */
+:root:not(.setting) .modes button[aria-selected="true"], .modes + .gear[aria-expanded="true"] { position: relative; z-index: 2; }
+.modes { flex: none; align-self: flex-end; display: flex; gap: 4px; margin-bottom: -4px; }
+.modes[hidden] { display: none; }
+.modes button { border: 1px solid var(--line); border-radius: 9px 9px 0 0; padding: 7px 20px 8px; background: var(--wash); font-size: 14px; color: var(--ink); white-space: nowrap; }
+.modes button[aria-selected="true"] { background: var(--paper); border-color: var(--honey); border-bottom-color: var(--paper); color: #a86a00; font-weight: 700; }
+:root[data-mode="dark"] .modes button[aria-selected="true"] { color: #f5b92e; }
+/* 标签不画焦点框（深色时是一圈白、还画到标签外面）；鼠标移上去只把字变成蜂蜜色，底色、边框不动 */
+.modes button:focus-visible, .modes + .gear:focus-visible { outline: none; }
+.modes button:not([aria-selected="true"]):hover, .modes + .gear:not([aria-expanded="true"]):hover { color: #a86a00; border-color: var(--line); }
+:root[data-mode="dark"] .modes button:not([aria-selected="true"]):hover, :root[data-mode="dark"] .modes + .gear:not([aria-expanded="true"]):hover { color: #f5b92e; }
+/* 设置齿轮也是这一排里的一格标签：和别的格一样的边、底、高，设置开着时是选中的样子 */
+.modes + .gear { align-self: flex-end; margin: 0 0 -4px -24px; width: 46px; height: var(--tabh, 37px); border: 1px solid var(--line); border-radius: 9px 9px 0 0; background: var(--wash); }
+.modes + .gear[aria-expanded="true"] { background: var(--paper); border-color: var(--honey); border-bottom-color: var(--paper); color: #a86a00; }
+:root[data-mode="dark"] .modes + .gear[aria-expanded="true"] { color: #f5b92e; }
+.modes + .gear svg { width: 19px; height: 19px; }
+.modes ~ .agent { font-size: 13.5px; }
+.modes:not([hidden]) ~ .agent { margin-left: -12px; }
+.agent { flex: 1; min-width: 0; margin: 0; display: flex; align-items: center; gap: 9px; min-height: 26px; font-size: 15px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.agent i { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--edge); }
+.agent.idle i { visibility: hidden; }   /* 没在直播时不写字，圆点也不出；位置留着，右边的东西不跟着跳 */
+.agent.busy { color: var(--ink); }
+.agent.busy i { background: var(--honey); animation: pulse 1.1s ease-in-out infinite; }
+/* 预览保持 9:16；宽度取“这一栏的宽”和“剩下的高度放得下的宽”里小的那个——栏拖宽了它跟着变大，但不会大到把下面的平台、摄像头开关挤出这一屏。
+   --under 是预览以外这一栏和页面上下要占的高度。 */
+.screen { position: relative; flex: none; align-self: center; width: min(100%, calc((100vh - var(--under, 548px)) * 9 / 16)); min-width: 120px; aspect-ratio: 9 / 16; border-radius: 18px; overflow: hidden; background: #000; }
+.screen img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.screen iframe.obsless { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; pointer-events: none; color-scheme: normal; }
+#nosignal { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 22px; text-align: center; font-size: 13px; color: #b9bcc6; background: #000; }
+#nosignal[hidden], button[hidden], form[hidden], .push .keys[hidden] { display: none; }
+
+.notice { margin: 0; font-size: 13px; color: #a8650a; }
+.notice:empty, .hint:empty { display: none; }
+.hint { margin: 4px 0 0; font-size: 12.5px; color: var(--mute); }
+button { font: inherit; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px; cursor: pointer; transition: transform .08s ease, background .15s ease, border-color .15s ease; }
+button:hover { border-color: var(--ink); }
+button:active { transform: scale(.97); }
+button:disabled { opacity: .4; cursor: default; }
+button.primary { background: var(--honey); border-color: var(--honey); font: 900 19px/1 var(--song); letter-spacing: .12em; padding: 14px; }
+button.quiet { border: 0; padding: 4px 0; font-size: 13px; color: var(--mute); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+button.quiet:hover { color: var(--ink); }
+button.primary:hover { background: #f8c64e; border-color: #f8c64e; }
+button.active { background: var(--live); border-color: var(--live); color: #fff; }
+button.on-air { background: var(--go); border-color: var(--go); color: #fff; }   /* 摄像头开着：绿；关着：红（button.active） */
+/* 推流：每个平台一行——标志、状态、开停按钮、贴码的小字入口；贴码的两个框平时收着。在推的那一行状态是红的。 */
+.push { flex: none; margin: 0; padding: 0; list-style: none; }   /* 上面不画分隔线，行和行之间的线还在；在中栏最顶上，不跟着曲线图、DJ 台伸缩 */
+.push li { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.push .head { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.push .logo { flex: none; }
+.push .status { flex: 1; min-width: 0; font-size: 12.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.push li.live .status { color: var(--live); font-weight: 700; }
+.push li.connecting .status { color: #a8650a; }
+.push li.failed .status { color: var(--live); white-space: normal; }
+.push li.cam .status { color: var(--ink); }
+.push .head .quiet:only-of-type:not([hidden]) { color: var(--ink); }
+.push .go { flex: none; font-size: 12.5px; padding: 5px 12px; border-radius: 99px; }
+.push .head .quiet { flex: none; font-size: 12.5px; padding: 2px 0; }
+.push .keys { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; padding: 6px 0 4px; }
+.push .keys input { grid-column: 1 / -1; min-width: 0; font: inherit; font-size: 13px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 7px 10px; }
+.push .keys input:focus-visible { outline: 2px solid var(--honey); outline-offset: 1px; }
+.push .keys button[type=submit] { justify-self: start; font-size: 13px; padding: 6px 16px; }
+.push .keys .quiet { justify-self: end; align-self: center; font-size: 12.5px; }
+
+/* 右边：几个平台的发言和礼物汇成一条，新的在上。 */
+.feed { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.logo { width: 18px; height: 18px; border-radius: 4px; vertical-align: -4px; }
+.tabs { display: flex; gap: 20px; }
+.tabs button { border: 0; border-radius: 0; padding: 2px 0 8px; font-size: 16px; color: var(--mute); border-bottom: 2.5px solid transparent; }
+.tabs button.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--honey); }
+/* 直播间窗口的标签，要看得出是标签：和前面的文字标签一模一样的高度、底线和选中的蜂蜜色下划线，只是字换成平台的标；
+   没选中的标是灰的，选中、悬停才是原色；接上了右上角一个绿点。和文字标签之间一道竖线隔开，竖线和字一样高。 */
+.tabs { align-items: stretch; flex-wrap: wrap; row-gap: 4px; box-shadow: inset 0 -1px 0 var(--line); }   /* 底下一整条细线：画在标签栏自己身上 */
+.tabs button { background: transparent; }   /* 按钮不带底色，不然会把那条细线一段一段盖掉 */
+.roomtabs { display: flex; gap: 20px; position: relative; padding-left: 20px; }
+.roomtabs::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 12px; border-left: 1px solid var(--edge); }
+.roomtabs[hidden] { display: none; }
+.roomtabs button { position: relative; display: flex; align-items: center; justify-content: center; min-width: 26px; padding: 2px 0 8px; }
+.roomtabs button .logo { display: block; width: 22px; height: 22px; filter: grayscale(1); opacity: .5; transition: filter .15s, opacity .15s; }
+.roomtabs button.on .logo, .roomtabs button:hover .logo { filter: none; opacity: 1; }
+.roomtabs button.live::after { content: ""; position: absolute; top: 0; right: -5px; width: 7px; height: 7px; border-radius: 50%; background: var(--go); box-shadow: 0 0 0 2px var(--paper); }
+.roombox { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.roombox[hidden] { display: none; }
+.roombar { display: flex; gap: 6px; align-items: center; }
+.roombar input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; color: var(--mute); background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 6px 10px; }
+.roombar input:focus { color: var(--ink); }
+.roombar button.icon { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; }
+.roombar button.icon:hover { background: rgb(0 0 0 / .07); }
+.roombar svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.roomslot { flex: 1; min-height: 0; border-radius: 12px; background: var(--wash); }
+.filters { display: flex; gap: 8px; align-items: center; padding: 12px 0 8px; }
+.filters select, .filters input { font: inherit; font-size: 13.5px; color: var(--ink); background: var(--paper); border: 1px solid var(--edge); border-radius: 10px; padding: 7px 10px; }
+.filters input { flex: 1; min-width: 0; }
+.filters .anon { display: flex; align-items: center; gap: 5px; flex: none; font-size: 13.5px; color: var(--ink); white-space: nowrap; cursor: pointer; }
+.filters .anon input { flex: none; width: 15px; height: 15px; margin: 0; padding: 0; accent-color: var(--honey); cursor: pointer; }
+.chip { font-size: 13px; padding: 6px 10px; border-radius: 99px; border-color: var(--ink); white-space: nowrap; }
+#stream-list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; }
+#stream-list li { display: grid; grid-template-columns: 62px 1fr; gap: 0 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+/* 发言最左边的「上屏」：平时很淡，鼠标到这一行才显出来；正在屏幕上的那句整行垫蜂蜜色，按钮一直亮着写「撤下」。 */
+#stream-list li.chat, #stream-list li.gift { grid-template-columns: 48px 62px 1fr; }
+#stream-list li.chat time, #stream-list li.gift time { grid-column: 2; grid-row: 1 / span 2; }
+#stream-list li.chat .who, #stream-list li.gift .who, #stream-list li.chat .say, #stream-list li.gift .say { grid-column: 3; }
+#stream-list .put { grid-column: 1; grid-row: 1 / span 2; align-self: center; justify-self: start; font-size: 12.5px; padding: 5px 11px; border-radius: 99px; color: var(--mute); opacity: .8; white-space: nowrap; }
+#stream-list li:hover .put, #stream-list .put:focus-visible, #stream-list .put.on { opacity: 1; color: var(--ink); }
+#stream-list .put.on { background: var(--honey, #f5b92e); border-color: var(--honey, #f5b92e); font-weight: 700; }
+/* 信息流里的礼物不高亮 */
+#stream-list li.pinned { background: var(--honey-wash); box-shadow: -10px 0 0 var(--honey-wash), 10px 0 0 var(--honey-wash); }
+.who { display: flex; align-items: center; gap: 7px; }
+#stream-list time { grid-row: span 2; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; padding-top: 3px; }
+.who, .say { margin: 0; }
+.who { font-size: 13px; color: var(--mute); }
+.who button { border: 0; padding: 0; border-radius: 0; font-weight: 700; color: var(--ink); }
+.who button:hover { text-decoration: underline; }
+.who .gave { box-shadow: inset 0 -.5em 0 var(--honey-deep); }            /* 送过礼的人：名字下面垫一道蜂蜜色 */
+.say { grid-column: 2; font-size: 15.5px; overflow-wrap: anywhere; }   /* 发言和礼物那两种行另有三列的排法：最左一列是「上屏」按钮 */
+li.gift .say { font-weight: 700; }
+li.gift .say span { color: #a8650a; font-variant-numeric: tabular-nums; }
+li.giver { padding: 12px 0; }
+li.giver .words { grid-column: 2; margin: 4px 0 0; padding: 0; list-style: none; font-size: 14px; color: #3d4049; }
+li.giver .words li { display: block; padding: 2px 0; border: 0; }
+li.giver .sum { grid-row: span 2; font: 900 17px/1.3 var(--song); font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) { main { grid-template-columns: 1fr; padding: 10px 16px 20px; } .split { display: none; } .stage { width: 100%; } .feed { min-height: 320px; } }
+@media (prefers-reduced-motion: reduce) {button { transition: none; } }
+
+/* —— DJ 台：中间栏下半，只放图片和视频，不放音频，没有搜索框 ——
+   一个大一点的框（虚线边，像一块“放这里”的地方），粘贴图片或链接就上黑板；下面是正在放的那一行（小图、名字和出处、暂停 / 撤下，视频还有进度条），再下面是音量和“我也听”。
+   整块能接住从访达、Chrome 拖进来的东西，拖上来时描一圈蜂蜜色。 */
+.ops .dj { flex: 1 1 0; min-height: 90px; display: flex; flex-direction: column; gap: 8px; border-radius: 12px; overflow-y: auto; }
+.dj.drop { outline: 2px dashed var(--honey); outline-offset: 4px; background: #fffaf0; }
+#djq { width: 100%; min-height: 96px; resize: none; font: inherit; font-size: 14px; line-height: 1.5; color: var(--ink); background: var(--wash); border: 1.5px dashed var(--edge); border-radius: 12px; padding: 36px 12px 12px; text-align: center; }   /* 占位字大约在框的中间 */
+#djq:empty::before { content: attr(data-hold); color: var(--mute); pointer-events: none; }
+#djq img { display: block; max-width: 100%; max-height: 180px; margin: 0 auto; border-radius: 8px; }
+#djq:focus-visible { outline: none; border-color: var(--honey); background: var(--paper); }
+.dj.working #djq { background: linear-gradient(90deg, var(--paper) 0%, var(--honey-wash) 50%, var(--paper) 100%) 0 0 / 200% 100%; animation: sweep 1.1s linear infinite; }
+@keyframes sweep { to { background-position: -200% 0; } }
+#djnote { margin: 0; }
+.dj-now { display: grid; gap: 6px; }
+.dj-now[hidden] { display: none; }
+.dj-now .lane { display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding: 7px 8px; border-radius: 12px; background: var(--honey-wash); }
+.dj-now .lane > img { width: 38px; height: 38px; border-radius: 8px; object-fit: cover; background: #14151a; }
+.dj-now .meta { min-width: 0; display: grid; line-height: 1.3; }
+.dj-now .meta b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dj-now .meta span { font-size: 11.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dj-now .tools { display: flex; gap: 2px; }
+.dj button.icon { width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; color: var(--ink); }
+.dj button.icon:hover { background: rgb(0 0 0 / .07); }
+.dj button.icon.on { background: var(--ink); color: var(--paper); }
+.dj button.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.dj input[type=range] { width: 100%; min-width: 0; margin: 0; accent-color: var(--ink); }
+.dj-now .lane.loading { background: var(--wash); }
+.dj-now .spin { width: 22px; height: 22px; margin: 8px; border-radius: 50%; border: 2.5px solid #e2c27a; border-top-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .dj.working #djq, .dj-now .spin { animation: none; } }
+
+/* 直播间报警：顶上那一条里一块红牌子（哪个平台、看到了什么），那个平台那一行的状态也写红。新出的报警闪三下。 */
+#alarm { flex: 0 1 auto; min-width: 0; max-width: 52vw; margin: 0; padding: 7px 14px; border-radius: 99px; background: var(--live); color: #fff; font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#alarm[hidden] { display: none; }
+#alarm.fresh { animation: alarm .5s ease-in-out 3; }
+@keyframes alarm { 50% { background: #ff8a80; transform: scale(1.04); } }
+.push li.alarm .status { color: var(--live); font-weight: 700; white-space: normal; }   /* 只是字红；顶上那条红牌子的样式只给 #alarm（写成 .alarm 的话这一行也会套上红底，红字就看不见了） */
+@media (prefers-reduced-motion: reduce) { #alarm.fresh { animation: none; } }
+
+/* DJ 台的预览：贴进来的那一个先在这里看（视频自带进度条和暂停），下面一行名字、出处和「上屏」大按钮；已经在黑板上就是绿底的「撤下」。 */
+.dj-pick { display: grid; gap: 6px; }
+.dj-pick[hidden] { display: none; }
+.dj-view { border-radius: 12px; overflow: hidden; background: #14151a; aspect-ratio: 16 / 10; display: grid; place-items: center; }
+.dj-view img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.dj-pick-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.dj-pick-bar .meta { min-width: 0; display: grid; line-height: 1.3; }
+.dj-pick-bar .meta b { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dj-pick-bar .meta span { font-size: 11.5px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#djgo { font: 900 16px/1 var(--song); letter-spacing: .1em; padding: 11px 18px; }
+#djgo.on-air { background: var(--go); border-color: var(--go); color: #fff; }
+/* 粘贴框：一行高、上下留一样的空，字在正中；底色比人数图那块还淡一半 */
+#djq { min-height: 46px; max-height: 240px; overflow-y: auto; box-sizing: border-box; padding: 11px 12px; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; background: color-mix(in srgb, var(--wash) 50%, var(--paper)); }
+.dj-now .tube-ghost[aria-pressed="true"] { color: #a8650a; background: var(--honey-wash); }   /* 后台播放中：按钮亮着，提醒视频还在放 */
+
+/* 画笔：预览上铺一张透明的画布（平时只显示笔迹、不挡鼠标；画画的时候它接住鼠标，十字光标，改字的热区收起来）；
+   预览下沿浮一条白色的小工具条：六个颜色圆点、三种粗细（圆点的大小就是笔的粗细）、撤一笔、清空。 */
+.inkpad { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; touch-action: none; }
+body.inking .inkpad { pointer-events: auto; cursor: crosshair; z-index: 4; }
+body.inking #zones { display: none; }
+.inkbar { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; padding: 5px 6px; border-radius: 12px; background: rgb(255 255 255 / .94); box-shadow: 0 4px 16px rgb(0 0 0 / .35); }
+.inkbar[hidden] { display: none; }
+.inkcolors, .inksizes { display: flex; gap: 3px; }
+.inkbar .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 2px solid rgb(0 0 0 / .15); }
+.inkbar .swatch.on { box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--ink); }
+.inkbar .size { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; display: grid; place-items: center; background: transparent; }
+.inkbar .size i { display: block; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .25); }
+.inkbar .size.on { background: var(--wash); }
+.inkbar button.icon { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; display: grid; place-items: center; background: transparent; }
+.inkbar button.icon:hover:not(:disabled) { background: rgb(0 0 0 / .07); }
+.inkbar button.icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 房间管理：名字后面的「管理」平时很淡，鼠标到这一行才显出来；点开是「禁言」「踢出」两个小按钮，点一次变红写「确认……」，再点才做。成没成写在名字后面。 */
+.who .mod, .who .mod-act { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--edge); color: var(--mute); background: var(--paper); }
+.who .mod { opacity: 0; }
+#stream-list li:hover .who .mod, .who .mod.on, .who .mod:focus-visible { opacity: 1; }
+.who .mod-act { color: var(--ink); }
+.who .mod-act.armed { background: var(--live); border-color: var(--live); color: #fff; }
+.who .mod-state { font-size: 11.5px; color: #a8650a; }
+.who .mod-state.done { color: var(--go); }
+.who .mod-state.failed { color: var(--live); }
+
+
+/* DJ 台的 YouTube：预览封面上一个红色播放标；正放着的那一行多一条进度条和时间。 */
+.dj-view { position: relative; }
+.tube-mark { position: absolute; left: 50%; top: 50%; width: 54px; height: 38px; transform: translate(-50%, -50%); border-radius: 10px; background: #ff0033; box-shadow: 0 2px 8px rgb(0 0 0 / .3); }
+.tube-mark::after { content: ""; position: absolute; left: 22px; top: 11px; border-style: solid; border-width: 8px 0 8px 13px; border-color: transparent transparent transparent #fff; }
+.tube-bar { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.tube-bar input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: #ff0033; }
+.tube-time { flex: none; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums; }
+.tube-vol { display: flex; align-items: center; gap: 8px; margin-top: 4px; color: var(--mute); }
+.tube-vol svg { flex: none; width: 16px; height: 16px; }
+.tube-vol input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: var(--ink); }
+.tube-volnum { flex: none; width: 2.2em; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.dj-now .tools { align-items: center; }
+.dj-now .tools button.stop { margin-left: 4px; padding: 5px 12px; border: 0; border-radius: 999px; background: var(--live); color: #fff; font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.dj-now .tools button.stop:hover { filter: brightness(.9); }
+
+/* 推流码那个钥匙按钮（点开是下拉，颜色和形状看得出有没有码）：有码——实心钥匙、绿；没码——空心钥匙、灰色虚线框。 */
+.push .head { position: relative; }
+.keybtn { flex: none; display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 0 6px 0 8px; border-radius: 9px; border: 1.5px dashed var(--edge); background: transparent; color: var(--mute); }
+.keybtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.keybtn svg.caret { width: 10px; height: 10px; stroke-width: 1.8; }
+.keybtn.has-key { border: 1.5px solid var(--go); background: color-mix(in srgb, var(--go) 14%, var(--paper)); color: var(--go); }
+.keybtn.has-key svg:not(.caret) circle { fill: currentColor; }
+.keybtn:disabled { opacity: .45; }
+
+/* 每个平台那一行最后的「?」：点开一个「怎么开播」的说明泡泡 */
+.helpbtn { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; border: 1.5px solid var(--edge); background: transparent; color: var(--mute); font-size: 13px; font-weight: 700; line-height: 1; }
+.helpbtn:hover, .helpbtn[aria-expanded="true"] { border-color: var(--ink); color: var(--ink); }
+.helppop { position: absolute; left: 8px; right: 8px; top: calc(100% + 6px); z-index: 9;   /* 和这一栏一样宽：中栏会滚动，超出去的部分会被裁掉 */
+   padding: 12px 14px; border-radius: 14px; background: var(--paper); box-shadow: 0 10px 28px rgb(0 0 0 / .18), 0 0 0 1px var(--line); font-size: 13px; line-height: 1.55; color: var(--ink); white-space: normal; }
+.helppop[hidden] { display: none; }
+.helppop b { display: block; font-size: 14px; margin-bottom: 6px; }
+.helppop ol { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
+.helppop p { margin: 8px 0 0; color: var(--mute); }
+
+/* 竖屏 / 横屏：OBS 那一行最右边两个连在一起的按钮，按下的那个是现在的；横屏时预览变成 16:9、铺满左栏宽 */
+.orient { margin-left: auto; display: inline-flex; border: 1px solid var(--edge); border-radius: 9px; overflow: hidden; }
+.orient button { border: 0; border-radius: 0; padding: 4px 10px; font-size: 12.5px; background: transparent; color: var(--mute); }
+.orient button + button { border-left: 1px solid var(--edge); }
+.orient button[aria-pressed="true"] { background: #f5b92e; color: #2b1f00; }
+.orient button:disabled { opacity: .45; }
+.screen.wide { width: 100%; aspect-ratio: 16 / 9; }
+
+/* 上屏的图、视频那一块，在画面上能拖动、能缩放：预览上一个虚线框，四个角是把手 */
+.stickbox { position: absolute; z-index: 3; box-sizing: border-box; border: 2px dashed rgb(245 185 46 / .9); border-radius: 6px; cursor: move; touch-action: none; background: rgb(245 185 46 / .06); }
+.stickbox:hover, .stickbox.dragging { background: rgb(245 185 46 / .16); }
+.stickbox[hidden] { display: none; }
+/* 贴图、视频的「撤下」：和屏上每条字的一样，鼠标指到框上才出，在框的右上角。 */
+.stickbox .ico { position: absolute; top: -16px; right: 10px; display: none; }
+.stickbox:hover .ico, .stickbox .ico:focus-visible { display: grid; }
+.stickbox .ico:hover { background: var(--honey); }
+.stickbox .ico svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.crowdbox { border-color: rgb(120 200 255 / .9); background: rgb(120 200 255 / .06); }   /* 人数图的框：蓝色虚线，和贴图的琥珀色分开 */
+.crowdbox:hover, .crowdbox.dragging { background: rgb(120 200 255 / .16); }
+.stickbox .corner { position: absolute; width: 14px; height: 14px; border-radius: 4px; background: var(--honey); box-shadow: 0 0 0 2px var(--paper); }
+.stickbox .corner[data-corner="nw"] { left: -8px; top: -8px; cursor: nwse-resize; } .stickbox .corner[data-corner="se"] { right: -8px; bottom: -8px; cursor: nwse-resize; }
+.stickbox .corner[data-corner="ne"] { right: -8px; top: -8px; cursor: nesw-resize; } .stickbox .corner[data-corner="sw"] { left: -8px; bottom: -8px; cursor: nesw-resize; }
+
+/* 推流码展开那一块：两格直接显示现在的地址和推流码（等宽字），改了自己存；右下角一小行“已保存” */
+.push .keys input { font-family: "SF Mono", Menlo, monospace; font-size: 12.5px; }
+.push .keys input[readonly] { color: var(--mute); background: var(--wash); }
+.push .keys .keynote { grid-column: 1 / -1; justify-self: end; min-height: 1em; font-size: 12px; color: var(--mute); }
+.keybtn[aria-expanded="true"] svg.caret { transform: rotate(180deg); }
+
+/* 推流码小窗（浮起来的小窗，不是把这一行撑开）：和「?」的泡泡一样浮在这一行下面、和中栏一样宽 */
+.push .keys.keypop { position: absolute; left: 8px; right: 8px; top: calc(100% + 6px); z-index: 9; padding: 12px 14px; border-radius: 14px; background: var(--paper); box-shadow: 0 10px 28px rgb(0 0 0 / .18), 0 0 0 1px var(--line); }
+.push .keys.keypop[hidden] { display: none; }
+.push .keys.keypop b { grid-column: 1 / -1; font-size: 14px; }
+
+.console.below { bottom: auto; top: calc(100% + 10px); }   /* 上面放不下（横屏的预览矮）就往下弹 */
+.framer { overflow: hidden; }   /* 框比原画面大时小图缩小，框整个在这一块里 */
+/* 两个弹出的小窗左右各收 8px：中栏会滚动，贴边的话框线和阴影会被切掉 */
+
+/* 画笔：预览画面右上角；颜色、粗细那一条从它往右打开，浮在整页上（studio.js 的 placeInkBar） */
+.screen .pen { position: absolute; top: 8px; right: 8px; z-index: 6; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 10px; border-color: transparent; background: var(--paper); box-shadow: 0 1px 6px rgb(0 0 0 / .35); }
+.screen .pen svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.screen .pen.on-air, .ttsrow #pen.on-air, .ttsrow #cdbtn.on-air, .ttsrow #danbtn.on-air { background: var(--honey); color: var(--honey-ink, #412402); }
+.inkbar { position: fixed; left: 0; top: 0; right: auto; bottom: auto; z-index: 20; flex-wrap: nowrap; box-shadow: 0 6px 20px rgb(0 0 0 / .18), 0 0 0 1px var(--line); }
+
+/* 各平台状态的颜色和小圆点：未开播、未设置等用不同颜色，一眼分得出；开播了是一跳一跳的绿点 */
+.push .status::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; background: currentColor; }
+.push li .status[data-tone="unset"] { color: #a3a7b2; font-weight: 400; }
+.push li .status[data-tone="unset"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }   /* 未设置：空心灰圈 */
+.push li .status[data-tone="off"] { color: #b7791f; font-weight: 500; }   /* 未开播：琥珀 */
+.push li .status[data-tone="wait"] { color: #b7791f; font-weight: 600; }
+.push li .status[data-tone="wait"]::before { animation: tone-blink 1s ease-in-out infinite; }
+.push li .status[data-tone="live"] { color: var(--go); font-weight: 700; }   /* 开播了：绿，点一跳一跳 */
+.push li .status[data-tone="live"]::before { animation: tone-throb 1.4s ease-out infinite; }
+.push li .status[data-tone="bad"] { color: var(--live); font-weight: 700; }   /* 出事了：红 */
+@keyframes tone-throb { 0% { box-shadow: 0 0 0 0 rgb(18 161 80 / .55); transform: scale(1); } 45% { transform: scale(1.25); } 100% { box-shadow: 0 0 0 7px rgb(18 161 80 / 0); transform: scale(1); } }
+@keyframes tone-blink { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .push li .status::before { animation: none !important; } }
+.push .status { padding: 5px 0 5px 6px; margin: -5px 0 -5px -6px; }   /* 给一跳一跳的绿点那一圈光留地方（这一格超出的部分会被裁掉） */
+
+/* 横屏时的直播台：上面一行是预览，横跨左栏和中栏；下面一行左栏、中栏各自照旧；右边信息流和中间那条分隔线从上到下 */
+body.wide-studio main { grid-template-rows: auto minmax(0, 1fr); }
+.widebox { grid-column: 1 / 4; grid-row: 1; min-width: 0; display: flex; justify-content: center; padding-bottom: 12px; }
+.widebox[hidden] { display: none; }
+.widebox { align-items: flex-start; }
+.widebox .screen.wide { width: min(100%, calc(50vh * 16 / 9)); height: auto; aspect-ratio: 16 / 9; align-self: flex-start; }   /* 高度照宽度算，固定 16:9，不被这一行撑成方块 */
+body.wide-studio .ops { grid-column: 1; grid-row: 2; }
+body.wide-studio .split[data-col="mid"] { grid-column: 2; grid-row: 2; }
+body.wide-studio .stage { grid-column: 3; grid-row: 2; }
+body.wide-studio .split[data-col="left"] { grid-column: 4; grid-row: 1 / 3; }
+body.wide-studio .feed { grid-column: 5; grid-row: 1 / 3; }
+
+/* 栏边不切东西：左栏、中栏会裁掉超出的部分（整页一屏不滚动），
+   特效那几行的阴影、两个小窗的阴影、贴边按钮被键盘选中时的焦点框都容易被切掉。两栏左右各让出 8px 给阴影和焦点框（伸进栏间的空隙里，内容位置不变）；
+   小窗的阴影收到 8px 以内；信息流列表左右留 4px；「竖屏｜横屏」的焦点框画在按钮里面。测试 ui.test.mjs 的“栏边不切东西”在几种状态下各扫一遍。 */
+.stage { padding-left: 8px; padding-right: 8px; margin-left: -8px; margin-right: -8px; }
+/* 中栏左右伸到两边那两条竖线（栏间 12px 空隙＋分隔条里线左右各 8px：20px），人数图的灰底才能左右顶到线；分隔条压在上面，照样能拖 */
+.ops { padding-left: 20px; padding-right: 20px; margin-left: -20px; margin-right: -20px; }
+.split { z-index: 1; }
+#stream-list { padding-left: 4px; padding-right: 4px; }
+.helppop, .push .keys.keypop { box-shadow: 0 8px 18px -8px rgb(0 0 0 / .28), 0 0 0 1px var(--line); }
+.orient button:focus-visible { outline-offset: -3px; }
+.console { box-shadow: 0 16px 16px -8px rgb(0 0 0 / .32), 0 3px 6px rgb(0 0 0 / .14); }   /* 摄像头控制台：阴影往下投、两边收在 8px 以内，不被左栏切掉（还是一眼看得出浮在上面） */
+/* 特效那几行之间留 10px：选中那一行的外框伸出 4.5px，行距太小就和下面一行重叠 */
+
+/* 发言左边两个上屏键「问」「答」 */
+#stream-list .puts { grid-column: 1; grid-row: 1 / span 2; align-self: center; display: flex; flex-direction: row; gap: 4px; }   /* 横着并排，不把这一条撑高 */
+#stream-list .puts .put { grid-column: auto; grid-row: auto; justify-self: auto; padding: 5px 0; width: 36px; text-align: center; }
+#stream-list li.chat { grid-template-columns: 48px 62px 1fr; }
+
+/* 弹窗（选透明背景前问一句）：盖住整个直播台的一层浅灰，中间一张卡片 */
+.modalbox { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgb(20 22 30 / .28); }
+.modalbox[hidden] { display: none; }
+.modalcard { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; box-sizing: border-box; padding: 18px 20px; border-radius: 18px; background: var(--paper); box-shadow: 0 20px 60px rgb(0 0 0 / .25); display: grid; gap: 10px; }
+.modalcard h2 { margin: 0 auto 0 0; font-size: 17px; }
+
+/* 透明背景那一格：没有截图，画一张示意——灰白棋盘格是“透明”，上面一句白字黑影，和直播画面上的字一个样子 */
+.clearshot { display: grid; place-items: center; background: repeating-conic-gradient(#cfd1d6 0 25%, #f2f3f5 0 50%) 50% / 14px 14px; }
+.clearshot b { font: 600 15px/1.2 "PingFang SC", sans-serif; color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / .9), 0 1px 6px rgb(0 0 0 / .7); }
+.look[data-theme="clear"] { background: #2a2c33; color: #fff; }
+.look[data-theme="clear"] .lookgear { display: none; }
+/* 确认框：一句话、两个按钮，「露出背景」是实心的那个 */
+.clearcard { width: min(420px, calc(100vw - 32px)); gap: 12px; }
+.clearcard h2 { margin: 0; font-size: 18px; }
+.clearcard p { margin: 0; color: var(--mute); }
+.clearbtns { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+.clearbtns button { font: inherit; font-weight: 600; padding: 8px 16px; border-radius: 10px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
+.clearbtns .clearyes { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+/* 重接摄像头：接的时候图标转着 */
+.camrow #relens.busy svg { animation: relens-spin 1s linear infinite; }
+@keyframes relens-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .camrow #relens.busy svg { animation: none; } }
+
+/* 能点的东西不显示成灰色：
+   灰色只留给点不了的（disabled 照旧半透明）和纯说明文字。这里压回黑字的：信息流的「问」「答」、上面那排「发言 / 礼物 / 送礼的人 / 我说的」、
+   「横屏 / 竖屏」没选中的那个、文字按钮、「?」、没有推流码的钥匙、设置齿轮、「管理」、各平台直播间的图标（用原色，不是黑白半透明）。
+   选中了哪个用别的办法看出来：标签和平台图标底下一道蜂蜜色的线、分段按钮白底加粗。 */
+button.quiet, .helpbtn, .keybtn, .tabs button, .segmented button, #stream-list .put, .who .mod { color: var(--ink); }
+#stream-list .put { opacity: 1; }
+.roomtabs button .logo { filter: none; opacity: 1; }
+.roomtabs button { border-bottom: 2.5px solid transparent; }
+.roomtabs button.on { border-bottom-color: var(--honey); }
+.orient button:not([aria-pressed="true"]) { color: var(--ink); }   /* 横屏 / 竖屏没选中的那个也能点：黑字；选中的是蜂蜜黄 */
+
+/* 白色 / 深色可以切换：默认白色——直播台全屏开在主播面前时屏幕就是一盏补光灯（见最上面）；
+   选深色就把这些颜色变量换一套，选的是哪个记在这台电脑上（studio.js 的 MODE_KEY）。预览画面、视频框本来就是黑的，不跟着变。 */
+:root[data-mode="dark"] { --paper: #16171c; --ink: #eceef2; --mute: #9da1ad; --line: #2c2f37; --edge: #474b56; --wash: #24262d; --honey-wash: #3b311c; --honey-deep: #5c4a1e; --gift-wash: #46400f; color-scheme: dark; }
+/* 深色底上蜜蜂的黑条纹、触角看不清：描一圈暖光 */
+:root[data-mode="dark"] .brand .mark { filter: drop-shadow(0 0 .8px rgb(255, 226, 150)) drop-shadow(0 0 7px rgba(245, 185, 46, .7)); }
+:root[data-mode="dark"] #stream-list .put.on, :root[data-mode="dark"] button.primary { color: #14151a; }   /* 蜂蜜色底上的字照旧是深的 */
+/* 页面白色 / 深色：顶栏最右边，样子和左边的版本切换一样；手机版 screen.css 里有一模一样的一份 */
+.tone { flex: none; display: flex; padding: 3px; gap: 3px; border-radius: 12px; background: var(--wash); }
+.tone button { border: 0; border-radius: 9px; padding: 6px 14px; background: transparent; font-size: 14px; color: var(--ink); white-space: nowrap; }
+.tone button[aria-pressed="true"] { background: #f5b92e; color: #2b1f00; font-weight: 700; }
+
+/* 顶栏第二层：这个 Tab 里的几页，跟在齿轮后面 */
+.pageswitch { flex: none; align-self: center; display: flex; padding: 3px; gap: 3px; margin-left: 14px; border-radius: 10px; background: var(--wash); }
+.pageswitch button { border: 0; border-radius: 8px; padding: 4px 14px; background: transparent; color: var(--ink); font-size: 13.5px; cursor: pointer; box-shadow: none; white-space: nowrap; }
+.pageswitch button[aria-pressed="true"] { background: #f5b92e; color: #2b1f00; font-weight: 700; }
+.modes:not([hidden]) ~ .pageswitch ~ .agent { margin-left: 0; }
+/* 放在页面左栏最上面的那一排（#pageslot）：靠左，不跟顶栏留空 */
+.pageslot { flex: none; display: flex; }
+.pageslot[hidden] { display: none; }
+.pageslot .pageswitch { margin-left: 0; flex: 1; min-width: 0; }
+/* 三页平分这一栏的宽：栏拖窄了按钮跟着缩，不挤出栏外 */
+.pageslot .pageswitch button { flex: 1 1 auto; min-width: 0; padding-left: 6px; padding-right: 6px; overflow: hidden; text-overflow: ellipsis; }
+.livelist .pageslot { margin-bottom: 12px; }
+
+/* 信息流停住时顶上浮出的“↑ N 条新的” */
+.feed { position: relative; }
+.newmore { position: absolute; left: 50%; transform: translateX(-50%); top: 0; z-index: 5; border: 0; border-radius: 999px; padding: 6px 14px; background: var(--ink); color: var(--paper); font-size: 13px; font-weight: 700; box-shadow: 0 6px 18px -6px rgb(0 0 0 / .4); cursor: pointer; }
+.newmore[hidden] { display: none; }
+/* Agent 觉得值得上屏的：名字前一个蜂蜜色小点，慢慢呼吸 */
+.sugdot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--honey); vertical-align: 1px; animation: sugbreathe 2.4s ease-in-out infinite; }
+@keyframes sugbreathe { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } }
+@media (prefers-reduced-motion: reduce) { .sugdot { animation: none; } }
+/* 朗读音量那一行：样式同 DJ 台的音量条 */
+.ttsrow { color: var(--mute); font-size: 13px; }
+.ttsrow .volpop { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+.ttsrow .volpop[hidden] { display: none; }
+#volbtn[aria-pressed="true"] { background: var(--wash); }
+#volbtn .mute, #volbtn.muted .wave { display: none; }
+#volbtn.muted .mute { display: inline; }
+.ttsrow input[type=range] { flex: 1; min-width: 0; margin: 0; accent-color: var(--ink); }
+.ttsrow output { flex: none; width: 2.2em; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* 发言左边的把手：按住拖到直播画面上，松在上面那块是「问」、下面那块是「答」。已经在屏上的那条还是「撤下」。 */
+#stream-list li.chat { grid-template-columns: 52px 62px 1fr; }
+/* 把手：很淡的底（不用亮黄），撑满这一条的高，宽一点，免得点错 */
+#stream-list .put.drag { align-self: stretch; justify-self: stretch; margin: -3px 6px -3px 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 10px; background: var(--wash); color: var(--ink); opacity: 1; cursor: grab; touch-action: none; }
+#stream-list .put.drag:hover { background: var(--line); }
+#stream-list .put.drag svg { width: 16px; height: 16px; fill: currentColor; stroke: none; opacity: .45; }
+#stream-list .put.drag:hover svg { opacity: .8; }
+body.dropping, body.dropping * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
+.dropghost { position: fixed; left: 0; top: 0; z-index: 100; pointer-events: none; width: max-content; max-width: 380px; display: grid; gap: 5px; padding: 10px 14px 11px; border-radius: 12px; background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px rgb(0 0 0 / .28), 0 0 0 1px var(--line); font-size: 13.5px; }
+.dropghost .ghost-who { margin: 0; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--mute); white-space: nowrap; }
+.dropghost .ghost-who b { overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.dropghost .ghost-said { margin: 0; font-size: 16px; line-height: 1.45; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+.drops { position: absolute; inset: 0; z-index: 6; }
+.drops[hidden] { display: none; }
+/* 拖着上屏时画面从中间分左右：左半边不朗读，右半边朗读；鼠标在落点里时所在那一半亮 */
+.drops i.side { position: absolute; top: 0; bottom: 0; width: 50%; box-sizing: border-box; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 7%; pointer-events: none; font-style: normal; color: rgb(255 255 255 / .8); }
+.drops i.side.quiet { left: 0; }
+.drops i.side.loud { right: 0; border-left: 2px dashed rgb(255 255 255 / .55); }
+.drops i.side svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; margin-right: 5px; }
+.drops i.side b { font-size: 14px; font-weight: 700; }
+.drops i.side svg, .drops i.side b { background: rgb(0 0 0 / .5); padding: 5px 0; }
+.drops i.side svg { padding: 5px 0 5px 10px; margin-right: 0; border-radius: 999px 0 0 999px; box-sizing: content-box; }
+.drops i.side b { padding: 6px 12px 6px 6px; border-radius: 0 999px 999px 0; line-height: 18px; }
+.drops i.side.on { background: rgb(245 185 46 / .16); color: #2b1f00; }
+.drops i.side.on svg, .drops i.side.on b { background: #f5b92e; }
+.drops div { position: absolute; left: 4%; right: 4%; box-sizing: border-box; margin: 4px 0; display: grid; place-items: center; border: 2px dashed rgb(255 255 255 / .9); border-radius: 14px; background: rgb(0 0 0 / .38); color: #fff; font-size: 22px; font-weight: 700; }
+/* 新添：整块是落点，不画框；里面那个虚线框就是这一条照画面上的样子缩小了写一遍，一行 12 个字，框多大它上屏就占多大 */
+.drops div.add { margin: 0; border: 0; background: none; display: block; place-items: normal; }
+.drops div.add .shape { position: static; margin: 0; display: block; width: 100%; place-items: normal; container-type: inline-size; padding: 0; border-radius: 10px; background: rgb(0 0 0 / .3); text-align: left; overflow: hidden; }
+.drops .shape p { margin: 0; font-size: calc(100cqw / 12); line-height: 1.3; font-weight: 800; overflow-wrap: anywhere; color: rgb(255 255 255 / .85); }
+.drops .shape p.shape-who { font-size: calc(100cqw / 12 * .62); margin-bottom: .3em; color: rgb(255 255 255 / .6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 画面那一层报了排法：框照它摆，正好贴着字——边画在外面（outline），不占地方、不挤字 */
+.drops div.add .shape.exact { position: absolute; right: auto; border: 0; border-radius: 4px; outline: 2px dashed rgb(255 255 255 / .9); outline-offset: 3px; background: none; overflow: visible; container-type: normal; }
+.drops div.add .shape.exact p { white-space: pre-line; overflow-wrap: anywhere; text-wrap: wrap; overflow: visible; text-overflow: clip; }
+.drops div.add.over .shape.exact { outline-color: #f5b92e; }
+.drops .shape .shape-in { position: absolute; left: 0; top: 0; right: auto; margin: 0; border: 0; border-radius: 0; background: none; display: block; transform-origin: 0 0; place-items: normal; }
+.drops div.add.over { background: none; }
+.drops div.add.over .shape { border-color: #f5b92e; background: rgb(245 185 46 / .28); }
+.drops div.add.over .shape p { color: #fff; }
+/* 替换那几块贴着屏上那一条，字小一点；盖在新添上面 */
+/* 平时只是一圈虚线，不盖住底下那条的字；鼠标到了才垫色、写「替换」 */
+.drops div.swap { margin: 0; font-size: 16px; z-index: 1; background: none; color: transparent; border-radius: 4px; border: 0; outline: 2px dashed rgb(255 255 255 / .55); outline-offset: 3px; }
+.drops div.swap.over { outline-color: #f5b92e; outline-style: solid; background: rgb(245 185 46 / .82); color: #2b1f00; }
+/* 上过屏的人：名字垫蜂蜜色的底，他们后面可能还有问题，再说话时一眼找得到 */
+.who .aired { padding: 0 6px; border-radius: 6px; background: var(--honey, #f5b92e); color: #2b1f00; box-shadow: none; }
+@media (max-width: 640px) { .stage { order: -1; } }
+
+/* 网页框常去的地方（web/places.js）：一排小按钮，自己加的和默认的一样，最后一个「＋」 */
+.places { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.places[hidden] { display: none; }
+.places .place { flex: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; background: var(--wash); color: var(--ink); font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.places .place:hover { background: var(--paper); border-color: var(--edge); }
+.places .place.add { padding: 4px 8px; background: transparent; }
+
+/* 倒计时：闹钟按钮点开是「多少分钟 + 开始」，数着的时候是「还剩多久 + 停」；到点了「停」变红。 */
+.ttsrow .cdpop { flex: 1; }
+.ttsrow .cdpop input { flex: none; width: 4.2em; height: 30px; padding: 0 6px; font: inherit; font-variant-numeric: tabular-nums; }
+.ttsrow .cdpop output { flex: 1; width: auto; text-align: left; font-size: 14px; font-weight: 700; color: var(--ink); }
+.ttsrow .cdpop button { flex: none; height: 30px; padding: 0 12px; }
+.ttsrow .cdpop.due button { background: #d8382c; border-color: #d8382c; color: #fff; }
+.ttsrow #cdbtn.due { background: #d8382c; color: #fff; }

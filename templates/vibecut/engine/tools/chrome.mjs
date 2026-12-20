@@ -1,0 +1,83 @@
+// 导出时要在后台无界面 Chrome 里画东西（字幕）：起一个只给它用的本机小服务（送剪辑的 web/、core/，再加上调用方给的文件），开一页空白页，回 run(表达式) 和 close()。
+// Chrome 按系统常见位置找（mac 的 Chrome.app、Windows 的 Chrome 或自带的 Edge、Linux 的 google-chrome/chromium），VIBECUT_CHROME 可以换。不出声、不弹窗；进程退出时连 Chrome 一起收掉。
+import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { createReadStream, existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { handle } from '../serve.mjs';
+
+// 本机能用的 Chrome 内核浏览器；找不到给 ''
+export function findChrome(env = process.env) {
+  if (env.VIBECUT_CHROME) return env.VIBECUT_CHROME;
+  const win = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
+  const list = process.platform === 'darwin'
+    ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', path.join(env.HOME || '', 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Chromium.app/Contents/MacOS/Chromium']
+    : process.platform === 'win32'
+      ? [...win.map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe')), ...win.map(d => path.join(d, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))]
+      : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'];
+  return list.find(f => f && existsSync(f)) || '';
+}
+const CHROME = findChrome();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// files：Map(地址 → 本机文件)，页面里 fetch、<img> 用得到
+export async function openPage({ files = new Map() } = {}) {
+  if (!CHROME) throw new Error('导出带文字的画面要用 Chrome（或 Edge），这台电脑上没找到；装上 Chrome 或设 VIBECUT_CHROME 指向它');
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/blank.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<!doctype html><meta charset="utf-8"><body></body>'); }
+    const file = files.get(url.pathname);
+    if (file) { res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }); return createReadStream(file).on('error', () => res.end()).pipe(res); }
+    if (!(await handle(req, res, url))) { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const profile = await mkdtemp(path.join(tmpdir(), 'vibecut-chrome-'));
+  const child = spawn(CHROME, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+  // 地址指到不存在或不能跑的文件：spawn 异步报 error，不接整个导出进程就崩了；记下来，下面等端口时马上报
+  let spawnErr = null;
+  child.on('error', e => { spawnErr = e; });
+  const kill = () => child.kill();
+  process.once('exit', kill);
+  let ws;
+  const close = async () => {
+    try { ws?.close(); } catch { /* 已经关了 */ }
+    child.kill(); process.removeListener('exit', kill);
+    await new Promise(r => server.close(r));
+    await sleep(100);
+    await rm(profile, { recursive: true, force: true }).catch(() => {});
+  };
+  try {
+    let port = 0;
+    for (let i = 0; i < 120 && !port && !spawnErr; i++) { await sleep(100); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
+    if (!port) throw new Error(spawnErr ? `导出要用的后台 Chrome 起不来（${CHROME}：${spawnErr.code || spawnErr.message}）` : '导出要用的后台 Chrome 没起来');
+    let target;
+    for (let i = 0; i < 40 && !target; i++) { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); if (!target) await sleep(100); }
+    ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
+    let n = 0;
+    const waiting = new Map();
+    ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } };
+    // 后台 Chrome 中途没了（崩了、被收了）或者一步两分钟还没回：这一步报错，不让导出一直卡着
+    let gone = null;
+    const fail = why => { gone ||= why; for (const done of waiting.values()) done({ gone }); waiting.clear(); };
+    child.once('exit', () => fail('导出要用的后台 Chrome 中途退出了'));
+    ws.onclose = () => fail('导出要用的后台 Chrome 断开了');
+    const send = (method, params = {}) => new Promise((resolve, reject) => {
+      if (gone) return reject(new Error(gone));
+      const id = ++n, timer = setTimeout(() => { waiting.delete(id); reject(new Error('后台 Chrome 两分钟没回话')); }, 120000);
+      waiting.set(id, m => { clearTimeout(timer); m.gone ? reject(new Error(m.gone)) : resolve(m); });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
+    const run = async expression => {
+      const r = (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result;
+      if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || '后台 Chrome 里出错');
+      return r?.result?.value;
+    };
+    await send('Page.enable');
+    await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/blank.html` });
+    for (let i = 0; i < 50 && !(await run(`document.readyState === 'complete' && location.pathname === '/blank.html'`).catch(() => false)); i++) await sleep(100);
+    return { run, close };
+  } catch (e) { await close(); throw e; }
+}

@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { EventEmitter } from 'node:events';
+import path from 'node:path';
+import { createMatte } from '../live/matte.mjs';
+
+// 假的 Python 进程：记下怎么起的，测试往它的标准输出里写报告、让它退出
+function fakeSpawn() {
+  const runs = [];
+  const spawnImpl = (cmd, args) => {
+    const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.killed = false;
+    p.kill = () => { p.killed = true; queueMicrotask(() => p.emit('exit', 0)); };
+    p.say = obj => p.stdout.emit('data', JSON.stringify(obj) + '\n');
+    runs.push({ cmd, args, p }); return p;
+  };
+  return { runs, spawnImpl };
+}
+async function setup() {
+  const dir = await mkdtemp(path.join(tmpdir(), 'matte-'));
+  await mkdir(path.join(dir, 'venv', 'bin'), { recursive: true }); await mkdir(path.join(dir, 'dl', 'rvm'), { recursive: true });
+  await writeFile(path.join(dir, 'venv', 'bin', 'python'), ''); await writeFile(path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), ''); await writeFile(path.join(dir, 'matte.py'), '');
+  return dir;
+}
+const tick = () => new Promise(r => setTimeout(r, 20));
+
+test('RVM 抠像器：照摄像头起、读帧率、换摄像头重起、崩了重起、不用就停', async () => {
+  const dir = await setup(), { runs, spawnImpl } = fakeSpawn();
+  let t = 1000;
+  const m = createMatte({ dir, script: path.join(dir, 'matte.py'), spawnImpl, now: () => t, backoff: [10] });
+  m.use({ id: 'cam-1', name: '罗技', server: '自媒体抠像' }); await tick();
+  assert.equal(runs.length, 1, '起了一个');
+  assert.deepEqual(runs[0].args.slice(-6), ['--name', '自媒体抠像', '--device-id', 'cam-1', '--device-name', '罗技'], '带着摄像头编号和名字');
+  assert.equal(m.healthy(), false, '还没报帧率：不算在送');
+  runs[0].p.say({ camera: '罗技' }); runs[0].p.say({ fps: 29.5, ms: 21 });
+  assert.equal(m.healthy(), true, '报了像样的帧率：在送');
+  assert.deepEqual([m.status().fps, m.status().camera], [29.5, '罗技']);
+  t += 7000; assert.equal(m.healthy(), false, '7 秒没报：不算在送');
+  m.use({ id: 'cam-1', name: '罗技', server: '自媒体抠像' }); await tick(); assert.equal(runs.length, 1, '同一个摄像头不重起');
+  m.use({ id: 'cam-2', name: '大疆', server: '自媒体抠像' }); await tick();
+  assert.equal(runs[0].p.killed, true, '换摄像头：旧的停掉'); assert.equal(runs.length, 2, '新的起来');
+  runs[1].p.emit('exit', 1); await new Promise(r => setTimeout(r, 60));
+  assert.equal(runs.length, 3, '崩了自己重起');
+  m.use(null); await tick(); assert.equal(runs[2].p.killed, true, '不要了就停'); assert.equal(m.status().running, false);
+  m.close(); await rm(dir, { recursive: true, force: true });
+});
+
+test('RVM 抠像器：本机没装好（缺 Python 环境或模型）不起，写明原因', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'matte-')), { runs, spawnImpl } = fakeSpawn();
+  const m = createMatte({ dir, script: path.join(dir, 'matte.py'), spawnImpl });
+  m.use({ id: 'cam-1' }); await tick();
+  assert.equal(runs.length, 0); assert.match(m.status().error, /没装好/);
+  m.close(); await rm(dir, { recursive: true, force: true });
+});
+
+test('认得出抠像遮罩全黑全透明（有尺寸、画面却全是 0，人会被整个抠没）', async () => {
+  const { blankPng } = await import('../live/obs.mjs');
+  const { deflateSync } = await import('node:zlib');
+  const png = (w, h, fill) => {
+    const crc = b => { let c, t = []; for (let n = 0; n < 256; n++) { c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } let x = 0xffffffff; for (const v of b) x = t[(x ^ v) & 255] ^ (x >>> 8); return (x ^ 0xffffffff) >>> 0; };
+    const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+    const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+    const rows = Buffer.concat(Array.from({ length: h }, (_, y) => Buffer.concat([Buffer.from([y % 2]), Buffer.alloc(w * 4, fill)])));   // 有的行用过滤 1：过滤字节不算画面
+    return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+  };
+  assert.equal(blankPng(png(32, 18, 0)), true, '全 0：收不到画面');
+  assert.equal(blankPng(png(32, 18, 7)), false, '有画面');
+});
+
+test('自动取景量人在哪（抠像后人要铺满画面、下边接住画框）：从带透明度的小图里量出人的上下左右', async () => {
+  const { pngAlpha, personBox } = await import('../live/obs.mjs');
+  const { deflateSync } = await import('node:zlib');
+  const crc = b => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } let x = 0xffffffff; for (const v of b) x = t[(x ^ v) & 255] ^ (x >>> 8); return (x ^ 0xffffffff) >>> 0; };
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
+  const W = 40, H = 30, ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 6;
+  // 人在 x 10–29、y 6–29（贴着底边）；有的行用 Sub 过滤
+  const rows = []; for (let y = 0; y < H; y++) { const px = Buffer.alloc(W * 4); for (let x = 0; x < W; x++) if (x >= 10 && x < 30 && y >= 6) px[x * 4 + 3] = 255; if (y % 2) { const f = Buffer.alloc(W * 4); for (let i = 0; i < f.length; i++) f[i] = (px[i] - (i >= 4 ? px[i - 4] : 0)) & 255; rows.push(Buffer.from([1]), f); } else rows.push(Buffer.from([0]), px); }
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]).toString('base64');
+  const box = personBox(pngAlpha(png));
+  assert.deepEqual(box, { left: .25, right: .75, top: .2, bottom: 1 });
+  assert.deepEqual(personBox(pngAlpha(png), true), { left: .25, right: .75, top: 0, bottom: .8 }, '上下反着的图（Syphon）翻回来');
+});

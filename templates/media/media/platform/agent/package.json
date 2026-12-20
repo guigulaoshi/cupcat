@@ -1,0 +1,6 @@
+{
+  "name": "cupcat-agent",
+  "private": true,
+  "type": "module",
+  "main": "index.mjs"
+}

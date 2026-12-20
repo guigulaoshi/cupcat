@@ -1,0 +1,15 @@
+{
+  "id": "denoise-df3",
+  "name": "降噪",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "audio": { "rate": 48000 },
+  "apply": "sound",
+  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs"],
+  "models": ["deepfilternet3"],
+  "license": "MIT OR Apache-2.0",
+  "about": "口播降噪（DeepFilterNet3）：室内口播平常用这个；要用没处理过的原声"
+}

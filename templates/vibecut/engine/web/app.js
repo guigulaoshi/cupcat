@@ -1,0 +1,1032 @@
+// 剪辑的页面：照剪映摆——左上一栏分素材、字幕、属性、发布四页，右上播放器（中间那条线能拖），下面工具条和时间轴。读一个 OTIO 工程，所有改动都走核心库（经撤销历史），跟命令行、插件是同一套操作。
+// 地址带 ?file=<本机路径> 时那个工程文件是原本（每步都存、别人改了重新读）；带 ?doc=<工程地址> 时只读那个工程、不存；?zoom=<每帧几像素> 定缩放（测试用）。window.vibecut 给测试看现在的工程、选中的、播放头和做过的操作。
+import { fromOtio, toOtioString } from '../core/otio.mjs';
+import { createProject, EditError, end, findItem, mainTrack, allItems, rootOf, versionsOf, offsetOf } from '../core/model.mjs';
+import { createHistory, perform, undo, redo, view, LIMIT } from '../core/history.mjs';
+import { cutPoints, markerPoints, step, leftOf, rightOf } from '../core/select.mjs';
+import { mountTimeline } from './timeline.js';
+import { keymap, actionOf, label } from './keys.js';
+import { openShortcuts } from './shortcuts.js';
+import { ICONS } from './icons.js';
+import { createPreview, mediaSrc, side } from './preview.js';
+import { layoutText } from './text.js';
+import { frameTexts } from '../core/render.mjs';
+import { apply } from '../core/ops.mjs';
+import { openReselect } from './reselect.js';
+import { thumbs } from './thumbs.js';
+import { wave, peaksOf, paintWhole } from './wave.js';
+
+const $ = id => document.getElementById(id);
+const h = (tag, cls, attrs = {}) => { const el = document.createElement(tag); if (cls) el.className = cls; for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v); return el; };
+const params = new URLSearchParams(location.search);
+const TOOLS = [['select', '选择', 'toolSelect'], ['left', '向左全选', 'toolLeft'], ['right', '向右全选', 'toolRight']];
+const LINK_TYPES = [['text', '文字'], ['sticker', '贴纸'], ['effect', '特效'], ['audio', '音频'], ['video', '视频']];
+
+let history = null, keys = keymap(), clipboard = null, tl = null, preview = null, peek = null;
+const done = [];
+const ui = {
+  get project() { return history.present; },
+  sel: new Set(),
+  state: { playhead: 0, ppf: 2, tool: 'select', hover: null, rate: 0 },
+  act, select, toast, render: () => render(),
+  // 时间轴上点、拖播放头：放着的话停下
+  seek: (f, stay) => { if (ui.state.rate) play(0); seek(f, stay); },
+  hovered: () => drawPlayer(),
+  // 拖边裁剪时播放器先看裁完的那一帧：project 是裁完的工程，f 是那一帧；给 null 收回
+  peek: (project, f) => { peek = project ? { project, at: f } : null; drawPlayer(); },
+  zoomed: () => drawZoom(),
+  headsChanged: () => drawToolbar(),
+};
+
+// ——— 工程文件：地址带 ?file=<本机路径> 时，工程文件是唯一的原本——每做一步就存进去；文件被别人（Agent 的命令）改了就重新读，
+// 那一步也记进撤销历史；Agent 在改的时候锁着（能看能放，不能改）。带 ?doc=<地址> 的只读进来，不存 ———
+const docFile = params.get('file'), docUrl = () => `/vibecut/doc?path=${encodeURIComponent(docFile)}`;
+let rev = null, locked = false, unsaved = false, saving = Promise.resolve();
+// 读写文件一件一件排着做；哪一件出了错只提示，后面的照常排
+function queue(job) { saving = saving.then(job).catch(error => { console.error(error); toast('工程文件读写出错'); }); return saving; }
+// 界面改了工程以后调：排队存（连着几步只存最后的样子）
+function changed() {
+  if (!docFile) return;
+  unsaved = true;
+  queue(save);
+}
+async function save() {
+  if (!unsaved) return;
+  unsaved = false;
+  const res = await fetch(docUrl(), { method: 'PUT', headers: { 'If-Match': rev || '' }, body: toOtioString(history.present) }).catch(() => null);
+  if (res?.ok) { rev = (await res.json()).rev; return; }
+  // 没存进去：文件已经被别人改过，或者 Agent 正在改——以文件为准重新读，界面这一步不算
+  if (res && [409, 423].includes(res.status)) { await reload(false); toast('Agent 正在改，这一步没做'); return; }
+  // 服务说这份工程不对：以文件为准退回去
+  if (res) { await reload(false); toast('这一步存不进去，退回了'); return; }
+  // 服务连不上：过一会儿再存
+  unsaved = true;
+  toast('没存进去');
+  setTimeout(() => { if (unsaved) queue(save); }, 2000);
+}
+// 重新读文件。别人改的记成一步（能撤销）；keep 是 false 时界面现在这份不留（它没存进去）
+async function reload(keep = true) {
+  const res = await fetch(docUrl(), { cache: 'no-store' }).catch(() => null);
+  if (!res?.ok) return;
+  let p;
+  try { p = fromOtio(JSON.parse(await res.text())); } catch { toast('工程文件读不懂'); return; }
+  const now = res.headers.get('ETag');
+  setLocked(!!res.headers.get('X-Vibecut-Lock'), decodeURIComponent(res.headers.get('X-Vibecut-Doing') || ''));
+  if (now === rev && keep) return;
+  rev = now;
+  if (JSON.stringify(p) === JSON.stringify(history.present)) return;
+  tl.cancel();
+  history = { past: keep ? [...history.past, history.present].slice(-LIMIT) : history.past, present: p, future: [] };
+  if (ui.state.playhead > total()) ui.state.playhead = ui.state.pos = total();
+  render();
+}
+// 锁着的时候顶上浮一条：Agent 正在做什么（锁里记的那句，命令行写的；中栏 Agent 在忙、没在跑命令时是「干活」）
+function setLocked(now, doing = '') {
+  const bar = $('agent-doing');
+  bar.hidden = !now;
+  if (now) { bar.innerHTML = ICONS.lock; bar.append(Object.assign(h('span'), { textContent: `Agent 正在${doing || '干活'}` })); }
+  if (now === locked) return;
+  locked = now;
+  document.body.toggleAttribute('data-locked', locked);
+  if (locked) { tl.cancel(); closeMenus(); }
+}
+// 锁着的时候不让改：顶上那条晃一下
+function busy() {
+  if (locked) { const bar = $('agent-doing'); bar.classList.remove('nudge'); void bar.offsetWidth; bar.classList.add('nudge'); }
+  return locked;
+}
+// 睡着（右栏切走了这一页）：不接推送、不画画面（画面要读视频）。应用可能在页面还没起来时就叫睡下，标记放在 window.__cupcatAsleep（app/review.mjs）
+const asleep = () => !!window.__cupcatAsleep;
+let feed = null, watchRetry = 0, watchTimer = 0;
+function stopWatch() {
+  clearTimeout(watchTimer);
+  watchTimer = 0;
+  watchRetry = 0;
+  feed?.close();
+  feed = null;
+}
+function watch() {
+  // 已经断了不再重连的（服务回了错）换一条新的
+  if ((feed && feed.readyState !== EventSource.CLOSED) || asleep()) return;
+  clearTimeout(watchTimer);
+  watchTimer = 0;
+  feed?.close();
+  const es = new EventSource(side(`/vibecut/watch?path=${encodeURIComponent(docFile)}`));
+  feed = es;
+  es.onopen = () => { watchRetry = 0; };
+  // 排在正在存的后面：自己刚存的那一版不当成别人改的
+  es.onmessage = e => { const now = JSON.parse(e.data); queue(async () => { setLocked(!!now.lock, now.doing); if (now.rev && now.rev !== rev) await reload(); }); };
+  // 服务重启或回了非 200 状态，浏览器把 EventSource 关掉后不会自动重连：自己退避重连，连上后首条消息会对齐 rev
+  es.onerror = () => {
+    if (feed !== es || asleep() || es.readyState !== EventSource.CLOSED) return;
+    feed = null;
+    if (watchTimer) return;
+    const delay = Math.min(5000, 300 * 2 ** watchRetry++);
+    watchTimer = setTimeout(() => { watchTimer = 0; if (!asleep() && docFile) watch(); }, delay);
+  };
+}
+
+// ——— 改工程：一步一步记进撤销历史；做不成的提示一下 ———
+function act(op) {
+  if (busy()) { render(); return null; }
+  const before = history.present;
+  try { history = perform(history, op); } catch (error) {
+    if (error instanceof EditError) { toast(error.message); render(); return null; }
+    throw error;
+  }
+  done.push(op);
+  const r = history.result;
+  // 切不到东西（播放头不在片段上）也说一声
+  if ((op.type === 'split' || op.type === 'splitAll') && history.present === before) toast('当前位置无法分割');
+  if (['add', 'freeze', 'detachAudio'].includes(op.type) && typeof r === 'string') ui.sel = new Set([r]);
+  if (op.type === 'paste' && Array.isArray(r)) ui.sel = new Set(r);
+  if (history.present !== before) changed();
+  render();
+  return r;
+}
+function select(ids, live = false) {
+  ui.sel = new Set(ids);
+  if (live) { for (const el of document.querySelectorAll('.tl-clip')) el.classList.toggle('selected', ui.sel.has(el.dataset.id)); drawToolbar(); if (paneVisible('props')) drawProps(); if (paneVisible('subs')) drawSubs(); textBox(); }
+  else render();
+}
+const total = () => Math.max(0, ...allItems(ui.project).map(end));
+// stay：在时间轴上点、拖的，时间轴不跟着翻页（播放头本来就在鼠标下面）
+function seek(f, stay = false) {
+  ui.state.playhead = Math.max(0, Math.round(f));
+  // 放着的时候跳过去，从新位置接着放
+  ui.state.pos = Math.max(0, f);
+  tl.place(); if (!stay) tl.follow(); drawPlayer();
+}
+let toastTimer = 0;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, 2400);
+}
+
+// ——— 画 ———
+function render() {
+  const ids = new Set(allItems(ui.project).map(c => c.id));
+  for (const id of ui.sel) if (!ids.has(id)) ui.sel.delete(id);
+  tl.render(); drawToolbar(); drawPlayer(); drawSide();
+}
+const pad = n => String(n).padStart(2, '0');
+// 素材格上的时长：分:秒，一小时以上带小时
+function span(f) {
+  const s = Math.round(f / ui.project.fps), two = n => String(n).padStart(2, '0');
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
+}
+function tc(f) {
+  const fps = ui.project.fps, s = Math.floor(f / fps);
+  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}:${pad(f % fps)}`;
+}
+const keyName = name => keys[name]?.length ? label(keys[name][0]) : '';
+
+function button(icon, title, key, onClick, cls = '') {
+  const b = h('button', `tb ${cls}`.trim(), { type: 'button', title: key ? `${title}（${keyName(key)}）` : title, 'data-action': key || icon, 'aria-label': title });
+  b.innerHTML = ICONS[icon];
+  b.addEventListener('click', onClick);
+  return b;
+}
+function buildToolbar() {
+  const bar = $('toolbar'), left = h('div', 'tb-group'), right = h('div', 'tb-group');
+  const tool = h('div', 'tb-menu-wrap'), toolBtn = button('select', '选择', null, () => toggleMenu(toolMenu), 'tool');
+  toolBtn.dataset.action = 'tool';
+  toolBtn.insertAdjacentHTML('beforeend', `<span class="tb-caret">${ICONS.caret}</span>`);
+  const toolMenu = h('div', 'tb-menu', { role: 'menu' });
+  for (const [id, name, key] of TOOLS) {
+    const item = h('button', 'tb-item', { type: 'button', role: 'menuitemradio', 'data-tool': id });
+    item.innerHTML = `${ICONS[id]}<span>${name}</span><kbd>${keyName(key)}</kbd>`;
+    item.addEventListener('click', () => { setTool(id); toolMenu.hidden = true; });
+    toolMenu.append(item);
+  }
+  toolMenu.hidden = true;
+  tool.append(toolBtn, toolMenu);
+  left.append(button('tracks', '轨道头', null, () => tl.setHeads(!tl.heads), 'switch tl-flags-toggle'), h('i', 'tb-sep'),
+    tool, h('i', 'tb-sep'),
+    button('undo', '撤销', 'undo', () => run('undo')), button('redo', '恢复', 'redo', () => run('redo')), h('i', 'tb-sep'),
+    button('split', '分割', 'split', () => run('split')), button('cutLeft', '向左裁剪', 'cutLeft', () => run('cutLeft')), button('cutRight', '向右裁剪', 'cutRight', () => run('cutRight')),
+    button('delete', '删除', 'delete', () => run('delete')), button('freeze', '定格', 'freeze', () => run('freeze')));
+
+  const link = h('div', 'tb-menu-wrap'), linkMenu = h('div', 'tb-menu', { role: 'menu' });
+  const linkMore = h('button', 'tb tb-more', { type: 'button', title: '联动设置', 'data-action': 'linkTypes', 'aria-label': '联动设置' });
+  linkMore.innerHTML = ICONS.caret;
+  linkMore.addEventListener('click', () => toggleMenu(linkMenu));
+  for (const [id, name] of LINK_TYPES) {
+    const item = h('label', 'tb-item check');
+    const box = h('input', '', { type: 'checkbox', 'data-link-type': id });
+    box.addEventListener('change', () => act({ type: 'linkTypes', value: LINK_TYPES.map(([t]) => t).filter(t => linkMenu.querySelector(`[data-link-type="${t}"]`).checked) }));
+    item.append(box, Object.assign(h('span'), { textContent: name }));
+    linkMenu.append(item);
+  }
+  linkMenu.hidden = true;
+  link.append(button('link', '联动', 'link', () => run('link'), 'switch'), linkMore, linkMenu);
+
+  const zoom = h('input', 'tb-zoom', { type: 'range', min: '0', max: '1000', 'aria-label': '缩放', 'data-action': 'zoom' });
+  zoom.addEventListener('input', () => tl.zoomTo(ppfOf(zoom.value)));
+  right.append(button('magnet', '主轨磁吸', 'magnet', () => run('magnet'), 'switch'), button('snap', '自动吸附', 'snap', () => run('snap'), 'switch'), link,
+    button('preview', '预览轴', 'preview', () => run('preview'), 'switch'), h('i', 'tb-sep'),
+    button('zoomOut', '缩小', 'zoomOut', () => run('zoomOut')), zoom, button('zoomIn', '放大', 'zoomIn', () => run('zoomIn')), button('fit', '适应屏幕', 'zoomFit', () => run('zoomFit')),
+    h('i', 'tb-sep'), button('keys', '快捷键', null, () => openShortcuts(map => { keys = map; buildToolbar(); drawToolbar(); })));
+  bar.replaceChildren(left, right);
+}
+function toggleMenu(menu) { const was = menu.hidden; for (const m of document.querySelectorAll('.tb-menu')) m.hidden = true; menu.hidden = !was; }
+// 缩放条：每帧 0.02～40 像素，按对数排
+const ZMIN = Math.log(0.02), ZMAX = Math.log(40);
+const ppfOf = v => Math.exp(ZMIN + (ZMAX - ZMIN) * v / 1000);
+function drawZoom() { const z = document.querySelector('.tb-zoom'); if (z) z.value = String(Math.round((Math.log(ui.state.ppf) - ZMIN) / (ZMAX - ZMIN) * 1000)); }
+function drawToolbar() {
+  const s = ui.project.settings, set = (action, on) => { const b = document.querySelector(`#toolbar [data-action="${action}"]`); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); };
+  set('tracks', !!tl?.heads); set('magnet', s.magnet); set('snap', s.snap); set('link', s.link); set('preview', s.preview);
+  for (const box of document.querySelectorAll('[data-link-type]')) box.checked = s.linkTypes.includes(box.dataset.linkType);
+  const t = TOOLS.find(x => x[0] === ui.state.tool), btn = document.querySelector('#toolbar [data-action="tool"]');
+  btn.firstElementChild.outerHTML = ICONS[t[0]];
+  btn.title = btn.ariaLabel = t[1];
+  for (const item of document.querySelectorAll('[data-tool]')) item.setAttribute('aria-checked', String(item.dataset.tool === ui.state.tool));
+  document.querySelector('#toolbar [data-action="undo"]').disabled = !history.past.length;
+  document.querySelector('#toolbar [data-action="redo"]').disabled = !history.future.length;
+  document.querySelector('#toolbar [data-action="delete"]').disabled = !ui.sel.size;
+  document.body.dataset.tool = ui.state.tool;
+  drawZoom();
+}
+function setTool(id) { ui.state.tool = id; drawToolbar(); }
+
+// ——— 播放器：画面框按工程比例；画出播放头（开着预览轴、鼠标在时间轴上时是鼠标处）那一帧（preview.js 合成真画面、放声音） ———
+function drawPlayer() {
+  // 放着的时候不看裁边那一帧
+  if (ui.state.rate && !textDrag) peek = null;
+  const p = peek?.project || ui.project, last = Math.max(0, total() - 1);
+  // 放着的时候只跟播放头；预览轴只在停着时跟鼠标。放到结尾停在最后一帧
+  const hovering = !peek && p.settings.preview && ui.state.hover != null && !ui.state.rate, at = peek ? peek.at : hovering ? ui.state.hover : ui.state.playhead;
+  const f = peek ? peek.at : Math.min(Math.floor(at), last);
+  $('screen').style.setProperty('--ar', String(p.width / p.height));
+  preview ||= createPreview($('picture'), () => peek?.project || ui.project, on => { $('picture-loading').hidden = !on; });
+  if (!asleep()) preview.show(f, hovering ? 0 : ui.state.rate);
+  $('clock').textContent = tc(Math.min(at, total()));
+  $('length').textContent = tc(total());
+  // 放着的时候每帧都到这里：图标只在放、停换的时候换（每帧换的话，按下和松开之间按钮里的图标已经不是同一个，点不中）
+  const icon = ui.state.rate ? 'pause' : 'play';
+  nowSub();
+  textBox();
+  if ($('play').dataset.icon !== icon) { $('play').dataset.icon = icon; $('play').innerHTML = ICONS[icon]; $('play').title = ui.state.rate ? '暂停' : '播放'; }
+}
+
+// ——— 画面上的文字（文字轨上的，不是字幕）：点中选中，按住拖着挪位置（改 props.transform），松手算一步；选中的那条画个框 ———
+let textDrag = null;
+const isCaption = id => findItem(ui.project, id)?.track.role === 'captions';
+// 屏幕上的点换成工程像素
+function onScreen(e) { const r = $('screen').getBoundingClientRect(), p = ui.project, k = r.width / p.width; return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k, k }; }
+const boxOf = (p, c) => layoutText($('picture').getContext('2d'), p, c)?.box;
+// 鼠标下面那条文字（上面的先）
+function textAt(e) {
+  const p = ui.project, { x, y } = onScreen(e);
+  return frameTexts(p, ui.state.playhead).reverse().find(c => { const f = findItem(p, c.id); if (!f || f.track.locked || isCaption(c.id)) return false; const b = boxOf(p, c); return b && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height; }) || null;
+}
+// 选中的文字在这一帧上：画面上给它画个框
+function textBox() {
+  const el = $('text-box'), p = peek?.project || ui.project, ids = [...ui.sel];
+  const c = ids.length === 1 && !isCaption(ids[0]) ? frameTexts(p, ui.state.playhead).find(x => x.id === ids[0]) : null, b = c && boxOf(p, c);
+  if (!b || ui.state.rate) { el.hidden = true; return; }
+  const k = $('screen').getBoundingClientRect().width / p.width;
+  Object.assign(el.style, { left: `${b.x * k}px`, top: `${b.y * k}px`, width: `${b.width * k}px`, height: `${b.height * k}px` });
+  el.hidden = false;
+}
+function mountTextDrag() {
+  const screen = $('screen');
+  screen.addEventListener('pointermove', e => { if (!textDrag) screen.style.cursor = !locked && textAt(e) ? 'move' : ''; });
+  screen.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || locked) return;
+    const c = textAt(e);
+    if (!c) return;
+    e.preventDefault();
+    if (ui.state.rate) play(0);
+    select([c.id], true);
+    screen.setPointerCapture(e.pointerId);
+    const from = onScreen(e), t0 = { x: 0, y: 0, scale: 1, ...c.props.transform };
+    textDrag = { id: c.id, op: null };
+    const move = ev => {
+      const at = onScreen(ev), op = { type: 'props', ids: [c.id], props: { transform: { ...t0, x: Math.round(t0.x + at.x - from.x), y: Math.round(t0.y + at.y - from.y) } } };
+      textDrag.op = op;
+      try { peek = { project: apply(ui.project, op).project, at: ui.state.playhead }; } catch { return; }
+      drawPlayer();
+    };
+    const up = () => {
+      screen.removeEventListener('pointermove', move); screen.removeEventListener('pointerup', up); screen.removeEventListener('lostpointercapture', up);
+      const op = textDrag?.op;
+      textDrag = null; peek = null;
+      if (op && (op.props.transform.x !== t0.x || op.props.transform.y !== t0.y)) act(op); else drawPlayer();
+    };
+    screen.addEventListener('pointermove', move); screen.addEventListener('pointerup', up); screen.addEventListener('lostpointercapture', up);
+  });
+}
+
+// ——— 右键片段的菜单：常用的几样和重选时段 ———
+const canReselect = f => f && !f.track.locked && ['video', 'audio'].includes(f.item.kind) && ui.project.media[f.item.media]?.duration > 0;
+function reselect() {
+  const f = ui.sel.size === 1 ? findItem(ui.project, selected()[0]) : null;
+  if (!canReselect(f)) return toast('选中一段视频或音频才能重选时段');
+  if (ui.state.rate) play(0);
+  openReselect(ui.project, f.item, tc, at => act({ type: 'slip', id: f.item.id, in: at }));
+}
+function clipMenu(e) {
+  const el = e.target.closest('.tl-clip');
+  e.preventDefault();
+  closeMenus();
+  if (!el || el.closest('.tl-row.locked')) return;
+  if (!ui.sel.has(el.dataset.id)) select([el.dataset.id]);
+  const f = findItem(ui.project, el.dataset.id), av = ['video', 'audio'].includes(f.item.kind), detached = f.item.props.audioOff || f.item.props.from;
+  const menu = h('div', 'tb-menu clip-menu', { role: 'menu' });
+  const item = (text, action, enabled = true) => {
+    const b = h('button', 'tb-item', { type: 'button', role: 'menuitem', 'data-menu': action });
+    b.disabled = !enabled;
+    b.append(Object.assign(h('span'), { textContent: text }));
+    const key = keys[action]?.[0];
+    if (key) b.append(Object.assign(h('kbd'), { textContent: label(key) }));
+    b.addEventListener('click', () => { menu.remove(); run(action); });
+    return b;
+  };
+  menu.append(
+    item('复制', 'copy'), item('剪切', 'cut'), item('粘贴', 'paste', !!clipboard), item('删除', 'delete'), h('div', 'tb-menu-sep'),
+    item('分割', 'split'), item('定格', 'freeze', f.item.kind === 'video' && !f.item.freeze), item(detached ? '还原音频' : '分离音频', 'detachAudio', f.item.kind === 'video' || !!detached),
+    item(f.item.enabled ? '停用片段' : '启用片段', 'toggleEnabled'), h('div', 'tb-menu-sep'),
+    item('重选时段', 'reselect', av && canReselect(f)),
+  );
+  menu.style.position = 'fixed';
+  document.body.append(menu);
+  const r = menu.getBoundingClientRect();
+  menu.style.left = `${Math.min(e.clientX, innerWidth - r.width - 4)}px`;
+  menu.style.top = `${Math.min(e.clientY, innerHeight - r.height - 4)}px`;
+  menu.style.bottom = 'auto';
+}
+function closeMenus() { for (const m of document.querySelectorAll('.tb-menu')) if (m.classList.contains('clip-menu')) m.remove(); else m.hidden = true; }
+
+// ——— 侧栏与双布局切换：两栏（左预览、右侧栏） / 三栏（左素材与发布、中预览、右字幕与属性） ———
+const LEFT_TABS = new Set(['media', 'publish']);
+let layoutMode = localStorage.getItem('vibecut.layout') === 'three' ? 'three' : 'two';
+let sideTab = 'media', leftTab = 'media', rightTab = 'subs';
+const paneVisible = name => (layoutMode === 'three' ? leftTab === name || rightTab === name : sideTab === name);
+
+function setLayout(mode, { persist = true, fresh = false } = {}) {
+  const next = mode === 'three' ? 'three' : 'two';
+  const changedLayout = next !== layoutMode;
+  layoutMode = next;
+  if (persist) localStorage.setItem('vibecut.layout', layoutMode);
+  document.body.dataset.layout = layoutMode;
+  const leftPane = $('left-pane'), splitLeft = $('split-left'), sidePane = $('side'), subsPane = $('subs');
+  const three = layoutMode === 'three';
+  leftPane.hidden = !three;
+  splitLeft.hidden = !three;
+  if (three) {
+    if (changedLayout) {
+      if (LEFT_TABS.has(sideTab)) leftTab = sideTab; else rightTab = sideTab;
+    }
+    leftPane.append($('media-list'), $('publish'));
+  } else {
+    if (changedLayout) sideTab = LEFT_TABS.has(sideTab) ? leftTab : rightTab;
+    sidePane.insertBefore($('media-list'), subsPane);
+    sidePane.append($('publish'));
+  }
+  for (const b of document.querySelectorAll('#layout-switch .layout-btn')) {
+    const on = b.dataset.layout === layoutMode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  clampLayoutWidths();
+  if (history) {
+    drawSide(fresh || (three && leftTab === 'publish'));
+    requestAnimationFrame(() => drawPlayer());
+  }
+}
+
+// fresh：发布页的封面、文案重新读（翻到那一页时）；别的时候改了工程只重画素材和属性
+function drawSide(fresh = false) {
+  if (layoutMode === 'three') {
+    for (const b of document.querySelectorAll('#left-tabs button[data-tab]')) b.classList.toggle('on', b.dataset.tab === leftTab);
+    for (const b of document.querySelectorAll('#side-tabs button[data-tab]')) b.classList.toggle('on', b.dataset.tab === rightTab);
+    for (const pane of document.querySelectorAll('#left-pane > [data-pane]')) pane.hidden = pane.dataset.pane !== leftTab;
+    for (const pane of document.querySelectorAll('#side > [data-pane]')) pane.hidden = pane.dataset.pane !== rightTab;
+  } else {
+    for (const b of document.querySelectorAll('#side-tabs button[data-tab]')) b.classList.toggle('on', b.dataset.tab === sideTab);
+    for (const pane of document.querySelectorAll('#side > [data-pane]')) pane.hidden = pane.dataset.pane !== sideTab;
+  }
+  if (paneVisible('media')) drawMedia();
+  if (paneVisible('props')) drawProps();
+  if (paneVisible('subs')) drawSubs();
+  if (fresh && paneVisible('publish')) drawDeliver();
+}
+
+// 排期里能选的平台（编号同发布记录），按这个次序摆
+const PLAN_NAMES = [['douyin', '抖音'], ['wechat', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站'], ['youtube', 'YouTube'], ['x', 'X'], ['tiktok', 'TikTok']];
+// 本地时间的「年-月-日T时:分」和 UTC ISO 互换（日期时间框用本地时间）
+const localStamp = iso => { const d = new Date(iso), p = n => String(n).padStart(2, '0'); return iso && Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` : ''; };
+
+// 发布：这支视频的标题、标签、排期和封面（交付清单，跟自媒体「发布」那一页同一份）。上面一行标题框（选了 TikTok 时下面再一行英文标题框），下面标签（× 删、+ 加），
+// 再下面排期：定在什么时候（日期时间框，清空是还没定）、发到哪几个平台（点一下选上、再点取消）；最下面三版封面：
+// 竖的在左，两张横的在右边上下叠着；点封面放大看。改了就写回清单（排好的在管理的日历上看得到）。每次翻到这一页重新读
+async function drawDeliver() {
+  const url = `/vibecut/deliver?path=${encodeURIComponent(docFile)}`;
+  if (docFile) $('publish').replaceChildren(h('div', 'cb-loading'));
+  const m = docFile ? await fetch(url, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null) : null;
+  // 读失败不画成空的清单（照着空的改会把清单里的标题、标签盖掉）
+  if (docFile && !m) return $('publish').replaceChildren(Object.assign(h('p', 'side-none'), { textContent: '没连接' }));
+  const covers = m?.covers || [], tags = [...(m?.tags || [])];
+  let title = m?.copy?.find(c => c.name === '标题')?.text || '', titleEn = m?.copy?.find(c => c.name === '英文标题')?.text || '';
+  const plan = { at: m?.plan?.at || '', platforms: [...(m?.plan?.platforms || PLAN_NAMES.map(([p]) => p).filter(p => p !== 'tiktok' && p !== 'x'))] };
+  // 一次存完再存下一次，按点的先后到服务那边
+  let saving = Promise.resolve();
+  const put = what => (saving = saving.then(() => fetch(url, { method: 'PUT', body: JSON.stringify(what) }).then(r => { if (!r.ok) throw new Error(); }).catch(() => toast('没存上'))));
+  const save = () => put({ title, tags });
+  const savePlan = () => put({ plan });
+  const titleBox = h('input', 'pub-title', { type: 'text', placeholder: '标题', 'aria-label': '标题' });
+  titleBox.value = title;
+  titleBox.addEventListener('change', () => { const v = titleBox.value.replace(/\s+/g, ' ').trim(); titleBox.value = v; if (v !== title) { title = v; save(); } });
+  titleBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); titleBox.blur(); } });
+  // TikTok 用的英文标题：只在选了 TikTok 时露出来
+  const enBox = h('input', 'pub-title pub-title-en', { type: 'text', placeholder: 'English title', 'aria-label': '英文标题', lang: 'en' });
+  enBox.value = titleEn;
+  enBox.hidden = !plan.platforms.includes('tiktok');
+  enBox.addEventListener('change', () => { const v = enBox.value.replace(/\s+/g, ' ').trim(); enBox.value = v; if (v !== titleEn) { titleEn = v; put({ titleEn }); } });
+  enBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); enBox.blur(); } });
+  const tagRow = h('div', 'pub-tags');
+  const drawTags = () => {
+    const add = h('button', 'tag-add', { type: 'button', title: '加标签', 'aria-label': '加标签' });
+    add.textContent = '+';
+    add.addEventListener('click', () => {
+      const box = h('input', 'tag-input', { type: 'text', 'aria-label': '新标签' });
+      let done = false;
+      const finish = keep => {
+        if (done) return;
+        done = true;
+        const v = box.value.replace(/^#/, '').replace(/\s+/g, ' ').trim();
+        if (keep && v && !tags.includes(v)) { tags.push(v); save(); }
+        drawTags();
+      };
+      box.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); tagRow.querySelector('.tag-add')?.click(); }
+        if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      });
+      box.addEventListener('blur', () => finish(true));
+      add.replaceWith(box);
+      box.focus();
+    });
+    tagRow.replaceChildren(...tags.map(t => {
+      const tag = h('span', 'tag'), x = h('button', 'tag-x', { type: 'button', title: '删掉这个标签', 'aria-label': `删掉标签 ${t}` });
+      x.textContent = '×';
+      x.addEventListener('click', () => { tags.splice(tags.indexOf(t), 1); save(); drawTags(); });
+      tag.append(Object.assign(h('span', 'tag-text'), { textContent: t }), x);
+      return tag;
+    }), add);
+  };
+  drawTags();
+  const planRow = h('div', 'pub-plan'), when = h('input', 'pub-at', { type: 'datetime-local', 'aria-label': '定时' }), picks = h('div', 'pub-platforms', { role: 'group', 'aria-label': '发到哪些平台' });
+  when.value = localStamp(plan.at);
+  when.addEventListener('change', () => {
+    const t = when.value ? new Date(when.value) : null;
+    const at = t && Number.isFinite(t.getTime()) ? t.toISOString() : '';
+    if (at !== plan.at) { plan.at = at; savePlan(); }
+  });
+  picks.append(...PLAN_NAMES.map(([p, name]) => {
+    const b = h('button', 'pub-platform', { type: 'button', 'data-p': p, 'aria-pressed': String(plan.platforms.includes(p)) });
+    b.textContent = name;
+    b.addEventListener('click', () => {
+      const on = !plan.platforms.includes(p);
+      plan.platforms = PLAN_NAMES.map(([x]) => x).filter(x => (x === p ? on : plan.platforms.includes(x)));
+      b.setAttribute('aria-pressed', String(on));
+      enBox.hidden = !plan.platforms.includes('tiktok');
+      savePlan();
+    });
+    return b;
+  }));
+  planRow.append(when, picks);
+  const status = h('div', 'pub-status', { hidden: '' });
+  void drawPlanStatus(status);
+  const grid = h('div', 'pub-covers');
+  grid.append(...covers.map(c => {
+    const img = h('img', null, { src: c.url, alt: c.name, title: c.name });
+    img.addEventListener('click', () => showViewer({ kind: 'image', src: c.url, name: c.name }));
+    img.addEventListener('error', () => img.remove());
+    return img;
+  }));
+  $('publish').replaceChildren(titleBox, enBox, tagRow, planRow, status, covers.length ? grid : Object.assign(h('p', 'side-none'), { textContent: '还没有封面' }));
+}
+
+// 排期下面各平台实际定好没有：向自媒体问这支视频（工程在 <视频>/project/ 下，按 <视频> 名找）的剪辑清单和发布日历，
+// 上面一行定在哪天几点、还有多久，下面每个平台一行「平台 时刻 已定时/已发出」；单独跑（没有自媒体）或还没定时就不显示
+const STATUS_NAMES = { douyin: '抖音', weixin: '视频号', wechat: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok', weibo: '微博', x: 'X' };
+async function drawPlanStatus(box) {
+  const name = (docFile || '').split(/[\\/]/).slice(-3, -2)[0] || '';
+  if (!name) return;
+  const get = u => fetch(u, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null);
+  const [sr, cr] = await Promise.all([get('/api/edit/sessions?offset=0&limit=200'), get('/api/calendar')]);
+  const s = (sr?.sessions || []).find(x => x.scheduled && (x.id === `p:${name}` || x.title === name));
+  if (!s) return;
+  const cal = cr?.videos || [], hit = cal.filter(v => v.at === s.when), got = hit.length ? hit : cal.filter(v => v.scheduled && (v.title || '').includes(s.title));
+  const seen = new Map();
+  for (const v of got) for (const p of v.platforms || []) if (!seen.has(p.p) || p.at > seen.get(p.p).at) seen.set(p.p, { p: p.p, at: p.at || 0, on: !!p.scheduled });
+  const at = Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
+  if (!at && !seen.size) return;
+  const clock = d => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const ms = at - Date.now(), hours = Math.round(ms / 36e5);
+  const left = h('p', 'pub-left');
+  const d0 = new Date(at), year = d0.getFullYear() !== new Date().getFullYear() ? `${d0.getFullYear()} 年 ` : '';
+  const togo = ms <= 0 ? '已经到点' : hours < 48 ? `还有 ${Math.max(1, hours)} 小时` : `还有 ${Math.round(ms / 864e5)} 天`;
+  left.textContent = at ? `定在 ${year}${d0.getMonth() + 1} 月 ${d0.getDate()} 日 周${'日一二三四五六'[d0.getDay()]} ${clock(d0)} · ${togo}` : '';
+  const rows = [...seen.values()].map(({ p, at: t, on }) => {
+    const row = h('div', 'pub-st-row'), d = new Date(t), out = !on && t && t <= Date.now();
+    const st = h('span', `pub-st${out ? ' out' : ''}`);
+    st.textContent = out ? '已发出' : '已定时';
+    row.append(Object.assign(h('b'), { textContent: STATUS_NAMES[p] || p }), Object.assign(h('time'), { textContent: t ? (t === at ? clock(d) : `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${clock(d)}`) : '' }), st);
+    return row;
+  });
+  box.replaceChildren(left, ...rows);
+  box.hidden = false;
+}
+
+// 点素材、点封面弹出来看：视频、音频带播放条（不自己放），图片原样；点外面、点 ×、按 Esc 关
+function showViewer({ kind, src, name }) {
+  const dialog = h('dialog', kind, { id: 'viewer', 'aria-label': name || '预览' }), head = h('div', 'viewer-head'), close = h('button', 'viewer-close', { type: 'button', 'aria-label': '关掉' });
+  close.textContent = '×';
+  head.append(Object.assign(h('h2'), { textContent: name || '' }), close);
+  const el = kind === 'image' ? h('img', null, { src, alt: name || '' }) : h(kind, null, { src, controls: '', preload: 'metadata' });
+  const body = h('div', 'viewer-body');
+  body.append(el);
+  dialog.append(head, body);
+  const shut = () => dialog.close();
+  close.addEventListener('click', shut);
+  dialog.addEventListener('click', e => { if (e.target === dialog) shut(); });
+  dialog.addEventListener('close', () => { if (el.pause) { el.pause(); el.removeAttribute('src'); el.load(); } dialog.remove(); });
+  document.getElementById('viewer')?.close();
+  document.body.append(dialog);
+  dialog.showModal();
+  close.blur();
+  return dialog;
+}
+
+// 字幕：字幕轨上所有的字幕按时间排成一列，一条一个框，挨着往下改：回车改完跳到下一条，点哪条播放头就到哪条；放到哪条哪条亮
+const captionTracks = p => p.tracks.filter(t => t.type === 'text' && t.role === 'captions');
+const stamp = f => { const s = f / ui.project.fps; return `${pad(Math.floor(s / 60))}:${pad(Math.floor(s % 60))}.${Math.floor(s * 10 % 10)}`; };
+function drawSubs() {
+  const pane = $('subs'), items = captionTracks(ui.project).flatMap(t => t.items).sort((a, b) => a.start - b.start), key = items.map(c => c.id).join();
+  if (pane.dataset.key !== key || !pane.firstChild) {
+    pane.dataset.key = key;
+    if (!items.length) { pane.replaceChildren(Object.assign(h('p', 'side-none'), { textContent: '还没有字幕' })); return; }
+    pane.replaceChildren(...items.map(c => {
+      const row = h('div', 'sub-row', { 'data-id': c.id }), time = h('span', 'sub-time'), area = h('textarea', 'sub-text', { rows: 1, 'data-id': c.id });
+      const commit = () => { const now = findItem(ui.project, c.id)?.item; if (now && area.value !== (now.props.text || '')) act({ type: 'text', id: c.id, value: area.value }); };
+      area.addEventListener('focus', () => { const now = findItem(ui.project, c.id)?.item; if (!now) return; if (ui.state.rate) play(0); select([c.id], true); seek(now.start); });
+      area.addEventListener('change', commit);
+      area.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        commit();
+        const next = row.nextElementSibling?.querySelector('textarea');
+        if (next) next.focus(); else area.blur();
+      });
+      row.append(time, area);
+      return row;
+    }));
+  }
+  for (const row of pane.querySelectorAll('.sub-row')) {
+    const c = findItem(ui.project, row.dataset.id)?.item, area = row.querySelector('textarea');
+    if (!c) continue;
+    row.querySelector('.sub-time').textContent = stamp(c.start);
+    if (document.activeElement !== area) area.value = c.props.text || '';
+    const picked = ui.sel.has(c.id);
+    // 时间轴上新选中的那条：亮起来、滚到看得见的地方
+    if (picked && !row.classList.contains('picked')) row.scrollIntoView({ block: 'nearest' });
+    row.classList.toggle('picked', picked);
+  }
+  nowSub();
+}
+// 播放头在哪条字幕上，那条亮；放着的时候跟着滚，正在放的那条一直看得见
+function nowSub() {
+  if (!paneVisible('subs')) return;
+  const f = ui.state.playhead;
+  for (const row of $('subs').querySelectorAll('.sub-row')) {
+    const c = findItem(ui.project, row.dataset.id)?.item, now = !!c && f >= c.start && f < end(c);
+    if (now && !row.classList.contains('now') && ui.state.rate) row.scrollIntoView({ block: 'nearest' });
+    row.classList.toggle('now', now);
+  }
+}
+
+// 属性：选中一条字幕或文字时改它的字（回车或点别处算改完，Shift+回车换行）；选中一段视频、音频时换它的版本
+function drawProps() {
+  const pane = $('props'), ids = [...ui.sel], f = ids.length === 1 ? findItem(ui.project, ids[0]) : null, c = f?.item.kind === 'text' ? f.item : null;
+  const field = pane.querySelector('textarea');
+  // 正在打字的框不重画
+  if (c && field && field.dataset.id === c.id && document.activeElement === field) return;
+  if (!c) { pane.replaceChildren(...(f ? versionRows(f.item) : [])); return; }
+  const box = h('div', 'prop'), label = h('label', null, { for: 'prop-text' }), area = h('textarea', null, { id: 'prop-text', 'data-id': c.id, rows: 4 });
+  label.textContent = '文字';
+  area.value = c.props.text || '';
+  const commit = () => { const now = findItem(ui.project, c.id)?.item; if (now && area.value !== (now.props.text || '')) act({ type: 'text', id: c.id, value: area.value }); };
+  area.addEventListener('change', commit);
+  area.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); commit(); area.blur(); } });
+  box.append(label, area);
+  pane.replaceChildren(box);
+}
+
+// 视频、音频片段的版本：同一个原片做出来的（降噪、抠像……）在这里点着换。视频分「画面」「声音」两行（声音只列跟现在的画面从原片同一帧做起的），音频只有「声音」；只有原片的不画
+function versionRows(c) {
+  const p = ui.project;
+  if ((c.kind !== 'video' && c.kind !== 'audio') || !p.media[c.media]) return [];
+  const all = versionsOf(p, c.media), root = rootOf(p, c.media), name = id => p.media[id].label || p.media[id].name || id;
+  const row = (title, choices) => {
+    if (choices.length < 2) return null;
+    const box = h('div', 'prop'), label = h('label'), list = h('div', 'prop-choices', { role: 'group', 'aria-label': title });
+    label.textContent = title;
+    list.append(...choices.map(([text, on, op]) => {
+      const b = h('button', 'prop-choice', { type: 'button', 'aria-pressed': String(on) });
+      b.textContent = text;
+      b.addEventListener('click', () => { if (!on) act(op); });
+      return b;
+    }));
+    box.append(label, list);
+    return box;
+  };
+  const pick = id => ({ type: 'version', id: c.id, media: id });
+  if (c.kind === 'audio') return [row('声音', all.filter(id => p.media[id].audio).map(id => [id === root ? '原声' : name(id), c.media === id, pick(id)]))].filter(Boolean);
+  const pictures = all.filter(id => p.media[id].video && p.media[id].duration > 0).map(id => [id === root ? '原片' : name(id), c.media === id, pick(id)]);
+  const sounds = all.filter(id => !p.media[id].video && p.media[id].audio && offsetOf(p, id) === offsetOf(p, c.media)).map(id => [name(id), c.props.sound === id, pick(id)]);
+  return [row('画面', pictures), row('声音', sounds.length ? [['原声', !c.props.sound, { type: 'props', ids: [c.id], props: { sound: null } }], ...sounds] : [])].filter(Boolean);
+}
+
+// 播放器和侧栏中间那条线：拖它改侧栏宽度；上下两栏中间那条线：拖它改时间轴高度。都记在本机，下次打开还是这样
+// 侧栏在右、时间轴在下，所以往左、往上拖是变大
+const SIDE_MIN = 160, LEFT_MIN = 160, PLAYER_MIN_TWO = 320, PLAYER_MIN_THREE = 220, TOP_MIN = 220, BOTTOM_MIN = 160;
+const savedPx = key => { const v = Number(localStorage.getItem(key)); return Number.isFinite(v) && v > 0 ? v : 0; };
+function leftWidth(px) {
+  const wsW = $('workspace').clientWidth;
+  if (wsW <= 0) return px;
+  const rightW = $('side').getBoundingClientRect().width || SIDE_MIN;
+  const max = Math.max(LEFT_MIN, wsW - PLAYER_MIN_THREE - rightW - 10);
+  const w = Math.round(Math.max(LEFT_MIN, Math.min(max, px)));
+  $('workspace').style.setProperty('--left3', `${w}px`);
+  return w;
+}
+function sideWidth(px) {
+  const wsW = $('workspace').clientWidth;
+  if (wsW <= 0) return px;
+  if (layoutMode === 'three') {
+    const leftW = $('left-pane').getBoundingClientRect().width || LEFT_MIN;
+    const max = Math.max(SIDE_MIN, wsW - PLAYER_MIN_THREE - leftW - 10);
+    const w = Math.round(Math.max(SIDE_MIN, Math.min(max, px)));
+    $('workspace').style.setProperty('--side3', `${w}px`);
+    return w;
+  }
+  const max = Math.max(240, wsW - PLAYER_MIN_TWO - 5);
+  const w = Math.round(Math.max(240, Math.min(max, px)));
+  $('workspace').style.setProperty('--side', `${w}px`);
+  return w;
+}
+// 切布局或窗口缩放时把记住的栏宽收进当前容器宽度里，避免右侧栏（及右上角布局切换图标）被挤出视口
+function clampLayoutWidths() {
+  const ws = $('workspace'), wsW = ws.clientWidth;
+  if (wsW <= 0) return;
+  if (layoutMode === 'three') {
+    const l = savedPx('vibecut.left3'), r = savedPx('vibecut.side3');
+    const budget = Math.max(0, wsW - PLAYER_MIN_THREE - 10);
+    if (l > 0 || r > 0) {
+      if (budget < LEFT_MIN + SIDE_MIN) {
+        ws.style.removeProperty('--left3');
+        ws.style.removeProperty('--side3');
+      } else {
+        let lw = l || Math.round(budget / 2), rw = r || Math.round(budget / 2);
+        if (lw + rw > budget) {
+          const scale = budget / (lw + rw);
+          lw = Math.max(LEFT_MIN, Math.floor(lw * scale));
+          rw = Math.max(SIDE_MIN, budget - lw);
+          if (lw + rw > budget) lw = Math.max(LEFT_MIN, budget - rw);
+        }
+        if (l > 0) ws.style.setProperty('--left3', `${lw}px`); else ws.style.removeProperty('--left3');
+        if (r > 0) ws.style.setProperty('--side3', `${rw}px`); else ws.style.removeProperty('--side3');
+      }
+    } else {
+      ws.style.removeProperty('--left3');
+      ws.style.removeProperty('--side3');
+    }
+  } else {
+    const s = savedPx('vibecut.side');
+    if (s > 0) {
+      const max = Math.max(240, wsW - PLAYER_MIN_TWO - 5);
+      ws.style.setProperty('--side', `${Math.round(Math.max(240, Math.min(max, s)))}px`);
+    } else {
+      ws.style.removeProperty('--side');
+    }
+  }
+}
+// 时间轴这一块（工具条下面）多高
+function bottomHeight(px) {
+  const max = innerHeight - TOP_MIN - 5 - $('toolbar').offsetHeight;
+  const h = Math.round(Math.max(BOTTOM_MIN, Math.min(max, px)));
+  document.body.style.setProperty('--bottom', `${h}px`);
+  return h;
+}
+function splitter(bar, keyOf, size, start, axis, dir = -1) {
+  const getKey = typeof keyOf === 'function' ? keyOf : () => keyOf;
+  if (axis === 'y') {
+    const saved = savedPx(getKey());
+    if (saved > 0) size(saved);
+  }
+  bar.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    const at = ev => dir * (axis === 'x' ? ev.clientX : ev.clientY), p0 = at(e), s0 = start();
+    bar.classList.add('dragging'); document.body.classList.add('splitting'); document.body.classList.toggle('rows', axis === 'y');
+    const move = ev => size(s0 + at(ev) - p0);
+    const up = ev => {
+      bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); bar.removeEventListener('lostpointercapture', up);
+      bar.classList.remove('dragging'); document.body.classList.remove('splitting', 'rows');
+      localStorage.setItem(getKey(), String(size(s0 + at(ev) - p0)));
+      render();
+    };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', up); bar.addEventListener('lostpointercapture', up);
+  });
+}
+function mountSplit() {
+  clampLayoutWidths();
+  new ResizeObserver(clampLayoutWidths).observe($('workspace'));
+  splitter($('split-left'), 'vibecut.left3', leftWidth, () => $('left-pane').getBoundingClientRect().width, 'x', 1);
+  splitter($('split'), () => (layoutMode === 'three' ? 'vibecut.side3' : 'vibecut.side'), sideWidth, () => $('side').getBoundingClientRect().width, 'x', -1);
+  splitter($('hsplit'), 'vibecut.bottom', bottomHeight, () => $('timeline').getBoundingClientRect().height, 'y', -1);
+}
+
+// ——— 素材：视频、图像、音频三段；按住拖到时间轴，点＋加到播放头处。格子按素材自己的宽高比，一样高 ———
+// 图片放进时间轴先给 3 秒
+const IMAGE_SECONDS = 3;
+const mediaKind = m => !m.video ? 'audio' : m.duration > 0 ? 'video' : 'image';
+const KIND_NAMES = [['video', '视频'], ['image', '图像'], ['audio', '音频']];
+// 素材栏只露原片：从它做出来的版本（降噪、抠像……）收在它这一格里（格子叠着画），片段在「属性」里换版本
+function drawMedia() {
+  const p = ui.project, list = $('media-list'), all = Object.entries(p.media).filter(([id]) => rootOf(p, id) === id);
+  list.replaceChildren(...KIND_NAMES.filter(([kind]) => all.some(([, m]) => mediaKind(m) === kind)).map(([kind, title]) => {
+    const group = h('section', 'media-group', { 'data-kind': kind }), head = h('h3'), tiles = h('div', 'tiles');
+    head.textContent = title;
+    tiles.append(...tilesOf(all.filter(([, m]) => mediaKind(m) === kind)));
+    group.append(head, tiles);
+    return group;
+  }));
+}
+function tilesOf(entries) {
+  const p = ui.project;
+  return entries.map(([id, m]) => {
+    const kind = mediaKind(m), what = { kind, media: id, name: m.name || '', duration: kind === 'image' ? IMAGE_SECONDS * p.fps : m.duration };
+    const tile = h('div', `tile ${kind}${versionsOf(p, id).length > 1 ? ' stack' : ''}`, { 'data-media': id, title: m.name || id }), name = h('span', 'tile-name'), add = h('button', 'tile-add', { type: 'button', title: '添加到轨道', 'aria-label': '添加到轨道' });
+    name.textContent = m.name || id;
+    add.textContent = '+';
+    add.addEventListener('click', () => addAtPlayhead(what));
+    const shot = thumbs(p, m);
+    if (kind !== 'audio') tile.style.aspectRatio = `${m.width || p.width} / ${m.height || p.height}`;
+    if (shot) {
+      // 素材的第一帧：拼图的第一张
+      const pic = h('i', 'tile-thumb');
+      pic.style.backgroundImage = `url("${shot.image || shot.url}")`;
+      pic.style.backgroundSize = shot.image ? '100% 100%' : '2000% auto';
+      tile.classList.add('shot');
+      tile.append(pic);
+    }
+    if (kind === 'audio' && wave(m)) {
+      // 音频素材格上画整条波形
+      const art = h('canvas', 'tile-wave');
+      tile.append(art);
+      const paint = () => { const peaks = peaksOf(wave(m), paint); if (peaks && art.isConnected) { art.width = art.clientWidth || 160; art.height = art.clientHeight || 60; paintWhole(art, peaks, m.duration / p.fps); } };
+      requestAnimationFrame(paint);
+    }
+    tile.append(name, add);
+    if (kind !== 'image') tile.append(Object.assign(h('span', 'tile-time'), { textContent: span(m.duration) }));
+    tile.addEventListener('pointerdown', e => { if (e.button === 0 && !e.target.closest('.tile-add')) dragMedia(e, tile, what); });
+    return tile;
+  });
+}
+const itemOf = what => ({ kind: what.kind, name: what.name, duration: what.duration, ...(what.media ? { media: what.media } : {}), ...(what.props ? { props: what.props } : {}) });
+function addAtPlayhead(what) {
+  const p = ui.project, at = ui.state.playhead;
+  if (['video', 'image'].includes(what.kind)) return act({ type: 'add', item: itemOf(what), track: mainTrack(p).id, at });
+  const t = p.tracks.find(x => x.type === what.kind && !x.locked);
+  act({ type: 'add', item: itemOf(what), ...(t ? { track: t.id } : { newTrack: { type: what.kind } }), at });
+}
+function dragMedia(e, tile, what) {
+  const x0 = e.clientX, y0 = e.clientY;
+  let ghost = null, drop = null;
+  tile.setPointerCapture(e.pointerId);
+  const move = ev => {
+    if (!ghost) {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
+      ghost = tile.cloneNode(true); ghost.classList.add('ghost'); document.body.append(ghost);
+      drop = tl.dragIn({ kind: what.kind, media: what.media, item: itemOf(what) });
+    }
+    ghost.style.transform = `translate(${ev.clientX + 8}px, ${ev.clientY + 8}px)`;
+    drop.over(ev);
+  };
+  const up = ev => {
+    tile.removeEventListener('pointermove', move); tile.removeEventListener('pointerup', up); tile.removeEventListener('pointercancel', up);
+    if (!ghost) { const m = ui.project.media[what.media]; if (ev.type === 'pointerup' && m) showViewer({ kind: what.kind, src: mediaSrc(m), name: m.name || what.media }); return; }
+    ghost.remove();
+    if (ev.type === 'pointerup') drop.drop(ev); else drop.cancel();
+  };
+  tile.addEventListener('pointermove', move); tile.addEventListener('pointerup', up); tile.addEventListener('pointercancel', up);
+  e.preventDefault();
+}
+
+// ——— 播放：J K L 和空格；按帧走 ———
+let last = 0, looping = false;
+function loop(t) {
+  if (!ui.state.rate) { looping = false; return; }
+  try {
+    const dt = last ? Math.min(0.25, Math.max(0, (t - last) / 1000)) : 0; last = t;
+    ui.state.pos += ui.state.rate * ui.project.fps * dt;
+    const stopAt = Math.max(0, total() - 1);
+    if ((ui.state.rate > 0 && ui.state.pos >= stopAt) || (ui.state.rate < 0 && ui.state.pos <= 0)) { ui.state.pos = Math.min(stopAt, Math.max(0, ui.state.pos)); ui.state.rate = 0; }
+    const pos = ui.state.pos;
+    seek(pos);
+    ui.state.pos = pos;
+  } finally {
+    if (ui.state.rate) requestAnimationFrame(loop); else looping = false;
+  }
+}
+// 自媒体剪辑页切走这一页时叫它停（app/review.mjs、web/edit.js 的 cupcatPause）
+window.cupcatPause = () => { if (ui.state.rate) play(0); };
+// 切走时睡下：停播、关掉点开看的素材、关掉推送、放掉读视频的连接（应用里连同一个本机地址最多六条，睡着的页不占）；
+// 切回来醒：重新接推送（接上就收到最新版本，改过就重读）、重画这一帧。还没起来的醒了不用做什么，boot 会接
+window.cupcatSleep = () => { window.__cupcatAsleep = true; window.cupcatPause(); document.getElementById('viewer')?.close(); document.getElementById('reselect-dialog')?.cupcatCancel?.(); stopWatch(); preview?.release(); };
+window.cupcatWake = () => { window.__cupcatAsleep = false; if (!history) return; if (docFile) watch(); drawPlayer(); };
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !asleep() && history) {
+    if (docFile) watch();
+    if (!ui.state.rate) drawPlayer();
+  }
+});
+window.addEventListener('focus', () => { if (!asleep() && history && docFile) watch(); });
+function play(rate) {
+  if (rate && asleep() && document.visibilityState === 'visible') { window.__cupcatAsleep = false; if (docFile) watch(); }
+  const was = ui.state.rate;
+  ui.state.rate = rate;
+  if (rate && !was) {
+    if (rate > 0 && ui.state.playhead >= total() - 1) ui.state.playhead = 0;
+    ui.state.pos = ui.state.playhead; last = 0;
+    if (!looping) { looping = true; requestAnimationFrame(loop); }
+  }
+  drawPlayer();
+}
+
+// ——— 快捷键和工具条按钮都走这里 ———
+const selected = () => [...ui.sel];
+function firstSelected(pred = () => true) { return selected().map(id => findItem(ui.project, id)).find(f => f && pred(f.item)) || null; }
+const ACTIONS = {
+  play: () => play(ui.state.rate ? 0 : 1),
+  // 按住 K 点 L、J 是走一帧（Final Cut 的习惯）
+  playForward: () => { if (kHeld) { play(0); seek(Math.min(Math.max(0, total() - 1), ui.state.playhead + 1)); } else play(ui.state.rate > 0 ? Math.min(8, ui.state.rate * 2) : 1); },
+  playBackward: () => { if (kHeld) { play(0); seek(Math.max(0, ui.state.playhead - 1)); } else play(ui.state.rate < 0 ? Math.max(-8, ui.state.rate * 2) : -1); },
+  stop: () => play(0),
+  frameBack: () => seek(ui.state.playhead - 1),
+  frameForward: () => seek(ui.state.playhead + 1),
+  secondBack: () => seek(ui.state.playhead - ui.project.fps),
+  secondForward: () => seek(ui.state.playhead + ui.project.fps),
+  prevCut: () => seek(step(cutPoints(ui.project), ui.state.playhead, -1)),
+  nextCut: () => seek(step(cutPoints(ui.project), ui.state.playhead, 1)),
+  home: () => seek(0),
+  end: () => seek(total()),
+  delete: () => ui.sel.size && act({ type: 'delete', ids: selected() }),
+  undo: () => { if (history.past.length && !busy()) { history = undo(history); done.push({ type: 'undo' }); changed(); render(); } },
+  redo: () => { if (history.future.length && !busy()) { history = redo(history); done.push({ type: 'redo' }); changed(); render(); } },
+  split: () => act({ type: 'split', ids: selected(), at: ui.state.playhead }),
+  splitAll: () => act({ type: 'splitAll', at: ui.state.playhead }),
+  cutLeft: () => act({ type: 'cut', side: 'left', ...(ui.sel.size ? { ids: selected() } : {}), at: ui.state.playhead }),
+  cutRight: () => act({ type: 'cut', side: 'right', ...(ui.sel.size ? { ids: selected() } : {}), at: ui.state.playhead }),
+  toolSelect: () => setTool('select'),
+  toolLeft: () => setTool('left'),
+  toolRight: () => setTool('right'),
+  magnet: () => act({ type: 'setting', key: 'magnet', value: !ui.project.settings.magnet }),
+  // 吸附、预览轴只管看，不算一步：不进撤销
+  snap: () => { if (busy()) return; history = view(history, 'snap', !ui.project.settings.snap); changed(); drawToolbar(); },
+  link: () => act({ type: 'setting', key: 'link', value: !ui.project.settings.link }),
+  preview: () => { if (busy()) return; history = view(history, 'preview', !ui.project.settings.preview); changed(); drawToolbar(); if (!ui.project.settings.preview) { ui.state.hover = null; tl.place(); } drawPlayer(); },
+  zoomIn: () => tl.zoomTo(ui.state.ppf * 1.5),
+  zoomOut: () => tl.zoomTo(ui.state.ppf / 1.5),
+  zoomFit: () => tl.fit(),
+  toggleEnabled: () => ui.sel.size && act({ type: 'toggleEnabled', ids: selected() }),
+  nextMarker: () => seek(step(markerPoints(ui.project), ui.state.playhead, 1)),
+  prevMarker: () => seek(step(markerPoints(ui.project), ui.state.playhead, -1)),
+  group: () => act({ type: 'group', ids: selected() }),
+  ungroup: () => ui.sel.size && act({ type: 'ungroup', id: selected()[0] }),
+  copy: () => { if (ui.sel.size) clipboard = selected().map(id => findItem(ui.project, id)).filter(Boolean).map(f => ({ item: structuredClone(f.item), track: f.track.id })); },
+  cut: () => { ACTIONS.copy(); ACTIONS.delete(); },
+  paste: () => clipboard && act({ type: 'paste', items: clipboard, at: ui.state.playhead }),
+  selectAll: () => select(ui.project.tracks.filter(t => !t.locked).flatMap(t => t.items.map(c => c.id))),
+  deselect: () => { for (const m of document.querySelectorAll('.tb-menu')) m.hidden = true; select([]); },
+  freeze: () => {
+    const at = ui.state.playhead, on = c => c.kind === 'video' && c.start <= at && at < end(c);
+    // 选了片段就只定格选中的那段；没选才是播放头下的主轨片段
+    if (ui.sel.size && !firstSelected(on)) return toast('播放头不在选中的视频片段上');
+    const f = firstSelected(on) || (() => { const c = mainTrack(ui.project).items.find(on); return c && { item: c }; })();
+    if (!f) return toast('播放头不在视频片段上');
+    act({ type: 'freeze', id: f.item.id, at });
+  },
+  detachAudio: () => {
+    const f = firstSelected(c => c.kind === 'video' || c.kind === 'audio');
+    if (!f) return;
+    act({ type: f.item.props.audioOff || f.item.props.from ? 'restoreAudio' : 'detachAudio', id: f.item.id });
+  },
+  reselect,
+};
+function run(name) { ACTIONS[name]?.(); }
+
+document.addEventListener('pointerdown', e => { for (const m of document.querySelectorAll('.tb-menu')) if (m.classList.contains('clip-menu') ? !m.contains(e.target) : !m.hidden && !m.parentElement.contains(e.target)) { if (m.classList.contains('clip-menu')) m.remove(); else m.hidden = true; } });
+let kHeld = false;
+document.addEventListener('keyup', e => { if (e.code === 'KeyK') kHeld = false; });
+addEventListener('blur', () => { kHeld = false; });
+document.addEventListener('keydown', e => {
+  if (document.querySelector('dialog[open]')) return;
+  if (e.code === 'Escape' && document.querySelector('.clip-menu')) { e.preventDefault(); closeMenus(); return; }
+  // 在打字的框里按键不算快捷键；滑块、勾选框不算打字
+  const field = e.target.closest?.('input:not([type="range"]):not([type="checkbox"]), textarea, [contenteditable="true"]');
+  if (field) { if (e.key === 'Escape' && !(e.isComposing || e.keyCode === 229)) field.blur(); return; }
+  if (tl.dragging) { e.preventDefault(); return; }
+  if (e.code === 'KeyK' && !e.repeat) kHeld = true;
+  const name = actionOf(keys, e);
+  if (!name) return;
+  e.preventDefault();
+  run(name);
+});
+
+// 还没有视频（没有工程文件，或者时间轴上一段都没有）：不摆空的预览和时间轴，只写一行字；隔几秒看一眼，有了就换成剪辑页
+const hasClips = p => (p.tracks || []).some(t => (t.items || []).length);
+function noVideo() {
+  // 没有剪辑工程的（还没剪，或发完清掉了本地）照样看得到各平台定好没有
+  const wrap = h('div', null, { id: 'no-video' }), status = h('div', 'pub-status', { hidden: '' });
+  wrap.append(Object.assign(h('p'), { textContent: '还没有视频，视频还没有生成' }), status);
+  document.body.replaceChildren(wrap);
+  void drawPlanStatus(status);
+  setInterval(async () => {
+    try {
+      const res = await fetch(docUrl(), { cache: 'no-store' });
+      if (res.ok && hasClips(fromOtio(JSON.parse(await res.text())))) location.reload();
+    } catch { /* 下次再看 */ }
+  }, 5000);
+}
+
+async function boot() {
+  const doc = params.get('doc');
+  let p = createProject();
+  if (docFile) {
+    const res = await fetch(docUrl(), { cache: 'no-store' });
+    if (res.status === 404) return noVideo();
+    rev = res.headers.get('ETag'); p = fromOtio(JSON.parse(await res.text()));
+  }
+  else if (doc) p = fromOtio(await (await fetch(doc)).json());
+  if (docFile && !hasClips(p)) return noVideo();
+  history = createHistory(p);
+  $('left-tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) { leftTab = b.dataset.tab; drawSide(true); } });
+  $('side-tabs').addEventListener('click', e => {
+    const b = e.target.closest('button[data-tab]');
+    if (b) {
+      if (layoutMode === 'three') rightTab = b.dataset.tab;
+      else sideTab = b.dataset.tab;
+      drawSide(true);
+    }
+  });
+  $('layout-switch').addEventListener('click', e => { const lb = e.target.closest('button[data-layout]'); if (lb) setLayout(lb.dataset.layout); });
+  for (const b of document.querySelectorAll('#layout-switch .layout-btn')) {
+    b.innerHTML = ICONS[b.dataset.layout === 'three' ? 'layoutThree' : 'layoutTwo'];
+  }
+  setLayout(layoutMode, { persist: false });
+  mountSplit();
+  mountTextDrag();
+  $('play').addEventListener('click', () => run('play'));
+  buildToolbar();
+  tl = mountTimeline($('timeline'), ui);
+  $('timeline').addEventListener('contextmenu', clipMenu);
+  render();
+  const zoom = Number(params.get('zoom'));
+  if (zoom > 0) tl.zoomTo(zoom, 0, tl.headWidth); else tl.fit();
+  tl.showMain();
+  if (docFile) watch();
+  $('boot-loading')?.remove();
+  document.body.dataset.ready = '1';
+}
+self.vibecut = {
+  get project() { return history.present; },
+  get history() { return history; },
+  get done() { return done; },
+  get selected() { return [...ui.sel]; },
+  get playhead() { return ui.state.playhead; },
+  get rate() { return ui.state.rate; },
+  get rev() { return rev; },
+  get locked() { return locked; },
+  // 存完了以后回（测试用）
+  saved: () => saving,
+  get tool() { return ui.state.tool; },
+  get ppf() { return ui.state.ppf; },
+  get scrollLeft() { return tl.scroll.scrollLeft; },
+  zoom: ppf => tl.zoomTo(ppf, 0, tl.headWidth),
+  seek: f => seek(f),
+  // 做一步操作（跟界面上做的一样记进撤销）
+  act: op => act(op),
+  frameX: f => tl.scroll.getBoundingClientRect().left + tl.headWidth + f * ui.state.ppf - tl.scroll.scrollLeft,
+  leftOf: at => leftOf(ui.project, at), rightOf: at => rightOf(ui.project, at),
+  // 播放器画好第 f 帧以后回
+  painted: f => preview.painted(f),
+};
+boot();

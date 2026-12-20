@@ -1,0 +1,48 @@
+# Installing CupCat
+
+CupCat is a set of [CatBox](https://github.com/guigulaoshi/catbox) templates:
+
+| Template | Folder | Pages | What it is |
+|---|---|---|---|
+| Creator | `templates/media/` | Stats, Past streams, Settings | The parent: shared database and local services, followers and views from every platform, posting calendar |
+| Live | `templates/live/` | Live, Settings | A chat under Creator: go live on several platforms at once (OBS), one feed for all comments and gifts, put them on screen |
+| Edit | `templates/vibecut/` | Edit, Record | A chat under Creator, one per video: agent-driven editing and teleprompter recording on an OpenTimelineIO timeline; also runs without CatBox |
+| Script review | `skills/video-writing/` | — | Reviews a script: is the opening strong, is it well structured and backed up |
+
+Everything runs on your computer. Platform logins and Google access live in CatBox under Settings › Connections.
+
+## Requirements
+
+- macOS, Node.js 22.5+, Python 3, [CatBox](https://github.com/guigulaoshi/catbox). On Windows only the editor works, standalone (see `templates/vibecut/SKILL.md`).
+- Live streaming also needs OBS Studio (WebSocket server on, with a password), the obs-shaderfilter plugin, and `brew install mediamtx ffmpeg`.
+- The editor needs `ffmpeg`. The agent is whichever of Claude Code, Codex or Antigravity you are signed in to.
+
+## Install
+
+```bash
+git clone https://github.com/guigulaoshi/cupcat.git $HOME/CupCat
+node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run from one of its chats; otherwise $HOME/CatBox) and creates the Creator chat (editor only on Windows)
+```
+
+Open the Creator chat in the CatBox sidebar. Its pages (Stats, Past streams, Settings) start their services on their own; create Live and Edit chats under it with "+ New chat". Fill in your profile and live rooms in Settings, then sign in to the platforms you use in CatBox under Settings › Connections.
+
+Editor only: `cd templates/vibecut && npm install && npm start` (see [templates/vibecut/README.md](templates/vibecut/README.md)).
+
+Noise removal (DeepFilterNet3), voice separation, background removal and local transcription use local models that are not installed by default. Without them the agent skips that step and tells you; trimming, subtitles and export still work. To see what is ready:
+
+```bash
+node templates/vibecut/features/check.mjs            # shows each feature; `show <id>` prints how to install it
+```
+
+Models go in `~/CatBox/tools/<name>/` and never into Git.
+
+## Tests
+
+```bash
+cd templates/media/media && npm install && npm test        # creator and live (offline, never touches real data)
+cd templates/vibecut && npm install && npm test            # editor
+```
+
+Third-party notices: `templates/vibecut/THIRD_PARTY_NOTICES.md`. License: MIT.
+
+[简体中文](INSTALL.zh.md) · [Back to README](README.md)

@@ -1,0 +1,51 @@
+/* 自媒体设置页：单页平铺（向 CatBox 通用设置看齐），不分左栏 tab 和右栏内容；平台账号信息只读展示 */
+:root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey: #f5b92e; --honey-ink: #b87c00; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-ink: #f5b92e; } }
+:root[data-mode="dark"] { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-ink: #f5b92e; color-scheme: dark; }
+:root[data-mode="light"] { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey-ink: #b87c00; color-scheme: light; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.5 -apple-system, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
+main { max-width: 860px; padding: 18px 22px 48px; display: grid; gap: 28px; }
+section { display: grid; gap: 0; }
+h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 10px 0; border-top: 1px solid var(--line); }
+.label { flex: 0 0 132px; color: var(--ink); white-space: nowrap; }
+html[lang=en] .label { flex: 0 0 156px; }
+.val { flex: 1; min-width: 0; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.btn { flex: none; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; font-size: 13px; white-space: nowrap; }
+.btn:hover { border-color: var(--mute); }
+.btn:disabled { opacity: .5; cursor: default; }
+.seg { flex: none; display: inline-flex; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--wash); gap: 2px; white-space: nowrap; }
+.seg button { flex: none; padding: 3px 10px; border: 0; border-radius: 6px; background: none; font-size: 12px; color: var(--mute); white-space: nowrap; }
+.seg button[aria-pressed="true"] { background: var(--paper); color: var(--ink); font-weight: 500; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+.plathead { display: flex; align-items: center; gap: 12px; padding: 0 0 8px; font-size: 12px; color: var(--mute); }
+.plathead .pname { flex: 1; }
+.plathead .pcol { text-align: right; }
+.plathead .plive, .plive { flex: none; min-width: 204px; }
+html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 268px; }
+.plathead .ppub, .ppub { flex: none; min-width: 92px; }
+.plat { padding: 12px 0; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.plat-top { display: flex; align-items: center; gap: 12px; }
+.pname { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.pname img { width: 18px; height: 18px; border-radius: 4px; object-fit: cover; flex: none; }
+.pname i { width: 18px; height: 18px; border-radius: 4px; background: var(--wash); flex: none; }
+.conn-state { color: var(--mute); font-size: 11px; white-space: nowrap; }
+.pcol { display: flex; justify-content: flex-end; }
+.meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding-left: 26px; font-size: 12px; }
+.mitem { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.meta .k { color: var(--mute); }
+.meta .v { color: var(--ink); }
+.meta a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--line); }
+.meta a:hover { color: var(--honey-ink); text-decoration-color: currentColor; }
+.cpbtn { flex: none; padding: 1px 7px; border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--mute); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.cpbtn:hover { color: var(--ink); border-color: var(--mute); }
+.cpbtn.done { color: var(--honey-ink); border-color: var(--honey); }
+.openrow { display: flex; align-items: center; gap: 10px; padding-left: 26px; font-size: 12px; color: var(--mute); }
+.openrow .val { font-size: 12px; }
+@media (max-width: 640px) {
+  .plat-top { flex-wrap: wrap; }
+  .plathead .plive, .plive, html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 0; width: auto; }
+  .plathead .ppub, .ppub { min-width: 0; width: auto; }
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在听你的麦克风</title>
+<link rel="stylesheet" href="/panel.css">
+<style>
+  body { padding: 18px 20px; gap: 10px; }
+  h1 { font-size: 16px; margin: 0; }
+  p { margin: 0; color: var(--dim); font-size: 12.5px; }
+  #level { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  #level i { display: block; height: 100%; width: 0; background: var(--honey); transition: width .1s; }
+</style>
+</head>
+<body>
+<h1 id="title">正在接麦克风…</h1>
+<div id="level"><i></i></div>
+<p id="hint">声音只在这台电脑上转成文字，转完就丢。开播时这个小窗要一直开着；</p>
+<button id="start" class="primary" type="button" hidden>允许并开始听</button>
+<script src="/segmenter.js"></script>
+<script src="/mic.js"></script>
+</body>
+</html>

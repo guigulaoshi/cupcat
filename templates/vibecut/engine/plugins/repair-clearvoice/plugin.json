@@ -1,0 +1,15 @@
+{
+  "id": "repair-clearvoice",
+  "name": "去风声和换气",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "audio": { "rate": 48000 },
+  "apply": "sound",
+  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs"],
+  "models": ["mossformer2-se-48k"],
+  "license": "Apache-2.0",
+  "about": "户外口播风声大、换气声明显时用（ClearerVoice MossFormer2 降噪、去低频风噪、压换气）；要用没处理过的原声"
+}

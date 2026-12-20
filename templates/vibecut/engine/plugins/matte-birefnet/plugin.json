@@ -1,0 +1,16 @@
+{
+  "id": "matte-birefnet",
+  "name": "抠像",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "range",
+  "apply": "picture",
+  "badge": "抠像",
+  "refuse": ["matte-birefnet"],
+  "params": { "size": { "type": "int", "default": 1024, "min": 256, "max": 2048, "name": "模型看的边长" } },
+  "models": ["birefnet-portrait"],
+  "license": "MIT",
+  "about": "抠出人像（BiRefNet-portrait），片段的画面换成背景透明的那份；1080×1920 约两三秒一帧，长片段要等"
+}

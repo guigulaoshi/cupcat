@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自媒体 · 直播记录</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<!-- 顶栏用直播台的样式（studio.css），四个版本的顶栏一模一样；平台颜色和条用发布管理的（accounts.css）；这页自己的在 lives.css -->
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/accounts.css">
+<link rel="stylesheet" href="/lives.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/loading.css">
+</head>
+<body class="accounts lives">
+<!-- 三栏：左边历次直播，中间这一场的概况（几个数、人数曲线、录像），右边信息流（全部 / 各平台 / 礼物 / 我说的话）。
+     左边历次直播，右边选中那一场：人数走势（各平台叠起来）、评论、我说的话（语音转写）。数据由服务记（lives.mjs）。 -->
+<header class="bar">
+  <h1 class="brand"><img class="mark" src="/icon.svg" alt="">自媒体</h1>
+  <nav id="modes" class="modes" role="tablist" aria-label="Tab" hidden></nav>
+  <button id="gear" class="gear" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<main class="livemain">
+  <aside id="livelist" class="livelist" aria-label="历次直播"><div id="pageslot" class="pageslot" hidden></div><div class="cb-loading" role="status" aria-label="正在读"></div></aside>
+  <div class="lsplit" data-col="left" role="separator" aria-orientation="vertical" tabindex="0" title="按住左右拖，改左栏多宽；双击回到默认"></div>
+  <section id="livedetail" class="livedetail" aria-live="polite"><div class="cb-loading" role="status" aria-label="正在读"></div></section>
+  <div class="lsplit" data-col="mid" role="separator" aria-orientation="vertical" tabindex="0" title="按住左右拖，改中栏多宽；双击回到默认"></div>
+  <!-- 右栏：这一场的信息流，分标签：一个总的，再加各平台、礼物、我说的话各一个；我说的话不进总的那个 -->
+  <aside id="livefeed" class="livefeed" aria-label="信息流"><div class="cb-loading" role="status" aria-label="正在读"></div></aside>
+</main>
+<script src="/platforms.js"></script>
+<script src="/topbar.js"></script>
+<script src="/lives.js"></script>
+<script src="/settings.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>

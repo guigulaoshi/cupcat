@@ -1,0 +1,149 @@
+/* 送礼鸣谢：没有底板，剪纸人和字直接叠在话题上（抠图叠加）。铺满整个话题区；从右侧滑进来、播完从右侧滑出去，礼物越大播得越久（1 到 8 秒，--ms）；进场、出场各自的时长（--in、--out）不跟着总时长拉长。播的时候话题的字退到很淡。 */
+#mid #stage { transition: opacity .25s; } #mid.thanking #stage { opacity: .1; }
+#gift { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+.gift { position: absolute; inset: 0; container-type: inline-size; display: flex; flex-direction: column; animation: g-in var(--in) cubic-bezier(.2, .9, .3, 1) both, g-out var(--out) cubic-bezier(.5, 0, .9, .4) var(--out-at) forwards; }
+.gift .fx { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gift .halo { position: absolute; left: 50%; top: 62%; height: 96%; aspect-ratio: 1; translate: -50% -50%;
+  background: radial-gradient(circle, rgb(255 226 150 / calc(var(--a) * 1.5)) 0%, rgb(242 184 75 / var(--a)) 30%, transparent 68%); animation: g-pulse .5s ease-in-out infinite alternate; }
+.gift .rays { position: absolute; left: 50%; top: 62%; height: 124%; aspect-ratio: 1; translate: -50% -50%;
+  background: repeating-conic-gradient(rgb(255 224 150 / var(--ray)) 0 7deg, transparent 7deg 19deg);
+  -webkit-mask: radial-gradient(circle, #000 12%, transparent 68%); mask: radial-gradient(circle, #000 12%, transparent 68%); animation: g-spin var(--spin) linear infinite; }
+
+/* 字压在话题的大字上：深色描边加一圈暗影，才看得清。「感谢」和礼物那行是粗宋体、米白色。 */
+.gift .words { position: relative; order: -1; flex: none; padding: 2% 3% 0; text-align: center; color: #fff6e0; font-family: var(--display); font-weight: 900; -webkit-text-stroke: .16em #140d02; paint-order: stroke fill; text-shadow: 0 0 .3em #000, 0 0 .6em #000, 0 .08em .3em #000; animation: g-words var(--pop) cubic-bezier(.2, .9, .3, 1) both; }
+.gift .who { line-height: 1.3; font-size: clamp(18px, 14cqi, 200px); white-space: nowrap; }
+.gift .what { margin-top: .05em; line-height: 1.25; font-size: clamp(15px, 9cqi, 140px); overflow-wrap: anywhere; }
+/* 送礼人的名字是花字：换一款字体（魏碑，没有就退到楷体、宋体）。三层同样的字叠起来：最底下是白边带投影（元素自己），中间深红粗描边，最上面金到橙的渐变填色。 */
+.gift .name { position: relative; display: inline-block; margin: 0 .14em; font-family: "Weibei SC", "Kaiti SC", "STKaiti", var(--display); font-weight: 700; color: #fff; -webkit-text-stroke: .3em #fff; paint-order: normal; text-shadow: 0 .05em .22em rgb(0 0 0 / .85), 0 0 .5em rgb(0 0 0 / .6); }
+.gift .name::before, .gift .name::after { content: attr(data-text); position: absolute; left: 0; top: 0; white-space: nowrap; text-shadow: none; }
+.gift .name::before { z-index: 1; color: #8a1c00; -webkit-text-stroke: .17em #8a1c00; }
+.gift .name::after { z-index: 2; color: transparent; -webkit-text-stroke: 0; background: linear-gradient(180deg, #fffbd6 8%, #ffd640 46%, #ff8a1f 92%); -webkit-background-clip: text; background-clip: text; }
+.gift.shine .name { animation: g-shine .25s ease-in-out infinite alternate; }
+.gift.nopuppet .words { margin-top: 30%; }
+
+/* 横的话题区：左右分栏，字在左边占六成、竖着居中排三行（感谢 / 名字 / 送的什么），人在右边占满高度；光晕和光芒跟着人挪到右边。 */
+.gift.side { flex-direction: row; }
+.gift.side .words { width: 60%; display: flex; flex-direction: column; justify-content: center; padding: 0 1% 0 3%; }
+.gift.side .thx { display: block; line-height: 1.2; }
+.gift.side .who { line-height: 1.35; }
+.gift.side .halo, .gift.side .rays { left: 80%; top: 60%; }
+
+/* 剪纸人：每个关节是一个零大小的点，部件以它为轴挂着，转关节就是动胳膊动腿。 */
+/* 字在上、人在下，各占各的地方，名字长了也不会压到头上 */
+/* 人在字下面左右走：从中间出发，先往右、再往左，3.2 秒一个来回；能走多远（--roam）由 gift.js 按个头算 */
+.gift .pbox { position: relative; flex: 1; min-height: 0; animation: p-roam 3.2s ease-in-out infinite; filter: drop-shadow(0 0 5px rgb(0 0 0 / .9)) drop-shadow(0 6px 16px rgb(0 0 0 / .65)); }
+.puppet, .puppet .j { position: absolute; width: 0; height: 0; transform-origin: 0 0; }
+.puppet { left: 0; top: 0; }
+.puppet img { position: absolute; max-width: none; user-select: none; }
+.puppet .head img { opacity: 0; } .puppet .head img.on { opacity: 1; }
+.puppet .hand { transform: rotate(180deg); } .puppet .hand.fist { display: none; }
+.puppet .upper { transform-origin: 0 572px; }
+
+/* 十种动作，从小到大。都是转关节、挪身子，没有换图。 */
+/* 1 点头 */
+.nod .head { animation: p-nod .3s ease-in-out infinite alternate; }
+.nod .body { animation: p-bob .3s ease-in-out infinite alternate; }
+.nod .sh.L { transform: rotate(4deg); } .nod .sh.R { transform: rotate(-4deg); }
+
+/* 2 挥手 */
+.wave .body { animation: p-bob .26s ease-in-out infinite alternate; }
+.wave .sh.L { transform: rotate(5deg); }
+.wave .sh.R { animation: p-wave-sh var(--ms) ease-in-out both; }
+.wave .sh.R .elb { animation: p-wave-el .26s ease-in-out infinite alternate; }
+.wave .head { animation: p-tilt .52s ease-in-out infinite alternate; }
+@keyframes p-wave-sh { 0%, 10% { transform: rotate(0); } 24%, 100% { transform: rotate(-150deg); } }
+@keyframes p-wave-el { from { transform: rotate(-34deg); } to { transform: rotate(20deg); } }
+
+/* 3 双手挥：两只手都举过头顶，左右错开着摇 */
+.wave2 .body { animation: p-bob .26s ease-in-out infinite alternate; }
+.wave2 .head { animation: p-tilt .52s ease-in-out infinite alternate; }
+.wave2 .sh.L { animation: p-up-shL var(--ms) ease-in-out both; } .wave2 .sh.R { animation: p-up-shR var(--ms) ease-in-out both; }
+.wave2 .sh.L .elb { animation: p-wave-elL .26s ease-in-out infinite alternate; } .wave2 .sh.R .elb { animation: p-wave-el .26s ease-in-out infinite alternate-reverse; }
+@keyframes p-up-shL { 0%, 10% { transform: rotate(0); } 24%, 100% { transform: rotate(150deg); } }
+@keyframes p-up-shR { 0%, 10% { transform: rotate(0); } 24%, 100% { transform: rotate(-150deg); } }
+@keyframes p-wave-elL { from { transform: rotate(34deg); } to { transform: rotate(-20deg); } }
+
+/* 4 鼓掌：两手在胸前一开一合 */
+.clap .body { animation: p-bob .2s ease-in-out infinite alternate; }
+.clap .head { animation: p-tilt .4s ease-in-out infinite alternate; }
+.clap .sh.L { animation: p-sal-shL var(--ms) ease-in-out both; } .clap .sh.R { animation: p-sal-shR var(--ms) ease-in-out both; }
+.clap .sh.L .elb { animation: p-clapL .2s ease-in-out calc(var(--ms) * .22) infinite alternate both; } .clap .sh.R .elb { animation: p-clapR .2s ease-in-out calc(var(--ms) * .22) infinite alternate both; }
+@keyframes p-clapL { from { transform: rotate(-112deg); } to { transform: rotate(-155deg); } }
+@keyframes p-clapR { from { transform: rotate(112deg); } to { transform: rotate(155deg); } }
+
+/* 5 作揖：两手抱在胸前，上下拱；6 鞠躬：抱着拳深深弯下去，停一下再起来 */
+.salute .sh.L .open, .bow .sh.L .open { display: none; } .salute .sh.L .fist, .bow .sh.L .fist { display: block; }
+.salute .sh.L, .bow .sh.L { animation: p-sal-shL var(--ms) ease-in-out both; } .salute .sh.L .elb, .bow .sh.L .elb { animation: p-sal-elL var(--ms) ease-in-out both; }
+.salute .sh.R, .bow .sh.R { animation: p-sal-shR var(--ms) ease-in-out both; } .salute .sh.R .elb, .bow .sh.R .elb { animation: p-sal-elR var(--ms) ease-in-out both; }
+@keyframes p-sal-shL { 0%, 10% { transform: rotate(0); } 22%, 100% { transform: rotate(25deg); } }
+@keyframes p-sal-elL { 0%, 10% { transform: rotate(0); } 22%, 100% { transform: rotate(-155deg); } }
+@keyframes p-sal-shR { 0%, 10% { transform: rotate(0); } 22%, 100% { transform: rotate(-25deg); } }
+@keyframes p-sal-elR { 0%, 10% { transform: rotate(0); } 22%, 100% { transform: rotate(155deg); } }
+.salute .arms { animation: p-gong .28s ease-in-out infinite alternate; }
+.salute .upper { animation: p-lean .28s ease-in-out infinite alternate; }
+.salute .head { animation: p-nod .28s ease-in-out infinite alternate; }
+@keyframes p-gong { from { transform: translateY(14px); } to { transform: translateY(-52px); } }
+@keyframes p-lean { from { transform: scaleY(.94); } to { transform: scaleY(1); } }
+@keyframes p-nod { from { transform: translateY(26px); } to { transform: translateY(0); } }
+/* 正面的纸片没法往前倾：把上半身压短、头往下沉并拉回原来的高矮，看起来就是冲着镜头弯腰 */
+.bow .upper { animation: p-bow var(--ms) ease-in-out both; }
+.bow .head { animation: p-bow-head var(--ms) ease-in-out both; }
+@keyframes p-bow { 0%, 26% { transform: scaleY(1); } 44%, 72% { transform: scaleY(.68); } 90%, 100% { transform: scaleY(1); } }
+@keyframes p-bow-head { 0%, 26% { transform: none; } 44%, 72% { transform: translateY(150px) scale(1.07, 1.56); } 90%, 100% { transform: none; } }
+
+/* 7 跳起来欢呼：两手举成 V 字，原地连着蹦 */
+.cheer .body { animation: p-jump .34s cubic-bezier(.2, .7, .4, 1) infinite alternate; }
+.cheer .sh.L { animation: p-v-shL var(--ms) ease-out both; } .cheer .sh.R { animation: p-v-shR var(--ms) ease-out both; }
+.cheer .sh.L .elb { animation: p-v-elL .34s ease-in-out infinite alternate; } .cheer .sh.R .elb { animation: p-v-elR .34s ease-in-out infinite alternate; }
+.cheer .leg.L { animation: p-splitL .34s ease-in-out infinite alternate; } .cheer .leg.R { animation: p-splitR .34s ease-in-out infinite alternate; }
+.cheer .head { animation: p-tilt .68s ease-in-out infinite alternate; }
+@keyframes p-jump { from { transform: translateY(0); } to { transform: translateY(-200px); } }
+@keyframes p-v-shL { 0%, 6% { transform: rotate(0); } 18%, 100% { transform: rotate(158deg); } }
+@keyframes p-v-shR { 0%, 6% { transform: rotate(0); } 18%, 100% { transform: rotate(-158deg); } }
+@keyframes p-v-elL { from { transform: rotate(-14deg); } to { transform: rotate(10deg); } }
+@keyframes p-v-elR { from { transform: rotate(14deg); } to { transform: rotate(-10deg); } }
+@keyframes p-splitL { from { transform: rotate(0); } to { transform: rotate(14deg); } }
+@keyframes p-splitR { from { transform: rotate(0); } to { transform: rotate(-14deg); } }
+
+/* 8 跳舞：跟着拍子蹦，两腿轮流踢，两手举过头顶轮流甩，摇头晃脑 */
+.dance .body { animation: p-hop .25s cubic-bezier(.3, 0, .5, 1) infinite alternate; }
+.dance .upper { animation: p-sway .5s ease-in-out infinite alternate; }
+.dance .head { animation: p-rock .25s ease-in-out infinite alternate; }
+.dance .leg.L { animation: p-kickL .5s ease-in-out infinite; } .dance .leg.R { animation: p-kickR .5s ease-in-out infinite; }
+.dance .sh.L { animation: p-armL .5s ease-in-out infinite alternate; } .dance .sh.L .elb { animation: p-foreL .5s ease-in-out infinite alternate; }
+.dance .sh.R { animation: p-armR .5s ease-in-out infinite alternate; } .dance .sh.R .elb { animation: p-foreR .5s ease-in-out infinite alternate; }
+@keyframes p-hop { from { transform: translateY(0); } to { transform: translateY(-110px); } }
+@keyframes p-sway { from { transform: rotate(-5deg); } to { transform: rotate(5deg); } }
+@keyframes p-rock { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+@keyframes p-kickL { 0%, 50%, 100% { transform: rotate(0); } 25% { transform: rotate(20deg); } }
+@keyframes p-kickR { 0%, 50%, 100% { transform: rotate(0); } 75% { transform: rotate(-20deg); } }
+@keyframes p-armL { from { transform: rotate(158deg); } to { transform: rotate(98deg); } }
+@keyframes p-foreL { from { transform: rotate(-55deg); } to { transform: rotate(18deg); } }
+@keyframes p-armR { from { transform: rotate(-98deg); } to { transform: rotate(-158deg); } }
+@keyframes p-foreR { from { transform: rotate(-18deg); } to { transform: rotate(55deg); } }
+
+/* 9 转圈：两臂平伸，整张纸片绕着自己转，边转边颠 */
+.spin .body { animation: p-spin 1s linear infinite; }
+.spin .sh.L { animation: p-out-shL var(--ms) ease-out both; } .spin .sh.R { animation: p-out-shR var(--ms) ease-out both; }
+.spin .head { animation: p-tilt .5s ease-in-out infinite alternate; }
+@keyframes p-spin { 0% { transform: translateY(0) rotateY(0); } 25% { transform: translateY(-70px) rotateY(90deg); } 50% { transform: translateY(0) rotateY(180deg); } 75% { transform: translateY(-70px) rotateY(270deg); } 100% { transform: translateY(0) rotateY(360deg); } }
+@keyframes p-out-shL { 0%, 6% { transform: rotate(0); } 16%, 100% { transform: rotate(92deg); } }
+@keyframes p-out-shR { 0%, 6% { transform: rotate(0); } 16%, 100% { transform: rotate(-92deg); } }
+
+/* 10 翻跟头：蹲一下，跳起来整个人翻一圈，落地两手高举；一秒翻一个 */
+.flip .body { transform-origin: 0 430px; animation: p-flip 1s cubic-bezier(.4, 0, .4, 1) infinite; }
+.flip .sh.L { animation: p-v-shL var(--ms) ease-out both; } .flip .sh.R { animation: p-v-shR var(--ms) ease-out both; }
+.flip .leg.L { animation: p-tuckL 1s ease-in-out infinite; } .flip .leg.R { animation: p-tuckR 1s ease-in-out infinite; }
+@keyframes p-flip { 0% { transform: translateY(0) rotate(0); } 12% { transform: translateY(40px) rotate(0); } 50% { transform: translateY(-460px) rotate(180deg); } 88% { transform: translateY(40px) rotate(360deg); } 100% { transform: translateY(0) rotate(360deg); } }
+@keyframes p-tuckL { 0%, 12%, 88%, 100% { transform: rotate(0); } 50% { transform: rotate(26deg); } }
+@keyframes p-tuckR { 0%, 12%, 88%, 100% { transform: rotate(0); } 50% { transform: rotate(-26deg); } }
+
+@keyframes p-bob { from { transform: translateY(0); } to { transform: translateY(-16px); } }
+@keyframes p-tilt { from { transform: rotate(-4deg); } to { transform: rotate(5deg); } }
+@keyframes g-in { 0% { transform: translateX(104%); } 73% { transform: translateX(-1.5%); } 100% { transform: translateX(0); } }
+@keyframes g-out { 0% { transform: translateX(0); } 100% { transform: translateX(104%); } }
+@keyframes p-roam { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(var(--roam, 0px)); } 75% { transform: translateX(calc(var(--roam, 0px) * -1)); } }
+@keyframes g-pulse { from { scale: .92; } to { scale: 1.07; } }
+@keyframes g-spin { to { rotate: 360deg; } }
+@keyframes g-shine { from { filter: brightness(1); } to { filter: brightness(1.22); } }
+@keyframes g-words { 0%, 27% { opacity: 0; transform: scale(.55); } 73% { opacity: 1; transform: scale(1.1); } 100% { opacity: 1; transform: scale(1); } }

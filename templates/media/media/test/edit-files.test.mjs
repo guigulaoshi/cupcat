@@ -1,0 +1,72 @@
+// 「工具」里「文件」的接口：列项目目录、出文件小图，只看项目目录里面
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, symlink, rm, utimes, realpath } from 'node:fs/promises';
+import { execFileSync, spawnSync } from 'node:child_process';
+const HAS_FFMPEG = spawnSync('ffmpeg', ['-version']).status === 0;
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createEditFiles } from '../edit/edit-files.mjs';
+
+test('文件：列出子目录和文件（隐藏的不列、按名字排），出图片视频的小图且原文件没变就不重做；项目目录外面的一概不给', async () => {
+  const top = await mkdtemp(path.join(tmpdir(), 'cupcat-files-')), dir = path.join(top, '樱花'), cache = path.join(top, 'cache');
+  try {
+    await mkdir(path.join(dir, 'sources', '第2天'), { recursive: true }); await mkdir(path.join(dir, 'project'));
+    await writeFile(path.join(dir, 'sources', 'b10.mov'), 'v'); await writeFile(path.join(dir, 'sources', 'b9.jpg'), 'i'); await writeFile(path.join(dir, 'sources', '.DS_Store'), '');
+    await writeFile(path.join(dir, 'sources', '旁白.m4a'), 'a'); await writeFile(path.join(top, '外面.jpg'), 'x');
+    await symlink(path.join(top, '外面.jpg'), path.join(dir, 'sources', '链出去.jpg'));
+    const made = [];
+    const files = createEditFiles({ dirFor: async id => (id === 'p1' ? { dir } : null), cacheDir: cache, make: async (src, out) => { made.push(path.basename(src)); await writeFile(out, 'jpg'); } });
+    assert.deepEqual(await files.list('p1', ''), { path: '', dirs: ['project', 'sources'], files: [] });
+    const got = await files.list('p1', 'sources');
+    assert.deepEqual([got.path, got.dirs, got.files.map(f => [f.name, f.kind])], ['sources', ['第2天'], [['旁白.m4a', 'audio'], ['b9.jpg', 'image'], ['b10.mov', 'video']]], '链出项目的不列，排序认数字');
+    assert.ok(await files.thumb('p1', 'sources/b9.jpg')); assert.ok(await files.thumb('p1', 'sources/b10.mov'));
+    await files.thumb('p1', 'sources/b9.jpg');
+    assert.deepEqual(made, ['b9.jpg', 'b10.mov'], '没变的不重做');
+    await utimes(path.join(dir, 'sources', 'b9.jpg'), new Date(), new Date(Date.now() + 5000));
+    await files.thumb('p1', 'sources/b9.jpg');
+    assert.equal(made.length, 3, '改过的重做');
+    for (const [id, rel] of [['p1', '..'], ['p1', 'sources/../..'], ['p1', 'sources/链出去.jpg'], ['p2', ''], ['p1', '不存在']]) {
+      assert.equal(await files.list(id, rel), null, `${id} ${rel}`);
+      assert.equal(await files.thumb(id, rel), null, `${id} ${rel}`);
+    }
+    assert.equal(await files.thumb('p1', 'sources/旁白.m4a'), null, '音频没有小图');
+  } finally { await rm(top, { recursive: true, force: true }); }
+});
+
+test('文件详情和原文件：详情带绝对路径、大小和画面参数；原文件只送图片视频音频（按扩展名给类型）；size=big 另做一张大图', async () => {
+  const top = await mkdtemp(path.join(tmpdir(), 'cupcat-files-')), dir = path.join(top, '樱花');
+  try {
+    await mkdir(dir); await writeFile(path.join(dir, 'a.mov'), 'v'); await writeFile(path.join(dir, 'b.heic'), 'i'); await writeFile(path.join(dir, 'c.html'), '<script>');
+    const made = [], sent = [];
+    const files = createEditFiles({ dirFor: async () => ({ dir }), cacheDir: path.join(top, 'cache'),
+      make: async (src, out, px) => { made.push([path.basename(src), px]); await writeFile(out, 'jpg'); },
+      probe: async (file, kind) => (kind === 'video' ? { width: 1080, height: 1920, duration: 61.5, fps: 29.97, vcodec: 'hevc', bits: 10 } : { width: 4032, height: 3024 }),
+      sendFile: async (_req, _res, file, type) => { sent.push([path.basename(file), type]); } });
+    const got = await files.info('p1', 'a.mov');
+    assert.deepEqual({ ...got, at: 0 }, { name: 'a.mov', path: await realpath(path.join(dir, 'a.mov')), size: 1, at: 0, kind: 'video', width: 1080, height: 1920, duration: 61.5, fps: 29.97, vcodec: 'hevc', bits: 10 });
+    assert.equal((await files.info('p1', 'c.html')).kind, 'text');
+    assert.equal(await files.info('p1', '..'), null);
+    const call = async q => { let code = 200; await files.handle({ req: { method: 'GET' }, res: {}, url: new URL(`http://x${q}`), send: c => { code = c; } }); return code; };
+    assert.equal(await call('/edit/files/raw?id=p1&path=a.mov'), 200);
+    assert.equal(await call('/edit/files/raw?id=p1&path=c.html'), 404, '网页不当原文件送');
+    assert.deepEqual(sent, [['a.mov', 'video/quicktime']]);
+    await call('/edit/files/thumb?id=p1&path=b.heic&size=big'); await call('/edit/files/thumb?id=p1&path=b.heic');
+    assert.deepEqual(made, [['b.heic', 2048], ['b.heic', 320]], '大图和小图分开存');
+  } finally { await rm(top, { recursive: true, force: true }); }
+});
+
+test('只有声音的 webm（录像机的配音）算音频：清单、详情都写音频，不做小图；有画面的 webm 还是视频', { skip: !HAS_FFMPEG && '没有 ffmpeg' }, async () => {
+  const top = await mkdtemp(path.join(tmpdir(), 'cupcat-files-')), dir = path.join(top, '樱花');
+  try {
+    await mkdir(dir);
+    const ff = args => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args]);
+    ff(['-f', 'lavfi', '-i', 'sine=d=0.5', '-c:a', 'libopus', path.join(dir, '配音-1.webm')]);
+    ff(['-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=0.5', '-c:v', 'libvpx-vp9', path.join(dir, '口播-1.webm')]);
+    const files = createEditFiles({ dirFor: async () => ({ dir }), cacheDir: path.join(top, 'cache'), make: async (src, out) => writeFile(out, 'jpg') });
+    assert.deepEqual((await files.list('p1', '')).files.map(f => [f.name, f.kind]), [['口播-1.webm', 'video'], ['配音-1.webm', 'audio']]);
+    assert.equal((await files.info('p1', '配音-1.webm')).kind, 'audio');
+    assert.equal(await files.thumb('p1', '配音-1.webm'), null);
+    assert.ok(await files.thumb('p1', '口播-1.webm'));
+  } finally { await rm(top, { recursive: true, force: true }); }
+});

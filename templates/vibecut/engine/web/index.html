@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cupcat 剪辑</title>
+<script src="/vibecut/web/tone.js"></script>
+<link rel="stylesheet" href="/vibecut/web/engine.css">
+</head>
+<body class="vibecut">
+<div id="boot-loading" class="cb-loading"></div>
+<main id="workspace">
+  <section id="left-pane" hidden>
+    <nav id="left-tabs"><button type="button" data-tab="media">素材</button><button type="button" data-tab="publish">发布</button></nav>
+  </section>
+  <div id="split-left" role="separator" aria-orientation="vertical" hidden></div>
+  <section id="player">
+    <div id="stage"><div id="screen"><canvas id="picture"></canvas><div id="text-box" hidden></div><div id="picture-loading" class="cb-loading" hidden></div></div></div>
+    <div id="transport"><span id="clock"></span><span class="of">/</span><span id="length"></span><button type="button" id="play"></button></div>
+  </section>
+  <div id="split" role="separator" aria-orientation="vertical"></div>
+  <section id="side">
+    <div id="side-head">
+      <nav id="side-tabs"><button type="button" data-tab="media">素材</button><button type="button" data-tab="subs">字幕</button><button type="button" data-tab="props">属性</button><button type="button" data-tab="publish">发布</button></nav>
+      <div id="layout-switch" role="group" aria-label="布局模式">
+        <button type="button" class="layout-btn" data-layout="three" title="三栏布局（左素材、中预览、右属性）" aria-label="三栏布局"></button>
+        <button type="button" class="layout-btn" data-layout="two" title="两栏布局（左预览、右侧栏）" aria-label="两栏布局"></button>
+      </div>
+    </div>
+    <div id="media-list" data-pane="media"></div>
+    <div id="subs" data-pane="subs" hidden></div>
+    <div id="props" data-pane="props" hidden></div>
+    <div id="publish" data-pane="publish" hidden></div>
+  </section>
+</main>
+<div id="hsplit" role="separator" aria-orientation="horizontal"></div>
+<div id="toolbar"></div>
+<div id="timeline" tabindex="-1"></div>
+<div id="agent-doing" role="status" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+<script type="module" src="/vibecut/web/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+name: Bug / 问题
+description: Something doesn't work / 哪里不对
+body:
+  - type: textarea
+    attributes:
+      label: What happened / 发生了什么
+      description: What you did, what you expected, what you saw. No keys, cookies or private chats. / 做了什么、想要什么、实际怎样；别贴钥匙、Cookie 和私人对话。
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: System / 系统
+      placeholder: macOS 15 / Windows 11 / Android 15
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Agent
+      placeholder: Claude Code / Codex / Antigravity / …
+  - type: input
+    attributes:
+      label: Version / 版本
+      placeholder: commit / 提交号

@@ -1,0 +1,193 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createRecorderServer, recorderEmbedOrigins } from '../src/voice-recorder.mjs';
+
+test('opening another localhost recorder does not replace the production authentication cookie', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-cookies-'));
+  const servers = [];
+  try {
+    const production = await createRecorderServer({ projectDir: path.join(root, 'production'), token: 'production-token', port: 0 }); servers.push(production);
+    const fixture = await createRecorderServer({ projectDir: path.join(root, 'fixture'), token: 'fixture-token', port: 0 }); servers.push(fixture);
+    const cookies = new Map();
+    const base = server => 'http://127.0.0.1:' + server.address().port;
+    for (const [server, token] of [[production, 'production-token'], [fixture, 'fixture-token']]) {
+      const response = await fetch(base(server) + '/?key=' + token);
+      const pair = response.headers.get('set-cookie').split(';')[0], split = pair.indexOf('=');
+      cookies.set(pair.slice(0, split), pair.slice(split + 1));
+    }
+    assert.equal(cookies.size, 2);
+    const cookieHeader = [...cookies].map(([key, value]) => key + '=' + value).join('; ');
+    const response = await fetch(base(production) + '/api/sessions', { method: 'POST', headers: { Cookie: cookieHeader }, body: JSON.stringify({ mime: 'audio/webm' }) });
+    assert.equal(response.status, 201); const draft = await response.json();
+    assert.equal((await fetch(base(production) + '/api/sessions/' + draft.id, { method: 'DELETE', headers: { Cookie: cookieHeader } })).status, 200);
+    assert.equal((await fetch(base(production) + '/api/context', { headers: { Cookie: 'vibecut_recorder_' + fixture.address().port + '=fixture-token' } })).status, 403);
+  } finally {
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('recording preserves >30 seconds, retries safely, restores drafts and files, and serves seek ranges', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recording-'));
+  let server;
+  const token = 'test-recorder-access';
+  try {
+    const inputFile = path.join(root, 'input.webm');
+    const render = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=61.25', '-c:a', 'libopus', inputFile]);
+    assert.equal(render.status, 0, render.stderr?.toString() || render.error?.message || '');
+    const input = await readFile(inputFile);
+    server = await createRecorderServer({ projectDir: root, token, port: 0 });
+    let base = 'http://127.0.0.1:' + server.address().port;
+    const request = (route, options = {}) => fetch(base + route, { ...options, headers: { Cookie: 'vibecut_recorder_' + new URL(base).port + '=' + token, ...options.headers } });
+    assert.equal((await fetch(base + '/api/recordings')).status, 403);
+    assert.equal((await request('/api/sessions', { headers: { Origin: 'https://example.com' } })).status, 403);
+    assert.equal((await request('/api/sessions', { method: 'POST', headers: { 'X-Recorder-Project': encodeURIComponent(root + '/different') }, body: JSON.stringify({ mime: 'audio/webm' }) })).status, 409);
+    const created = await request('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mime: 'audio/webm;codecs=opus' }) });
+    assert.equal(created.status, 201); const session = await created.json();
+    const cut = Math.floor(input.length / 2), first = input.subarray(0, cut), second = input.subarray(cut);
+    const chunk = (index, data) => request('/api/sessions/' + session.id + '/chunks/' + index, { method: 'PUT', body: data });
+    assert.equal((await chunk(1, second)).status, 409);
+    assert.equal((await chunk(0, first)).status, 200);
+    assert.equal((await chunk(0, first)).status, 200);
+    assert.equal((await chunk(0, Buffer.from('different'))).status, 409);
+    await new Promise(resolve => server.close(resolve));
+    server = await createRecorderServer({ projectDir: root, token, port: 0 }); base = 'http://127.0.0.1:' + server.address().port;
+    const drafts = await (await request('/api/sessions')).json(); assert.equal(drafts.sessions[0].nextIndex, 1);
+    assert.equal((await request('/api/context', { method: 'POST', body: JSON.stringify({ projectDir: path.join(root, 'other') }) })).status, 409);
+    assert.equal((await chunk(1, second)).status, 200);
+    const finish = await request('/api/sessions/' + session.id + '/finish', { method: 'POST' });
+    assert.equal(finish.status, 200); const info = await finish.json();
+    assert.ok(info.duration > 61 && info.duration < 62); assert.ok(info.peaks.length > 1200); assert.ok(info.peaks.some(x => x > .05));
+    assert.equal((await request('/api/sessions/' + session.id + '/finish', { method: 'POST' })).status, 200);
+    const saved = await readFile(path.join(root, 'sources', info.name));
+    const range = await request('/audio/' + info.id, { headers: { Range: 'bytes=10-99' } });
+    assert.equal(range.status, 206); assert.deepEqual(Buffer.from(await range.arrayBuffer()), saved.subarray(10, 100));
+    assert.equal(range.headers.get('content-range'), 'bytes 10-99/' + saved.length);
+    const suffix = await request('/audio/' + info.id, { headers: { Range: 'bytes=-10' } }); assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), saved.subarray(-10));
+    assert.equal((await request('/audio/' + info.id, { headers: { Range: 'bytes=' + saved.length + '-' } })).status, 416);
+    assert.equal((await request('/audio/' + info.id, { method: 'HEAD' })).headers.get('accept-ranges'), 'bytes');
+    const probe = spawnSync(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', path.join(root, 'sources', info.name)]);
+    assert.ok(Number(JSON.parse(probe.stdout).format.duration) > 61);
+    assert.equal((await request('/api/recordings/' + info.id, { method: 'DELETE' })).status, 200);
+    assert.equal((await readdir(path.join(root, 'sources'))).length, 0);
+    assert.equal((await request('/audio/' + info.id)).status, 404);
+    assert.equal((await (await request('/api/trash')).json()).recordings.length, 1);
+    assert.equal((await request('/api/trash/' + info.id + '/restore', { method: 'POST' })).status, 200);
+    assert.deepEqual(await readFile(path.join(root, 'sources', info.name)), saved);
+    assert.equal((await (await request('/api/trash')).json()).recordings.length, 0);
+    const empty = await (await request('/api/sessions', { method: 'POST', body: JSON.stringify({ mime: 'audio/webm' }) })).json();
+    assert.equal((await request('/api/sessions/' + empty.id + '/finish', { method: 'POST' })).status, 422);
+    assert.equal((await request('/api/sessions/' + empty.id, { method: 'DELETE' })).status, 200);
+    assert.equal((await request('/api/trash/draft-' + empty.id + '/restore', { method: 'POST' })).status, 200);
+    assert.ok((await (await request('/api/sessions')).json()).sessions.some(s => s.id === empty.id));
+  } finally {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('studio embedding is restricted to the configured local workbench without relaxing API origins', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-studio-'));
+  let server;
+  try {
+    await assert.rejects(createRecorderServer({projectDir:root,token:'test',port:0,embedOrigins:['https://example.com']}),/本机/);
+    server=await createRecorderServer({projectDir:root,token:'test',port:0,embedOrigins:['http://127.0.0.1:58046']});
+    const base='http://127.0.0.1:'+server.address().port;
+    const page=await fetch(base+'/?key=test');
+    assert.match(page.headers.get('content-security-policy'),/frame-ancestors http:\/\/127\.0\.0\.1:58046$/);
+    assert.equal(page.headers.get('permissions-policy'),'microphone=(self), camera=(self)');
+    const cookie=page.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(base+'/api/sessions',{method:'POST',headers:{Cookie:cookie,Origin:'http://127.0.0.1:58046'},body:JSON.stringify({mime:'audio/webm'})})).status,403);
+    assert.equal((await fetch(base+'/api/context',{headers:{Cookie:cookie}})).status,200);
+  } finally {
+    if(server?.listening)await new Promise(resolve=>server.close(resolve));
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('录像：收视频分块，存成作品 sources/ 里的「口播-…」（画面和声音都在），提词读作品的文案', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-video-take-'));
+  let server;
+  const token = 'test-video-take';
+  try {
+    const inputFile = path.join(root, 'input.webm');
+    const render = spawnSync(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-c:v', 'libvpx', '-b:v', '300k', '-c:a', 'libopus', '-shortest', inputFile]);
+    assert.equal(render.status, 0, render.stderr?.toString() || render.error?.message || '');
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(path.join(root, 'project'), { recursive: true });
+    await writeFile(path.join(root, 'project', '文案.txt'), '大家好\n今天聊录像。\n');
+    server = await createRecorderServer({ projectDir: root, token, port: 0 });
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const request = (route, options = {}) => fetch(base + route, { ...options, headers: { Cookie: 'vibecut_recorder_' + server.address().port + '=' + token, ...options.headers } });
+    assert.deepEqual(await (await request('/api/script')).json(), { text: '大家好\n今天聊录像。\n', from: 'project/文案.txt' });
+    // 提词器里改稿：存回同一个文件；旧的晚到不盖新的；不认的文件名写到 project/文案.txt
+    const save = b => request('/api/script', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
+    assert.deepEqual(await save({ text: '改过的稿', from: 'project/文案.txt', seq: 20 }), { ok: true, from: 'project/文案.txt' });
+    assert.equal((await save({ text: '旧的', from: 'project/文案.txt', seq: 10 })).stale, true);
+    assert.equal(await readFile(path.join(root, 'project', '文案.txt'), 'utf8'), '改过的稿');
+    assert.deepEqual(await save({ text: '别处', from: '../外面.txt', seq: 30 }), { ok: true, from: 'project/文案.txt' });
+    assert.equal(await readFile(path.join(root, 'project', '文案.txt'), 'utf8'), '别处');
+    assert.equal((await request('/api/script', { method: 'POST', body: JSON.stringify({ text: 1, seq: 40 }) })).status >= 400, true);
+    const page = await fetch(base + '/?key=' + token);
+    assert.match(page.headers.get('permissions-policy'), /camera=\(self\)/);
+    const html = await page.text();
+    for (const id of ['id="rotate"', 'id="cam-zoom"', 'id="frame-reset"']) assert.ok(html.includes(id), id);
+    const js = await (await request('/app.js')).text();
+    assert.ok(js.includes('frameLayout') && js.includes('framedStream'), '含旋转与构图计算');
+    const session = await (await request('/api/sessions', { method: 'POST', body: JSON.stringify({ mime: 'video/webm;codecs=vp8,opus' }) })).json();
+    assert.match(session.name, /^口播-.*\.webm$/);
+    const input = await readFile(inputFile), cut = Math.floor(input.length / 2);
+    assert.equal((await request('/api/sessions/' + session.id + '/chunks/0', { method: 'PUT', body: input.subarray(0, cut) })).status, 200);
+    assert.equal((await request('/api/sessions/' + session.id + '/chunks/1', { method: 'PUT', body: input.subarray(cut) })).status, 200);
+    const saved = await (await request('/api/sessions/' + session.id + '/finish', { method: 'POST' })).json();
+    assert.equal(saved.video, true); assert.ok(saved.duration > 2.5 && saved.peaks.length > 10);
+    assert.ok((await readdir(path.join(root, 'sources'))).includes(session.name));
+    const probe = spawnSync(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', path.join(root, 'sources', session.name)]);
+    assert.deepEqual(probe.stdout.toString().trim().split('\n').sort(), ['audio', 'video']);
+    const list = await (await request('/api/recordings')).json();
+    assert.equal(list.recordings[0].name, session.name); assert.equal(list.recordings[0].video, true);
+    const media = await request('/audio/' + saved.id, { headers: { Range: 'bytes=0-9' } });
+    assert.equal(media.status, 206); assert.equal(media.headers.get('content-type'), 'video/webm');
+  } finally {
+    if (server) await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('录音室让本机剪辑工作台和 CatBox 嵌：普通浏览器里打开 CatBox，右栏「录像」页也不是一片白', () => {
+  assert.deepEqual(recorderEmbedOrigins({ workbench: 'http://127.0.0.1:58046/x', catboxPort: 4500 }), ['http://127.0.0.1:58046', 'http://127.0.0.1:4500']);
+  assert.deepEqual(recorderEmbedOrigins({ workbench: '', catboxPort: 4530 }), ['http://127.0.0.1:4530'], '剪辑工作台没在跑也让 CatBox 嵌');
+  assert.deepEqual(recorderEmbedOrigins({ workbench: 'https://example.com/', catboxPort: 4500 }), ['http://127.0.0.1:4500'], '外面的地址不算');
+});
+
+test('录像页英文界面：?lang=en 与 postMessage({ catbox: "lang" }) 切换无残留中文，按钮防折行', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-i18n-'));
+  let server;
+  const token = 'test-i18n-token';
+  try {
+    server = await createRecorderServer({ projectDir: root, token, port: 0 });
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const req = (route) => fetch(base + route, { headers: { Cookie: 'vibecut_recorder_' + server.address().port + '=' + token } });
+    const css = await (await req('/style.css')).text();
+    assert.match(css, /button\s*\{[^}]*white-space:\s*nowrap/);
+    const js = await (await req('/app.js')).text();
+    assert.match(js, /embedQuery\.get\('lang'\)/);
+    assert.match(js, /e\.data\?\.catbox === 'lang'/);
+    // 校验 I18N.zh 与 I18N.en 键一致且 en 无中文
+    const m = js.match(/const I18N = (\{[\s\S]*?\n\});/);
+    assert.ok(m, 'app.js 应定义 I18N 词典');
+    const dict = new Function(`return (${m[1]})`)();
+    assert.deepEqual(Object.keys(dict.en).sort(), Object.keys(dict.zh).sort(), '中英文词典键应一一对应');
+    for (const [k, v] of Object.entries(dict.en)) {
+      const sample = typeof v === 'function' ? v('test', '1') : v;
+      assert.doesNotMatch(String(sample), /[\u4e00-\u9fff]/, `英文词典项 ${k} 不应含中文: ${sample}`);
+    }
+  } finally {
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
+    await rm(root, { recursive: true, force: true });
+  }
+});

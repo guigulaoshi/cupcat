@@ -1,0 +1,80 @@
+/* 日历：上面一行工具，下面日历铺满剩下的高度 */
+.caltools { flex: none; display: flex; align-items: center; gap: 6px; padding: 12px 28px 10px; color: var(--ink); }
+.caltools > button { border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 14px; padding: 4px 12px; cursor: pointer; }
+.caltools .calprev, .caltools .calnext { font-size: 18px; line-height: 1; padding: 3px 10px; }
+.caltools h2 { margin: 0 0 0 10px; font: 900 21px/1.2 var(--song); letter-spacing: .04em; }
+.calview { margin-left: auto; display: flex; padding: 3px; gap: 3px; border-radius: 10px; background: var(--wash); }
+.calview button { border: 0; border-radius: 8px; padding: 4px 14px; background: transparent; color: var(--ink); font-size: 13.5px; cursor: pointer; }
+.calview button[aria-pressed="true"] { background: #f5b92e; color: #2b1f00; font-weight: 700; }   /* 蜂蜜黄，和顶栏一样 */
+.calgrid { flex: 1; min-height: 0; padding: 0 28px 20px; color: var(--ink); display: grid; gap: 18px; }
+.calgrid.month { grid-template-columns: 1fr; }
+.calgrid.year { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(0, 1fr)); overflow-y: auto; }
+
+/* 一个月 */
+.mgrid { min-height: 0; display: flex; flex-direction: column; }
+.mname { align-self: flex-start; border: 0; background: none; padding: 0 0 6px; color: var(--ink); font: 900 16px/1.2 var(--song); cursor: pointer; }
+.mname:hover { color: #b88a00; }
+.wk { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); font-size: 12px; color: var(--mute); padding: 0 0 4px; }
+.wk span { padding-left: 6px; }
+.days { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.day { min-width: 0; min-height: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 4px 4px 2px; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+.day.out { background: var(--wash); }
+.day.out .dn { color: var(--mute); opacity: .6; }
+.dn { flex: none; align-self: flex-start; font-size: 12.5px; font-weight: 600; min-width: 22px; height: 22px; display: grid; place-items: center; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.day.today .dn { background: #f5b92e; color: #2b1f00; }   /* 今天 */
+.evs { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; scrollbar-width: thin; }
+
+/* 一条：直播（红点）、视频（小封面 + 标题 + 平台色点） */
+.ev { flex: none; display: flex; align-items: center; gap: 5px; min-width: 0; padding: 2px 5px; border-radius: 5px; font-size: 12px; line-height: 1.35; cursor: default; }
+.ev .evt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ev small { flex: none; color: var(--mute); font-size: 11px; }
+.ev.live { background: rgb(229 53 43 / .12); color: #b3241c; font-weight: 700; }
+:root[data-mode="dark"] .ev.live { color: #ff8a80; }
+.ldot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: #e5352b; }
+.ev.video { background: var(--wash); }
+.ev.video img { flex: none; width: 22px; height: 22px; border-radius: 4px; object-fit: cover; }
+.pdots { flex: none; display: flex; gap: 2px; }
+.pdots i { width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 1px rgb(0 0 0 / .08); }
+.mgrid.big .ev { font-size: 12.5px; }
+/* 月：每行高一点，视频显示竖的封面（3:4，和视频一样是竖屏）、旁边标题（最多三行）、平台色点；一天最多发一两条，不用留更多空 */
+.calgrid.month { overflow-y: auto; }
+.calgrid.month .days { grid-auto-rows: 172px; }   /* 一行正好放得下一天两个视频，再多就在格子里上下滚 */
+.mgrid.big .ev.video { align-items: flex-start; gap: 6px; padding: 3px; }
+.mgrid.big .ev.video img { width: 34px; height: auto; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 4px; }   /* 9:16，和竖屏封面一样，不裁 */
+.mgrid.big .ev.video .vtext { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mgrid.big .ev.video .evt { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.35; font-weight: 600; }
+/* 标题下面每个平台一根横条，长短是这个平台的热度；不显示发布时间 */
+.hbars { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.hbars i { display: block; height: 5px; min-width: 3px; border-radius: 0 3px 3px 0; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .1); }
+/* 定时的：平台色点竖着排一列，和别的视频的横条一个位置 */
+.mgrid.big .ev.video.scheduled .pdots { flex-direction: column; gap: 2px; margin-top: 2px; }
+/* 定时发布、还没发出去的也要显示：虚线框、白底 */
+.ev.video.scheduled { background: var(--paper); border: 1.5px dashed #e0a100; }
+.ev.video.planned { border-style: dotted; cursor: pointer; }
+.mgrid.mini .day.hs .dn { box-shadow: inset 0 0 0 2px #e0a100; font-weight: 700; }   /* 年：只有定时的日子，蜂蜜色描边 */
+
+.calview button:focus-visible { outline: 2px solid #f5b92e; }
+.calview button:not([aria-pressed="true"]) { background: transparent; }
+.calview button:not([aria-pressed="true"]):hover { background: var(--paper); }   /* 鼠标停着不要像选中了 */
+
+/* 年：十二个小月历，每天只有日子和小圆点 */
+.mgrid.mini .wk { font-size: 10.5px; }
+.mgrid.mini .wk span { padding: 0; text-align: center; }
+.mgrid.mini .days { border: 0; }
+.mgrid.mini .day { border: 0; padding: 1px; align-items: center; justify-content: flex-start; gap: 1px; }
+.mgrid.mini .day.out { background: none; visibility: hidden; }
+.mgrid.mini .dn { align-self: center; font-size: 11px; min-width: 19px; height: 19px; font-weight: 500; }
+.mgrid.mini .day.has { cursor: pointer; }
+/* 活跃的日子铺底色；直播和发布不都用纯色，免得一个盖住另一个：
+   发了视频 = 实心蜂蜜黄底；直播了 = 红色斜条纹，叠在上面（同一天两样都有：黄底上红条纹）；今天在年里是一圈描边 */
+:root { --cal-v: #f5c84c; --cal-v-ink: #2b1f00; --cal-l: #e5352b; --cal-v-soft: #fde7a0; --cal-stripe: rgb(229 53 43 / .55); --cal-stripe-soft: rgb(229 53 43 / .28); }
+:root[data-mode="dark"] { --cal-v: #d9a21f; --cal-v-soft: #5c4a1e; --cal-stripe: rgb(255 110 100 / .6); --cal-stripe-soft: rgb(255 110 100 / .3); }
+.mgrid.mini .day { justify-content: center; }
+.mgrid.mini .dn { width: 100%; max-width: 30px; min-width: 0; height: 22px; border-radius: 6px; }
+.mgrid.mini .day.hv .dn { background-color: var(--cal-v); color: var(--cal-v-ink); font-weight: 700; }
+.mgrid.mini .day.hl .dn { background-image: repeating-linear-gradient(135deg, var(--cal-stripe) 0 3px, transparent 3px 6px); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--cal-l); }
+.mgrid.mini .day.today .dn { box-shadow: inset 0 0 0 2px var(--ink); }
+.mgrid.mini .day.today:not(.hv):not(.hl):not(.hs) .dn { background: none; }
+.mgrid.mini .day.has:hover .dn { filter: brightness(.92); }
+
+@media (max-width: 1000px) { 

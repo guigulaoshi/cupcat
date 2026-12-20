@@ -1,0 +1,944 @@
+{
+  "schemaVersion": 1,
+  "updated": "2026-11-11",
+  "about": "剪辑后台功能注册表：把剪辑后台当成无界面的剪映，上层由任意 Agent（Claude / Codex）驱动，下层工具、模型、脚本、算法固定为可复用的功能。动手前先在这里挑本地已有功能；新增或替换功能必须登记。人读说明见同目录 README.md，检查器为 check.mjs。",
+  "placeholders": {
+    "${repo}": "仓库根目录（含 skills/）；所有 entry/check 命令的工作目录",
+    "${workspace}": "含 .local/ 的工作区根目录；在 git worktree 里运行时自动向上查找（可用环境变量 VIBECUT_WORKSPACE 覆盖）",
+    "${home}": "当前用户主目录"
+  },
+  "statusMeaning": {
+    "stable": "用户已认可、有统一脚本和 --check，直接用",
+    "service": "剪辑引擎本体能力，通过 engine/tools/cli.mjs 命令行调用",
+    "workflow": "固定流程但部分步骤需 Agent 手工执行（例如生图），按 docs 操作",
+    "model-only": "模型已在本地，但还没有共享脚本；用时先写成共享脚本再登记 entry",
+    "experimental": "可用但尚未固定为默认，用前说明并让用户试听/试看",
+    "legacy": "仅为既有 OTIO 旧工程保留，新工程不用"
+  },
+  "features": [
+    {
+      "id": "engine.cli",
+      "name": "剪辑引擎命令行",
+      "category": "engine",
+      "status": "service",
+      "purpose": "看、改、导出 OTIO 剪辑工程：加素材、剪切移动、字幕、插件处理（降噪、抠像、踩点、识别字幕）、导出成片。剪辑页和命令改的是同一个工程文件。",
+      "when": [
+        "任何剪辑修改、导入素材、导出成片"
+      ],
+      "entry": {
+        "kind": "cli",
+        "commands": [
+          "node templates/vibecut/engine/tools/cli.mjs show 工程.otio",
+          "node templates/vibecut/engine/tools/cli.mjs do 工程.otio '<操作 JSON>' …",
+          "node templates/vibecut/engine/tools/cli.mjs export 工程.otio 成片.mp4"
+        ]
+      },
+      "inputs": [
+        "videos/<项目>/project/剪辑.otio"
+      ],
+      "outputs": [
+        "改好的工程；导出的成片"
+      ],
+      "dependencies": [
+        {
+          "name": "剪辑引擎",
+          "kind": "path",
+          "path": "${repo}/templates/vibecut/engine/tools/cli.mjs"
+        },
+        {
+          "name": "FFmpeg/ffprobe",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": null,
+      "check": {
+        "command": [
+          "node",
+          "--check",
+          "templates/vibecut/engine/tools/cli.mjs"
+        ],
+        "timeoutSeconds": 30
+      },
+      "limits": [
+        "不要自己读写工程 JSON，一律走命令"
+      ],
+      "acceptance": [
+        "show 看到改动"
+      ],
+      "docs": [
+        "templates/vibecut/engine/AGENT.md"
+      ]
+    },
+    {
+      "id": "review.duplicate-audio",
+      "name": "重复声音配置检查",
+      "category": "review",
+      "status": "stable",
+      "purpose": "检查渲染画面自带声音又另放一份声音片段导致双声的配置问题。",
+      "when": [
+        "交付任一语言版本前"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "node templates/vibecut/scripts/check-review-audio.mjs project/剪辑.otio"
+      },
+      "inputs": [
+        "OTIO 工程文件（剪辑.otio，亦兼容旧版时间线 JSON）"
+      ],
+      "outputs": [
+        "stdout JSON：{passed, duplicates}"
+      ],
+      "dependencies": [],
+      "setup": null,
+      "check": {
+        "command": [
+          "node",
+          "--check",
+          "templates/vibecut/scripts/check-review-audio.mjs"
+        ],
+        "timeoutSeconds": 30
+      },
+      "limits": [
+        "只查配置，不代替真实听审"
+      ],
+      "acceptance": [
+        "passed=true"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "base.ffmpeg",
+      "name": "FFmpeg / ffprobe 媒体底座",
+      "category": "base",
+      "status": "stable",
+      "purpose": "元数据、缩略图、静音分析、兼容代理、编码、响度测量（loudnorm/ebur128）、滤镜链（高通、门限、混音）。",
+      "when": [
+        "所有媒体读写与音频滤波；不要另装第二套"
+      ],
+      "entry": {
+        "kind": "command",
+        "command": "ffmpeg / ffprobe（可用 AICUT_FFMPEG / AICUT_FFPROBE 覆盖）"
+      },
+      "inputs": [],
+      "outputs": [],
+      "dependencies": [
+        {
+          "name": "ffmpeg",
+          "kind": "command",
+          "command": "ffmpeg",
+          "versionArgs": [
+            "-version"
+          ],
+          "version": "9.0.2（Homebrew）",
+          "license": "GPL/LGPL（Homebrew 构建）"
+        },
+        {
+          "name": "ffprobe",
+          "kind": "command",
+          "command": "ffprobe",
+          "versionArgs": [
+            "-version"
+          ],
+          "version": "9.0.2（Homebrew）"
+        }
+      ],
+      "setup": "没有 ffmpeg 时按平台工具清单装：node platform/bin/tools.mjs ensure ffmpeg",
+      "check": null,
+      "limits": [],
+      "acceptance": [
+        "ffmpeg -version 可运行"
+      ],
+      "docs": []
+    },
+    {
+      "id": "audio.speech-denoise-df3",
+      "name": "口播降噪（DeepFilterNet3，默认）",
+      "category": "audio",
+      "status": "stable",
+      "purpose": "所有题材口播默认从未降噪原声去背景音，可选输出 -14 LUFS 标准音量版，并做采样数与同步校验。",
+      "when": [
+        "任何口播的默认降噪"
+      ],
+      "notWhen": [
+        "麦克风风声或换气明显 → 用 audio.wind-breath-repair",
+        "音乐演唱或需保留现场声",
+        "输入已被 Demucs/afftdn/高通处理过"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "python3 templates/vibecut/scripts/denoise_speech.py --input IN --output OUT.wav [--normalized-output NORM.wav] --report REPORT.json --work-dir DIR [--duration S] [--atten-lim-db 100]"
+      },
+      "inputs": [
+        "单声道或立体声口播（任意 ffmpeg 可读格式）"
+      ],
+      "outputs": [
+        "48kHz 24bit WAV 母版",
+        "可选标准音量 WAV",
+        "验收 JSON（模型、哈希、响度、同步）"
+      ],
+      "dependencies": [
+        {
+          "name": "deep-filter（DeepFilterNet3 内置）",
+          "kind": "model",
+          "version": "0.5.6 aarch64-apple-darwin",
+          "path": "${workspace}/.local/audio-tools/deepfilternet3/deep-filter",
+          "sha256": "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
+          "sizeBytes": 27877081,
+          "license": "MIT / Apache-2.0",
+          "source": "https://github.com/Rikorose/DeepFilterNet/releases/tag/v0.5.6"
+        },
+        {
+          "name": "python3（系统）+ numpy/scipy",
+          "kind": "command",
+          "command": "python3",
+          "versionArgs": [
+            "--version"
+          ],
+          "note": "numpy/scipy 缺失时同步校验报告待验"
+        },
+        {
+          "name": "FFmpeg",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": "python3 templates/vibecut/scripts/denoise_speech.py --setup（负责人执行一次，联网下载并核验哈希）",
+      "check": {
+        "command": [
+          "python3",
+          "templates/vibecut/scripts/denoise_speech.py",
+          "--check"
+        ],
+        "timeoutSeconds": 60
+      },
+      "limits": [
+        "仅 Apple Silicon macOS",
+        "拒绝覆盖已有输出",
+        "不做真实听审"
+      ],
+      "acceptance": [
+        "报告 sync.status=passed、采样数一致",
+        "标准音量版 -15~-13 LUFS、TP≤-2",
+        "交用户真实试听"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "audio.wind-breath-repair",
+      "name": "口播风声与换气修复",
+      "category": "audio",
+      "status": "stable",
+      "purpose": "ClearerVoice MossFormer2_SE_48K 降噪 → 100Hz 4阶高通去风噪 → 15ms 预读柔和下压换气/停顿（sidechaingate −37dB、4:1、最多 −18dB）。输出修复后人声母版。",
+      "when": [
+        "户外口播有明显风声",
+        "换气声明显"
+      ],
+      "notWhen": [
+        "普通室内口播 → audio.speech-denoise-df3"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "python3 templates/vibecut/scripts/fix_wind_breath.py --input IN --output OUT.wav --report REPORT.json --work-dir DIR [--skip-model] [--no-breath] [--highpass 100] [--threshold -37 --ratio 4 --range -18 --release 120 --lookahead-ms 15]"
+      },
+      "inputs": [
+        "口播原声（未降噪）；已降噪母版配 --skip-model"
+      ],
+      "outputs": [
+        "48kHz 24bit 单声道 WAV 母版（未做响度归一）",
+        "验收 JSON（低频帧、句首被压帧、对齐偏移）"
+      ],
+      "dependencies": [
+        {
+          "name": "ClearerVoice",
+          "kind": "python-venv",
+          "version": "clearvoice 0.1.2 / torch 2.15.0 / Python 3.12",
+          "path": "${workspace}/.local/audio-tools/clearvoice/venv/bin/python",
+          "license": "Apache-2.0"
+        },
+        {
+          "name": "MossFormer2_SE_48K",
+          "kind": "model",
+          "path": "${workspace}/.local/audio-tools/clearvoice/checkpoints/MossFormer2_SE_48K/last_best_checkpoint.pt",
+          "sha256": "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6",
+          "sizeBytes": 221552019,
+          "license": "Apache-2.0"
+        },
+        {
+          "name": "FFmpeg（highpass、sidechaingate）",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": "python3 templates/vibecut/scripts/fix_wind_breath.py --setup（负责人执行一次，约 211MB 模型）",
+      "check": {
+        "command": [
+          "python3",
+          "templates/vibecut/scripts/fix_wind_breath.py",
+          "--check"
+        ],
+        "timeoutSeconds": 120
+      },
+      "limits": [
+        "换气下压按电平判断，不是换气分类模型；很轻的字头字尾可能被压几 dB",
+        "不做响度归一，项目音量链在后面单独执行"
+      ],
+      "acceptance": [
+        "报告 onsetFramesCutOver3dB 接近 0",
+        "真实听审句首句尾（realListening 由用户完成）"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "audio.speech-pause-plan",
+      "name": "口播停顿规划（Silero VAD）",
+      "category": "audio",
+      "status": "stable",
+      "purpose": "在未处理人声与剪后混音都安静的帧对齐区间里找可缩短的停顿，只输出建议，不改工程。",
+      "when": [
+        "删气口、收紧口播停顿前"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "python3 templates/vibecut/scripts/plan-speech-pauses.py ORIGINAL.wav PROCESSED.wav --model ${workspace}/.local/ai-cut/models/silero-vad-6.2.0.jit --fps 30 --output PLAN.json [--guard 0.08 --minimum 0.27]"
+      },
+      "inputs": [
+        "对齐的未处理人声 stem 与剪后人声 mix"
+      ],
+      "outputs": [
+        "停顿建议 JSON"
+      ],
+      "dependencies": [
+        {
+          "name": "Silero VAD 6.2.0（TorchScript）",
+          "kind": "model",
+          "path": "${workspace}/.local/ai-cut/models/silero-vad-6.2.0.jit",
+          "sha256": "e1122837f4154c511485fe0b9c64455f7b929c96fbb8d79fbdb336383ebd3720",
+          "sizeBytes": 2272526,
+          "license": "MIT"
+        },
+        {
+          "name": "python3 + numpy + torch",
+          "kind": "command",
+          "command": "python3",
+          "versionArgs": [
+            "--version"
+          ]
+        }
+      ],
+      "setup": "模型已在本地；缺失时从 snakers4/silero-vad v6.2.0 取 silero_vad.jit 并核对 sha256",
+      "check": {
+        "command": [
+          "python3",
+          "-c",
+          "import numpy, torch; torch.jit.load('${workspace}/.local/ai-cut/models/silero-vad-6.2.0.jit', map_location='cpu'); print('silero vad loads, torch', torch.__version__)"
+        ],
+        "timeoutSeconds": 120
+      },
+      "limits": [
+        "只给建议；执行删除仍走 timeline.patch",
+        "保护字头字尾，见 templates/vibecut/SKILL.md#句间停顿"
+      ],
+      "acceptance": [
+        "建议区间两侧保留 guard 余量",
+        "改后真实听审"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "audio.speech-boundary-check",
+      "name": "字音保护窗口检查",
+      "category": "audio",
+      "status": "stable",
+      "purpose": "按已审时间线快照检查源口播的字音保护窗口是否被剪口切到。",
+      "when": [
+        "剪口靠近字头字尾、交付前复核"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "python3 templates/vibecut/scripts/check_speech_boundaries.py SNAPSHOT.json LEDGER.json [--output REPORT.json]"
+      },
+      "inputs": [
+        "时间线快照",
+        "保护窗口台账"
+      ],
+      "outputs": [
+        "报告；退出码 0=已审 2=待验 1=错误"
+      ],
+      "dependencies": [],
+      "setup": null,
+      "check": {
+        "command": [
+          "python3",
+          "-m",
+          "unittest",
+          "-q",
+          "test_speech_boundaries"
+        ],
+        "cwd": "templates/vibecut/scripts",
+        "timeoutSeconds": 60
+      },
+      "limits": [
+        "不识别音素，不代替听审"
+      ],
+      "acceptance": [
+        "退出码 0"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "review.caption-sync",
+      "name": "字幕与语音对齐核对",
+      "category": "review",
+      "status": "stable",
+      "purpose": "按这一版实际出声的剪后口播（whisper 逐字时间戳加静音边界）算出每条字幕的真实起止时间，核对时间线字幕是否同步，并可生成对齐补丁。",
+      "when": [
+        "口播初剪、改剪口、换口播音轨或拆改字幕后",
+        "用户反映字幕与声音不同步"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "python3 templates/vibecut/scripts/align_captions.py --project project/剪辑.otio --audio CUT_VOICE.wav [--patch-out OPS.json] [--report REPORT.json] [--tolerance 0.2]"
+      },
+      "inputs": [
+        "OTIO 工程文件（剪辑.otio，亦兼容旧版时间线 JSON）",
+        "该版本实际出声的剪后口播"
+      ],
+      "outputs": [
+        "逐条偏差表；可选对齐补丁与报告；退出码 0=通过 1=有偏离、匹配不上或重复 2=依赖缺失"
+      ],
+      "dependencies": [
+        {
+          "name": "whisper.cpp 与模型",
+          "kind": "feature",
+          "ref": "speech.transcribe-whisper"
+        },
+        {
+          "name": "FFmpeg",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": null,
+      "check": null,
+      "limits": [
+        "逐字时间戳约有 0.1 秒误差，机器核对不代替实际听看",
+        "识别错字只影响匹配，不改字幕文字",
+        "音频必须是该版本真正出声的那条，不能用原片或旧剪后音轨"
+      ],
+      "acceptance": [
+        "退出码 0，再抽看实际画面"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "audio.recording-studio",
+      "name": "本地录音室",
+      "category": "audio",
+      "status": "service",
+      "purpose": "在自媒体剪辑页「录像」标签录口播视频或旁白，多条保存、真实波形试听、删除恢复，存进本项目 sources/。",
+      "when": [
+        "用户说我要录音、录旁白"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "node templates/vibecut/scripts/voice-recorder.mjs start [--project 中文作品名] | status"
+      },
+      "inputs": [],
+      "outputs": [
+        "项目内录音文件"
+      ],
+      "dependencies": [
+        {
+          "name": "FFmpeg",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": null,
+      "check": {
+        "command": [
+          "node",
+          "--check",
+          "templates/vibecut/scripts/voice-recorder.mjs"
+        ],
+        "timeoutSeconds": 30,
+        "note": "录音服务是否在跑用 voice-recorder.mjs status 查看，未启动不算故障"
+      },
+      "limits": [
+        "打开页面不请求麦克风；不试录、不自动播放",
+        "录音中不刷新/不重启"
+      ],
+      "acceptance": [],
+      "docs": [
+        "templates/vibecut/SKILL.md#素材导入"
+      ]
+    },
+    {
+      "id": "speech.transcribe-whisper",
+      "name": "语音转写（whisper.cpp）",
+      "category": "speech",
+      "status": "model-only",
+      "purpose": "本地中文转写，用于字幕初稿、核字（TTS 念稿复核）、歌词时间锚点。",
+      "when": [
+        "需要字幕初稿或核对念稿字",
+        "MV 歌词粗对齐"
+      ],
+      "entry": {
+        "kind": "command",
+        "command": "whisper-cli -m ${workspace}/.local/media/models/ggml-large-v3-turbo-q5_0.bin -f IN.wav -l zh -otxt -of OUT -nt"
+      },
+      "inputs": [
+        "16k/48k WAV"
+      ],
+      "outputs": [
+        "txt / srt / json"
+      ],
+      "dependencies": [
+        {
+          "name": "whisper-cli（whisper.cpp）",
+          "kind": "command",
+          "command": "whisper-cli",
+          "version": "1.8.4（Homebrew）",
+          "license": "MIT"
+        },
+        {
+          "name": "ggml-large-v3-turbo-q5_0",
+          "kind": "model",
+          "path": "${workspace}/.local/media/models/ggml-large-v3-turbo-q5_0.bin",
+          "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+          "sizeBytes": 574041195,
+          "license": "MIT",
+          "note": "目前存放在 media 目录，与直播搭档共用"
+        }
+      ],
+      "setup": "brew install whisper-cpp；模型从 ggerganov/whisper.cpp 的 HF 仓库下载 ggml-large-v3-turbo-q5_0.bin 并核对 sha256",
+      "check": null,
+      "limits": [
+        "字幕以实际音频为准，稿子只纠错",
+        "核字时用 -nt 整段文本，token 会切坏汉字；同音字不算错",
+        "Python openai-whisper 的 .pt 权重另在 ${home}/.cache/whisper，供 music-video-director 使用"
+      ],
+      "acceptance": [
+        "人工对照实际音频"
+      ],
+      "docs": []
+    },
+    {
+      "id": "speech.transcribe-funasr",
+      "name": "逐字转写（FunASR Paraformer）",
+      "category": "speech",
+      "status": "model-only",
+      "purpose": "中文逐字时间戳转写，用于查口播里紧挨着的重复短语和被剪掉的句尾字；whisper 会把这类重复合并漏掉。",
+      "when": [
+        "初剪和每次改剪点后查重复、查句尾字",
+        "确定重复两遍之间的剪点"
+      ],
+      "entry": {
+        "kind": "command",
+        "command": "${workspace}/.local/audio-tools/funasr/venv/bin/python ${workspace}/.local/audio-tools/funasr/asr.py IN.wav [起秒 止秒]"
+      },
+      "inputs": [
+        "任意音视频（脚本内转 16k 单声道）"
+      ],
+      "outputs": [
+        "整段文本 + 每个字的 [起-止] 秒"
+      ],
+      "dependencies": [
+        {
+          "name": "funasr",
+          "kind": "python",
+          "version": "1.4.29",
+          "license": "MIT"
+        },
+        {
+          "name": "modelscope",
+          "kind": "python",
+          "version": "1.40.3",
+          "license": "Apache-2.0"
+        },
+        {
+          "name": "paraformer-zh + fsmn-vad",
+          "kind": "model",
+          "path": "${workspace}/.local/audio-tools/funasr/models",
+          "note": "约 958MB，首次运行从 ModelScope 下载"
+        }
+      ],
+      "setup": "python3.12 -m venv .local/audio-tools/funasr/venv，装 funasr、modelscope、torch、torchaudio；asr.py 把 MODELSCOPE_CACHE 指向 models/",
+      "check": null,
+      "limits": [
+        "从句中切进去、没有上下文时，快读的字容易听错；判断重复用包含前后几秒的整段",
+        "同音字不算错"
+      ],
+      "acceptance": [
+        "重复处每一遍都有逐字时间",
+        "剪后音频再转一遍，没有重复、句尾字完整"
+      ],
+      "docs": []
+    },
+    {
+      "id": "audio.voice-clone-fish-s2",
+      "name": "本机声音克隆念稿（Fish S2 Pro MLX）",
+      "category": "audio",
+      "status": "experimental",
+      "purpose": "用用户干净口播约 14 秒做参考音，本机生成旁白（解说、MV 补唱念）。",
+      "when": [
+        "用户明确要求用自己声音合成旁白"
+      ],
+      "notWhen": [
+        "要发到有收益的账号：权重为研究与非商业许可，需改用 Fish 付费接口或取得授权"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "${workspace}/.local/audio-tools/fish-s2/venv/bin/mlx-speech tts --model ${workspace}/.local/audio-tools/fish-s2/model --text 文本 --reference-audio REF.wav --reference-text 参考音准确文本 --language Chinese -o OUT.wav",
+        "python": "import mlx_speech; model = mlx_speech.tts.load(MODEL_DIR)"
+      },
+      "inputs": [
+        "文本",
+        "参考音 WAV 与其准确文本"
+      ],
+      "outputs": [
+        "WAV"
+      ],
+      "dependencies": [
+        {
+          "name": "mlx-speech",
+          "kind": "python-venv",
+          "version": "mlx-speech 0.5.6 / mlx 0.32.4 / Python 3.13",
+          "path": "${workspace}/.local/audio-tools/fish-s2/venv/bin/mlx-speech",
+          "license": "MIT"
+        },
+        {
+          "name": "Fish Audio S2 Pro MLX int8",
+          "kind": "model",
+          "path": "${workspace}/.local/audio-tools/fish-s2/model/model.safetensors",
+          "sha256": "98cc58881489808dbe46e2def8dc2a34ccd03352f19aa33785b45f60a39685e2",
+          "sizeBytes": 4847255597,
+          "license": "Fish Audio Research License（非商业）"
+        },
+        {
+          "name": "Fish S2 codec-mlx",
+          "kind": "model",
+          "path": "${workspace}/.local/audio-tools/fish-s2/model/codec-mlx/model.safetensors",
+          "sha256": "543445a2ebc5224d2af5956d422f88c2cd21f4018c1a26d81b51ec231bb630f2",
+          "sizeBytes": 1874070622,
+          "license": "Fish Audio Research License（非商业）"
+        }
+      ],
+      "setup": "已装；重装需联网下载约 6.7GB，先问用户",
+      "check": {
+        "command": [
+          "${workspace}/.local/audio-tools/fish-s2/venv/bin/mlx-speech",
+          "tts",
+          "--help"
+        ],
+        "timeoutSeconds": 120
+      },
+      "limits": [
+        "约比音频时长慢 5 倍",
+        "Agent 听不了声音，样片必须交用户试听",
+        "读错字改写同音字送模型（例：骰子→投子）",
+        "响度按成片双声道测，单声道读数低约 3 LU"
+      ],
+      "acceptance": [
+        "whisper 核字",
+        "用户试听认可"
+      ],
+      "docs": []
+    },
+    {
+      "id": "audio.stem-separation-demucs",
+      "name": "人声/伴奏分离（Demucs htdemucs）",
+      "category": "audio",
+      "status": "experimental",
+      "purpose": "从歌曲分出人声 stem，供歌词对齐、口型驱动、混音。",
+      "when": [
+        "MV / 音乐类需要干净人声对齐"
+      ],
+      "notWhen": [
+        "口播降噪（规范禁止用 Demucs 代替 DeepFilterNet3）"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "TORCH_HOME=${workspace}/.local/audio-tools/torch ${workspace}/.local/audio-tools/venv/bin/demucs -n htdemucs --two-stems=vocals -o OUTDIR SONG.wav"
+      },
+      "inputs": [
+        "歌曲音频"
+      ],
+      "outputs": [
+        "OUTDIR/htdemucs/<名>/vocals.wav 与 no_vocals.wav"
+      ],
+      "dependencies": [
+        {
+          "name": "demucs",
+          "kind": "python-venv",
+          "version": "demucs 4.0.1 / torch 2.8.0 / Python 3.9（系统 site-packages）",
+          "path": "${workspace}/.local/audio-tools/venv/bin/demucs",
+          "license": "MIT"
+        },
+        {
+          "name": "htdemucs 权重",
+          "kind": "model",
+          "path": "${workspace}/.local/audio-tools/torch/hub/checkpoints/955717e8-8726e21a.th",
+          "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
+          "sizeBytes": 84141911,
+          "license": "MIT"
+        }
+      ],
+      "setup": "已装；缺失时 python3 -m venv 后 pip install demucs==4.0.1，首次运行下载权重到 TORCH_HOME",
+      "check": {
+        "command": [
+          "${workspace}/.local/audio-tools/venv/bin/demucs",
+          "--help"
+        ],
+        "timeoutSeconds": 120
+      },
+      "limits": [
+        "分离残留伴奏，只作对齐/分析用，不直接当成品人声"
+      ],
+      "acceptance": [
+        "人工试听 vocals.wav"
+      ],
+      "docs": []
+    },
+    {
+      "id": "visual.huazi-genai-cutout",
+      "name": "片中花字：生图后抠字",
+      "category": "visual",
+      "status": "workflow",
+      "purpose": "强调词、章节标题、片头标题等花字按本片画风，用自媒体设置里选的生图 Agent 在纯色底上生成，只抠出文字存透明 PNG 叠到时间线。",
+      "when": [
+        "片中需要花字（不是普通字幕、名牌）"
+      ],
+      "notWhen": [
+        "普通字幕/名牌 → 文字片段",
+        "选帧、横版扩图 → visual.cover"
+      ],
+      "entry": {
+        "kind": "workflow",
+        "command": "设置里选的生图 Agent（见 templates/media/skills/cover/SKILL.md「生图配置与视觉底线」）→ 纯色底生成 → 抠字为透明 PNG → ai-cut.mjs import → timeline.patch"
+      },
+      "inputs": [
+        "花字文本",
+        "本片画风"
+      ],
+      "outputs": [
+        "项目 drafts/ 下透明 PNG"
+      ],
+      "dependencies": [
+        {
+          "name": "Codex CLI（默认生图 Agent）",
+          "kind": "command",
+          "command": "codex",
+          "versionArgs": [
+            "--version"
+          ],
+          "version": "codex-cli 0.166.0（系统）；剪辑后台私有副本 @openai/codex ^0.160 在 ${workspace}/.local/ai-cut/tools",
+          "license": "Apache-2.0；生图为 OpenAI 在线服务"
+        },
+        {
+          "name": "人像/主体抠图可选 BiRefNet",
+          "kind": "feature",
+          "ref": "visual.matting-birefnet"
+        }
+      ],
+      "setup": "所选生图 Agent 已登录即可（默认 Codex）",
+      "check": null,
+      "limits": [
+        "中文逐字核对，错字重新生成",
+        "不用 CSS/系统字体/WordArt 直接排花字",
+        "位置和字号见 templates/vibecut/SKILL.md「花字」"
+      ],
+      "acceptance": [
+        "抠图边缘无底色残留",
+        "手机尺寸实看清楚"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
+      "id": "visual.cover",
+      "name": "封面（真实帧＋抠出的 AI 花字，三比例）",
+      "category": "visual",
+      "status": "workflow",
+      "purpose": "竖3:4、横4:3、横16:9 三版封面；竖版合成为视频第0帧。",
+      "when": [
+        "新制或修改封面"
+      ],
+      "entry": {
+        "kind": "skill",
+        "command": "cover 技能（templates/media/skills/cover/SKILL.md）"
+      },
+      "inputs": [
+        "用户选帧",
+        "标题"
+      ],
+      "outputs": [
+        "videos/<项目>/final/ 三版封面（确认后）"
+      ],
+      "dependencies": [
+        {
+          "name": "花字生图后抠字",
+          "kind": "feature",
+          "ref": "visual.huazi-genai-cutout"
+        }
+      ],
+      "setup": null,
+      "check": null,
+      "limits": [
+        "真人底图保持原帧像素",
+        "旧封面不追溯重做"
+      ],
+      "acceptance": [
+        "390px 手机预览与 180px 缩略图可读"
+      ],
+      "docs": [
+        "templates/media/skills/cover/SKILL.md"
+      ]
+    },
+    {
+      "id": "visual.papercut-illustration",
+      "name": "配图与分层动画",
+      "category": "visual",
+      "status": "workflow",
+      "purpose": "口播说明插图、场景、图表，画风按本片定；正文配图做成与口播同步的分层动画（项目内 HTML 逐帧生成）。",
+      "when": [
+        "视频配图、动画分镜",
+        "副轨动画范围调整后重编排"
+      ],
+      "entry": {
+        "kind": "skill",
+        "command": "cover 技能的配图部分（templates/media/skills/cover/SKILL.md）；逐帧渲染见 templates/vibecut/src/animation-render.mjs"
+      },
+      "inputs": [
+        "口播稿与时间",
+        "品牌规范"
+      ],
+      "outputs": [
+        "项目内动画素材"
+      ],
+      "dependencies": [],
+      "setup": null,
+      "check": null,
+      "limits": [
+        "真实照片、证据截图按各自要求处理"
+      ],
+      "acceptance": [
+        "概念映射逐项对照",
+        "手机可读"
+      ],
+      "docs": [
+        "templates/media/skills/cover/SKILL.md"
+      ]
+    },
+    {
+      "id": "visual.matting-birefnet",
+      "name": "人像/主体抠图（BiRefNet-portrait）",
+      "category": "visual",
+      "status": "experimental",
+      "purpose": "高分辨率前景分割，可用于花字/主体抠图；视频逐帧抠人像，做“物体绕人转、前后遮挡”这类合成。",
+      "when": [
+        "需要从图里抠出主体或文字层且色键不够干净时",
+        "视频里要让图层在人身后/身前穿过，需要逐帧人像遮罩时"
+      ],
+      "entry": {
+        "kind": "command",
+        "command": "${workspace}/.local/video-fx/venv/bin/python templates/vibecut/scripts/matte-video-birefnet.py IN.mp4 OUT_DIR [--start 秒] [--end 秒] [--fps 30] [--size 1024]"
+      },
+      "inputs": [
+        "图片",
+        "视频（按自动旋转后的方向读帧）"
+      ],
+      "outputs": [
+        "alpha 遮罩 / 透明 PNG",
+        "与原画同尺寸的灰度遮罩 PNG 序列（000000.png 起，第 i 张对应 start+i/fps）"
+      ],
+      "dependencies": [
+        {
+          "name": "BiRefNet-portrait",
+          "kind": "model",
+          "path": "${workspace}/.local/cover-matting/models/BiRefNet-portrait/model.safetensors",
+          "sha256": "4a4eb3a5469b75f0cccaec6772c22fc30e6c12ed429c2c0ba71b43e3d8d97182",
+          "sizeBytes": 884878856,
+          "license": "MIT"
+        },
+        {
+          "name": "timm 1.0.30 等依赖",
+          "kind": "path",
+          "path": "${workspace}/.local/cover-matting/deps"
+        },
+        {
+          "name": "video-fx 环境（torch、torchvision、transformers、einops、kornia、timm、opencv-python-headless、pillow）",
+          "kind": "path",
+          "path": "${workspace}/.local/video-fx/venv"
+        }
+      ],
+      "setup": "模型已下载；视频脚本环境：python3.12 -m venv .local/video-fx/venv 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图（2026-11-28 封面）：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前；2026-11-28 补装 transformers 4.57、kornia 0.9，去掉了 numpy）。运行用 .local/audio-tools/clearvoice/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
+      "check": null,
+      "limits": [
+        "不用于替换真人底图（封面真人保持原帧像素）",
+        "M 系列 MPS 上 1080×1920 约 2–3 秒一帧，长片段放后台跑",
+        "椅背等贴身物体可能被算进人像"
+      ],
+      "acceptance": [
+        "抽帧把遮罩和原画并排看，头发、手指边缘干净，没有大块背景被算进人"
+      ],
+      "docs": []
+    },
+    {
+      "id": "review.otio-legacy-audits",
+      "name": "旧 OTIO 工程审计",
+      "category": "review",
+      "status": "legacy",
+      "purpose": "只给既有 OTIO 工程用：配图节奏、手机可读性、归档引用校验。",
+      "when": [
+        "复核或修改旧 OTIO 工程"
+      ],
+      "notWhen": [
+        "剪辑页的工程（剪辑.otio）→ engine.cli"
+      ],
+      "entry": {
+        "kind": "cli",
+        "commands": [
+          "python3 templates/vibecut/scripts/audit_visual_rhythm.py project.otio [--output R.json]",
+          "python3 templates/vibecut/scripts/audit_phone_readability.py project.otio [--output R.json]",
+          "python3 templates/vibecut/scripts/validate_project.py ARCHIVE"
+        ]
+      },
+      "inputs": [
+        "project.otio"
+      ],
+      "outputs": [
+        "JSON 报告"
+      ],
+      "dependencies": [
+        {
+          "name": "opentimelineio、jsonschema（validate_project）",
+          "kind": "python"
+        }
+      ],
+      "setup": null,
+      "check": null,
+      "limits": [
+        "只读元数据，不解码画面"
+      ],
+      "acceptance": [],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    }
+  ]
+}

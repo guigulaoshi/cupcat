@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自媒体 · 对话</title>
+<link rel="stylesheet" href="chat.css">
+</head>
+<body>
+<!-- Agent 对话（platform/agent/host.mjs）：一条一段对话；底下接哪家的命令行由自媒体管，这一页只管说话 -->
+<main id="log" aria-label="对话" aria-live="polite"></main>
+<form id="say" class="say">
+  <div class="busy" aria-hidden="true"></div>
+  <div id="stuck" class="stuck" role="status" hidden><span>好几分钟没动静了</span><button id="halt" type="button">停下</button><button id="again" type="button">重开</button></div>
+  <div class="line">
+    <textarea id="text" rows="1" aria-label="说" enterkeyhint="send" autocomplete="off"></textarea>
+    <button id="stopit" class="stopit" type="button" aria-label="停" hidden></button>
+    <button id="go" type="submit" class="go">发送</button>
+  </div>
+  <div class="under" hidden><select id="vendor" class="pick" aria-label="厂商"></select><select id="model" class="pick" aria-label="模型和强度"></select><span id="usage" class="usage" role="status"></span></div>
+</form>
+<dialog id="sure" class="sure" aria-labelledby="sure-title"><form method="dialog"><h3 id="sure-title"></h3><p></p><div class="acts"><button value="no" type="submit">取消</button><button value="yes" type="submit" class="main">换</button></div></form></dialog>
+<div id="cover" class="cover"><p></p><button type="button" hidden></button></div>
+<script src="chat.js"></script>
+</body>
+</html>

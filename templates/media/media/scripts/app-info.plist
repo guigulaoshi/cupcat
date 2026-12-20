@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>NSCameraUsageDescription</key><string>自媒体用摄像头录口播、在这台电脑上算抠像（把你和背景分开），画面只存在这台电脑。</string>
+  <key>NSMicrophoneUsageDescription</key><string>自媒体把你说的话在这台电脑上转成文字，给直播台用，声音不离开这台电脑。</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+</dict></plist>

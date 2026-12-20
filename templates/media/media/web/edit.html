@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自媒体 · 剪辑</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<!-- 顶栏用直播台的样式（studio.css），几个页面的顶栏一模一样；左栏的条目、能拖的分隔线用直播记录的（lives.css）；这页自己的在 edit.css -->
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/accounts.css">
+<link rel="stylesheet" href="/lives.css">
+<link rel="stylesheet" href="/edit.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/loading.css">
+</head>
+<body class="accounts lives edit">
+<!-- 剪辑：三栏。左边一条一条的视频（正在剪的在前，已经发布的在后，见 edit-projects.mjs），中间是选中那一条的 Agent 的终端
+     （跑在终端服务的会话里，见 term/term-server.mjs），右边它的审片页。 -->
+<header class="bar">
+  <h1 class="brand"><img class="mark" src="/icon.svg" alt="">自媒体</h1>
+  <nav id="modes" class="modes" role="tablist" aria-label="Tab" hidden></nav>
+  <button id="gear" class="gear" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<main class="editmain">
+  <aside id="editlist" class="livelist editlist" aria-label="视频"><div class="cb-loading" role="status" aria-label="正在读"></div></aside>
+  <div class="lsplit" data-col="left" role="separator" aria-orientation="vertical" aria-label="左栏宽度" tabindex="0"></div>
+  <section id="editterm" class="editpane"></section>
+  <div class="lsplit" data-col="mid" role="separator" aria-orientation="vertical" aria-label="中栏宽度" tabindex="0"></div>
+  <section id="editview" class="editpane editview"><nav id="vtabs" class="vtabs" role="tablist" aria-label="右栏" hidden></nav><div id="vstage" class="vstage"></div></section>
+</main>
+<script src="/platforms.js"></script>
+<script src="/topbar.js"></script>
+<script src="/subapps.js"></script>
+<script src="/edit.js"></script>
+<script src="/settings.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>

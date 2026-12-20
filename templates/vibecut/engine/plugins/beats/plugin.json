@@ -1,0 +1,12 @@
+{
+  "id": "beats",
+  "name": "踩点",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "apply": "beats",
+  "license": "MIT",
+  "about": "听出音乐的节拍，片段上标出来（跟着素材走）"
+}

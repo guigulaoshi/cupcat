@@ -1,0 +1,4 @@
+interface:
+  display_name: "视频发布"
+  short_description: "多平台视频发布、跨时区定时、改期、补发与发布记录"
+  default_prompt: "使用 $publish 按对话文档中的发布偏好与交付清单，发布或定时当前项目的最终视频。"

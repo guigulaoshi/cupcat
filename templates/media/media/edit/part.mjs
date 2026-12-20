@@ -1,0 +1,77 @@
+// 剪辑部分：剪辑页（项目清单、中栏 Agent 终端和对话、右栏剪辑、剪辑后台）、手机剪辑。给别的部分登记三件事：开新项目（edit.create）、往项目的 Agent 会话里送一句话（edit.say）、
+// 排好的发布（edit.plans，管理的日历用）。
+import { createContexts } from '../platform/agent/context.mjs';
+import { setting, memorySetting } from '../common/settings.mjs';
+import { findMainRoot, secret } from '../common/paths.mjs';
+import path from 'node:path';
+import { createEditProjects } from './edit-projects.mjs';
+import { createEditFiles } from './edit-files.mjs';
+import { createEditMaterials } from './edit-materials.mjs';
+import { createEditChat } from './edit-chat.mjs';
+import { createAgentHandoff } from './agent-handoff.mjs';
+import { createEditCut } from './edit-cut.mjs';
+import { createEditEngine } from './edit-engine.mjs';
+import { createEditStream } from './edit-stream.mjs';
+import { createPhone } from './phone.mjs';
+import { createTermProxy } from '../platform/term-proxy.mjs';
+import { createPluginsList } from './plugins-list.mjs';
+import { agentsCandidates } from '../common/chat-agents.mjs';
+
+export const registry = {
+  name: 'edit',
+  label: '剪辑',
+  api: ['/api/edit/', '/api/phone/links', '/api/phone/term', '/api/agents/save'],
+  pages: ['/edit', '/edit.js', '/edit.css', '/subapps.js', '/files', '/files.js', '/materials', '/materials.js', '/pane.css', '/m/edit', '/m-edit.js', '/m-edit.css', '/m-edit.webmanifest', '/edit/', '/vibecut/'],
+  settings: ['edit-sessions'],
+  state: ['edit'],
+  tables: [],
+  timers: ['开机时把剪辑清单的小图和会话先备好', '剪辑：中栏 Agent 在忙时每 2 秒续一次工程锁'],
+};
+
+// sendFile：发文件（能按段取）；agents：设置里的 Agent；bus：跟别的部分说话；mainRoot：测试里可以换
+export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey = '', phoneCert = null, mainRoot }) {
+  // 剪辑页（edit-projects.mjs）：项目清单、小图，和去终端服务、剪辑后台审片页的跳转；清单里已发布的那几条问管理部分要
+  // 每一条对话带的上下文（platform/agent/context.mjs）：一支视频自己的约定是它的 AGENTS.md（common/chat-agents.mjs），再加按需叠上去的
+  const contexts = createContexts({ store: db ? setting('agent-contexts', { db }) : memorySetting({}), root: mainRoot || findMainRoot(),
+    own: async id => { const item = await edit.find(id).catch(() => null); return item?.project ? agentsCandidates(path.join('videos', item.project)) : []; } });
+  const edit = createEditProjects({ mainRoot, cacheDir: path.join(localDir, 'edit-thumbs'), termFile: secret('term.json'), ownFile: path.join(localDir, 'edit-sessions.json'), db, sendFile,
+    agentShell: (want, own) => agents.shell(want, own), published: () => bus.call('manage.published'), contexts });
+  // 手机剪辑（phone.mjs）：单独一把钥匙，从局域网入口进来；终端在同一个入口的 /term/ 下面转给本机的终端服务
+  const phone = phoneKey && phoneCert ? createPhone({ key: phoneKey, tls: phoneCert, termInfo: () => edit.termInfo() }) : null;
+  // 手机「成片 · 低清版」：电脑后台出的 720p 串流（edit-stream.mjs）
+  const cutStreams = createEditStream();
+  // 「工具」里的「文件」（edit-files.mjs）：列项目目录、出文件小图
+  const files = createEditFiles({ dirFor: id => edit.dirFor(id), cacheDir: path.join(localDir, 'edit-thumbs', 'files'), sendFile });
+  // 每条视频的「资料」页（资料清单、文档、图片）
+  const materials = createEditMaterials({ dirFor: id => edit.dirFor(id) });
+  const cut = createEditCut({ vibecutFor: id => edit.vibecutFor(id), dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), sendFile, streams: cutStreams });
+  // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的
+  const bee = createEditEngine({ mainRoot: edit.mainRoot, dirFor: id => edit.dirFor(id), busy: () => edit.running(), create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
+  // 手机 App 的对话（edit-chat.mjs）：读对话记录、把话和按键送进终端服务里那个会话
+  const chat = createEditChat({ edit, imageDir: path.join(localDir, 'edit-chat-images') });
+  const handoff = createAgentHandoff({ agents, chat, edit, dir: path.join(localDir, 'agent-handoff') });
+  bus.provide('edit.create', name => edit.create(name));
+  bus.provide('edit.plans', at => edit.plans(at));
+  bus.provide('edit.say', (id, text) => new Promise(resolve => chat.handle({ req: { method: 'POST', headers: {} }, url: new URL('http://127.0.0.1/api/edit/say'), send: (status, b) => resolve({ status, ...b }), body: async () => ({ id, text }) })));
+
+  // siteUp：局域网入口开着没有（服务那边开的）
+  const pluginsList = createPluginsList();
+  async function handle({ req, res, url, send, body, remote, siteUp }) {
+    // 手机剪辑和 iPad 页的地址（带钥匙，只在本机入口给；应用菜单「手机剪辑地址…」「iPad 地址…」来取）
+    if (req.method === 'GET' && url.pathname === '/api/phone/links' && !remote) { send(200, { links: phone && siteUp() ? phone.links() : [], pin: phone?.pin || '' }); return true; }
+    if (await pluginsList.handle({ req, url, send })) return true;
+    if (await handoff.handle({ req, url, send, body })) return true;
+    if (await contexts.handle({ req, url, send, body })) return true;
+    if (await chat.handle({ req, url, send, body })) return true;
+    if (await edit.handle({ req, res, url, send, body })) return true;
+    if (!remote && await bee.handle({ req, res, url, send })) return true;
+    if (await cut.handle({ req, res, url, send, body })) return true;
+    if (await files.handle({ req, res, url, send })) return true;
+    if (await materials.handle({ req, res, url, send })) return true;
+    return false;
+  }
+  // start：几个部分都建好以后再开后台的活（要问别的部分）
+  // 电脑上的客户端也只认主入口：/term/ 下面转给对话服务
+  const term = createTermProxy({ termInfo: () => edit.termInfo() });
+  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => edit.warm(), close: () => cutStreams.close() };
+}

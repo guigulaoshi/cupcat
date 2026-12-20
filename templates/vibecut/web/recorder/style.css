@@ -1,0 +1,123 @@
+/* 录像页：照自媒体的样子——白底（深色跟着应用）、细线分块、不套卡片；能点的是圆角胶囊，主按钮蜂蜜色，录着的时候是红的。 */
+:root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --edge: #cfd2da; --wash: #f1f2f5; --honey: #f5b92e; --honey-ink: #a86a00; --rec: #e5342b; --screen: #0d0e12;
+  color-scheme: light; font: 15px/1.55 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--ink); background: var(--paper); font-synthesis: none; -webkit-font-smoothing: antialiased; }
+:root[data-mode="dark"] { --paper: #16171c; --ink: #eceef2; --mute: #9da1ad; --line: #2c2f37; --edge: #474b56; --wash: #24262d; --honey-ink: #f5b92e; --screen: #08090c; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); }
+main { max-width: 1180px; margin: auto; padding: 16px 20px 32px; }
+[hidden] { display: none !important; }
+button, select { font: inherit; color: var(--ink); }
+button { cursor: pointer; border: 1px solid var(--edge); border-radius: 99px; background: var(--paper); padding: 7px 16px; min-height: 36px; white-space: nowrap; }
+button:hover:not(:disabled) { border-color: var(--ink); }
+button:active:not(:disabled) { transform: scale(.97); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
+
+/* 上面一排：横版 / 竖版、摄像头开关、选摄像头、旋转与构图缩放、选麦克风、提词字号 */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.seg { display: flex; padding: 3px; border-radius: 99px; background: var(--wash); }
+.seg button { border: 0; background: none; min-height: 30px; padding: 4px 16px; color: var(--mute); }
+.seg button[aria-checked="true"] { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.chip { min-height: 36px; color: var(--mute); }
+.chip[aria-pressed="true"] { color: var(--honey-ink); border-color: var(--honey); font-weight: 600; }
+.toolbar select { flex: 0 1 240px; min-width: 0; min-height: 36px; font-size: 13px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 99px; background: var(--paper); }
+.ctl { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 99px; font-size: 13px; color: var(--mute); white-space: nowrap; }
+.ctl input[type=range] { width: 88px; margin: 0; accent-color: var(--honey); cursor: pointer; }
+.ctl output { min-width: 28px; text-align: right; color: var(--ink); font-variant-numeric: tabular-nums; }
+.font-ctl { margin-left: auto; }
+
+/* 录的这一块（上面一排、取景框和提词、开始键）正好一屏，开始键总在窗口里；录好的列表在下面往下翻 */
+.studio { display: flex; flex-direction: column; height: calc(100vh - 32px); min-height: 420px; }
+.studio > .toolbar, .studio > p, .studio > button { flex: none; }
+/* 取景框和提词：横版上下摆，竖版左右摆，占满中间剩下的高度 */
+.stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.stage.tall { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.finder { position: relative; background: var(--screen); border-radius: 12px; overflow: hidden; }
+.finder.pannable { cursor: grab; touch-action: none; }
+.finder.panning { cursor: grabbing; }
+.wide .finder { flex: 1 1 0; min-height: 0; max-width: 100%; aspect-ratio: 16 / 9; align-self: center; }
+.tall .finder { height: 100%; aspect-ratio: 9 / 16; }
+.finder video { position: absolute; left: 50%; top: 50%; width: 100%; height: 100%; object-fit: cover; transform: translate(-50%, -50%) scaleX(-1); transform-origin: center; pointer-events: none; user-select: none; }
+.finder.framed video { object-fit: fill; max-width: none; max-height: none; }
+#finder-off { position: absolute; inset: 0; z-index: 1; display: grid; place-items: center; color: #8a8e9a; font-size: 14px; }
+.finder .time { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 2px 10px; border-radius: 99px; background: rgb(0 0 0 / .5); color: #fff; font-size: 15px; font-variant-numeric: tabular-nums; }
+.recording .finder .time { background: var(--rec); }
+.recording .finder { box-shadow: 0 0 0 3px var(--rec); }
+
+.prompt-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.wide .prompt-col { flex: none; }
+.text-button { border: 0; background: none; min-height: 30px; padding: 4px 10px; color: var(--mute); white-space: nowrap; }
+.text-button:hover:not(:disabled) { color: var(--ink); }
+#prompter { overflow-y: auto; background: var(--wash); color: var(--ink); border-radius: 12px; padding: 14px 20px 0; line-height: 1.6; scrollbar-width: none; }
+/* 稿子底下留大半框的空，最后一行也能滚到上面去 */
+#prompter::after { content: ""; display: block; height: 60%; }
+#prompter::-webkit-scrollbar { display: none; }
+.wide #prompter { flex: none; height: 30vh; min-height: 120px; }
+.tall #prompter { flex: 1; min-height: 0; }
+#prompt-text { display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden; background: none; color: inherit; font: inherit; font-weight: 500; line-height: inherit; white-space: pre-wrap; }
+#prompt-text[readonly] { cursor: default; }
+#prompt-text::placeholder { color: var(--mute); font-weight: 400; opacity: 1; }
+
+/* 摄像头关着：不要取景画面，只在底下留一条放状态、时长、音量和录音键；文稿占满上面整块 */
+.stage.cam-off, .stage.tall.cam-off { display: flex; flex-direction: column; }
+.cam-off .finder { order: 2; flex: none; width: 100%; height: 96px; aspect-ratio: auto; max-width: none; }
+.cam-off .finder video, .cam-off #finder-off { display: none; }
+.cam-off .shutter { bottom: 14px; }
+.cam-off .finder .time { top: 38px; left: 12px; transform: none; }
+.cam-off .prompt-col { order: 1; flex: 1; min-height: 0; }
+.cam-off #prompter, .wide.cam-off #prompter { flex: 1; height: auto; min-height: 0; }
+
+/* 像手机相机：录制键在画面下方正中（没录是红圆点，录着是红方块＝结束并保存），暂停在它右边；上面左边是状态、正中是时长、右边是音量条 */
+.finder .status { position: absolute; top: 10px; left: 12px; max-width: 34%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #fff; font-size: 13px; text-shadow: 0 1px 2px rgb(0 0 0 / .6); z-index: 2; }
+.recording .finder .status { color: #fff; font-weight: 600; }
+#meter { position: absolute; top: 16px; right: 12px; width: 72px; height: 6px; border-radius: 99px; z-index: 2; }
+.shutter { position: absolute; left: 0; right: 0; bottom: 18px; height: 68px; z-index: 2; }
+.rec-button { position: absolute; left: 50%; top: 0; width: 68px; height: 68px; min-height: 0; margin-left: -34px; padding: 0; border: 4px solid #fff; border-radius: 50%; background: rgb(0 0 0 / .15); font-size: 0; box-shadow: 0 1px 6px rgb(0 0 0 / .35); }
+.rec-button::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: var(--rec); transition: inset .15s, border-radius .15s; }
+.rec-button.stop::after { inset: 17px; border-radius: 6px; }
+.rec-button:hover:not(:disabled) { border-color: #fff; }
+.pause { position: absolute; left: calc(50% + 58px); top: 16px; min-height: 36px; padding: 0 14px; border: 0; background: rgb(0 0 0 / .5); color: #fff; font-size: 13px; }
+.pause:hover:not(:disabled) { background: rgb(0 0 0 / .65); }
+.shutter #pause:disabled, .shutter #stop:disabled { display: none; }
+.shutter:has(#pause:not(:disabled)) #start { display: none; }
+@media (prefers-reduced-motion: reduce) { .rec-button::after { transition: none; } }
+#storage { margin: 6px 0 0; font-size: 12.5px; color: var(--mute); }
+#storage:empty { display: none; }
+#error { margin: 8px 0 0; color: var(--rec); font-size: 14px; }
+#retry { margin-top: 8px; }
+
+/* 录好的、没存完的、最近删除：细线隔开，一条一行 */
+h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.section-heading { display: flex; justify-content: space-between; align-items: baseline; margin: 28px 0 6px; }
+#count { font-size: 13px; color: var(--mute); white-space: nowrap; }
+.takes p { font-size: 13px; color: var(--mute); }
+#empty:empty, #notice:empty { display: none; }
+.take { border-top: 1px solid var(--line); padding: 12px 0 14px; }
+.take-heading { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.take h3 { margin: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.danger { color: var(--rec); }
+.take-video { display: block; width: 100%; max-height: 60vh; object-fit: contain; background: #000; border-radius: 8px; margin: 8px 0; }
+.waveform { display: block; width: 100%; height: 56px; background: var(--wash); border-radius: 8px; cursor: crosshair; touch-action: none; margin-top: 6px; }
+.take input[type=range] { display: block; width: 100%; margin: 8px 0; accent-color: var(--honey); cursor: pointer; }
+.play-controls { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.play { min-height: 32px; padding: 4px 14px; }
+.play-time { flex: 1; font-variant-numeric: tabular-nums; color: var(--mute); }
+.play-controls a { color: var(--honey-ink); text-decoration: none; white-space: nowrap; }
+.take .row-error { color: var(--rec); margin: 2px 0 10px; }
+audio { display: none; }
+#drafts { margin-top: 28px; }
+.draft-row { border-top: 1px solid var(--line); padding: 10px 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.draft-row p { flex: 1 1 100%; margin: 0; font-size: 13px; word-break: break-all; }
+details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 12px; color: var(--mute); font-size: 13px; }
+summary { cursor: pointer; }
+.deleted-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.deleted-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 520px) { main { padding: 12px 12px 24px; } .stage.tall { grid-template-columns: 1fr; } .tall .finder { height: auto; width: 100%; } }
+
+/* 等数据的蜂蜜色转圈：要填数据的地方先放 <div class="cb-loading"></div>（行内小的加 inline），数据来了换掉 */
+.cb-loading { display: flex; align-items: center; justify-content: center; min-height: 96px; }
+.cb-loading::before { content: ""; width: 26px; height: 26px; background: url(loading.svg) center / contain no-repeat; }
+.cb-loading.inline { display: inline-flex; min-height: 0; vertical-align: middle; }
+.cb-loading.inline::before { width: 16px; height: 16px; }
+/* 稿子读到之前：稿子框换成转圈，不先露出空框和提示字 */
+#prompter:not(.loading) #script-loading, #prompter.loading textarea { display: none; }

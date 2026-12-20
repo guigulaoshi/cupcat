@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>录像</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<main>
+  <span id="project" translate="no" hidden></span>
+  <section id="studio" class="studio" aria-label="录制">
+    <div class="toolbar">
+      <div id="shape-group" class="seg" role="radiogroup" aria-label="画幅"><button id="shape-wide" role="radio">横版</button><button id="shape-tall" role="radio">竖版</button></div>
+      <button id="cam" class="chip" aria-pressed="true">摄像头</button>
+      <select id="camera" aria-label="摄像头" hidden></select>
+      <button id="rotate" class="chip" title="旋转画面 90°">旋转</button>
+      <label id="zoom-ctl" class="ctl"><span id="zoom-label">画面</span><input id="cam-zoom" type="range" min="1" max="3" step="0.05" value="1" aria-label="画面缩放"><output id="cam-zoom-val">1.0×</output></label>
+      <button id="frame-reset" class="chip" hidden>重置画面</button>
+      <select id="mic" aria-label="麦克风" hidden></select>
+      <label class="ctl font-ctl"><span id="font-label">字号</span><input id="prompt-size" type="range" min="16" max="96" step="1" aria-label="提词字号"><output id="prompt-size-val"></output></label>
+    </div>
+    <div id="stage" class="stage wide">
+      <div class="finder"><video id="preview" muted playsinline autoplay></video><div id="finder-off">摄像头关着</div>
+        <div id="status" class="status" role="status" aria-live="polite">准备好了</div><span id="time" class="time">00:00</span><canvas id="meter" width="160" height="12" aria-label="麦克风音量"></canvas>
+        <div class="shutter"><button id="start" class="rec-button" disabled>开始</button><button id="stop" class="rec-button stop" disabled>结束并保存</button><button id="pause" class="pause" disabled>暂停</button></div>
+      </div>
+      <div class="prompt-col">
+        <div id="prompter" class="loading"><div class="cb-loading" id="script-loading"></div><textarea id="prompt-text" translate="no" aria-label="文稿" placeholder="文稿：在这里写或贴上要念的稿子，录的时候照着念；自动存进这个视频的文案" spellcheck="false" rows="1"></textarea></div>
+      </div>
+    </div>
+    <p id="storage"></p>
+    <p id="error" role="alert" hidden></p>
+    <button id="retry" hidden>重试保存</button>
+  </section>
+  <section id="drafts" hidden><h2 id="drafts-heading">没存完的</h2><div id="draft-list"></div></section>
+  <section class="takes"><div class="section-heading"><h2 id="takes-heading">录好的</h2><span id="count"></span></div><p id="empty"></p><p id="notice" role="status" aria-live="polite"></p><div id="list"><div class="cb-loading"></div></div></section>
+  <details id="trash" hidden><summary id="trash-summary">最近删除</summary><div id="trash-list"></div></details>
+</main>
+<script src="/app.js" type="module"></script>
+</body></html>

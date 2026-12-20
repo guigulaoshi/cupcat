@@ -1,0 +1,4 @@
+interface:
+  display_name: "Crawl"
+  short_description: "增量抓取多平台互动、内容指标与粉丝画像并统一去重入库"
+  default_prompt: "使用 $crawl 增量抓取当前可访问平台的最新互动和受众画像，并汇报覆盖与入库结果。"

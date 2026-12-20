@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自媒体 · 上墙</title>
+<link rel="stylesheet" href="/wall.css">
+</head>
+<body>
+<!-- 数字雨：一列一列往下落、一直在变的字，只在垫在人身后的那一层（?backdrop=1）。 -->
+<!-- 粉笔字的质感：一点颗粒、一点断笔，套在黑板上的话题上（wall.css）。 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="chalk" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="1.3" numOctaves="2" seed="7" result="noise"/><feColorMatrix in="noise" type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  3.2 0 0 0 -0.75" result="grain"/><feComposite in="SourceGraphic" in2="grain" operator="in" result="dusty"/><feDisplacementMap in="dusty" in2="noise" scale="1.6" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+<canvas id="rain" aria-hidden="true"></canvas>
+<div id="shade" aria-hidden="true"></div>
+<!-- 黑板那套特效（只在背景层）：昏暗房间的照片当底，顶上只露一小块黑板，下面用墙接上、再露出柜子。 -->
+<div id="room" aria-hidden="true"></div><div id="wall" aria-hidden="true"><i></i></div>
+<!-- 场景那几套（魔镜、星空、黑白、旧报纸、90年代、上电视）：背景层放生视频做的循环场景（没有视频时放同一张静图）；没有桌子。 -->
+<div id="scene" aria-hidden="true"><video id="scene-video" muted loop playsinline autoplay disablepictureinpicture></video></div>
+<div id="topic" aria-live="polite"></div>
+<div id="reply" aria-live="polite"></div>
+<div id="line"></div>
+<!-- 贴图：DJ 台上屏的图，在人前面那一层（?front=1），可以挡住脸。 -->
+<div id="sticker" aria-hidden="true"><div id="sticker-media"></div><p id="sticker-cap"></p></div>
+<!-- 上电视：背景层在两块屏幕后面垫显像管的黑玻璃（话题写在上面那块里）；人前面那一层放两台电视机（屏幕是空的），上面那台的屏幕上再盖一层扫描线。 -->
+<div id="tvglass" aria-hidden="true"><i class="top"></i><i class="bottom"></i></div>
+<div id="tvset" aria-hidden="true"><img class="top" alt=""><img class="bottom" alt=""><i class="scan"></i><i class="scan low"></i></div>
+<!-- 在线人数图：直播台上点「上屏」才有，在人前面那一层（?front=1），图正好铺满直播台上拖好的那个框。 -->
+<div id="crowd" aria-hidden="true"><svg id="crowd-svg" preserveAspectRatio="xMidYMid meet"></svg></div>
+<!-- 弹幕和倒计时闹钟：直播台上开了才有，只在人前面那一层（stage-extras.js）。 -->
+<div id="danmaku" aria-hidden="true"></div>
+<div id="alarm" aria-hidden="true"></div>
+<!-- 画笔：主播在直播台预览上画的笔迹，只在叠在人前面的那一层（?front=1）画（ink.js）。 -->
+<canvas id="ink" aria-hidden="true"></canvas>
+<!-- 前景名牌：一块终端屏，只在人前面那一层（?front=1）显示，写空就不显示。 -->
+<div id="plate" aria-hidden="true"><span id="plate-text"></span></div>
+<script src="/ink.js"></script>
+<script src="/crowd.js"></script>
+<script src="/stage-extras.js"></script>
+<script src="/wall.js"></script>
+</body>
+</html>

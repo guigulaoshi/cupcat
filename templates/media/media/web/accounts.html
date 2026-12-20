@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自媒体 · 数据</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<!-- 顶栏直接用直播台的样式（studio.css），三个版本的顶栏一模一样；账号页自己的东西在 accounts.css -->
+<link rel="stylesheet" href="/studio.css">
+<link rel="stylesheet" href="/accounts.css">
+<link rel="stylesheet" href="/calendar.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/loading.css">
+</head>
+<body class="accounts">
+<!-- 账号管理：每个标签是一个登录着的自媒体后台，由 Agent 来操作；顶栏和直播台一样；下面一排平台标签，
+     选中的那个平台的创作者后台网页由 Mac 应用盖在 #slot 上（见 mac/Accounts.swift）。登录和直播间网页共用一份。 -->
+<header class="bar">
+  <h1 class="brand"><img class="mark" src="/icon.svg" alt="">自媒体</h1>
+  <nav id="modes" class="modes" role="tablist" aria-label="Tab" hidden></nav>
+  <button id="gear" class="gear" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+<!-- 上下结构：顶部平台标签与后台地址栏；汇总页顶部三卡并排（全网粉丝、热度、发布频次），下方每期视频数据列表或日历；选中平台后台时由 Mac 应用盖在 #slot 上 -->
+<div id="acc" class="acc">
+  <div class="accright">
+    <nav id="acctabs" class="acctabs" role="tablist" aria-label="平台后台"></nav>
+    <!-- 选中一个平台后台时：后退、回首页（作品、视频数据那一页）、地址栏、刷新，再一排常去的地方（web/places.js；凡是网页界面都有刷新和地址栏） -->
+    <div id="accbar" class="webbar" hidden>
+      <button id="accback" type="button" class="icon" title="后退" aria-label="后退"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg></button>
+      <button id="acchome" type="button" class="icon" title="回首页" aria-label="回首页"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.2 12 4.5l8 6.7"/><path d="M6.5 9.8V19.5h11V9.8"/></svg></button>
+      <input id="accurl" type="url" aria-label="地址" spellcheck="false" autocomplete="off">
+      <button id="accreload" type="button" class="icon" title="刷新" aria-label="刷新"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v4.6h-4.6"/></svg></button>
+      <div id="accplaces"></div>
+    </div>
+    <div id="slot" class="slot"><p id="slotnote">平台的后台网页在自媒体应用里打开。</p>
+      <section id="summary" class="summary" hidden>
+        <div id="sumright" class="sumright"><div class="cb-loading" role="status" aria-label="正在读"></div></div>
+      </section>
+    </div>
+  </div>
+</div>
+<script src="/platforms.js"></script>
+<script src="/topbar.js"></script>
+<script src="/calendar.js"></script>
+<script src="/places.js"></script>
+<script src="/accounts.js"></script>
+<script src="/settings.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>
