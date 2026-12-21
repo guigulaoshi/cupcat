@@ -11,9 +11,9 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlink
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { IS_WIN as WIN } from './scripts/portable.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const WIN = process.platform === 'win32';
 // 在 CatBox 对话里跑：从这段对话的目录往上找带 platform/ 的那一层，装进正在用的这一套（另起的测试实例也不会装进 ~/CatBox）
 function rootOfChat(dir) {
   for (let d = dir ? path.resolve(dir) : ''; d && path.dirname(d) !== d; d = path.dirname(d)) if (existsSync(path.join(d, 'platform', 'server.mjs'))) return d;

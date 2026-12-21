@@ -1,12 +1,13 @@
 // 抠像插件：用功能清单里的 BiRefNet 脚本（visual.matting-birefnet）逐帧出遮罩，再跟原画面合成背景透明的一份，交回 picture。
 // 视频出 WebM（VP9 带透明，带上这一截的原声）；图片出 PNG。VIBECUT_MATTE 可以换成别的命令（测试用）。
 import { read, done, run, command, root, script, ffmpeg, fail, path } from '../lib.mjs';
+import { venvPython } from '../../tools/portable.mjs';
 
 const IMAGES = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'];
 try {
   const { input, work, params, fps, range } = await read();
   const masks = path.join(work, 'masks'), image = IMAGES.includes(path.extname(input).toLowerCase()), from = range?.from || 0;
-  const [cmd, ...pre] = command('VIBECUT_MATTE', [path.join(root, '.local/video-fx/venv/bin/python'), script('matte-video-birefnet.py')]);
+  const [cmd, ...pre] = command('VIBECUT_MATTE', [venvPython(path.join(root, '.local', 'video-fx', 'venv')), script('matte-video-birefnet.py')]);
   await run(cmd, [...pre, input, masks, '--start', String(from), ...(range ? ['--end', String(from + range.seconds)] : []), '--fps', String(fps), '--size', String(params.size)]);
   if (image) {
     await run(ffmpeg(), ['-y', '-v', 'error', '-i', input, '-i', path.join(masks, '000000.png'), '-filter_complex', '[0:v]format=rgba[v];[1:v]format=gray[m];[v][m]alphamerge', '-frames:v', '1', path.join(work, 'picture.png')]);

@@ -7,6 +7,7 @@ import { mkdtemp, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDj } from '../live/dj.mjs';
+import { until } from './until.mjs';
 import { createApp } from '../server.mjs';
 
 const chunks = buffer => (async function* () { yield buffer; })();
@@ -16,20 +17,21 @@ test('贴图：只收图片，存到本机；上屏换掉原来那张；撤下�
   const { writeFile } = await import('node:fs/promises');
   await writeFile(path.join(dir, 'local-old.png'), 'x');
   let changed = 0; const dj = createDj({ dir, onChange: () => changed++ });
-  const files = async () => { await new Promise(r => setTimeout(r, 30)); return (await readdir(dir)).length; };
+  // 上屏、撤下以后删旧图是在后台删的（dj.mjs prune）：等目录里剩下该剩的个数，等不到就看实际剩几个
+  const files = async want => { await until(async () => (await readdir(dir)).length === want, `目录里剩 ${want} 个文件`).catch(() => {}); return (await readdir(dir)).length; };
   try {
-    await dj.ready; assert.equal(await files(), 0, '上次留下的图，服务一开就删');
+    await dj.ready; assert.equal(await files(0), 0, '上次留下的图，服务一开就删');
     const a = await dj.put({ name: '截图.png', type: 'image/png', body: chunks(Buffer.alloc(300, 1)) });
     assert.deepEqual([a.kind, a.title, a.local, /^\/dj\/local-[\w-]+\.png$/.test(a.url), 'file' in a], ['image', '截图', true, true, false], '页面拿不到本机路径');
     assert.equal(await dj.play(a.id), 'visual'); assert.equal(dj.view().visual.id, a.id);
     const b = await dj.put({ name: '', type: 'image/jpeg; charset=x', body: chunks(Buffer.alloc(300, 2)) });
     assert.equal(b.title, '贴进来的图片');
-    assert.equal(await files(), 2, '正在屏上的和刚贴进来的');
+    assert.equal(await files(2), 2, '正在屏上的和刚贴进来的');
     await dj.play(b.id); assert.equal(dj.view().visual.id, b.id, '再上一张就换掉');
-    assert.equal(await files(), 1, '换下来的那张删掉');
+    assert.equal(await files(1), 1, '换下来的那张删掉');
     assert.equal('file' in dj.view().visual, false);
     dj.stop(); assert.equal(dj.view().visual, null, '撤下');
-    assert.equal(await files(), 0, '撤下的也删掉');
+    assert.equal(await files(0), 0, '撤下的也删掉');
     for (const type of ['video/mp4', 'audio/mpeg', 'text/html', '']) await assert.rejects(dj.put({ name: 'x', type, body: chunks(Buffer.alloc(10)) }), /只收图片、图片链接和 YouTube 链接/);
     await assert.rejects(dj.play('local-nothing'), /不在了/);
     assert.deepEqual(Object.keys(dj.view()).sort(), ['error', 'visual', 'volume']);

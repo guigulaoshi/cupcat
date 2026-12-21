@@ -10,12 +10,16 @@ import { fileURLToPath } from 'node:url';
 import { editor, sample } from './engine-page.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { readDoc, writeDoc, edit, hold } from '../../../vibecut/engine/store.mjs';
+import { existsSync } from 'node:fs';
+import { CHROME } from './browser.mjs';
+
+const skip = !existsSync(CHROME) && '这台机器上没有 Chrome，跳过';
 
 const CLI = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'vibecut', 'engine', 'tools', 'cli.mjs');
 const cli = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { ...process.env, VIBECUT_GRACE_MS: '200' } }, (e, stdout, stderr) => e ? reject(new Error(stderr || e.message)) : resolve(stdout.trim())));
 const A = 'c4';
 let ed, dir, n = 0;
-test.before(async () => { ed = await editor(); dir = await mkdtemp(path.join(tmpdir(), 'vibecut-ui-agent-')); });
+test.before(async () => { if (!skip) ed = await editor(); dir = await mkdtemp(path.join(tmpdir(), 'vibecut-ui-agent-')); });
 test.after(async () => { await ed?.close(); await rm(dir, { recursive: true, force: true }); });
 
 // 示例工程存成文件，按文件打开
@@ -32,7 +36,7 @@ const onDisk = async file => main((await readDoc(file)).project);
 const onPage = async () => main(JSON.parse(await ed.project()));
 const until = cond => ed.run(`new Promise((r, no) => { const end = Date.now() + 5000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('等不到')); } }, 20); })`);
 
-test('切走睡下：停播、关掉推送和读素材的连接；睡着时命令改了工程，切回来醒了看得到，画面照旧', async () => {
+test('切走睡下：停播、关掉推送和读素材的连接；睡着时命令改了工程，切回来醒了看得到，画面照旧', { skip }, async () => {
   const file = await open();
   const conns = () => ed.inflight();
   for (let i = 0; i < 50 && (await conns()).watch < 1; i++) await new Promise(r => setTimeout(r, 50));
@@ -43,7 +47,8 @@ test('切走睡下：停播、关掉推送和读素材的连接；睡着时命�
   for (let i = 0; i < 50 && ((await conns()).watch || (await conns()).file); i++) await new Promise(r => setTimeout(r, 50));
   assert.deepEqual(await conns(), { file: 0, watch: 0 }, '睡下以后一条连接都不占');
   await cli('do', file, '{"type":"split","ids":[],"at":100}');
-  await new Promise(r => setTimeout(r, 400));
+  // 界面只从推送连接里听到工程变了；命令做完时推送一条都没连着，变化就送不到界面（不用等一会儿再看）
+  assert.deepEqual(await conns(), { file: 0, watch: 0 }, '命令改工程时界面没连着推送');
   assert.notDeepEqual(await onPage(), await onDisk(file), '睡着时不跟');
   await ed.run('window.cupcatWake()');
   await until(`JSON.stringify(${JSON.stringify(await onDisk(file))}) === JSON.stringify(vibecut.project.tracks.find(t => t.role === 'main').items.map(c => [c.start, c.duration]))`);
@@ -51,7 +56,7 @@ test('切走睡下：停播、关掉推送和读素材的连接；睡着时命�
   await ed.run('vibecut.seek(12)'); await ed.run('vibecut.painted(12)');
 });
 
-test('界面切一刀，文件里就有；命令再切一刀，界面不用刷新跟着有；界面撤销掉命令那一步，文件也回去', async () => {
+test('界面切一刀，文件里就有；命令再切一刀，界面不用刷新跟着有；界面撤销掉命令那一步，文件也回去', { skip }, async () => {
   const file = await open();
   await ed.seek(30);
   await ed.key('Mod+KeyB');
@@ -68,7 +73,7 @@ test('界面切一刀，文件里就有；命令再切一刀，界面不用刷�
   assert.deepEqual(await onDisk(file), [[0, 30], [30, 60], [90, 10], [100, 50], [150, 120]]);
 });
 
-test('Agent 占着锁：顶上浮一条写着 Agent 正在做什么，按键、拖动都改不了，照样能放；解开以后那条收起、能改、存得进', async () => {
+test('Agent 占着锁：顶上浮一条写着 Agent 正在做什么，按键、拖动都改不了，照样能放；解开以后那条收起、能改、存得进', { skip }, async () => {
   const file = await open(), before = await onDisk(file);
   const lease = await hold(file, 'agent', { lease: 600, renew: 150, grace: 100, what: '去停顿「口播」' });
   await until('vibecut.locked');
@@ -93,7 +98,7 @@ test('Agent 占着锁：顶上浮一条写着 Agent 正在做什么，按键、�
   assert.deepEqual(await onDisk(file), [[0, 30], [30, 60], [90, 60], [150, 120]]);
 });
 
-test('界面正拖着一段，工程被 Agent 改了：拖动作废，界面是文件里的样子，松手也不改', async () => {
+test('界面正拖着一段，工程被 Agent 改了：拖动作废，界面是文件里的样子，松手也不改', { skip }, async () => {
   const file = await open();
   const a = await ed.clip(A), m = (type, x) => ed.b.send('Input.dispatchMouseEvent', { type, x, y: a.y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
   await m('mousePressed', a.x);
@@ -107,7 +112,7 @@ test('界面正拖着一段，工程被 Agent 改了：拖动作废，界面是�
   assert.deepEqual(await onDisk(file), [[0, 90], [90, 60], [150, 50], [200, 70]]);
 });
 
-test('界面存的时候 Agent 刚好占上了锁：这一步不算，界面变回文件里的样子', async () => {
+test('界面存的时候 Agent 刚好占上了锁：这一步不算，界面变回文件里的样子', { skip }, async () => {
   const file = await open(), before = await onDisk(file);
   // 占上锁马上按键：页面多半还没收到通知，存的时候被服务挡回来；收到了就是按键直接不让做，结果一样
   const lease = await hold(file, 'agent', { lease: 2000, renew: 500, grace: 50 });
@@ -120,7 +125,7 @@ test('界面存的时候 Agent 刚好占上了锁：这一步不算，界面变�
   await lease.release();
 });
 
-test('Agent 占着锁时点片段：选中的不变、播放头不动；改东西的按钮看得出点不了', async () => {
+test('Agent 占着锁时点片段：选中的不变、播放头不动；改东西的按钮看得出点不了', { skip }, async () => {
   const file = await open();
   await ed.click(await ed.clip(A));
   const lease = await hold(file, 'agent', { lease: 600, renew: 150, grace: 100 });
@@ -134,7 +139,7 @@ test('Agent 占着锁时点片段：选中的不变、播放头不动；改东�
   await until('!vibecut.locked');
 });
 
-test('侧栏「发布」：一行标题框、一行标签（× 删、+ 加）、排期（时刻、平台），改了写回交付清单、别的照留；三版封面竖的在左、两张横的在右边叠着；点封面弹出来看；清单指出项目目录的图不送', async () => {
+test('侧栏「发布」：一行标题框、一行标签（× 删、+ 加）、排期（时刻、平台），改了写回交付清单、别的照留；三版封面竖的在左、两张横的在右边叠着；点封面弹出来看；清单指出项目目录的图不送', { skip }, async () => {
   const proj = path.join(dir, '某支视频');
   await mkdir(path.join(proj, 'project'), { recursive: true });
   await mkdir(path.join(proj, 'final'), { recursive: true });
@@ -215,7 +220,7 @@ test('侧栏「发布」：一行标题框、一行标签（× 删、+ 加）、
   await ed.click({ x: 5, y: 5 });
   await until(`!document.querySelector('#viewer')`);
 });
-test('素材栏只露原片（有版本的那格叠着画），降噪、抠像这些版本不另占一格；选中一段在「属性」里点着换画面、声音，换了写进文件', async () => {
+test('素材栏只露原片（有版本的那格叠着画），降噪、抠像这些版本不另占一格；选中一段在「属性」里点着换画面、声音，换了写进文件', { skip }, async () => {
   const file = path.join(dir, `工程${++n}.otio`), p = sample();
   p.media.m6 = { name: '口播（降噪）', url: 'file:///test/a.wav', duration: 1800, video: false, audio: true, from: 'm1', made: 'denoise-df3', label: '降噪' };
   p.media.m7 = { name: '口播（抠像）', url: 'file:///test/a.webm', duration: 200, video: true, audio: true, width: 1080, height: 1440, from: 'm1', offset: 0, made: 'matte-birefnet', label: '抠像' };
@@ -242,7 +247,7 @@ test('素材栏只露原片（有版本的那格叠着画），降噪、抠像�
   assert.deepEqual(ed.b.errors, []);
 });
 
-test('推送中途断连并回 503：自动退避重连后对齐版本，外部改完工程首次拖拽直接停住不弹回', async () => {
+test('推送中途断连并回 503：自动退避重连后对齐版本，外部改完工程首次拖拽直接停住不弹回', { skip }, async () => {
   const file = await open();
   for (let i = 0; i < 50 && (await ed.inflight()).watch < 1; i++) await new Promise(r => setTimeout(r, 40));
   assert.equal((await ed.inflight()).watch, 1);

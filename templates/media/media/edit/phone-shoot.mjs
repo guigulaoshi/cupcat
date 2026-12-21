@@ -1,0 +1,120 @@
+// 手机拍的视频自动归到对应的那条视频：
+// 1. 记「看过」：手机上某条视频的「录像」页（/edit/cut/recorder）每次真显示到屏幕上（切到这一页、从别的 App 切回来），就报一次（POST /edit/cut/shoot），
+//    记进那条视频的 .catbox/shoots.json。藏在后面的页面（App 里切走了但没关的）不报。
+// 2. 认领：一段视频的开拍时刻 = 录完时刻（文件修改时间）− 时长；开拍前最后一次显示过「录像」页的那条视频（不超过 WINDOW 以前）就是它的。
+// 3. 拷：服务每隔一会儿问 adb 插着哪些手机，一直插着也照样每次看相机目录；录完一分钟以上、大小不再变的才拷（还在录的不碰）。
+//    时间对得上某条视频的才拉回来：先拉进收件目录、读出时长认领，认上了挪进那条视频的 sources/手机/，认不上就删掉；
+//    已经有同名同大小的跳过，手机上的原文件不动。
+import { execFile } from 'node:child_process';
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const WINDOW = 3 * 3600e3, SETTLE = 60e3, KEEP = 500, MAX_AGE = 30 * 86400e3;
+const CAMERA_DIRS = ['/sdcard/DCIM/Camera'];
+const VIDEO = /\.(mp4|mov|3gp|mkv|webm)$/i;
+const shootsFile = dir => path.join(dir, '.catbox', 'shoots.json');
+
+const run = (file, args, timeout = 30000) => new Promise((done, fail) => execFile(file, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (e, out) => (e ? fail(e) : done(String(out)))));
+
+// 这条视频的「录像」页哪些时刻显示过（从早到晚）
+export async function readShows(dir) {
+  try { const j = JSON.parse(await readFile(shootsFile(dir), 'utf8')); return (Array.isArray(j.shows) ? j.shows : []).filter(Number.isFinite).sort((a, b) => a - b); } catch { return []; }
+}
+
+export async function markShow(dir, at = Date.now()) {
+  const shows = await readShows(dir);
+  shows.push(at);
+  await mkdir(path.dirname(shootsFile(dir)), { recursive: true });
+  const file = shootsFile(dir), temp = `${file}.${process.pid}.tmp`;
+  await writeFile(temp, JSON.stringify({ shows: shows.slice(-KEEP) }, null, 2) + '\n');
+  await rename(temp, file);
+  return at;
+}
+
+// 开拍时刻归哪条：开拍前（容几秒误差）最后显示过的那条，最多往前找 WINDOW
+export function claim(start, projects) {
+  let best = null;
+  for (const p of projects) {
+    const last = p.shows.filter(t => t <= start + 5e3 && start - t <= WINDOW).at(-1);
+    if (last != null && (!best || last > best.at)) best = { dir: p.dir, at: last };
+  }
+  return best?.dir || null;
+}
+// 录完时刻往前一段里有没有哪条视频显示过：没有就不用拉回来读时长
+const maybe = (end, projects) => projects.some(p => p.shows.some(t => t <= end && end - t <= WINDOW + 3600e3));
+
+// 手机相机目录里的视频：stat 出「修改时间(秒) 大小 路径」
+export function parseListing(text) {
+  return String(text).split('\n').map(l => /^(\d+) (\d+) (\/.+)$/.exec(l.trim())).filter(Boolean)
+    .map(m => ({ time: Number(m[1]) * 1000, size: Number(m[2]), path: m[3] })).filter(f => VIDEO.test(f.path));
+}
+
+const move = async (from, to) => { try { await rename(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; await copyFile(from, to); await rm(from, { force: true }); } };
+
+export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffprobe = 'ffprobe', exec = run, log = text => console.log(text), now = () => Date.now() }) {
+  const done = new Set(), sizes = new Map();   // 处理过的（手机|路径|大小|时间）；上一次看到的大小（还在录的会变）
+  let busy = false;
+  const projects = async () => {
+    const out = [];
+    for (const name of await readdir(videosDir).catch(() => [])) {
+      const dir = path.join(videosDir, name), shows = await readShows(dir);
+      if (shows.length) out.push({ dir, shows });
+    }
+    return out;
+  };
+  const duration = async file => Number((await exec(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])).trim()) * 1000 || 0;
+  // 从一台手机拷新录好的：回拷了哪些
+  async function importFrom(serial) {
+    const all = await projects();
+    if (!all.length) return [];
+    const listing = await exec(adb, ['-s', serial, 'shell', `for d in ${CAMERA_DIRS.join(' ')}; do stat -c '%Y %s %n' "$d"/* 2>/dev/null; done`]);
+    const got = [];
+    for (const f of parseListing(listing)) {
+      const key = `${serial}|${f.path}|${f.size}|${f.time}`;
+      if (done.has(key) || now() - f.time > MAX_AGE) continue;
+      const was = sizes.get(`${serial}|${f.path}`); sizes.set(`${serial}|${f.path}`, f.size);
+      if (now() - f.time < SETTLE || was !== f.size) continue;   // 还在录、刚录完：下一次再看
+      if (!maybe(f.time, all)) { done.add(key); continue; }
+      const name = path.posix.basename(f.path);
+      let had = false;   // 已经拷进某条视频了：不再拉
+      for (const p of all) if ((await stat(path.join(p.dir, 'sources', '手机', name)).catch(() => null))?.size === f.size) had = true;
+      if (had) { done.add(key); continue; }
+      await mkdir(inboxDir, { recursive: true });
+      const tmp = path.join(inboxDir, `${serial}-${name}`);
+      try {
+        await exec(adb, ['-s', serial, 'pull', '-a', f.path, tmp], 30 * 60e3);
+        const dir = claim(f.time - await duration(tmp), all);
+        if (dir) {
+          const target = path.join(dir, 'sources', '手机', name);
+          await mkdir(path.dirname(target), { recursive: true });
+          await move(tmp, target);
+          got.push({ project: path.basename(dir), file: name });
+        }
+        done.add(key);
+      } catch (e) { log(`手机素材：${name} 没拷过来（${e.message.split('\n')[0]}）`); }
+      finally { await rm(tmp, { force: true }); }
+    }
+    for (const g of got) log(`手机素材：${g.file} → ${g.project}/sources/手机/`);
+    return got;
+  }
+  // 看插着哪些手机，每台都看有没有新录好的；adb 没装、没手机都安静跳过
+  async function poll() {
+    if (busy) return;
+    busy = true;
+    try {
+      const plugged = (await exec(adb, ['devices'], 10000).catch(() => '')).split('\n').map(l => /^(\S+)\tdevice$/.exec(l.trim())?.[1]).filter(Boolean);
+      for (const serial of plugged) await importFrom(serial).catch(e => log(`手机素材：读手机失败（${e.message.split('\n')[0]}）`));
+    } finally { busy = false; }
+  }
+  let timer = null;
+  const start = (every = 20000) => { if (!timer) { timer = setInterval(() => void poll(), every); timer.unref?.(); void poll(); } };
+  const close = () => { clearInterval(timer); timer = null; };
+  async function handle({ req, url, send, body }) {
+    if (url.pathname !== '/edit/cut/shoot' || req.method !== 'POST') return false;
+    const where = await dirFor(String((await body())?.id || ''));
+    if (!where) { send(404, { error: '没有这个视频' }); return true; }
+    send(200, { ok: true, at: await markShow(where.dir, now()) });
+    return true;
+  }
+  return { handle, poll, importFrom, start, close };
+}

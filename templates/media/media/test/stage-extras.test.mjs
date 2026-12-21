@@ -9,6 +9,7 @@ import vm from 'node:vm';
 import { createApp } from '../server.mjs';
 import { flyable } from '../live/room.mjs';
 import { lanCert, lanFetch, LAN_PHONE_KEY } from './lan.mjs';
+import { until } from './until.mjs';
 
 async function boot() {
   const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-extras-'));
@@ -19,6 +20,7 @@ async function boot() {
   const source = body => fetch(`${base}/api/source`, { method: 'POST', headers, body: JSON.stringify({ reader: 'dom', visible: false, ...body }) }).then(r => r.json());
   // 像直播画面那一页一样连着服务，把收到的弹幕记下来
   const flown = [], ctl = new AbortController();
+  let marks = 0;
   const res = await fetch(`${base}/api/events?page=front`, { signal: ctl.signal });
   const reading = (async () => {
     let buf = '';
@@ -29,11 +31,13 @@ async function boot() {
         while ((i = buf.indexOf('\n\n')) >= 0) {
           const block = buf.slice(0, i); buf = buf.slice(i + 2);
           if (block.startsWith('event: danmaku\n')) flown.push(...JSON.parse(block.slice(block.indexOf('data: ') + 6)).items);
+          if (block.startsWith('event: ink\n')) marks++;
         }
       }
     } catch { /* 测试结束时断开 */ }
   })();
-  const settle = () => new Promise(r => setTimeout(r, 120));
+  // 弹幕是收到发言时当场推的；之后再擦一下画笔（也是当场推、走同一条连接），擦的那条到了，前面该到的弹幕都到了
+  const settle = async () => { const n = marks; await post({ action: 'ink', op: 'clear' }); await until(() => marks > n, '画面那一页收到擦画笔的记号'); };
   return { app, base, tablet, post, source, flown, settle, done: async () => { ctl.abort(); await reading; await app.close(); await rm(dir, { recursive: true, force: true }); } };
 }
 

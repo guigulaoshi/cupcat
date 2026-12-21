@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 import { createMatte } from '../live/matte.mjs';
+import { until } from './until.mjs';
 
 // 假的 Python 进程：记下怎么起的，测试往它的标准输出里写报告、让它退出
 function fakeSpawn() {
@@ -23,33 +24,43 @@ async function setup() {
   await writeFile(path.join(dir, 'venv', 'bin', 'python'), ''); await writeFile(path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), ''); await writeFile(path.join(dir, 'matte.py'), '');
   return dir;
 }
-const tick = () => new Promise(r => setTimeout(r, 20));
+// 手动的定时：记下要隔多久做什么，测试说放才放
+function manualTimers() {
+  const due = [];
+  return { due, later: (f, ms) => { const t = { f, ms }; due.push(t); return t; }, cancel: t => { const i = due.indexOf(t); if (i >= 0) due.splice(i, 1); }, fire: () => due.splice(0).forEach(t => t.f()) };
+}
 
 test('RVM 抠像器：照摄像头起、读帧率、换摄像头重起、崩了重起、不用就停', async () => {
   const dir = await setup(), { runs, spawnImpl } = fakeSpawn();
   let t = 1000;
-  const m = createMatte({ dir, script: path.join(dir, 'matte.py'), spawnImpl, now: () => t, backoff: [10] });
-  m.use({ id: 'cam-1', name: '罗技', server: '自媒体抠像' }); await tick();
-  assert.equal(runs.length, 1, '起了一个');
+  const timers = manualTimers();
+  const m = createMatte({ dir, script: path.join(dir, 'matte.py'), spawnImpl, now: () => t, backoff: [10], later: timers.later, cancel: timers.cancel });
+  m.use({ id: 'cam-1', name: '罗技', server: '自媒体抠像' });
+  await until(() => runs.length === 1, '起了一个');   // 起之前要先查本机装没装好（读文件），查完才起
   assert.deepEqual(runs[0].args.slice(-6), ['--name', '自媒体抠像', '--device-id', 'cam-1', '--device-name', '罗技'], '带着摄像头编号和名字');
   assert.equal(m.healthy(), false, '还没报帧率：不算在送');
   runs[0].p.say({ camera: '罗技' }); runs[0].p.say({ fps: 29.5, ms: 21 });
   assert.equal(m.healthy(), true, '报了像样的帧率：在送');
   assert.deepEqual([m.status().fps, m.status().camera], [29.5, '罗技']);
   t += 7000; assert.equal(m.healthy(), false, '7 秒没报：不算在送');
-  m.use({ id: 'cam-1', name: '罗技', server: '自媒体抠像' }); await tick(); assert.equal(runs.length, 1, '同一个摄像头不重起');
-  m.use({ id: 'cam-2', name: '大疆', server: '自媒体抠像' }); await tick();
-  assert.equal(runs[0].p.killed, true, '换摄像头：旧的停掉'); assert.equal(runs.length, 2, '新的起来');
-  runs[1].p.emit('exit', 1); await new Promise(r => setTimeout(r, 60));
-  assert.equal(runs.length, 3, '崩了自己重起');
-  m.use(null); await tick(); assert.equal(runs[2].p.killed, true, '不要了就停'); assert.equal(m.status().running, false);
+  // 同一个摄像头：use 当场比对、当场返回，不会再去起
+  m.use({ id: 'cam-1', name: '罗技', server: '自媒体抠像' }); assert.equal(m.status().running, true); assert.equal(runs[0].p.killed, false, '同一个摄像头不重起');
+  m.use({ id: 'cam-2', name: '大疆', server: '自媒体抠像' });
+  assert.equal(runs[0].p.killed, true, '换摄像头：旧的停掉');
+  await until(() => runs.length === 2, '新的起来');
+  runs[1].p.emit('exit', 1);
+  assert.deepEqual([timers.due.length, timers.due[0]?.ms, runs.length], [1, 10, 2], '崩了：照退避隔 10 毫秒排一次重起，还没起');
+  timers.fire();
+  await until(() => runs.length === 3, '崩了自己重起');
+  m.use(null); assert.equal(runs[2].p.killed, true, '不要了就停'); assert.equal(m.status().running, false);
   m.close(); await rm(dir, { recursive: true, force: true });
 });
 
 test('RVM 抠像器：本机没装好（缺 Python 环境或模型）不起，写明原因', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'matte-')), { runs, spawnImpl } = fakeSpawn();
   const m = createMatte({ dir, script: path.join(dir, 'matte.py'), spawnImpl });
-  m.use({ id: 'cam-1' }); await tick();
+  m.use({ id: 'cam-1' });
+  await until(() => m.status().error, '查完本机装没装好');
   assert.equal(runs.length, 0); assert.match(m.status().error, /没装好/);
   m.close(); await rm(dir, { recursive: true, force: true });
 });

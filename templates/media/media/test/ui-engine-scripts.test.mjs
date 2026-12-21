@@ -12,6 +12,10 @@ import { readDoc } from '../../../vibecut/engine/store.mjs';
 import { mainTrack, beatsIn } from '../../../vibecut/engine/core/model.mjs';
 import { solid, picture, colorAt as rgbAt, colorIn as rgbIn, whiteIn, pitchAt, probe, nearest } from '../../../vibecut/engine/tools/media.mjs';
 import { findMainRoot } from '../common/paths.mjs';
+import { existsSync } from 'node:fs';
+import { CHROME } from './browser.mjs';
+
+const skip = !existsSync(CHROME) && '这台机器上没有 Chrome，跳过';
 
 const CLI = fileURLToPath(new URL('../../../vibecut/engine/tools/cli.mjs', import.meta.url));
 const W = 270, H = 360;
@@ -33,7 +37,7 @@ const mainIds = p => mainTrack(p).items.map(c => c.id);
 const free = () => ed.run(`new Promise((r, no) => { const end = Date.now() + 5000; const t = setInterval(() => { if (!vibecut.locked) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('锁一直没解开')); } }, 20); })`);
 const open = async file => { await ed.openFile(file, (await readDoc(file)).project); await free(); };
 
-test.before(async () => { dir = await mkdtemp(path.join(tmpdir(), 'vibecut-scripts-')); ed = await editor(); });
+test.before(async () => { dir = await mkdtemp(path.join(tmpdir(), 'vibecut-scripts-')); if (!skip) ed = await editor(); });
 test.after(async () => { await ed?.close(); if (dir) await rm(dir, { recursive: true, force: true }); });
 
 async function project(name, files) {
@@ -46,7 +50,7 @@ async function project(name, files) {
 const model = path.join(findMainRoot(), '.local', 'media', 'models', 'ggml-large-v3-turbo-q5_0.bin');
 const hearing = await Promise.all([sh('ls', [model]), sh('whisper-cli', ['--help']), sh('say', ['-v', '?']).then(out => { if (!/^Tingting /m.test(out)) throw new Error('没有中文语音'); })]).then(() => true, () => false);
 
-test('剧本一 口播：界面上切两刀删掉中间那句废话，Agent 降噪、加字幕；导出 5 秒，剪口两边颜色对、字幕画上了', async () => {
+test('剧本一 口播：界面上切两刀删掉中间那句废话，Agent 降噪、加字幕；导出 5 秒，剪口两边颜色对、字幕画上了', { skip }, async () => {
   // 口播原片：6 秒，前 3 秒红、后 3 秒蓝；声音是合成的中文（本机没有就是正弦音，字幕改用 SRT 进来）
   const pic = await solid({ dir, color: 'red', then: 'blue', seconds: 6, hz: 0, width: W, height: H, name: 'talk-video.mp4' });
   const talk = path.join(dir, '口播.mp4');
@@ -97,7 +101,7 @@ test('剧本一 口播：界面上切两刀删掉中间那句废话，Agent 降�
   assert.ok(await whiteIn(out, at, { x: 30, y: 280, w: 210, h: 40 }), '字幕画进了成片');
 });
 
-test('剧本二 短剧：界面上用＋排三段、拖图片到主轨上面当画中画、加配乐、拖动换顺序；Agent 缩小画中画、压低配乐；导出颜色、画中画、音高都对', async () => {
+test('剧本二 短剧：界面上用＋排三段、拖图片到主轨上面当画中画、加配乐、拖动换顺序；Agent 缩小画中画、压低配乐；导出颜色、画中画、音高都对', { skip }, async () => {
   const a = await solid({ dir, color: 'red', hz: 440, seconds: 3, width: W, height: H, name: '甲.mp4' });
   const b = await solid({ dir, color: 'green', hz: 660, seconds: 3, width: W, height: H, name: '乙.mp4' });
   const c = await solid({ dir, color: 'blue', hz: 880, seconds: 3, width: W, height: H, name: '丙.mp4' });
@@ -145,7 +149,7 @@ test('剧本二 短剧：界面上用＋排三段、拖图片到主轨上面当�
   assert.ok(Math.abs(await pitchAt(out, 4.5) - 440) < 30);
 });
 
-test('剧本三 踩点：Agent 给配乐踩点，界面上 ⇧M 跳到下一拍、⌘B 切，剪口正好在拍上；删掉一拍那段，成片的换色点挪到拍上', async () => {
+test('剧本三 踩点：Agent 给配乐踩点，界面上 ⇧M 跳到下一拍、⌘B 切，剪口正好在拍上；删掉一拍那段，成片的换色点挪到拍上', { skip }, async () => {
   const clicks = path.join(dir, 'click.wav');
   await sh('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'aevalsrc=sin(2*PI*1000*t)*exp(-mod(t\\,0.5)*60):s=44100:d=6', clicks]);
   const v = await solid({ dir, color: 'red', then: 'green', seconds: 4, hz: 0, width: W, height: H, name: '踩点画面.mp4' });

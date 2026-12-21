@@ -46,9 +46,14 @@ test('服务状态：这个服务自己的端口和提交，旁边的服务问�
 test('设置清单：同一个部分同时改两项，两项都留下', async () => {
   const reg = [{ name: 'p', prefs: [{ key: 'a', label: 'A', options: [[1, '一'], [2, '二']], default: 1 }, { key: 'b', label: 'B', options: [[1, '一'], [2, '二']], default: 1 }] }];
   let saved = {};
-  const slow = { read: async () => { await new Promise(r => setTimeout(r, 20)); return { ...saved }; }, write: async v => { saved = v; } };
+  // 读到的是叫读那一刻的样子，等测试放行才回：两项同时改时两次读都拿到改之前的（不排队的话后写的会盖掉先写的）
+  let open; const gate = new Promise(r => { open = r; });
+  const slow = { read: async () => { const now = { ...saved }; await gate; return now; }, write: async v => { saved = v; } };
   const prefs = createPrefs({ registries: reg, store: () => slow });
-  await Promise.all([prefs.set({ part: 'p', key: 'a', value: 2 }), prefs.set({ part: 'p', key: 'b', value: 2 })]);
+  const both = Promise.all([prefs.set({ part: 'p', key: 'a', value: 2 }), prefs.set({ part: 'p', key: 'b', value: 2 })]);
+  await new Promise(r => setImmediate(r));   // 两项都已经开始改（排队的那项还在排）：这才放行读
+  open();
+  await both;
   assert.deepEqual(saved, { a: 2, b: 2 });
 });
 

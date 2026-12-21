@@ -55,11 +55,12 @@ test('standalone server: health, desktop vibecut, doc GET/PUT, mobile film & rec
     assert.equal(film.status, 200);
     assert.match(await film.text(), /暂无可预览成片/);
 
-    // /recorder?phone=1 自动拉起独立录音室并重定向
-    const rec = await fetch(`${base}/recorder?phone=1`, { redirect: 'manual' });
+    // /recorder?phone=1 自动拉起独立录音室并重定向；两个请求同时进来只起一份，转去同一个地址、同一个口令
+    const [rec, rec2] = await Promise.all([1, 2].map(() => fetch(`${base}/recorder?phone=1`, { redirect: 'manual' })));
     assert.equal(rec.status, 302);
     const recLoc = rec.headers.get('location') || '';
     assert.match(recLoc, /phone=1/);
+    assert.equal(rec2.headers.get('location'), recLoc, '同时进来的两个请求拿到同一个录音室和口令');
     const recPage = await fetch(recLoc);
     assert.equal(recPage.status, 200);
   } finally {

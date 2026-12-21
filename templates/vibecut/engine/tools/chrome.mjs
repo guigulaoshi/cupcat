@@ -7,14 +7,15 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { handle } from '../serve.mjs';
+import { IS_MAC, IS_WIN } from './portable.mjs';
 
 // 本机能用的 Chrome 内核浏览器；找不到给 ''
 export function findChrome(env = process.env) {
   if (env.VIBECUT_CHROME) return env.VIBECUT_CHROME;
   const win = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean);
-  const list = process.platform === 'darwin'
+  const list = IS_MAC
     ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', path.join(env.HOME || '', 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge', '/Applications/Chromium.app/Contents/MacOS/Chromium']
-    : process.platform === 'win32'
+    : IS_WIN
       ? [...win.map(d => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe')), ...win.map(d => path.join(d, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))]
       : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium'];
   return list.find(f => f && existsSync(f)) || '';

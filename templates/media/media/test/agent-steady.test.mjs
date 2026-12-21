@@ -81,16 +81,18 @@ test('好几分钟没动静：告诉页面（stuck），一出声就收回；你
 });
 
 test('电脑睡着的那段不算没动静', async () => {
-  const { s } = await open('claude', { stillMs: 400 });
+  let ticks = 0;
+  const { s } = await open('claude', { stillMs: 400, onTick: () => { ticks++; } });
   const real = Date.now;
   try {
     s.send('SLOW');
-    await new Promise(r => setTimeout(r, 50));
-    // 一下跳过去一小时：像电脑睡着又醒来
+    await until(() => s.phase === 'run' && ticks >= 1, '在干活、看门狗看过一次');
+    // 一下跳过去一小时：像电脑睡着又醒来；看门狗下一次看时就是那一大段
     let shift = 0;
     Date.now = () => real() + shift;
     shift = 3600e3;
-    await new Promise(r => setTimeout(r, 200));
+    const at = ticks;
+    await until(() => ticks > at, '跳过去之后看门狗又看了一次');
     assert.equal(s.stuck, false, '睡着的那段不算');
   } finally { Date.now = real; s.close(); }
 });
@@ -214,7 +216,8 @@ test('命令行比测过的旧：开对话时说一句该升级了（每个 Agen
     const b = await host.open('p:乙', { cwd: root, spec: { agent: 'claude' } });
     await until(() => notes(b).length === 1, '另一段也说');
     const c = await host.open('p:丙', { cwd: root, spec: { agent: 'codex' } });
-    await new Promise(r => setTimeout(r, 100));
+    await until(() => asked === 2, '查过 Codex 的版本');
+    await new Promise(r => setImmediate(r));   // 查到版本后接着的那几步（都是排着的微任务）走完：不是等时间
     assert.deepEqual(notes(c), [], '新的不说');
     assert.equal(asked, 2, '每个 Agent 只查一次');
   } finally { host.closeAll(); }
@@ -235,7 +238,8 @@ test('同一个 Agent 里换模型强度：Claude 在底下重起接着同一段
     await until(() => s.phase === 'run', '在干');
     assert.ok(s.retune({ model: 'sonnet', effort: 'low', label: 'Sonnet，强度低' }));
     assert.equal(notes(s).at(-1), '换成 Sonnet，强度低');
-    await new Promise(r => setTimeout(r, 200));
+    // 在干活时换：只记下这一轮完了再换（retune 当场就定了，不起新进程），这一轮还在跑
+    assert.equal(s.phase, 'run', '这一轮没被打断');
     assert.equal((await readFile(args, 'utf8')).trim().split('\n').length, 1, '在干活时不重起');
     s.interrupt();
     await until(() => s.phase === 'done', '这一轮完');

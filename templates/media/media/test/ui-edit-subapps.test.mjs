@@ -3,7 +3,8 @@ import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { CHROME, sleep, serve, browser } from './browser.mjs';
+import { CHROME, serve, browser } from './browser.mjs';
+import { until } from './until.mjs';
 
 // 剪辑页要的接口都在页面里假着答；应用的 editpane 通道记下剪辑页说了什么
 const FAKE = `(() => {
@@ -37,22 +38,24 @@ test('剪辑页右栏：剪辑、录像、文件三个定死的标签，Agent �
     await b.run(`document.querySelector('.vver').click()`);
     assert.deepEqual(await b.run(`[[...document.querySelectorAll('.vmenu button')].map(x => x.textContent), document.querySelector('.vmenu').hidden, window.__pane.at(-1)]`).then(([a, h, m]) => [a, h, m.op, m.on]), [['中文版', '双语版'], false, 'lift', false]);
     await b.run(`[...document.querySelectorAll('.vmenu button')].find(x => x.textContent === '双语版').click()`);
-    await sleep(100);
+    await until(async () => await shown() === 'p:樱花|bee:剪辑.en.otio /vibecut/?f=en&tone=light', '点了双语版，右栏换成双语版');
     assert.equal(await shown(), 'p:樱花|bee:剪辑.en.otio /vibecut/?f=en&tone=light');
     assert.equal((await tabs())[0][1], '双语版');
     assert.ok(await b.run(`document.querySelector('.vmenu').hidden && window.__pane.some(m => m.op === 'lift' && m.on === true)`), '菜单收了，框放回来');
     // 点文件：露出来
     await b.run(`document.querySelector('.vtab[data-key=files] .vlabel').click()`);
-    await sleep(100);
+    await until(async () => (await shown()).includes('|files '), '点文件，文件露出来');
     assert.equal(await shown(), 'p:樱花|files /files?id=p%3A%E6%A8%B1%E8%8A%B1&tone=light');
     // 录像：每次换回来要重开；在录亮红点
-    await b.run(`document.querySelector('.vtab[data-key=rec] .vlabel').click()`); await sleep(100);
+    await b.run(`document.querySelector('.vtab[data-key=rec] .vlabel').click()`);
+    await until(() => b.run(`window.__pane.filter(m => m.op === 'show').at(-1).id.endsWith('|rec')`), '点录像，录像露出来');
     assert.equal(await b.run(`window.__pane.filter(m => m.op === 'show').at(-1).reopen`), true);
     await b.run(`window.cupcatPaneBusy(['p:樱花|rec'])`);
     assert.equal(await b.run(`document.querySelector('.vtab[data-key=rec]').hasAttribute('data-busy')`), true);
     await b.run(`window.cupcatPaneBusy([])`);
     // 应用说那个框没存上、有在录的：切到那个标签
-    await b.run(`window.cupcatTabRefused('p:樱花|files')`); await sleep(100);
+    await b.run(`window.cupcatTabRefused('p:樱花|files')`);
+    await until(async () => (await tabs())[2][2], '切到文件那个标签');
     assert.deepEqual((await tabs()).map(t => t[2]), [false, false, true]);
     // 重开页面：看的哪个、哪个版本都还在
     await b.open(edit, 1400, 860, `document.querySelectorAll('#vtabs .vtab').length >= 3`);
@@ -68,17 +71,18 @@ test('文件：左栏是项目目录树、右边是这一层的目录和文件�
     const DATA = { '': { path: '', dirs: ['project', 'sources'], files: [{ name: '封面.jpg', size: 2048, at: 1, kind: 'image' }, { name: '文案.txt', size: 10, at: 1, kind: 'text' }] },
       sources: { path: 'sources', dirs: [], files: [{ name: 'a.mov', size: 5e6, at: 2, kind: 'video' }] }, project: { path: 'project', dirs: [], files: [] } };
     await b.run(`(() => { const D = ${JSON.stringify(DATA)}; window.__thumbs = []; window.fetch = async u => { const x = new URL(u, location.href); return new Response(JSON.stringify(D[x.searchParams.get('path')] || null), { status: D[x.searchParams.get('path')] ? 200 : 404 }); }; window.dispatchEvent(new Event('focus')); })()`);
-    await sleep(200);
+    // 小图的请求要等读完（成功或失败；失败的图换成图标、img 拿掉）才记进 performance 里：等记上了、格子里也没有还在读的图
+    await until(() => b.run(`document.querySelectorAll('.node .label').length === 3 && document.querySelectorAll('.cell .fname').length === 4 && performance.getEntriesByType('resource').some(x => new URL(x.name).pathname === '/edit/files/thumb') && [...document.querySelectorAll('#grid img')].every(i => i.complete)`), '目录树和这一层的格子画出来、小图都读完');
     assert.deepEqual(await b.run(`[...document.querySelectorAll('.node .label')].map(x => x.textContent)`), ['樱花', 'project', 'sources']);
     assert.deepEqual(await b.run(`[...document.querySelectorAll('.cell .fname')].map(x => x.textContent)`), ['project', 'sources', '封面.jpg', '文案.txt']);
     assert.deepEqual(await b.run(`performance.getEntriesByType('resource').map(x => new URL(x.name)).filter(x => x.pathname === '/edit/files/thumb').map(x => x.searchParams.get('path'))`), ['封面.jpg'], '只给图片视频要小图');
     const box = await b.run(`(() => { const t = document.getElementById('tree').getBoundingClientRect(), g = document.getElementById('grid').getBoundingClientRect(); return [t.left === 0, Math.round(g.left) === Math.round(t.right), g.right === innerWidth]; })()`);
     assert.deepEqual(box, [true, true, true], '左右两栏');
     await b.run(`document.querySelector('.cell.dir[data-name=sources]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-    await sleep(200);
+    await until(() => b.run(`document.querySelector('.node[aria-current]')?.dataset.path === 'sources' && document.querySelectorAll('.cell').length === 1`), '双击目录看那一层');
     assert.deepEqual(await b.run(`[[...document.querySelectorAll('.cell .fname')].map(x => x.textContent), document.querySelector('.node[aria-current]').dataset.path, !!document.querySelector('.cell[data-kind=video]')]`), [['a.mov'], 'sources', true]);
     await b.run(`document.querySelector('.node[data-path=project] .label').click()`);
-    await sleep(200);
+    await until(() => b.run(`document.querySelector('.node[aria-current]')?.dataset.path === 'project' && !document.querySelector('.cell')`), '点左栏的目录看那一层');
     assert.deepEqual(await b.run(`[document.querySelectorAll('.cell').length, document.querySelector('.node[aria-current]').dataset.path]`), [0, 'project']);
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
@@ -93,27 +97,29 @@ test('文件查看：双击视频就放、双击图片放大（点一下看原�
     await b.run(`(() => { const L = ${JSON.stringify(LIST)}, I = ${JSON.stringify(INFO)}; window.__copied = []; navigator.clipboard.writeText = async t => { window.__copied.push(t); };
       window.fetch = async u => { const x = new URL(u, location.href), f = x.searchParams.get('path'); const body = x.pathname.endsWith('/list') ? L : I[f] || { name: f, path: '/p/' + f, size: 1, at: 1, kind: 'image', width: 4032, height: 3024 }; return new Response(JSON.stringify(body)); };
       window.dispatchEvent(new Event('focus')); })()`);
-    await sleep(200);
+    await until(() => b.run(`document.querySelectorAll('.cell').length === 3`), '这一层的三个文件画出来');
     await b.run(`document.querySelector('.cell[data-name="a.mov"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-    await sleep(200);
+    await until(() => b.run(`document.querySelectorAll('.viewer .facts dd').length >= 7`), '双击视频打开查看，详情读出来');
     const v = await b.run(`(() => { const v = document.querySelector('.viewer video'), u = new URL(v.src); return [u.pathname, u.searchParams.get('path'), v.autoplay && document.activeElement === v, [...document.querySelectorAll('.facts dt')].map(x => x.textContent), [...document.querySelectorAll('.facts dd')].slice(0, 7).map(x => x.textContent)]; })()`);
     assert.deepEqual(v, ['/edit/files/raw', 'a.mov', true, ['大小', '分辨率', '时长', '帧率', '码率', '视频编码', '色深', '音频', '修改时间'], ['4.8 MB', '1080 × 1920（竖）', '1:02', '29.97 fps', '12.5 Mbps', 'HEVC (H.265)', '10 bit · HLG']]);
-    await b.run(`document.querySelector('.copy-path').click()`); await sleep(100);
+    await b.run(`document.querySelector('.copy-path').click()`);
+    await until(() => b.run(`window.__copied.length`), '点了拷贝路径');
     assert.deepEqual(await b.run(`window.__copied`), ['/Users/x/videos/樱花/a.mov']);
     // → 下一个：网页能看的图直接用原图，点一下看原始像素
     for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-    await sleep(200);
+    await until(() => b.run(`document.querySelector('.viewer img')?.src.includes('b.jpg')`), '→ 换到下一张图');
     assert.deepEqual(await b.run(`(() => { const i = document.querySelector('.viewer img'), u = new URL(i.src); i.click(); return [u.pathname, u.searchParams.get('path'), document.querySelector('.viewer .stage').classList.contains('actual'), document.querySelectorAll('.viewer').length]; })()`), ['/edit/files/raw', 'b.jpg', true, 1]);
     // 看原始像素时 → 不换下一个；再点一下回整张，→ 才换
+    // 按键处理和换下一个（files.js view 重画查看框）都是同步的：按键事件发完，要换早就换了
     for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-    await sleep(150);
     assert.equal(await b.run(`new URL(document.querySelector('.viewer img').src).searchParams.get('path')`), 'b.jpg');
     await b.run(`document.querySelector('.viewer img').click()`);
     // 浏览器看不了的 HEIC 用大图
     for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-    await sleep(200);
+    await until(() => b.run(`document.querySelector('.viewer img')?.src.includes('c.heic')`), '→ 换到 HEIC');
     assert.deepEqual(await b.run(`(() => { const u = new URL(document.querySelector('.viewer img').src); return [u.pathname, u.searchParams.get('size')]; })()`), ['/edit/files/thumb', 'big']);
-    await b.escape(); await sleep(100);
+    await b.escape();
+    await until(() => b.run(`document.querySelectorAll('.viewer').length === 0`), 'Esc 关掉查看');
     assert.equal(await b.run(`document.querySelectorAll('.viewer').length`), 0);
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
@@ -144,7 +150,7 @@ test('剪辑清单：本地项目右键出「删除」，点了清单里就没�
     assert.equal(await right('不要了'), true);
     assert.deepEqual(await b.run(`[...document.querySelectorAll('.rowmenu button')].map(x => x.textContent)`), ['删除']);
     await b.run(`document.querySelector('.rowmenu button').click()`);
-    await sleep(200);
+    await until(async () => JSON.stringify(await names()) === JSON.stringify(['留着*', '发过的']), '删掉以后清单里没了、换到下一条');
     assert.deepEqual([await b.run(`window.__deleted`), await names(), await b.run(`document.querySelector('.rowmenu').hidden`)], [['p:不要了'], ['留着*', '发过的'], true]);
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
@@ -184,22 +190,25 @@ test('对话页底下选 Agent 和模型：剪辑页把这一段能选的模型�
     const frame = () => b.run(`(() => { const f = ${chat}; return f ? (f.dataset.n ||= String(Math.random())) : ''; })()`);
     const before = await frame();
     await pickIn({ agent: 'antigravity', model: 'gemini-4-neon', effort: 'high' });
-    await sleep(500);
+    await until(async () => (await told())?.model === 'gemini-4-neon' && (await frame()) !== before, '换了一家：交给服务、框换新的、新框里告诉了现在用的');
     t = await told();
     assert.deepEqual([await b.run(`window.__picks.map(p => [p.id, p.agent, p.model, p.effort].join('/'))`), t?.model], [['p:甲/antigravity/gemini-4-neon/high'], 'gemini-4-neon']);
     assert.ok(before && (await frame()) !== before, '框换了新的');
     // 同一个 Agent 里换强度：对话当场换，框不换，下拉更新
     const kept = await frame();
     await pickIn({ agent: 'antigravity', model: 'gemini-4-neon', effort: 'low' });
-    await sleep(500);
+    await until(async () => (await told())?.effort === 'low', '同一家换强度，下拉更新');
     assert.equal(await frame(), kept, '框没换');
     assert.equal((await told())?.effort, 'low');
     // 选的就是现在的：不送
+    // 跟在后面再从对话页发一条记号：同一个来源的消息按顺序到，记号到了，前面那条已经处理完（要送早就送了）
+    await b.run(`window.__marks = 0; addEventListener('message', e => { if (e.data?.cupcat === 'mark') __marks++; })`);
     await pickIn({ agent: 'antigravity', model: 'gemini-4-neon', effort: 'low' });
-    await sleep(300);
+    await b.run(`${chat}.contentWindow.eval("parent.postMessage({ cupcat: 'mark' }, '*')")`);
+    await until(() => b.run(`window.__marks`), '对话页发的记号到了');
     assert.equal(await b.run(`window.__picks.length`), 2);
     await b.run(`[...document.querySelectorAll('.editem')].find(x => x.querySelector('.name')?.textContent === '乙').click()`);
-    await sleep(600);
+    await until(async () => (await told())?.model === 'gpt-6', '换一条，告诉那一条的');
     assert.equal((await told())?.model, 'gpt-6');
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }

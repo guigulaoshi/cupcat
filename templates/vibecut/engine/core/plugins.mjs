@@ -3,7 +3,7 @@
 // 一个插件一个目录，目录里一份 plugin.json：
 //   { id, name（给人看的名字，没有就用 id）, version, apiVersion（照 API_VERSION）, kind, entry（目录里的入口文件）, params, models?, license, ... }
 //   kind 两种：
-//   process 处理：entry 是脚本，子进程跑（.mjs/.js 用 node、.py 用 python3、别的直接执行）。标准输入读一个 JSON，往标准输出最后一行写一个 JSON：
+//   process 处理：entry 是脚本，子进程跑（.mjs/.js 用 node、.py 用 python（Windows）或 python3、别的直接执行）。标准输入读一个 JSON，往标准输出最后一行写一个 JSON：
 //     读到 { input（要处理的文件）, work（工作目录，文件做在这里）, params, models: { 模型编号: 路径 }, fps, range?: { from, seconds }, project? }
 //     写回 { files?: { 名字: 工作目录里的文件 }, data?: …, ops?: [改工程的操作…] }
 //     另写：input 处理什么——clip 是片段的素材（一个素材只做一遍）、range 是片段用到的那一截素材、mix 是成片的声音、project 是整个工程（不给文件）；

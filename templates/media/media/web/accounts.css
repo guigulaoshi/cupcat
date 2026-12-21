@@ -67,7 +67,9 @@ td small.up { color: #12a150; } td small.down { color: #d23b2a; }
 .crow.gap { background: transparent; }
 .vchart h4 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--mute); }
 /* 条粗一点（18）、四根上下贴着（一个平台一根，整组只在外面四角圆），数字写在条上 */
-.vchart { display: flex; flex-direction: column; }
+.vchart { display: flex; flex-direction: column; position: relative; }
+/* 平台审核没通过：右上角一个红圈惊叹号 */
+.vwarn { position: absolute; top: -6px; right: -6px; z-index: 1; width: 16px; height: 16px; border-radius: 50%; background: #e5342b; color: #fff; font: 700 11px/16px -apple-system, sans-serif; font-style: normal; text-align: center; white-space: nowrap; cursor: help; }
 .crow { height: 18px; }
 .cbar { position: relative; display: block; height: 100%; background: var(--wash); }
 .crow:first-of-type .cbar { border-radius: 5px 5px 0 0; } .crow:last-child .cbar { border-radius: 0 0 5px 5px; } .crow:first-of-type:last-child .cbar { border-radius: 5px; }

@@ -4,11 +4,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { spawn } from 'node:child_process';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { ingest, readState, stateRecord } from '../common/db.mjs';
 import { setting } from '../common/settings.mjs';
 import { createLiveStore } from '../live/live-store.mjs';
+import { until } from './until.mjs';
+
+const MEDIA = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const tmp = async t => { const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-safe-')); t.after(() => rm(dir, { recursive: true, force: true })); return dir; };
 const quiet = t => { const real = console.error, said = []; console.error = (...a) => said.push(a.join(' ')); t.after(() => { console.error = real; }); return said; };
@@ -66,11 +72,15 @@ test('数据库还没建：读到默认值，头一次改设置就建库存下�
 });
 
 test('写数据库卡住：到时间就停下来说没写成，不一直挂着', async t => {
-  const dir = await tmp(t), stuck = path.join(dir, 'stuck.py');
-  await writeFile(stuck, 'import time\ntime.sleep(60)\n');
-  const began = Date.now();
-  await assert.rejects(ingest([stateRecord('settings', 'x', 1)], { db: path.join(dir, 'a.sqlite3'), script: stuck, timeout: 300 }), /没写完/);
-  assert.ok(Date.now() - began < 5000);
+  // 卡住的写库脚本：起来以后留个记号，然后一直等下去（不会自己退）。到时间那一下由测试放行，不真等 300 毫秒
+  const dir = await tmp(t), stuck = path.join(dir, 'stuck.py'), began = path.join(dir, 'began');
+  await writeFile(stuck, `import threading\nopen(${JSON.stringify(began)}, 'w').close()\nthreading.Event().wait()\n`);
+  let due = null;
+  const job = ingest([stateRecord('settings', 'x', 1)], { db: path.join(dir, 'a.sqlite3'), script: stuck, timeout: 300, later: (f, ms) => (due = { f, ms }), cancel: () => {} });
+  await until(() => existsSync(began), '写库脚本起来了');
+  assert.equal(due?.ms, 300, '照给的时间排了掐掉');
+  due.f();
+  await assert.rejects(job, /没写完/);
 });
 
 test('直播数据里有一条数据库不收的：只丢这一条，前后的照样进库', async t => {
@@ -102,3 +112,25 @@ test('数据库一时写不进去：直播数据留着，库好了一起补上',
   assert.deepEqual(store.read('live-2').comments.map(c => c.text), ['锁着的时候说的', '好了以后说的']);
 });
 
+
+test('读库时写库的进程正锁着：等它放开再读到真的值，不当场读成默认值', async t => {
+  const dir = await tmp(t), db = path.join(dir, 'a.sqlite3'), held = path.join(dir, 'held');
+  await ingest([stateRecord('settings', 'locked', { v: 1 })], { db });
+  // 另一个进程独占锁着库：锁上以后留个记号，标准输入一关才放开
+  const holder = spawn('python3', ['-c', `import sqlite3, sys\nc = sqlite3.connect(${JSON.stringify(db)}, isolation_level=None)\nc.execute('PRAGMA locking_mode = EXCLUSIVE')\nc.execute('BEGIN EXCLUSIVE')\nopen(${JSON.stringify(held)}, 'w').close()\nsys.stdin.read()\nc.execute('COMMIT')\nc.close()\n`], { stdio: ['pipe', 'ignore', 'inherit'] });
+  const holderGone = new Promise(r => holder.once('exit', r));
+  // 读的放在另一个 Node 进程里（读库是同步的，会卡住它自己）：开读之前先说一声，这边听到了才叫锁库的放开——读的时候库一定还锁着
+  const code = `import { readState } from ${JSON.stringify(pathToFileURL(path.join(MEDIA, 'common', 'db.mjs')).href)}; console.log('reading'); console.log(JSON.stringify(readState({ db: ${JSON.stringify(db)}, namespace: 'settings', key: 'locked' })));`;
+  let reader = null;
+  try {
+    await until(() => existsSync(held), '另一个进程锁上了库');
+    reader = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    reader.stdout.on('data', d => { out += d; });
+    const done = new Promise(r => reader.once('close', r));
+    await until(() => out.includes('reading'), '读的进程开读了');
+    holder.stdin.end();
+    await done;
+    assert.deepEqual(JSON.parse(out.split('\n')[1]), { v: 1 }, '等锁放开读到存的值');
+  } finally { reader?.kill(); holder.kill(); await holderGone; }
+});

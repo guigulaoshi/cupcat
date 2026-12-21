@@ -10,7 +10,7 @@ const WORK = `
 const { DatabaseSync } = require('node:sqlite');
 const { db, sql, max, op } = JSON.parse(process.argv[1]);
 const parentPort = { postMessage: m => process.stdout.write(JSON.stringify(m)) };
-const d = new DatabaseSync(db, { readOnly: true });
+const d = new DatabaseSync(db, { readOnly: true }); d.exec('PRAGMA busy_timeout = 5000');   // 写库的正锁着时等它放开（见 common/db.mjs open）
 try {
   if (op === 'tables') {
     const list = d.prepare("SELECT name, type FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name").all();

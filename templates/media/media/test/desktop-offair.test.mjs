@@ -6,6 +6,7 @@ import { registerHooks } from 'node:module';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { until } from './until.mjs';
 
 const noop = () => {};
 const anything = () => new Proxy(noop, { get: (_t, k) => (k === 'then' ? undefined : anything()), apply: () => anything() });
@@ -56,7 +57,7 @@ test('下播收摊：关直播间网页、放开防休眠；再开播或换上�
   try {
     // 直播台说话：认下页面、算换上来了，防休眠挂上；说了要开哪几个直播间
     studio({ op: 'rooms', rooms: [{ platform: 'douyin', url: 'https://live.example.com/a' }, { platform: 'bilibili', url: 'https://live.example.com/b' }] });
-    await new Promise(r => setTimeout(r, 0));
+    await until(() => fake.blocks.size === 1, '直播台换上来后挂上防休眠');
     studio({ op: 'room', platform: 'douyin', rect: { x: 0, y: 0, w: 100, h: 100 } });
     assert.equal(fake.opened, 2, '开了两个直播间网页');
     assert.equal(fake.blocks.size, 1, '电脑直播开着时防休眠挂着');
@@ -84,7 +85,7 @@ test('下播收摊：关直播间网页、放开防休眠；再开播或换上�
     studio({ op: 'offair' });
     frames.set('studio', { on: false }); framesCb(frames);
     frames.set('studio', up()); framesCb(frames);
-    await new Promise(r => setTimeout(r, 0));
+    await until(() => fake.opened === 8 && fake.blocks.size === 1, '换上来后直播间网页重开、防休眠挂回来');
     assert.equal(fake.opened, 8, '换上来重开');
     assert.equal(fake.blocks.size, 1, '换上来防休眠挂回来');
   } finally {

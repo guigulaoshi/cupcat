@@ -10,6 +10,7 @@ import { deflateSync } from 'node:zlib';
 import { createHash, createHmac } from 'node:crypto';
 import { signHeaders, encodePacket, decodePackets, parseEvent, createBiliOpen } from '../live/bili-open.mjs';
 import { createApp } from '../server.mjs';
+import { until } from './until.mjs';
 
 const skill = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -178,7 +179,7 @@ test('createBiliOpen 完整生命周期：保存凭据、鉴权建连、收消�
     assert.equal((await stat(file)).mode & 0o777, 0o600);
 
     await client.start();
-    await new Promise(r => setTimeout(r, 30));
+    await until(() => client.status().state === 'connected' && received.length === 1, '连上开放平台、收到第一条弹幕');
 
     assert.equal(client.status().state, 'connected');
     assert.equal(client.status().roomId, '2000000002');

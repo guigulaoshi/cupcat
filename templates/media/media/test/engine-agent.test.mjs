@@ -17,9 +17,9 @@ import { groupWords } from '../../../vibecut/engine/core/srt.mjs';
 import { readDoc, writeDoc, edit, hold, lockState, StaleError, LockedError } from '../../../vibecut/engine/store.mjs';
 import { solid } from '../../../vibecut/engine/tools/media.mjs';
 import { findMainRoot } from '../common/paths.mjs';
+import { until } from './until.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), BEE = path.resolve(here, '..', '..', '..', 'vibecut', 'engine'), CLI = path.join(BEE, 'tools', 'cli.mjs');
-const sleep = ms => new Promise(r => setTimeout(r, ms));
 // 命令结束后锁多留的那一会儿，测试里调短（VIBECUT_GRACE_MS）
 const cli = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { ...process.env, VIBECUT_GRACE_MS: '200' } }, (e, stdout, stderr) => e ? reject(new Error(stderr || e.message)) : resolve(stdout.trim())));
 let dir;
@@ -64,14 +64,15 @@ test('锁：Agent 占着时界面写不进，Agent 自己写得进；放手后�
   assert.equal((await lockState(file)).who, 'agent');
   const { project } = await readDoc(file), next = apply(project, { type: 'split', ids: [], at: 30 }).project;
   await assert.rejects(writeDoc(file, next, { rev, who: 'ui' }), LockedError);
-  // 占着的时间比一次租约长：一直在续
-  await sleep(600);
-  assert.equal((await lockState(file)).who, 'agent');
+  // 占着的时间比一次租约长：一直在续（续过以后，原来那次租约到期的时候锁还在）
+  const first = (await lockState(file)).until;
+  await until(async () => (await lockState(file, first + 1))?.who === 'agent', '续过租约，锁的期限往后挪');
   const agent = await writeDoc(file, next, { rev });
   await lease.release();
-  assert.equal((await lockState(file))?.who, 'agent');
-  await sleep(250);
-  assert.equal(await lockState(file), null);
+  const left = await lockState(file);
+  assert.equal(left?.who, 'agent');
+  assert.equal(await lockState(file, left.until + 1), null, '放手后只留一小会儿，不再续');
+  await until(async () => (await lockState(file)) === null, '放手后留的那一小会儿过去、锁解开');
   await writeDoc(file, apply(next, { type: 'split', ids: [], at: 200 }).project, { rev: agent.rev, who: 'ui' });
 });
 
@@ -82,8 +83,10 @@ test('锁不会一直锁着：占着锁的进程被杀掉，没人续期，过�
   await new Promise(r => child.stdout.once('data', r));
   assert.equal((await lockState(file)).who, 'agent');
   child.kill('SIGKILL');
-  await sleep(600);
-  assert.equal(await lockState(file), null);
+  await new Promise(r => child.once('exit', r));
+  const last = (await lockState(file))?.until;
+  assert.equal(await lockState(file, last + 1), null);
+  await until(async () => (await lockState(file)) === null, '没人续期，租约到期锁自己解开');
 });
 
 test('两边同时改：两条 Agent 命令一起跑，各切一刀，两刀都在', async () => {
@@ -102,7 +105,7 @@ test('界面改一步、命令改一步、界面再改一步：三步都在；�
   assert.notEqual(out.rev, ui1.rev);
   // 界面：等锁解开，再把第一段裁短 10 帧
   assert.equal((await lockState(file))?.who, 'agent');
-  for (let i = 0; i < 80 && await lockState(file); i++) await sleep(50);
+  await until(async () => (await lockState(file)) === null, '命令做完放手、锁解开');
   now = await readDoc(file);
   assert.equal(now.rev, out.rev);
   await writeDoc(file, apply(now.project, { type: 'trim', id: ids[0], edge: 'end', delta: 10 }).project, { rev: now.rev, who: 'ui' });
@@ -144,14 +147,14 @@ test('识别出来的字词拼字幕：半角的点和逗号夹在数字、字�
 test('同一个 Agent 的两条命令同时占着锁：先跑完的那条放手，另一条还在跑，锁一直在；两条都放手才解开', async () => {
   const { file } = await seed('两条命令');
   const long = await hold(file, 'agent', { lease: 300, renew: 50, grace: 100 }), short = await hold(file, 'agent', { lease: 300, renew: 50, grace: 100 });
+  const before = (await lockState(file)).until;
   await short.release();
-  await sleep(700);
+  await until(async () => await lockState(file, before + 1), '短的放手以后，长的那条还在续租');
   assert.ok(await lockState(file), '长的那条还在跑，锁该在');
   const now = await readDoc(file);
   await assert.rejects(writeDoc(file, now.project, { rev: now.rev, who: 'ui' }), LockedError);
   await long.release();
-  await sleep(200);
-  assert.equal(await lockState(file), null);
+  await until(async () => (await lockState(file)) === null, '两条都放手、锁解开');
 });
 
 test('写入闸门：死掉的进程留下的闸门会被清掉，几个进程同时写也只有一个在同一个版本上写成功；活着的进程的闸门不清', async () => {
@@ -229,8 +232,10 @@ test('服务：只认本机地址来的请求；界面存的工程不能引用�
   const { file } = await seed('服务');
   const secret = path.join(dir, '别的文件.txt');
   await writeFile(secret, '不给看');
-  let crashed = null;
+  let crashed = null, started = 0, closed = 0;
   const server = http.createServer((req, res) => (async () => {
+    started++;
+    res.on('close', () => { closed++; });
     const url = new URL(req.url, 'http://127.0.0.1');
     if (await handleDoc(req, res, url, f => f === file)) return;
     if (await handleFile(req, res, url, async f => mediaPaths((await readDoc(file)).project).has(f))) return;
@@ -259,7 +264,8 @@ test('服务：只认本机地址来的请求；界面存的工程不能引用�
       const req = http.request({ port, method: 'PUT', path: doc, headers: { Host: `127.0.0.1:${port}`, 'Content-Length': 100000 } });
       req.on('error', () => resolve());
       req.write('{"OTIO_SCHEMA":');
-      setTimeout(() => { req.destroy(); resolve(); }, 100);
+      const at = started;
+      until(() => started > at, '服务收到存到一半的请求').then(() => { req.destroy(); resolve(); });
     });
     // 读素材还没回包就断开：不抛 ERR_STREAM_UNABLE_TO_PIPE
     const one = [...mediaPaths((await readDoc(file)).project)][0];
@@ -267,11 +273,12 @@ test('服务：只认本机地址来的请求；界面存的工程不能引用�
       await new Promise(resolve => {
         const req = http.request({ port, method: 'GET', path: `/vibecut/file?path=${encodeURIComponent(one)}`, headers: { Host: `127.0.0.1:${port}` } });
         req.on('error', () => resolve());
+        const at = started;
         req.end();
-        setTimeout(() => { req.destroy(); resolve(); }, 1);
+        until(() => started > at, '服务收到读素材的请求').then(() => { req.destroy(); resolve(); });
       });
     }
-    await sleep(100);
+    await until(() => closed === started, '断开的请求服务那头都收完了');
     assert.equal(crashed, null);
     assert.equal((await ask('GET', doc)).status, 200);
     assert.equal((await readDoc(file)).rev, now.rev);
@@ -352,13 +359,15 @@ test('降噪：声音比画面短一点的素材整段也换得上（后面是�
   assert.ok(audioOf(project, id).props.sound);
   // 慢的假降噪：跑着的时候把片段换成另一个素材
   const slow = path.join(dir, 'slow-denoise.mjs');
-  await writeFile(slow, `import { execFileSync } from 'node:child_process'; import { writeFileSync } from 'node:fs'; const a = process.argv.slice(2), opt = k => a[a.indexOf(k) + 1]; await new Promise(r => setTimeout(r, 1500)); execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', opt('--input'), opt('--output')]); writeFileSync(opt('--report'), '{}');\n`);
+  const begun = path.join(dir, 'slow-denoise-begun'), go = path.join(dir, 'slow-denoise-go');
+  await writeFile(slow, `import { execFileSync } from 'node:child_process'; import { writeFileSync, existsSync } from 'node:fs'; const a = process.argv.slice(2), opt = k => a[a.indexOf(k) + 1]; writeFileSync(${JSON.stringify(begun)}, ''); while (!existsSync(${JSON.stringify(go)})) await new Promise(r => setTimeout(r, 10)); execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', opt('--input'), opt('--output')]); writeFileSync(opt('--report'), '{}');\n`);
   const file2 = await soundSeed('换了素材', { m1: m, m2: other }, [['main', { start: 0, duration: 60, media: 'm1' }]]);
   const id2 = (await readDoc(file2)).project.tracks[0].items[0].id;
   process.env.VIBECUT_DENOISE = `${process.execPath} ${slow}`;
   const job = cli('denoise', file2, id2).then(() => null, e => e);
-  await sleep(600);
+  await until(() => access(begun).then(() => true), '慢的假降噪开始跑了');
   await cli('do', file2, JSON.stringify({ type: 'replace', id: id2, media: 'm2', in: 0 }));
+  await writeFile(go, '');
   assert.match(String((await job)?.message), /换了素材/);
   const after = audioOf((await readDoc(file2)).project, id2);
   assert.deepEqual([after.media, after.props.sound], ['m2', undefined]);
@@ -605,13 +614,12 @@ test('收拾：插件做出来、没片段在用的版本从素材表去掉；�
 
 test('锁上记着在做什么：同一个 Agent 好几条一起占着时显示最晚开始的那条，它放手就换回前一条，都放手就没有', async () => {
   const { file } = await seed('在做什么');
-  const a = await hold(file, 'agent', { what: '降噪「旁白」', lease: 2000, renew: 500, grace: 50 });
-  await sleep(5);
+  const a = await hold(file, 'agent', { what: '降噪「旁白」', lease: 2000, renew: 500, grace: 50 }), aAt = Date.now();
+  await until(() => Date.now() > aAt, '钟走过先占的那条开始的那一毫秒，后占的那条开始得更晚');
   const b = await hold(file, 'agent', { what: '去停顿「旁白」', lease: 2000, renew: 500, grace: 50 });
   assert.equal((await lockState(file)).what, '去停顿「旁白」');
   await b.release();
   assert.equal((await lockState(file)).what, '降噪「旁白」');
   await a.release();
-  await sleep(80);
-  assert.equal(await lockState(file), null);
+  await until(async () => (await lockState(file)) === null, '都放手、留的那一小会儿过去、锁解开');
 });

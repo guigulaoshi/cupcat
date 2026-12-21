@@ -62,4 +62,8 @@ test('读数不打得太勤：走接口的平台一轮只问一回接口，读�
   const win = { scrollBy: () => scrolled++, innerHeight: 800 };
   assert.equal((await vm.runInNewContext(xhs, { document, window: win, innerHeight: 800, getComputedStyle: () => ({ overflowY: 'visible' }), setTimeout: fast, Promise, Date, Math, Map })).length, 0);
   assert.equal(scrolled, 0);
+  // 审核没通过的笔记：时长、「未通过」、标题、「查看修改建议」、发布时间、五个数；标题要跳过状态字
+  const page = { body: { innerText: ['01:02', '未通过', '某条笔记标题', '查看修改建议', '2026-12-01 09:00', '1218', '7', '40', '6', '24', '00:30', '另一条', '2026-11-30 09:00', '5', '0', '1', '0', '0'].join('\n') }, querySelectorAll: () => [] };
+  const notes = await vm.runInNewContext(xhs, { document: page, window: win, innerHeight: 800, getComputedStyle: () => ({ overflowY: 'visible' }), setTimeout: fast, Promise, Date, Math, Map });
+  assert.deepEqual(JSON.parse(JSON.stringify(notes.map(v => [v.title, v.play, v.dur, !!v.rejected]))), [['某条笔记标题', 1218, 62, true], ['另一条', 5, 30, false]]);
 });

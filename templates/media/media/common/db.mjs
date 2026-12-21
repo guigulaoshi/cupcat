@@ -42,7 +42,7 @@ export function toRecords(stats, at = Date.now(), { account = DEFAULT_ACCOUNT } 
       if (!v || typeof v.id !== 'string' || !v.id.startsWith(`${p}:`) || !Number.isFinite(v.at)) continue;
       const ext = externalId(v.id);
       out.push({ record_type: 'content', source, account_key: account, kind: 'video', external_id: ext, title: v.title || null, body: v.alt || null, published_at: iso(v.at),
-        metadata: { cupcat_id: v.id, duration_seconds: v.dur || 0, cover: v.cover || null, pinned: !!v.pinned, scheduled: !!v.scheduled } });   // scheduled：定时发布、还没发出去（发出去以后下一次读数改成 false）
+        metadata: { cupcat_id: v.id, duration_seconds: v.dur || 0, cover: v.cover || null, pinned: !!v.pinned, scheduled: !!v.scheduled, rejected: !!v.rejected } });   // rejected：平台审核没通过   // scheduled：定时发布、还没发出去（发出去以后下一次读数改成 false）
       for (const [f, m] of Object.entries(METRIC)) if (Number.isFinite(v[f])) out.push({ record_type: 'metric', source, account_key: account, subject_kind: 'video', subject_external_id: ext, metric_name: m, value: v[f], observed_at: observed });
     }
   }
@@ -50,18 +50,19 @@ export function toRecords(stats, at = Date.now(), { account = DEFAULT_ACCOUNT } 
 }
 
 // 写进库：经 interaction_store.py 的 CLI（一个事务）。python 到时间还没写完（库被别的进程一直锁着、卡住了）就掐掉、算没写成：事务会整个回滚，调用方照没写成处理。
-export function ingest(records, { db = storeDb(), python = 'python3', script = STORE_SCRIPT, timeout = 60000 } = {}) {
+// later / cancel：到时间掐掉用的定时（测试换成手动放行的，不真等）
+export function ingest(records, { db = storeDb(), python = 'python3', script = STORE_SCRIPT, timeout = 60000, later = setTimeout, cancel = clearTimeout } = {}) {
   return new Promise((resolve, reject) => {
     if (!records.length) return resolve({ total: 0 });
     const lost = records.filter(r => r?.record_type === 'state' && unread.has(stateKey(db, r.namespace, r.key)));
     if (lost.length) return reject(new Error(`「${lost.map(r => `${r.namespace}/${r.key}`).join('、')}」上次没从数据库读出来，这次不写：手里的是默认值，写进去会盖掉库里原来的。数据库读得出来以后重启服务`));
     const job = spawn(python, [script, '--db', db, 'ingest', '--input', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '', late = false;
-    const clock = setTimeout(() => { late = true; job.kill('SIGKILL'); }, timeout);
+    const clock = later(() => { late = true; job.kill('SIGKILL'); }, timeout);
     job.stdout.on('data', d => { out += d; }); job.stderr.on('data', d => { err += d; });
-    job.on('error', error => { clearTimeout(clock); reject(error); });
+    job.on('error', error => { cancel(clock); reject(error); });
     job.on('close', code => {
-      clearTimeout(clock);
+      cancel(clock);
       if (late) return reject(new Error(`写数据库超过 ${Math.round(timeout / 1000)} 秒没写完，已经停掉`));
       if (code !== 0) return reject(new Error(err.trim().slice(-300) || `ingest 退出码 ${code}`));
       try { resolve(JSON.parse(out)); } catch { resolve({ raw: out.trim() }); }
@@ -71,8 +72,11 @@ export function ingest(records, { db = storeDb(), python = 'python3', script = S
   });
 }
 
+// 读库：写库的进程正锁着（建库、换 WAL、写事务收尾那一下）时等它放开再读，最多 5 秒，和写库脚本一样（interaction_store.py busy_timeout）；
+// 不等的话当场报「database is locked」，读成默认值，之后对它的改动也不让存
 function open(db) {
   const d = new DatabaseSync(db, { readOnly: true });
+  d.exec('PRAGMA busy_timeout = 5000');
   const v = d.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()?.value;
   if (Number(v) !== SCHEMA_VERSION) { d.close(); throw new Error(`自媒体数据库的 schema 版本是 ${v}，这里只认 ${SCHEMA_VERSION}`); }
   return d;
@@ -87,7 +91,7 @@ export function readVideos({ db = storeDb() } = {}) {
     const out = {}, byKey = new Map();
     for (const row of d.prepare(`SELECT a.platform AS source, p.external_id, p.title, p.body, p.published_at, p.metadata_json, p.last_seen_at FROM posts p JOIN accounts a ON a.id = p.account_id WHERE p.kind = 'video' AND a.platform IN ${inSources} AND p.metadata_json LIKE '%"cupcat_id"%'`).all(...sources)) {
       const p = PLATFORM[row.source], meta = JSON.parse(row.metadata_json || '{}'), id = meta.cupcat_id || cupcatId(p, row.external_id);
-      const v = { id, title: row.title || '', alt: row.body || '', at: Date.parse(row.published_at), dur: meta.duration_seconds || 0, cover: meta.cover || '', pinned: !!meta.pinned, scheduled: !!meta.scheduled, seen: Date.parse(row.last_seen_at) || 0 };
+      const v = { id, title: row.title || '', alt: row.body || '', at: Date.parse(row.published_at), dur: meta.duration_seconds || 0, cover: meta.cover || '', pinned: !!meta.pinned, scheduled: !!meta.scheduled, rejected: !!meta.rejected, seen: Date.parse(row.last_seen_at) || 0 };
       (out[p] ||= {})[id] = v; byKey.set(`${row.source}|${row.external_id}`, v);
     }
     const names = Object.values(METRIC);

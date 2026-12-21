@@ -10,6 +10,7 @@ import { ttcFace } from '../common/fonts.mjs';
 import { createObs, WARM, frameView, framePlacement, greenInk } from '../live/obs.mjs';
 import { deflateSync, crc32 } from 'node:zlib';
 import { lanCert, lanFetch, LAN_PHONE_KEY } from './lan.mjs';
+import { until } from './until.mjs';
 
 const JPEG = Buffer.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
 // 造一张 RGBA 的 PNG：at(x, y) 给 [r, g, b, a]；sub 为真时每行用 Sub 过滤（OBS 截出来的 PNG 各行过滤方式不一样）
@@ -44,13 +45,15 @@ test('横竖屏：没开 OBS 也能选，记在设置里（重启还在）；OBS
     status = { connected: true, streaming: false, wide: false }; onChange();
     for (let i = 0; i < 20 && !laid.length; i++) await new Promise(r => setTimeout(r, 10));
     assert.deepEqual(laid, [true], 'OBS 一连上就照选的换成横屏');
-    onChange(); await new Promise(r => setTimeout(r, 20));
+    // 收到 OBS 状态变了时当场决定换不换（part.mjs syncOrient，同步的）；先让上一次换的收尾（排着的回调）跑完再报一次
+    await new Promise(r => setImmediate(r));
+    onChange(); await new Promise(r => setImmediate(r));
     assert.deepEqual(laid, [true], '换过一次就不再换');
     status = { ...status, wide: false }; onChange();
     assert.equal(t.app.snapshot().settings.wide, false, '主播在 OBS 里自己改回竖屏：选择跟着改');
     assert.equal((await t.post({ action: 'obs', target: 'wide', on: true })).status, 200);
     assert.deepEqual([laid, t.app.snapshot().settings.wide], [[true, true], true], '连着的时候点：马上换，也记下');
-    status = { connected: false }; onChange(); status = { connected: true, streaming: false, wide: true }; onChange(); await new Promise(r => setTimeout(r, 20));
+    status = { connected: false }; onChange(); status = { connected: true, streaming: false, wide: true }; onChange(); await new Promise(r => setImmediate(r));
     assert.deepEqual(laid, [true, true], 'OBS 重开、画布已经是选的那样：不动');
   } finally { await t.done(); }
 });
@@ -199,6 +202,12 @@ function fakeObs({ camOn = false, refuse = '', lens = null, streaming = false } 
   const emit = (eventType, eventData) => { for (const s of live) s.onmessage({ data: JSON.stringify({ op: 5, d: { eventType, eventData } }) }); };   // OBS 主动报的事件
   return { Socket, asked, sent, filters, emit };
 }
+// 等 OBS 那边再问过 n 轮（每轮先问 GetStreamStatus）：「过几轮也不会怎样」的断言照轮数等，不照时间
+async function rounds(fake, n, what) {
+  const count = () => fake.asked.filter(x => x === 'GetStreamStatus').length, start = count();
+  await until(() => count() >= start + n + 1, `${what}（等 OBS 再问 ${n} 轮）`);
+}
+
 async function linked(fake, options = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-obs-')), configFile = path.join(dir, 'config.json');
   await writeFile(configFile, JSON.stringify({ server_enabled: true, server_port: 4455, server_password: '' }));
@@ -345,7 +354,7 @@ test('OBS：选摄像头——列出接着的摄像头（不列 OBS 自己的虚
     await assert.rejects(t.obs.pick('cam-9'), /没接着/);
   } finally { await t.done(); }
   const none = fakeObs(), n = await linked(none);
-  try { await new Promise(r => setTimeout(r, 50)); assert.equal(n.obs.status().cameras, undefined); await assert.rejects(n.obs.pick('cam-1'), /没有摄像头/); } finally { await n.done(); }
+  try { await rounds(none, 1, '没有摄像头的 OBS 也问过一轮'); assert.equal(n.obs.status().cameras, undefined); await assert.rejects(n.obs.pick('cam-1'), /没有摄像头/); } finally { await n.done(); }
 });
 
 // 抠像边缘变成数字：把抠像算法边缘的瑕疵变成特色，边缘是绿色的乱码数字
@@ -379,7 +388,7 @@ test('OBS：乱码边缘开着却一个字都看不见（OBS 重开以后会只�
     const again = shots(); await wait(() => shots() >= again + 3);
     assert.equal(removed(), 1, '刚重建过，几分钟内不再重建');
     await t.obs.edge('off');
-    const off = shots(); await new Promise(r => setTimeout(r, 200));
+    const off = shots(); await rounds(fake, 2, '关了以后 OBS 又问了两轮');
     assert.equal(shots(), off, '乱码边缘关着就不截图');
   } finally { await t.done(); }
 });
@@ -459,8 +468,8 @@ test('OBS：数字边缘——装了着色器插件就在暖黄后面挂乱码�
   } finally { await t.done(); }
   const bare = fakeObs({ lens: {} }), u = await linked(bare);
   try {
-    for (let i = 0; i < 50 && !bare.filters.length; i++) await new Promise(r => setTimeout(r, 10));
-    await new Promise(r => setTimeout(r, 50));
+    await until(() => bare.filters.length, '挂上暖黄那一层');
+    await rounds(bare, 2, '没装插件：着色器那几层一直不挂');
     assert.deepEqual([bare.filters.map(f => f.filterName), u.obs.status().edge], [['暖黄补光'], 'none'], '没装插件：不挂，直播台上不出这一行');
     await assert.rejects(u.obs.edge('code'), /没装 obs-shaderfilter/);
   } finally { await u.done(); }
@@ -544,13 +553,13 @@ test('OBS：摄像头加一层暖黄（颜色校正，只乘暖黄）；已经�
     assert.equal(t.obs.status().warm, '#ffd585');
     await assert.rejects(t.obs.tint('red'), /颜色不对/);
     assert.equal(fake.sent.find(([type]) => type === 'CreateSourceFilter')[1].sourceName, '摄像头');
-    await new Promise(r => setTimeout(r, 200));   // 再过几轮也不重复加
+    await rounds(fake, 3, '再过几轮也不重复加');
     assert.equal(fake.sent.filter(([x, d]) => x === 'CreateSourceFilter' && d.filterKind !== 'shader_filter').length, 1);   // 着色器那几层另算（这台假 OBS 没装插件）
   } finally { await t.done(); }
   fake = fakeObs({ lens: { filters: [{ filterName: WARM.name, filterSettings: { color_multiply: 0xFFD0F1FF } }] } }); t = await linked(fake);
-  try { await new Promise(r => setTimeout(r, 50)); assert.ok(!fake.sent.some(([x, d]) => x === 'CreateSourceFilter' && d.filterKind !== 'shader_filter'), '已经有了不再加'); assert.equal(t.obs.status().warm, '#fff1d0', '主播调过的颜色照读'); } finally { await t.done(); }
+  try { await rounds(fake, 2, '已经有了不再加'); assert.ok(!fake.sent.some(([x, d]) => x === 'CreateSourceFilter' && d.filterKind !== 'shader_filter'), '已经有了不再加'); assert.equal(t.obs.status().warm, '#fff1d0', '主播调过的颜色照读'); } finally { await t.done(); }
   fake = fakeObs(); t = await linked(fake);
-  try { await new Promise(r => setTimeout(r, 50)); assert.ok(!fake.asked.includes('GetSourceFilterList'), '没有摄像头不加'); } finally { await t.done(); }
+  try { await rounds(fake, 1, '没有摄像头的 OBS 也问过一轮'); assert.ok(!fake.asked.includes('GetSourceFilterList'), '没有摄像头不加'); } finally { await t.done(); }
 });
 
 test('主播自己写的话题存盘：重启服务后还在画面上；撤下以后再重启就没有了', async () => {
@@ -759,7 +768,8 @@ test('摄像头没画面、可设备已经插回 USB：让 OBS 把设备原样�
     const fake = fakeObs({ camOn: true, lens: { width: 0 } }), asked = [];
     const t = await linked(fake, { present: async name => { asked.push(name); return there; } });
     try {
-      await new Promise(r => setTimeout(r, 20));
+      await until(() => t.obs.status().camera === 'missing' && asked.length, '看出摄像头没画面、问过设备在不在');
+      await rounds(fake, 1, '设备在就重设一遍，不在不折腾');
       assert.equal(t.obs.status().camera, 'missing'); assert.deepEqual(asked, ['罗技']);
       const sets = fake.sent.filter(a => a[0] === 'SetInputSettings');
       assert.equal(sets.length, times);

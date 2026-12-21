@@ -4,7 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { CHROME, sleep, settle, serve, browser, box } from './browser.mjs';
+import { CHROME, settle, serve, browser, box } from './browser.mjs';
+import { until } from './until.mjs';
 
 test('上屏页面：观众发言上屏时上面一行是「用户名：」（平台的颜色，不放平台的标），下面是说的话；勾了不写用户名就是「网友：」', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
   const site = await serve(), b = await browser();
@@ -47,16 +48,16 @@ test('上屏页面横屏：话题在右边一栏、三套特效都是；名牌�
   const site = await serve(), b = await browser();
   try {
     const base = site.url.replace('/studio', '');
-    const load = async (w, h, q) => { await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await b.send('Page.navigate', { url: `${base}/wall?${q}` }); await settle(() => b.run(`typeof show === 'function' && typeof events === 'object'`), Boolean); await sleep(300); await b.run('events.close()'); };
+    const load = async (w, h, q) => { await b.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false }); await b.send('Page.navigate', { url: `${base}/wall?${q}` }); await settle(() => b.run(`typeof show === 'function' && typeof events === 'object'`), Boolean); await until(() => b.run(`!!boot`), '收到服务开场的状态'); await b.run('events.close()'); };
     const topic = `(() => { const r = document.getElementById('topic').getBoundingClientRect(); return { left: r.left / innerWidth, right: r.right / innerWidth, top: r.top / innerHeight, bottom: r.bottom / innerHeight, wide: document.body.classList.contains('wide') }; })()`;
     await load(1920, 1080, 'backdrop=1');
     for (const theme of ['matrix', 'board', 'mirror', 'night', 'noir', 'paper', 'retro', 'tv']) {
-      await b.run(`setTheme('${theme}', .35); show('主播听说你上了成都必夺榜，是真的吗', 'douyin')`); await sleep(400);
-      const t = await b.run(topic);
+      await b.run(`setTheme('${theme}', .35); show('主播听说你上了成都必夺榜，是真的吗', 'douyin')`);
+      const t = await settle(() => b.run(topic), t => t?.wide && t.left > .5 && t.right < .99 && t.top > .05 && t.bottom < .95, 5000);
       assert.ok(t.wide && t.left > .5 && t.right < .99 && t.top > .05 && t.bottom < .95, `${theme}：话题在右边一栏 ${JSON.stringify(t)}`);
     }
     // 叠两条在横屏、各套特效都一样：后一条紧贴前一条下面，一组上下居中，小讲堂不出黑板（黑板下沿 86%）
-    const qa = theme => b.run(`(async () => { setTheme('${theme}', .35); text = null; showStack([{ key: 'q', platform: 'bilibili', author: '提问的', text: '大厂裁员了，三十五岁转行还来得及吗' }, { key: 'a', platform: 'xiaohongshu', author: '过来人', text: '来得及，先从副业开始，攒半年存款再说' }]); await new Promise(r => setTimeout(r, 400)); fit(); const [t, r] = [...topic.children].map(n => n.getBoundingClientRect()); return { below: r.top >= t.bottom - 1 && !topic.children[0].hidden, mid: Math.round((t.top + r.bottom) / 2 / innerHeight * 100), bottom: Math.round(r.bottom / innerHeight * 100), right: r.left / innerWidth > .5 }; })()`);
+    const qa = theme => b.run(`(async () => { setTheme('${theme}', .35); text = null; showStack([{ key: 'q', platform: 'bilibili', author: '提问的', text: '大厂裁员了，三十五岁转行还来得及吗' }, { key: 'a', platform: 'xiaohongshu', author: '过来人', text: '来得及，先从副业开始，攒半年存款再说' }]); finishAnim(); fit(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); const [t, r] = [...topic.children].map(n => n.getBoundingClientRect()); return { below: r.top >= t.bottom - 1 && !topic.children[0].hidden, mid: Math.round((t.top + r.bottom) / 2 / innerHeight * 100), bottom: Math.round(r.bottom / innerHeight * 100), right: r.left / innerWidth > .5 }; })()`);
     for (const theme of ['matrix', 'board', 'mirror', 'night', 'noir', 'paper', 'retro', 'tv']) {
       const q = await qa(theme);
       assert.ok(q.below && q.mid >= 40 && q.mid <= 60 && q.bottom <= (theme === 'board' ? 86 : 92) && q.right, `横屏 ${theme}：后一条在前一条下面、一组居中、在右边一栏：${JSON.stringify(q)}`);
@@ -72,8 +73,8 @@ test('上屏页面横屏：话题在右边一栏、三套特效都是；名牌�
       assert.ok(q.below && q.bottom <= (theme === 'board' ? 35 : 45), `竖屏 ${theme}：后一条在前一条下面、不压到人脸，小讲堂写在黑板上（黑板下沿 35%）：${JSON.stringify(q)}`);
     }
     await b.run(`showStack([])`);
-    await b.run(`show('主播听说你上了成都必夺榜，是真的吗', 'douyin')`); await sleep(300);
-    const tall = await b.run(topic);
+    await b.run(`show('主播听说你上了成都必夺榜，是真的吗', 'douyin')`);
+    const tall = await settle(() => b.run(topic), t => t && !t.wide && t.left < .2 && t.bottom < .5, 5000);
     assert.ok(!tall.wide && tall.left < .2 && tall.bottom < .5, `竖屏照旧话题在上面：${JSON.stringify(tall)}`);
   } finally { await b.close(); await site.done(); }
 });
@@ -85,11 +86,14 @@ test('上屏页面的背景层：黑客帝国那套是数字雨（真的在落�
     await b.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false });
     await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` });
     await settle(() => b.run(`document.getElementById('rain').width > 0 && typeof show === 'function'`), Boolean);
-    await sleep(500);
+    // 开场的状态（state 事件）到了、照它画完：话题要写字也该写上了
+    await until(() => b.run(`!!boot`), '收到服务开场的状态');
+    await b.run(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     assert.deepEqual(await b.run(`[document.getElementById('topic').childNodes.length, getComputedStyle(document.getElementById('topic'), '::after').content]`), [0, 'none'], '开场话题是空的：画面上不写字，连光标也没有');
-    await b.run(`events.close(); show('自媒体正在读弹幕')`); await sleep(1700);
+    await b.run(`events.close(); show('自媒体正在读弹幕')`);
     const sample = `(() => { const c = document.getElementById('rain'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let lit = 0, sum = 0; for (let i = 3; i < d.length; i += 4 * 7) if (d[i] > 20) { lit++; sum += i; } return [lit, sum, getComputedStyle(c).display, c.width]; })()`;
-    const one = await b.run(sample); await sleep(500); const two = await b.run(sample);
+    const one = await settle(() => b.run(sample), x => x?.[0] > 200, 5000);   // 雨一帧一帧落下来：等画面上落满字
+    const two = await settle(() => b.run(sample), x => x?.[1] !== one[1], 5000);   // 再等它落到别处
     assert.ok(one[2] === 'block' && one[3] === 540, `雨铺满画面：${one}`);
     assert.ok(one[0] > 200 && two[0] > 200, `画面上真有字在落：${one} / ${two}`);
     assert.notEqual(one[1], two[1], '雨在动');
@@ -101,7 +105,8 @@ test('上屏页面的背景层：黑客帝国那套是数字雨（真的在落�
     assert.deepEqual([look.color, /SF Mono/.test(look.font), look.cursor, await b.run(`getComputedStyle(document.getElementById('room')).display`)], ['rgb(255, 200, 69)', true, '"▋"', 'none'], `黑客帝国：琥珀色终端字、方块光标、没有房间：${JSON.stringify(look)}`);
     assert.ok(look.align === 'left' && look.top >= 960 * .045 && look.top <= 960 * .06 && look.bottom <= 960 * .33 && look.size <= 540 * .096 + .5, `左对齐、在顶上那一块：${JSON.stringify(look)}`);
     // 换成黑板那套：昏暗房间、顶上一块矮黑板（下沿到 35%），话题黄粉笔写在黑板里，没有雨、没有光标
-    await b.run(`setTheme('board', .35)`); await sleep(300);
+    await b.run(`setTheme('board', .35)`);
+    await settle(() => b.run(`getComputedStyle(document.getElementById('room')).display === 'block' && !document.querySelector('#topic .ck, #topic .glitch')`), Boolean, 5000);   // 换好房间、粉笔写完
     const chalk = await b.run(`(() => { const t = document.getElementById('topic'), st = getComputedStyle(t), r = document.createRange(); r.selectNodeContents(t); const box = r.getBoundingClientRect(); return { color: st.color, font: st.fontFamily, align: st.textAlign, top: box.top, bottom: box.bottom, left: box.left, size: parseFloat(t.style.fontSize), cursor: t.lastElementChild ? getComputedStyle(t.lastElementChild, '::after').content : 'none' }; })()`);
     const wall = await b.run(`(() => { const w = document.getElementById('wall').getBoundingClientRect(); return [w.top, getComputedStyle(document.getElementById('room')).display, getComputedStyle(document.getElementById('rain')).display, getComputedStyle(document.getElementById('room')).backgroundImage]; })()`);
     assert.deepEqual([chalk.color, /Hannotate SC/.test(chalk.font), chalk.cursor], ['rgb(246, 211, 107)', true, 'none'], `黑板：黄粉笔手写体、没有光标：${JSON.stringify(chalk)}`);
@@ -124,12 +129,13 @@ test('上屏页面的背景层：黑客帝国那套是数字雨（真的在落�
     // 场景那几套（魔镜、星空、黑白、旧报纸、90年代）：背景是生图静图垫底、上面放循环视频（本机运行目录 scenes/ 里的素材），没有数字雨；换话题各有各的样子：
     // 魔镜的字从紫光里亮起来；星空是星星聚成字（starForm，字先藏着、星星画在 #starfx 上）；黑白、旧报纸是铅字压下来
     // 素材没有（服务报的 sceneStamp 里没有这个文件）就不去要：不垫静图、不放视频、电视机图空着，免得一直 404
-    await b.run(`setTheme('mirror', .35, 2, 1)`); await sleep(100);
+    await b.run(`setTheme('mirror', .35, 2, 1)`); await b.run(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);   // 换特效是当场换的，过两帧连跟着的重画也画完
     assert.deepEqual(await b.run(`[getComputedStyle(document.getElementById('scene')).backgroundImage, document.getElementById('scene-video').hasAttribute('src'), [...document.querySelectorAll('#tvset img')].some(i => i.hasAttribute('src'))]`), ['none', false, false], '没有场景素材时什么都不要');
     await b.run(`setTheme('matrix', .35)`);
     await b.run(`useStamps(Object.fromEntries(['mirror', 'night', 'noir', 'paper', 'retro', 'tv'].flatMap(t => ['tall', 'wide'].flatMap(o => [[t + '-' + o + '.jpg', 1], [t + '-' + o + '.mp4', 1]])).concat([['tv.png', 1], ['testcard.jpg', 1], ['newsroom.jpg', 1]])))`);
     for (const [theme, cls, anim] of [['mirror', 'mg', 'mirror-in'], ['night', 'sf', 'none'], ['noir', 'nr', 'press-in'], ['paper', 'nr', 'press-in'], ['retro', 'tp', 'tape-in']]) {
-      await b.run(`setTheme('${theme}', .35, 2, 1); show('${theme}的新话题！')`); await sleep(150);
+      await b.run(`setTheme('${theme}', .35, 2, 1); show('${theme}的新话题！')`);
+      await settle(() => b.run(`document.querySelectorAll('#topic .${cls}').length === ${theme.length + 5} && !!document.getElementById('scene-video').getAttribute('src')`), Boolean, 5000);
       const fx = await b.run(`[document.querySelectorAll('#topic .${cls}').length, getComputedStyle(document.querySelector('#topic .${cls}')).animationName, getComputedStyle(document.getElementById('scene')).display, getComputedStyle(document.getElementById('rain')).display, getComputedStyle(document.getElementById('scene')).backgroundImage.includes('/scene/${theme}-tall.jpg'), (document.getElementById('scene-video').getAttribute('src') || '').split('?')[0]]`);   // 地址后面可能带 ?v=版本（换了图不拿缓存里的旧图）
       assert.deepEqual(fx, [theme.length + 5, anim, 'block', 'none', true, `/scene/${theme}-tall.mp4`], `${theme}：字一个个出来、静图垫底放视频、没有数字雨：${fx}`);
       if (theme === 'night') assert.equal(await b.run(`!!document.getElementById('starfx')?.isConnected`), true, '星空：星星画在 #starfx 上');
@@ -160,7 +166,8 @@ test('上屏页面的在线人数图：在人前面那一层，正好铺满直�
     }
     await b.run(`showCrowd({ on: false })`);
     assert.equal(await b.run(`getComputedStyle(document.getElementById('crowd')).display`), 'none', '撤下就没有');
-    await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` }); await sleep(400);
+    await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` });
+    await until(() => b.run(`typeof showCrowd === 'function' && !!boot`).catch(() => false), '背景层载完、收到开场状态');
     await b.run(`events.close(); showCrowd({ on: true })`);
     assert.equal(await b.run(`getComputedStyle(document.getElementById('crowd')).display`), 'none', '背景层不放');
   } finally { await b.close(); await site.done(); }
@@ -177,8 +184,8 @@ test('上屏页面上电视：人前面那一层摆两台电视；背景层在�
     const t = tvRects().tall;
     assert.deepEqual(await b.run(rect('#tvset .bottom')), [t.bottom.box.x * 540, t.bottom.box.y * 960, t.bottom.box.w * 540, t.bottom.box.h * 960].map(Math.round), '下面那台在它的位置');
     assert.equal(await b.run(`getComputedStyle(document.getElementById('tvset')).display`), 'block');
-    await load('backdrop=1'); await b.run(`setTheme('tv', .35, 2, 1); showTv(${tv}); text = null; show('主播你觉得AI会取代程序员吗', 'douyin')`); await sleep(400);
-    const topicBox = await b.run(rect('#topic')), s = t.top.screen;
+    await load('backdrop=1'); await b.run(`setTheme('tv', .35, 2, 1); showTv(${tv}); text = null; show('主播你觉得AI会取代程序员吗', 'douyin')`);
+    const s = t.top.screen, topicBox = await settle(() => b.run(rect('#topic')), x => x && x[0] >= s.x * 540 - 1 && x[1] >= s.y * 960 - 1 && x[0] + x[2] <= (s.x + s.w) * 540 + 1 && x[1] + x[3] <= (s.y + s.h) * 960 + 1, 5000);
     assert.ok(topicBox[0] >= s.x * 540 - 1 && topicBox[1] >= s.y * 960 - 1 && topicBox[0] + topicBox[2] <= (s.x + s.w) * 540 + 1 && topicBox[1] + topicBox[3] <= (s.y + s.h) * 960 + 1, `话题在上面那台的屏幕里：${JSON.stringify([topicBox, s])}`);
     assert.equal(await b.run(`getComputedStyle(document.querySelector('#tvglass .top')).display`), 'block', '屏幕后面垫黑玻璃');
     await b.run(`showTv(null)`);
@@ -196,7 +203,7 @@ test('上屏页面的贴图：在人前面那一层、画面中间那一大块�
     await b.send('Page.navigate', { url: `${base}/wall?front=1` });
     await settle(() => b.run(`document.getElementById('plate').classList.contains('on')`), Boolean);
     await b.run(`events.close(); showSticker({ id: 'v1', kind: 'image', title: '黄叶', by: '某人', license: 'CC BY 4.0', url: '/icon.svg' })`);
-    await sleep(600);
+    await until(() => b.run(`(() => { const img = document.querySelector('#sticker-media img'); return img?.naturalWidth > 0 && getComputedStyle(img).opacity === '1'; })()`), '贴图读出来、淡入完');
     const got = await b.run(`(() => { const box = el => { const x = el.getBoundingClientRect(); return [Math.round(x.left), Math.round(x.top), Math.round(x.right), Math.round(x.bottom)]; }, img = document.querySelector('#sticker-media img');
       return { area: box(document.getElementById('sticker')), img: img && box(img), loaded: img?.naturalWidth, opacity: img && getComputedStyle(img).opacity, cap: document.getElementById('sticker-cap').textContent, z: [getComputedStyle(document.getElementById('sticker')).zIndex, getComputedStyle(document.getElementById('plate')).zIndex] }; })()`);
     assert.ok(got.area[0] >= 540 * .05 - 1 && got.area[2] <= 540 * .95 + 1 && got.area[1] >= 960 * .16 - 1 && got.area[3] <= 960 * .76 + 1, `画面中间那一大块：${JSON.stringify(got.area)}`);
@@ -205,7 +212,7 @@ test('上屏页面的贴图：在人前面那一层、画面中间那一大块�
     assert.ok(Number(got.z[0]) < Number(got.z[1]), '贴图压不住名牌');
     await b.run(`showSticker(null)`);
     assert.equal(await b.run(`getComputedStyle(document.querySelector('#sticker-media > .leaving')).animationName`), 'fx-out', '撤下先淡出');
-    await sleep(600);
+    await until(() => b.run(`!document.getElementById('sticker').classList.contains('on') && !document.querySelector('#sticker-media *')`), '淡出完撤下');
     assert.deepEqual(await b.run(`[document.getElementById('sticker').classList.contains('on'), document.querySelectorAll('#sticker-media *').length, document.getElementById('sticker-cap').textContent]`), [false, 0, ''], '淡出完就撤下');
     // 视频的音量（满音量放歌会把说话盖住）：播放器静音着开，准备好了先调到服务给的音量再出声；之后改音量只调音量。
     // 测试不连 YouTube：地址拦掉，把“跟播放器说的话”接到一个数组里看。
@@ -218,9 +225,11 @@ test('上屏页面的贴图：在人前面那一层、画面中间那一大块�
     assert.deepEqual(await b.run(`said.map(m => [m.func, ...m.args])`), [['setVolume', 40]], '拖音量：只调音量，不跳进度、不重开');
     await b.run(`said.length = 0; showSticker({ id: 'yt-a', kind: 'youtube', vid: 'dQw4w9WgXcQ', title: '歌', seq: 1, at: 0, paused: false, volume: 40 })`);
     assert.deepEqual(await b.run(`said`), [], '音量没变就不说话');
-    await b.run(`showSticker(null)`); await sleep(600);
+    await b.run(`showSticker(null)`);
+    await until(() => b.run(`!document.querySelector('#sticker-media iframe')`), '淡出完播放器拿掉').catch(() => {});
     assert.equal(await b.run(`document.querySelectorAll('#sticker-media iframe').length`), 0, '停止：播放器整个拿掉，不留在后面接着响');
-    await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` }); await sleep(500);
+    await b.send('Page.navigate', { url: `${base}/wall?backdrop=1` });
+    await until(() => b.run(`typeof showSticker === 'function' && !!boot`).catch(() => false), '背景层载完、收到开场状态');
     assert.equal(await b.run(`(() => { showSticker({ id: 'v1', kind: 'image', title: 'x', url: '/icon.svg' }); return getComputedStyle(document.getElementById('sticker')).display; })()`), 'none', '背景层不放贴图');
   } finally { await b.close(); await site.done(); }
 });

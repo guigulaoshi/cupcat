@@ -1,11 +1,12 @@
 // 后台的「文件」（tools.mjs）：五个标签，只列认得的那几样，视频每支一行，OBS 录的直播按文件名认
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { scanTools, createTools } from '../manage/tools.mjs';
 import { ingest } from '../common/db.mjs';
+import { until } from './until.mjs';
 
 test('文件清单：剪辑工具、其他工具、缓存、视频数据（每支视频一行）、自媒体数据', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'tools-'));
@@ -60,7 +61,8 @@ test('工具清单：数好的存起来，打开直接给存好的，点「重�
   // 太旧了：先给旧的，后台再数
   t += 1000;
   assert.equal((await again.get()).groups[0].items[0].size, 1);
-  await new Promise(r => setTimeout(r, 20));
+  // 后台那遍数完、写进文件才算完（写完它才放手，接着点「重新数」才会真的再数）
+  await until(async () => JSON.parse(await readFile(path.join(dir, 'tools-cache.json'), 'utf8')).groups[0].items[0].size === 2, '太旧了在后台重数一遍、数完存进文件');
   assert.equal(scans, 2);
   // 点「重新数」：当场数、等数完
   assert.equal((await again.get(true)).groups[0].items[0].size, 3);

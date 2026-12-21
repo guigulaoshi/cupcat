@@ -10,6 +10,7 @@ import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import {delimiter,dirname,join,resolve} from 'node:path';
 import {homedir} from 'node:os';
+import {command,python,which as findOnPath} from '../engine/tools/portable.mjs';
 import {fileURLToPath} from 'node:url';
 import { realpathSync } from 'node:fs';
 
@@ -39,9 +40,12 @@ export function loadRegistry(){
 }
 
 const sha256=file=>new Promise((ok,fail)=>{const h=createHash('sha256');createReadStream(file).on('data',b=>h.update(b)).on('end',()=>ok(h.digest('hex'))).on('error',fail);});
-function which(cmd){if(cmd.includes('/'))return existsSync(cmd)?cmd:null;const win=process.platform==='win32',key=win?Object.keys(process.env).find(k=>k.toUpperCase()==='PATH')||'Path':'PATH';for(const d of String(process.env[key]||'').split(delimiter).filter(Boolean))for(const e of win?['.exe','.cmd','.bat','']:[''])if(existsSync(join(d,cmd+e)))return join(d,cmd+e);return null;}
+// 清单里写的 python3 / python 照这台机器换成兼容层给的 Python（Windows 上没有 python3），npm 这类 .cmd 经兼容层起
+const program=argv=>/^python3?$/.test(argv[0])?[...python(),...argv.slice(1)]:argv;
+function which(cmd){if(cmd.includes('/')||cmd.includes('\\'))return existsSync(cmd)?cmd:null;return findOnPath(program([cmd])[0])||null;}
 function run(argv,cwd,timeoutSeconds=60){
- const r=spawnSync(argv[0],argv.slice(1),{cwd,encoding:'utf8',timeout:timeoutSeconds*1000,maxBuffer:4*1024*1024,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
+ const [p0,...rest]=program(argv),[file,args]=command(p0,rest);
+ const r=spawnSync(file,args,{cwd,encoding:'utf8',timeout:timeoutSeconds*1000,maxBuffer:4*1024*1024,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
  const out=((r.stdout||'')+(r.stderr||'')).trim();
  return {ok:r.status===0,code:r.status,error:r.error?.message,tail:out.split('\n').slice(-4).join('\n')};
 }

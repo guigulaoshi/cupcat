@@ -7,13 +7,14 @@ import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 
-export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spawn, now = () => Date.now(), backoff = [2000, 5000, 15000, 30000] } = {}) {
+export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spawn, now = () => Date.now(), backoff = [2000, 5000, 15000, 30000], later = setTimeout, cancel = clearTimeout } = {}) {
+  // later / cancel：崩了以后隔一会儿重起用的定时（测试换成手动放行的，不真等）
   const python = path.join(dir, 'venv', 'bin', 'python'), weights = path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), rvmDir = path.join(dir, 'dl', 'rvm');
   let child = null, want = null, state = { running: false, fps: 0, ms: 0, at: 0, camera: '', error: '', syphon: '', app: '' }, fails = 0, timer = null, closed = false;
   const set = patch => { const next = { ...state, ...patch }; if (JSON.stringify(next) !== JSON.stringify(state)) { state = next; onChange(); } };
   async function ready() { try { await Promise.all([python, weights, rvmDir, script].map(f => access(f))); return true; } catch { return false; } }
   async function launch() {
-    clearTimeout(timer); timer = null;
+    cancel(timer); timer = null;
     if (closed || !want || child) return;
     if (!await ready()) return set({ running: false, error: '抠像器没装好（本机 matting/ 里缺 Python 环境或模型）' });
     const args = [script, '--weights', weights, '--rvm-dir', rvmDir, '--name', want.server, ...(want.id ? ['--device-id', want.id] : []), ...(want.name ? ['--device-name', want.name] : [])];
@@ -34,7 +35,7 @@ export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spaw
     p.on('exit', () => {
       if (child !== p) return;
       child = null; set({ running: false, fps: 0, syphon: '' });
-      if (!closed && want) { const wait = backoff[Math.min(fails++, backoff.length - 1)]; timer = setTimeout(() => void launch(), wait); }
+      if (!closed && want) { const wait = backoff[Math.min(fails++, backoff.length - 1)]; timer = later(() => void launch(), wait); }
     });
   }
   function stopChild() { const p = child; child = null; if (p) { try { p.kill('SIGTERM'); } catch { /* 已经没了 */ } } }
@@ -43,12 +44,12 @@ export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spaw
     use(camera) {
       const next = camera && (camera.id || camera.name) ? { id: camera.id || '', name: camera.name || '', server: camera.server || '自媒体抠像' } : null;
       if (JSON.stringify(next) === JSON.stringify(want)) return;
-      want = next; fails = 0; clearTimeout(timer); timer = null; stopChild();
+      want = next; fails = 0; cancel(timer); timer = null; stopChild();
       if (want) void launch(); else set({ running: false, fps: 0, camera: '' });
     },
     // 正在送遮罩：进程在、最近 6 秒里报过帧率、帧率像样
     healthy: () => !!child && state.fps >= 10 && now() - state.at < 6000,
     status: () => ({ ...state, healthy: !!child && state.fps >= 10 && now() - state.at < 6000 }),
-    close() { closed = true; clearTimeout(timer); stopChild(); },
+    close() { closed = true; cancel(timer); stopChild(); },
   };
 }

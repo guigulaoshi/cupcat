@@ -68,6 +68,7 @@ export async function serve({ connected = true, cameras, mics, warm, dj, mainRoo
 // 无界面的 Chrome，经它的调试口发指令。端口让它自己挑，从它写的文件里读回来。
 // args：多给 Chrome 的启动参数（比如认测试用的自签名证书）
 export async function browser({ args = [], lang = 'zh-CN' } = {}) {
+  if (!CHROME || !existsSync(CHROME)) throw new Error('这台机器上没有 chrome-headless-shell（CUPCAT_CHROME 可以指到别的）');
   const profile = await mkdtemp(path.join(tmpdir(), 'cupcat-chrome-'));
   const headless = path.basename(CHROME).includes('headless-shell') ? ['--headless'] : ['--headless=new'];
   const child = spawn(CHROME, [...headless, '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1512,950', ...args, 'about:blank'], { stdio: 'ignore' });
@@ -95,7 +96,7 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
   const escape = async () => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }); };
   // 真的按一下回车（可以带 Shift 或 ⌘）。
   const enter = async (modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers }); };
-  return { send, run, open, drag, enter, escape, errors, close: async () => { try { ws.close(); } catch { /* 已经关了 */ } child.kill(); await sleep(150); await rm(profile, { recursive: true, force: true }).catch(() => {}); } };
+  return { send, run, open, drag, enter, escape, errors, close: async () => { try { ws.close(); } catch { /* 已经关了 */ } const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise(r => child.once('exit', r)); child.kill(); await gone; await rm(profile, { recursive: true, force: true }).catch(() => {}); } };
 }
 
 export const box = sel => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; })()`;

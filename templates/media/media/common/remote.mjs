@@ -10,7 +10,7 @@ export const REMOTE = {
   },
   phone: {
     get: [/^\/m\/edit$/, /^\/m-edit\.(js|css)$/, /^\/settings\.(js|css)$/, /^\/icon\.svg$/, /^\/m-edit\.webmanifest$/, /^\/api\/edit\/(sessions|thumb|files|chat)$/, /^\/api\/accounts\/(cover|stats)$/, /^\/api\/calendar$/, /^\/api\/agents$/, /^\/edit\/cut\//, /^\/api\/phone\/term$/, /^\/term\/(term|term\.js|term\.css|vendor\/xterm\.(js|css)|api\/out|chat|chat\.js|chat\.css|api\/agent\/stream)$/],
-    post: [/^\/api\/edit\/(sessions|revive|upload|say|key|restart)$/, /^\/edit\/cut\/api\/(save|pin)$/, /^\/api\/agents$/, /^\/term\/api\/(open|in|resize|close|file|mode|agent\/(send|answer|stop))$/],
+    post: [/^\/api\/edit\/(sessions|revive|upload|say|key|restart)$/, /^\/edit\/cut\/api\/(save|pin)$/, /^\/edit\/cut\/(script|shoot)$/, /^\/api\/agents$/, /^\/term\/api\/(open|in|resize|close|file|mode|agent\/(send|answer|stop))$/],
   },
 };
 

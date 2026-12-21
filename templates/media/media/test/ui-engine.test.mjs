@@ -4,6 +4,7 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { CHROME } from './browser.mjs';
+import { until } from './until.mjs';
 import { editor, sample, expected, loaded, ZOOM } from './engine-page.mjs';
 import { makeItem } from '../../../vibecut/engine/core/model.mjs';
 
@@ -432,17 +433,15 @@ test('剪辑：拖过缩放条再点时间轴，快捷键照常能用', { skip }
 test('剪辑：放着的时候点刻度、点时间轴空处，播放停下，播放头停在点的地方', { skip }, async () => {
   await ed.open();
   await ed.key('Space');
-  await new Promise(r => setTimeout(r, 150));
+  await until(async () => await ed.run('vibecut.rate') !== 0, '按空格放起来');
   const r = await ed.rect('.tl-ruler');
   await ed.click({ x: await ed.run('vibecut.frameX(200)'), y: r.y });
-  await new Promise(r => setTimeout(r, 150));
-  assert.equal(await ed.run('vibecut.rate'), 0);
+  await until(async () => await ed.run('vibecut.rate') === 0, '点刻度后播放停下');
   assert.equal(await ed.playhead(), 200);
   await ed.key('Space');
-  await new Promise(r => setTimeout(r, 150));
+  await until(async () => await ed.run('vibecut.rate') !== 0, '再按空格放起来');
   await ed.click(await ed.lane('t9', 100));
-  await new Promise(r => setTimeout(r, 150));
-  assert.equal(await ed.run('vibecut.rate'), 0);
+  await until(async () => await ed.run('vibecut.rate') === 0, '点时间轴空处后播放停下');
   assert.equal(await ed.playhead(), 100);
 });
 

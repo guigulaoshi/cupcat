@@ -15,6 +15,7 @@ import { writeDoc } from './engine/store.mjs';
 import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from './engine/serve.mjs';
 import { createRecorderServer } from './src/voice-recorder.mjs';
 import { withToolPath } from './compat/deps.mjs';
+import { IS_WIN } from './engine/tools/portable.mjs';
 
 withToolPath();
 
@@ -96,7 +97,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
   const openedReal = new Map();
   if (!multi) openedReal.set((() => { try { return realpathSync.native(projectDir); } catch { return projectDir; } })(), docFile);
   // Windows 的路径不分大小写（盘符常一边 c: 一边 C:），比的时候统一成小写
-  const same = process.platform === 'win32' ? v => v.toLowerCase() : v => v;
+  const same = IS_WIN ? v => v.toLowerCase() : v => v;
   const hasSecretSeg = rel => rel.split(/[\\/]/).some(seg => seg === '.local' || seg === '.ssh' || seg === '.gnupg' || seg === '.git' || /^\.env(\.|$)/i.test(seg));
   const ownerOf = file => [...openedReal.keys()].find(d => {
     const prefix = same(d + path.sep);
@@ -105,12 +106,18 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
   });
   let recorder = null;
   let recorderToken = '';
+  let recorderStarting = null;
 
-  async function ensureRecorder() {
-    if (recorder) return recorder;
-    recorderToken = randomBytes(16).toString('hex');
-    recorder = await createRecorderServer({ projectDir, token: recorderToken, port: 0 });
-    return recorder;
+  // 几个请求同时进来只起一份：正在起的那份大家一起等，起好了才换上口令
+  function ensureRecorder() {
+    if (recorder) return Promise.resolve(recorder);
+    recorderStarting ||= (async () => {
+      const token = randomBytes(16).toString('hex');
+      const server = await createRecorderServer({ projectDir, token, port: 0 });
+      recorderToken = token; recorder = server;
+      return server;
+    })().finally(() => { recorderStarting = null; });
+    return recorderStarting;
   }
 
   const allowedDoc = async file => {

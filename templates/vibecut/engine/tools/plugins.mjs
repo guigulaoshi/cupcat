@@ -7,6 +7,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { checkManifest, safeRel, PluginError } from '../core/plugins.mjs';
+import { python } from './portable.mjs';
 
 const BUILTIN = fileURLToPath(new URL('../plugins/', import.meta.url));
 export const pluginRoots = () => [BUILTIN, ...(process.env.VIBECUT_PLUGINS || '').split(':').filter(Boolean).map(d => path.resolve(d))];
@@ -55,7 +56,7 @@ export const children = new Set();
 // 跑一个处理插件：payload 写进标准输入，回它写在标准输出最后一行的 JSON。退出码不是 0、没写 JSON、写的不是对象都算坏（PluginError）
 export function runProcess(plugin, payload, { timeout = (plugin.timeout || 0) * 1000 } = {}) {
   const entry = path.join(plugin.dir, plugin.entry), ext = path.extname(entry).toLowerCase();
-  const [cmd, args] = ext === '.mjs' || ext === '.js' ? [process.execPath, [entry]] : ext === '.py' ? ['python3', [entry]] : [entry, []];
+  const [cmd, args] = ext === '.mjs' || ext === '.js' ? [process.execPath, [entry]] : ext === '.py' ? (([py, ...pre]) => [py, [...pre, entry]])(python({ override: process.env.VIBECUT_PYTHON })) : [entry, []];
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { cwd: plugin.dir, stdio: ['pipe', 'pipe', 'pipe'] });
     children.add(child);

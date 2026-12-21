@@ -2,6 +2,7 @@
 // 只放界面上固定的字；观众评论、视频标题这些内容不翻。新加了界面文字，在这里加一行。
 window.CUPCAT_EN = {
   '资料': 'Materials',
+  '审核没通过': 'Not approved by the platform',
   '资料清单': 'Source list',
   '看大图': 'Enlarged image',
   '还没有收集资料': 'No materials collected yet',

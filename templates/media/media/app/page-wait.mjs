@@ -6,14 +6,15 @@ export const where = url => { try { const u = new URL(url); return `${u.host}${u
 export const LOGIN_PAGE = /login|signin|passport|sso/i;
 
 // 等网页停下来：不在登录页（最多等 ms），也不在加载（最多等 loadMs，有的页面一直挂着请求）；回 true 是停在了不是登录页的地方，false 是还在登录页或网页关了
-export async function steady(wc, ms, step = 500, loadMs = 10e3) {
-  const t0 = Date.now();
+// clock：现在几点、等一步怎么等（测试给假钟，不真等）
+export async function steady(wc, ms, step = 500, loadMs = 10e3, clock = { now: Date.now, sleep }) {
+  const t0 = clock.now();
   for (;;) {
     if (wc.isDestroyed()) return false;
     const login = LOGIN_PAGE.test(where(wc.getURL()));
-    if (!login && (!wc.isLoading() || Date.now() - t0 >= loadMs)) return true;
-    if (Date.now() - t0 >= ms) return !login;
-    await sleep(step);
+    if (!login && (!wc.isLoading() || clock.now() - t0 >= loadMs)) return true;
+    if (clock.now() - t0 >= ms) return !login;
+    await clock.sleep(step);
   }
 }
 

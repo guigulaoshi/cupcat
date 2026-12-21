@@ -7,10 +7,9 @@ import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findChrome } from '../engine/tools/chrome.mjs';
+import { IS_WIN as WIN, pathKey, which as findOnPath } from '../engine/tools/portable.mjs';
 
 export const NODE_MIN = [22, 13];
-const WIN = process.platform === 'win32';
-const pathKey = env => (WIN ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'Path' : 'PATH');
 const toolDirs = env => (WIN
   ? [env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'), env.ProgramFiles && path.join(env.ProgramFiles, 'ffmpeg', 'bin')].filter(Boolean)
   : ['/opt/homebrew/bin', '/usr/local/bin']);
@@ -24,7 +23,7 @@ export function withToolPath(env = process.env) {
 
 // Windows 的 winget 等是「应用执行别名」（重解析点），existsSync 看不见，要 lstat
 const there = f => { try { lstatSync(f); return true; } catch { return false; } };
-const which = (name, env) => (env[pathKey(env)] || '').split(path.delimiter).filter(Boolean).flatMap(d => (WIN ? ['.exe', '.cmd', ''] : ['']).map(e => path.join(d, name + e))).find(there) || '';
+const which = (name, env) => findOnPath(name, env);
 
 export function checkDeps({ env = process.env, version = process.versions.node } = {}) {
   withToolPath(env);

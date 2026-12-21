@@ -32,7 +32,7 @@ export function migrateLocal(mainRoot) {
   // 库里作品的 metadata：旧键名 hive_id 换成 cupcat_id
   const db = path.join(dir, 'media.sqlite3');
   if (existsSync(db)) {
-    const d = new DatabaseSync(db);
+    const d = new DatabaseSync(db); d.exec('PRAGMA busy_timeout = 5000');   // 写库的正锁着时等它放开（见 common/db.mjs open）
     try {
       const has = d.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'posts'").get();
       const key = `${OLD_SHELL}_id`;

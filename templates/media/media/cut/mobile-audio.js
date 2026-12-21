@@ -10,6 +10,7 @@ const LANG_KEY = 'catbox.lang';
 const I18N = {
   zh: {
     pageTitle: '录音',
+    floatBtn: '浮窗提词',
     titleProject: n => `${n} · 录音`,
     deckLabel: '纯录音',
     meterLabel: '音量',
@@ -31,6 +32,7 @@ const I18N = {
     paused: '已暂停',
     pickFile: '选音频文件',
     noAudio: '没录到声音',
+    noProject: '没打开哪个视频，录了存不下，请从视频项目里进来',
     scriptLabel: '提词稿',
     fontLabel: '字号',
     fontAria: '提词字号',
@@ -47,6 +49,7 @@ const I18N = {
   },
   en: {
     pageTitle: 'Record',
+    floatBtn: 'Float prompter',
     titleProject: n => `${n} · Record`,
     deckLabel: 'Audio recording',
     meterLabel: 'Volume',
@@ -68,6 +71,7 @@ const I18N = {
     paused: 'Paused',
     pickFile: 'Choose audio file',
     noAudio: 'No audio recorded',
+    noProject: 'No video is open, so a recording can’t be saved. Open this from a video project.',
     scriptLabel: 'Script',
     fontLabel: 'Size',
     fontAria: 'Script font size',
@@ -146,6 +150,7 @@ function applyLang() {
   $('toggle').textContent = toggleLabel;
   $('pause').textContent = rec?.state === 'paused' ? t('resume') : t('pause');
   $('pick').textContent = t('pickFile');
+  $('float').textContent = t('floatBtn');
   $('script-body')?.setAttribute('placeholder', t('scriptPlaceholder'));
   $('script-body')?.setAttribute('aria-label', t('scriptLabel'));
   if ($('script-note')) $('script-note').textContent = scriptNoteKey ? t(scriptNoteKey) : '';
@@ -208,7 +213,13 @@ function stopAudioGraph() {
 }
 
 function uploadAudio(blob, filename) {
-  if (!id || !blob?.size) return;
+  // 存不了（没打开哪个视频、没录到东西）也要把按钮和状态放回来，不卡在「正在录音」
+  if (!id || !blob?.size) {
+    uploading = false;
+    $('toggle').disabled = false; $('pick').disabled = false; $('progress').hidden = true;
+    setStatus('ready', false); setError(t(id ? 'noAudio' : 'noProject'));
+    return;
+  }
   uploading = true;
   $('toggle').disabled = true; $('pick').disabled = true; $('pause').hidden = true;
   $('progress').hidden = false; $('progress').value = 0;
@@ -249,6 +260,7 @@ function uploadAudio(blob, filename) {
 
 async function startRecording() {
   if (uploading || rec) return;
+  if (!id) { setError(t('noProject')); return; }   // 录了也存不下，不让开始
   setError('');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     $('file').click();
@@ -427,7 +439,34 @@ function showTab(which) {
   if (!script) void saveScript();
 }
 $('tab-script').onclick = () => showTab('script');
+// 浮窗提词（只在猫窝安卓 App 里有）：先把稿子存好，交给外壳，App 把稿子浮在相机上、打开相机进前置录像；App 回到前台时浮窗自己收起
+const floatOk = (() => { try { return !!window.CatboxAndroid?.prompterReady?.(); } catch { return false; } })();
+$('float').hidden = !floatOk;
+$('float').onclick = async () => {
+  markShoot();   // 马上要拍这一条：开拍前最后看的就是它
+  await saveScript();
+  try { window.top.postMessage({ catbox: 'prompter', text: $('script-body').value, title: projectName }, location.origin); } catch { /* 外壳不在同源就没有浮窗 */ }
+};
 $('tab-takes').onclick = () => showTab('takes');
+
+// 记「看过」：这一页真显示到屏幕上时（切到这一页、从相机等别的 App 切回来）报给电脑一次，按「浮窗提词」去拍时也报；App 里切走但没关、藏在后面的不报。
+// 藏没藏：外壳会发 { catbox: 'shown', on }（切走的页面只是 visibility 藏起来，页面里自己看不出）；不在外壳里就看能不能看见、在不在屏幕上。
+// 手机插着电脑时，相机里新录好的视频归开拍前最后显示过的那条视频（edit/phone-shoot.mjs）
+let shown = false, shell = null;
+function markShoot() {
+  if (!id) return;
+  fetch(withBase('/edit/cut/shoot'), { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id }) }).catch(() => {});
+}
+function setShown(on) { if (on && !shown) markShoot(); shown = on; }
+let onScreen = true;
+const framed = window !== window.top;
+let waited = !framed;   // 套在外壳里：先等外壳说露没露出来，一秒半还没说（老外壳）再自己判断
+const judge = () => { if (shell === null && !waited) return; setShown((shell ?? true) && onScreen && !document.hidden); };
+if (framed) setTimeout(() => { waited = true; judge(); }, 1500);
+window.addEventListener('message', e => { if (e.data?.catbox === 'shown') { shell = !!e.data.on; judge(); } });
+if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen = es.some(e => e.isIntersecting); judge(); }).observe(document.body);
+else judge();
+document.addEventListener('visibilitychange', judge);
 
 window.cupcatPause = () => {
   for (const a of document.querySelectorAll('audio')) a.pause();

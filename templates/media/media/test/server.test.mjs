@@ -8,6 +8,7 @@ import http from 'node:http';
 import { createApp, THEME_LAYOUT } from '../server.mjs';
 import { normalizeProfile, loadProfile, importProfile, DEFAULT_PROFILE } from '../common/profile.mjs';
 import { lanCert, lanFetch, LAN_PHONE_KEY } from './lan.mjs';
+import { until } from './until.mjs';
 
 const STATUS = async () => ({ speech: true });
 async function boot(extra = {}) {
@@ -38,7 +39,7 @@ test('不自动出话题：弹幕再多、主播说再多也不出话题；没�
     await t.post('source', { room: { id: '100', title: '甲' }, visible: true, messages: [] });
     await t.post('source', { room: { id: '100' }, visible: true, messages: [chat('1', 'u1', '收入呢'), chat('2', 'u2', '收入呢'), chat('3', 'u3', '收入呢')] });
     await t.post('speech', { audio: 'UklGRg==', source: 'tab' });
-    await new Promise(r => setTimeout(r, 30));
+    await until(() => t.app.state().host[0]?.text === '那天开了八个小时的会。', '这段声音转成文字记下');
     const r = await t.post('control', { action: 'next' });
     assert.equal(r.status, 400); assert.match(r.body.error, /不支持的操作/);
     assert.equal(t.app.tick, undefined);
@@ -122,8 +123,7 @@ test('声音片段转成文字后算主播说的话', async () => {
     await t.post('source', { room: { id: '100' }, messages: [] });
     await t.post('control', { action: 'start' });
     assert.equal((await t.post('speech', { audio: 'UklGRg==', source: 'tab' })).body.ok, true);
-    await new Promise(r => setTimeout(r, 30));
-    assert.equal(t.app.state().host[0].text, '大家好，今天聊聊辞职。');
+    await until(() => t.app.state().host[0]?.text === '大家好，今天聊聊辞职。', '声音片段转成文字算主播说的');
   } finally { await t.done(); }
 });
 
@@ -146,7 +146,7 @@ test('主播说的话存到本机文件，重启后还在，但不会自己开�
   const t = await boot({ transcript: '大家好' });
   await t.post('source', { room: { id: '100', title: '甲' }, visible: true, messages: [chat('1', 'u1', '平时几点下班')] });
   await t.post('speech', { audio: 'UklGRg==', source: 'tab' });
-  await new Promise(r => setTimeout(r, 1700));
+  await until(() => t.app.state().host[0]?.text === '大家好', '主播说的话转成文字记下');
   const file = path.join(t.dir, 's.json'); await t.app.close();
   const saved = JSON.parse(await readFile(file, 'utf8'));
   assert.deepEqual(saved.turns.map(x => [x.role, x.text]), [['host', '大家好']]);
@@ -263,7 +263,7 @@ test('耳朵和眼睛的流水账：声音来了几段、转出几句、因为�
     const status = async () => (await fetch(`${t.base}/api/status`)).json();
     await t.post('source', { room: { id: '100', title: '甲' }, visible: true, audio: 'on', messages: [] });
     await t.post('speech', { audio: 'AAAA', source: 'tab' });
-    await new Promise(r => setTimeout(r, 30));
+    await until(async () => (await status()).ears.heard === 1, '这段声音转出一句');
     let s = await status();
     assert.equal(s.ears.segments, 1); assert.equal(s.ears.heard, 1); assert.ok(s.ears.lastHeardAt >= s.ears.lastSegmentAt);
     // 直播间不在屏幕上：这段声音不听，但记一笔；眼睛那边记下“看不见了”的时刻。
@@ -292,7 +292,7 @@ test('Mac 应用听麦克风：先说“听麦克风”并开始，之后送来�
     assert.equal((await t.post('control', { action: 'start' })).status, 200);
     assert.equal((await t.post('voice', { speaking: true, source: 'mic' })).body.ok, true);
     assert.equal((await t.post('speech', { audio: 'AAAA', source: 'mic' })).body.ok, true);
-    await new Promise(r => setTimeout(r, 30));
+    await until(() => t.app.snapshot().turns.filter(x => x.role === 'host').at(-1)?.text === '大家晚上好', '麦克风这段转成文字');
     const s = t.app.snapshot();
     assert.deepEqual([s.voice.source, s.voice.active], ['mic', true]);
     assert.equal(s.turns.filter(x => x.role === 'host').at(-1)?.text, '大家晚上好');
@@ -302,13 +302,14 @@ test('Mac 应用听麦克风：先说“听麦克风”并开始，之后送来�
 });
 
 test('只在直播的时候转写麦克风：没有往任何平台推流、也没有直播间在放时，送来的话不转，并告诉应用“是因为没在直播”；只开着直播间页面不算，直播间里直播在放了才转', async () => {
-  const t = await boot({ transcript: '这句不该被记下来' });
+  let heard = 0;
+  const t = await boot({ transcriber: { transcribe: async () => { heard++; return '这句不该被记下来'; }, warm: async () => {}, close() {} } });
   try {
     await t.post('control', { action: 'settings', listen: 'mic' });
     await t.post('control', { action: 'start' });
     assert.equal(t.app.snapshot().live, false);
     assert.deepEqual((await t.post('speech', { audio: 'AAAA', source: 'mic' })).body, { ignored: true, idle: true });
-    await new Promise(r => setTimeout(r, 30));
+    assert.equal(heard, 0, '不在播：这段声音根本没拿去转文字');
     assert.equal(t.app.snapshot().turns.filter(x => x.role === 'host').length, 0);
     await t.post('source', { room: { id: '100', title: '甲' }, visible: false, audio: 'on', messages: [] });   // 只是开着直播间页面（直播台应用里一直开着）：不算在直播
     assert.deepEqual((await t.post('speech', { audio: 'AAAA', source: 'mic' })).body, { ignored: true, idle: true });

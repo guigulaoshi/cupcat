@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAccounts } from '../manage/accounts.mjs';
 import { groupRecord, ingest } from '../common/db.mjs';
+import { until } from './until.mjs';
 
 const DAY = 864e5, T0 = Date.parse('2026-12-01T00:00:00Z');
 const video = (p, n, extra = {}) => ({ id: `${p}:${n}`, title: `视频${n}`, at: T0 + n * DAY, dur: 60, play: 10, like: 1, comment: 0, share: 0, collect: 0, ...extra });
@@ -154,11 +155,11 @@ test('视频对照表也存进数据库：一组是一支作品，组里的帖�
   await accounts.saveStats({ douyin: { fans: 1, videos: [video('douyin', 1)] }, weixin: { fans: 1, videos: [video('weixin', 1796184900000, { at: T0 + DAY })] } }, T0);
   let rows = [];
   const { DatabaseSync } = await import('node:sqlite');
-  for (let i = 0; i < 200 && rows.length < 2; i++) {
-    await new Promise(r => setTimeout(r, 30));
+  await until(() => {
     const d = new DatabaseSync(path.join(root, 'store.sqlite3'), { readOnly: true });
     try { rows = d.prepare("SELECT w.group_key AS group_id, a.platform AS source, p.external_id, p.title FROM posts p JOIN works w ON w.id = p.work_id JOIN accounts a ON a.id = p.account_id ORDER BY a.platform").all(); } catch { rows = []; } finally { d.close(); }
-  }
+    return rows.length >= 2;
+  }, '后台把两条帖子归进同一组写进库');
   assert.equal(rows.length, 2);
   assert.equal(new Set(rows.map(r => r.group_id)).size, 1, '同一组');
   assert.deepEqual(rows.map(r => [r.source, r.external_id]), [['douyin', '1'], ['wechat', 't1796184900000']]);

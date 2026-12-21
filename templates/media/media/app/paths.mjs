@@ -54,7 +54,7 @@ function readPrefs() {
   const DB = dbFile();
   if (!DB || !existsSync(DB)) return { prefs: {} };
   try {
-    const d = new DatabaseSync(DB, { readOnly: true });
+    const d = new DatabaseSync(DB, { readOnly: true }); d.exec('PRAGMA busy_timeout = 5000');   // 写库的正锁着时等它放开（见 common/db.mjs open）
     try {
       const row = d.prepare("SELECT value_json FROM app_state WHERE namespace = 'settings' AND key = 'app'").get();
       const value = row ? JSON.parse(row.value_json) : {};

@@ -34,6 +34,9 @@ test('在外面这一套的对话里替另一套装：给了 --port 或命令前
   const kit = path.join(top, 'CupCat');
   await mkdir(path.join(kit, 'templates/media/media/config'), { recursive: true });
   await copyFile(script, path.join(kit, 'install.mjs'));
+  // 它引用的兼容层在旁边的 scripts/ 里
+  await mkdir(path.join(kit, 'scripts'), { recursive: true });
+  await copyFile(path.join(path.dirname(script), 'scripts', 'portable.mjs'), path.join(kit, 'scripts', 'portable.mjs'));
   await writeFile(path.join(kit, 'templates/media/media/config/profile.example.json'), '{}');
   const outer = await fakeSet(top, 'outer'), other = await fakeSet(top, 'other');
   // 对话继承来的：指着外面这一套

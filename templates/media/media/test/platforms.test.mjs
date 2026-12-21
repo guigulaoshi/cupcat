@@ -76,10 +76,15 @@ test('平台：各平台的账号、主页、直播间一项一项改，存在�
 
 test('平台：两次改一前一后到（填完一格马上点开关），存得慢也不互相盖掉', async () => {
   const inner = memorySetting({});
-  const store = { read: inner.read, write: async v => { await new Promise(r => setTimeout(r, 50)); await inner.write(v); } };
+  // 存得慢：写到一半等测试放行。两次都已经开始改了再放，第二次就是在第一次还没存完时到的
+  let open; const gate = new Promise(r => { open = r; });
+  const store = { read: inner.read, write: async v => { await gate; await inner.write(v); } };
   const p = createPlatforms({ store });
   const post = body => p.handle({ req: { method: 'POST' }, url: new URL('http://x/api/platforms'), send: () => {}, body: async () => body });
-  await Promise.all([post({ accounts: { weibo: { handle: 'a' } } }), post({ publish: ['douyin'] })]);
+  const both = Promise.all([post({ accounts: { weibo: { handle: 'a' } } }), post({ publish: ['douyin'] })]);
+  await new Promise(r => setImmediate(r));
+  open();
+  await both;
   assert.deepEqual(inner.value.accounts, { weibo: { handle: 'a' } }, '先改的账号还在');
   assert.deepEqual(inner.value.platforms.publish, ['douyin'], '后改的开关也在');
 });

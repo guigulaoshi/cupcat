@@ -166,10 +166,11 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .rec::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--rec);transition:inset .15s,border-radius .15s}
 .recording .rec::after{inset:14px;border-radius:5px}.rec:disabled{opacity:.4;cursor:default}
 .btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;white-space:nowrap;flex:none}.btn:disabled{opacity:.4}
+#float{margin-left:auto}
 .err{margin:0;color:var(--rec);font-size:13px}.prog{width:100%;accent-color:var(--honey)}
 ${LOADING_CSS}
 </style></head><body>
-<header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1><span id="status" class="badge" role="status" aria-live="polite">${en ? 'Ready' : '准备好了'}</span></header>
+<header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1><span id="status" class="badge" role="status" aria-live="polite">${en ? 'Ready' : '准备好了'}</span><button id="float" class="btn" type="button" hidden>${en ? 'Float prompter' : '浮窗提词'}</button></header>
 <nav class="tabs" role="tablist"><button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Script' : '提词稿'}</button><button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button><span class="spacer"></span><label id="font-wrap"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label></nav>
 <section id="script-box" class="panel" role="tabpanel">
   <span id="script-note" class="script-note" role="status" aria-live="polite"></span>

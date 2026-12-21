@@ -11,7 +11,7 @@ import { findMainRoot } from '../core/root.mjs';
 export const defaultDb = () => path.join(findMainRoot(), '.local', 'ai-cut', 'workspace.sqlite');
 
 export function versionsOf({ project, db = defaultDb() }) {
-  const base = new DatabaseSync(db, { readOnly: true });
+  const base = new DatabaseSync(db, { readOnly: true }); base.exec('PRAGMA busy_timeout = 5000');   // 剪辑后台正写着库时等它放开再读，不当场报锁着
   try {
     const row = base.prepare('select settings from projects where id = ? or name = ? order by latest desc limit 1').get(project, project);
     let rv = null;
@@ -22,7 +22,7 @@ export function versionsOf({ project, db = defaultDb() }) {
 }
 
 export function readFableCut({ project, revision, db = defaultDb() }) {
-  const base = new DatabaseSync(db, { readOnly: true });
+  const base = new DatabaseSync(db, { readOnly: true }); base.exec('PRAGMA busy_timeout = 5000');   // 剪辑后台正写着库时等它放开再读，不当场报锁着
   try {
     const row = base.prepare('select id, name, latest from projects where id = ? or name = ? order by latest desc limit 1').get(project, project);
     if (!row) throw new Error(`剪辑后台里没有这个工程：${project}`);

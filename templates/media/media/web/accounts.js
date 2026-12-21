@@ -97,7 +97,7 @@ function cluster(items) {
     const by = {};
     for (const v of [...vs].sort((a, b) => (b.play || 0) - (a.play || 0))) {
       const o = by[v.p];
-      by[v.p] = !o ? { ...v, times: 1 } : { ...o, times: o.times + 1, at: Math.min(o.at, v.at), ...Object.fromEntries(['play', 'like', 'comment', 'share', 'collect'].map(f => [f, (Number(o[f]) || 0) + (Number(v[f]) || 0)])) };
+      by[v.p] = !o ? { ...v, times: 1 } : { ...o, times: o.times + 1, at: Math.min(o.at, v.at), rejected: !!(o.rejected || v.rejected), ...Object.fromEntries(['play', 'like', 'comment', 'share', 'collect'].map(f => [f, (Number(o[f]) || 0) + (Number(v[f]) || 0)])) };
     }
     return { by, items: vs, at: Math.min(...vs.map(v => v.at)), scheduled: vs.every(v => v.scheduled),
       title: vs.map(v => v.title).filter(Boolean).sort((a, b) => (a.startsWith('#') - b.startsWith('#')) || (a.length > 40) - (b.length > 40) || a.length - b.length)[0] || '（没写标题）' };
@@ -245,6 +245,8 @@ function byPlatform(g) {
   for (const p of ONLY ? [ONLY] : PLATS) {
     if (!g.by[p]) { charts.append(el('div', 'vchart gap')); continue; }   // 没发到这个平台：这一格空着
     const box = el('div', 'vchart'); box.title = NAMES[p];   // 图上面不写平台名，靠颜色认
+    // 平台审核没通过：这一栏右上角一个惊叹号
+    if (g.by[p].rejected) { const w = el('i', 'vwarn', '!'); w.title = '审核没通过'; box.classList.add('rejected'); box.append(w); }
     for (const [f, label] of METRICS) {
       const n = Number(g.by[p][f]) || 0, base = USUAL[p]?.[f] || 0, r = n / Math.max(base, 1);
       const times = r >= 10 ? Math.round(r) : r.toFixed(1);

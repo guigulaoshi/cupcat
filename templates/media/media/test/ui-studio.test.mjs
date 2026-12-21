@@ -7,6 +7,15 @@ import { mkdtemp, mkdir, rm, readFile, readdir, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { web, CHROME, sleep, serve, browser, box, CLIP_SCAN } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
+
+// 等页面安静下来：放着的过渡、动画（不算一直转的那种）都放完，再过两帧让跟着重画的也画完
+const STILL = `!document.getAnimations().some(a => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity)`;
+const FRAMES2 = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`;
+const still = async (page, what) => { await waitFor(() => page.run(STILL), `${what}：动画放完`); await page.run(FRAMES2); };
+// 页面里的定时先记下来不跑，测试说放才放（防抖之类：不真等）
+const HOLD_TIMERS = `window.held = []; window.realSetTimeout = setTimeout; window.realClearTimeout = clearTimeout; setTimeout = (f, ms) => held.push({ f, ms, on: true }); clearTimeout = id => { if (held[id - 1]) held[id - 1].on = false; };`;
+const FREE_TIMERS = `setTimeout = realSetTimeout; clearTimeout = realClearTimeout;`;
 
 test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16；三栏的分隔线真的拖得动、记得住、双击复位、右栏留得住；预览上的改字和改图小框开在预览里面', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
   const site = await serve(), b = await browser();
@@ -56,7 +65,8 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     await b.run(`outputs = { bilibili: { saved: false, state: 'off' }, xiaohongshu: { saved: true, state: 'off' }, youtube: { saved: true, state: 'live', since: Date.now() - 65000 } }; joined = { youtube: { connected: true, online: 1234, title: '间' }, douyin: { connected: true, online: 88 } }; paintPush()`);
     assert.deepEqual(await row('B站'), { status: '未设置', buttons: ['开始'], key: ['没码', false] }, '没贴码：写「未设置」，钥匙空心、灰，「开始」照样在');
     assert.deepEqual(await b.run(`[...document.querySelector('.push img[alt="B站"]').closest('li').querySelectorAll('.head > button')].map(x => x.className.split(' ')[0])`), ['keybtn', 'go', 'helpbtn'], '一行从右往左：「?」、「开始」、推流码钥匙');
-    await b.run(`window.sentPush0 = []; window.realFetch0 = fetch; fetch = (u, o) => { const body = o?.body && JSON.parse(o.body); if (body?.action === 'push') { sentPush0.push(body.op); return Promise.resolve(new Response(JSON.stringify(body.op === 'reveal' ? { server: '', key: '' } : { ok: true }))); } return realFetch0(u, o); }; document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.go').click()`); await sleep(200);
+    await b.run(`window.sentPush0 = []; window.realFetch0 = fetch; fetch = (u, o) => { const body = o?.body && JSON.parse(o.body); if (body?.action === 'push') { sentPush0.push(body.op); return Promise.resolve(new Response(JSON.stringify(body.op === 'reveal' ? { server: '', key: '' } : { ok: true }))); } return realFetch0(u, o); }; document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.go').click()`);
+    await waitFor(() => b.run(`!document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.keypop').hidden`), '点「开始」弹出填推流码的小窗');
     assert.deepEqual(await b.run(`[document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.keypop').hidden, sentPush0]`), [false, ['reveal']], '没码时点「开始」先弹出填推流码的小窗，不去推');
     await b.run(`document.body.click(); fetch = realFetch0`);
     assert.deepEqual(await row('小红书'), { status: '未开播', buttons: ['开始'], key: ['有码', false] }, '有码：钥匙是实心绿的');
@@ -64,18 +74,27 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     await b.run(`window.sentPush = []; const realFetch = fetch; fetch = (u, o) => { const body = o?.body && JSON.parse(o.body); if (body?.action === 'push') { sentPush.push(body); return Promise.resolve(new Response(JSON.stringify(body.op === 'reveal' ? { server: 'rtmp://live.example.com/app', key: 'abc123' } : { ok: true }))); } return realFetch(u, o); }`);
     const xhs = `document.querySelector('.push img[alt="小红书"]').closest('li')`;
     const liH = await b.run(`${xhs}.getBoundingClientRect().height`);
-    await b.run(`outputs = { bilibili: { saved: false, state: 'off' }, xiaohongshu: { saved: true, state: 'off' }, youtube: { saved: true, state: 'live', since: Date.now() - 65000 } }; joined = { youtube: { connected: true, online: 1234, title: '间' }, douyin: { connected: true, online: 88 } }; paintPush(); ${xhs}.querySelector('.keybtn').click()`); await sleep(200);
+    await b.run(`outputs = { bilibili: { saved: false, state: 'off' }, xiaohongshu: { saved: true, state: 'off' }, youtube: { saved: true, state: 'live', since: Date.now() - 65000 } }; joined = { youtube: { connected: true, online: 1234, title: '间' }, douyin: { connected: true, online: 88 } }; paintPush(); ${xhs}.querySelector('.keybtn').click()`);
+    await waitFor(() => b.run(`!${xhs}.querySelector('.keypop').hidden`), '点钥匙弹出小窗');
     const pop = await b.run(`(() => { const li = ${xhs}, f = li.querySelector('.keypop'), [sv, ky] = f.querySelectorAll('input'), r = f.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { hidden: f.hidden, server: sv.value, key: ky.value, onTop: f.contains(hit), liH: li.getBoundingClientRect().height, menus: document.querySelectorAll('.keymenu').length }; })()`);
     assert.deepEqual({ ...pop, liH: Math.round(pop.liH) === Math.round(liH) }, { hidden: false, server: 'rtmp://live.example.com/app', key: 'abc123', onTop: true, liH: true, menus: 0 }, '弹出小窗、显示现在的地址和推流码，这一行不被撑开，没有菜单');
     const gap = await b.run(`(() => { const r = ${xhs}.querySelector('.keypop').getBoundingClientRect(), c = ${xhs}.closest('.ops').getBoundingClientRect(); return [Math.round(r.left - c.left), Math.round(c.right - r.right)]; })()`);
     assert.ok(gap[0] >= 6 && gap[1] >= 6, `小窗左右离中栏的边都留着空，框线和阴影不被切掉：${gap}`);
-    await b.run(`(() => { const ky = ${xhs}.querySelectorAll('.keypop input')[1]; ky.value = 'xyz789'; ky.dispatchEvent(new Event('input')); })()`); await sleep(1100);
+    // 改了停一下（studio.js 800 毫秒防抖）才存：打字时排的定时先扣着，确认还没存，再放
+    await b.run(`${HOLD_TIMERS} (() => { const ky = ${xhs}.querySelectorAll('.keypop input')[1]; ky.value = 'xyz789'; ky.dispatchEvent(new Event('input')); })(); ${FREE_TIMERS}`);
+    assert.deepEqual([await b.run(`held.filter(t => t.on).map(t => t.ms)`), await b.run(`sentPush.filter(x => x.op === 'save').length`)], [[800], 0], '打完字排了 800 毫秒后存，还没存');
+    await b.run(`held.filter(t => t.on).forEach(t => t.f())`);
+    await waitFor(() => b.run(`${xhs}.querySelector('.keynote').textContent === '已保存'`), '停下来以后存上');
     assert.deepEqual(await b.run(`sentPush.filter(x => x.op === 'save').map(x => [x.server, x.key])`), [['rtmp://live.example.com/app', 'xyz789']], '改了停一下就自己存');
     assert.equal(await b.run(`${xhs}.querySelector('.keynote').textContent`), '已保存');
     await b.run(`outputs = { bilibili: { saved: false, state: 'off' }, xiaohongshu: { saved: true, state: 'off' }, youtube: { saved: true, state: 'live', since: Date.now() - 65000 } }; joined = { youtube: { connected: true, online: 1234, title: '间' }, douyin: { connected: true, online: 88 } }; paintPush(); ${xhs}.querySelector('.keybtn').click()`);
     assert.deepEqual(await b.run(`[${xhs}.querySelector('.keypop').hidden, ${xhs}.querySelectorAll('.keypop input')[1].value]`), [true, ''], '再点一下关上（关上以后格子里不留推流码）');
-    await b.run(`outputs = { bilibili: { saved: false, state: 'off' }, xiaohongshu: { saved: true, state: 'off' }, youtube: { saved: true, state: 'live', since: Date.now() - 65000 } }; joined = { youtube: { connected: true, online: 1234, title: '间' }, douyin: { connected: true, online: 88 } }; paintPush(); ${xhs}.querySelector('.keybtn').click()`); await sleep(200);
-    await b.run(`(() => { for (const box of ${xhs}.querySelectorAll('.keypop input')) { box.value = ''; box.dispatchEvent(new Event('input')); } })()`); await sleep(1100);
+    await b.run(`outputs = { bilibili: { saved: false, state: 'off' }, xiaohongshu: { saved: true, state: 'off' }, youtube: { saved: true, state: 'live', since: Date.now() - 65000 } }; joined = { youtube: { connected: true, online: 1234, title: '间' }, douyin: { connected: true, online: 88 } }; paintPush(); ${xhs}.querySelector('.keybtn').click()`);
+    await waitFor(() => b.run(`!${xhs}.querySelector('.keypop').hidden`), '点钥匙弹出小窗');
+    await b.run(`${HOLD_TIMERS} (() => { for (const box of ${xhs}.querySelectorAll('.keypop input')) { box.value = ''; box.dispatchEvent(new Event('input')); } })(); ${FREE_TIMERS}`);
+    assert.deepEqual(await b.run(`held.filter(t => t.on).map(t => t.ms)`), [800], '两格都删了：前一格排的取消，只留最后一次');
+    await b.run(`held.filter(t => t.on).forEach(t => t.f())`);
+    await waitFor(() => b.run(`sentPush.some(x => x.op === 'clear')`), '停下来以后清掉');
     assert.ok(await b.run(`sentPush.some(x => x.op === 'clear')`), '两格都删空就是清掉');
     await b.run(`document.body.click()`);
     assert.equal(await b.run(`${xhs}.querySelector('.keypop').hidden`), true, '点别处关上');
@@ -219,7 +238,7 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     assert.equal(await b.run(`getComputedStyle(document.querySelector('.zone.item[data-key="k2"]')).outlineColor`), 'rgba(0, 0, 0, 0)', '没指到的那条不描线');
     await b.run(`window.sent = []; window.fetchWas = fetch; fetch = async (u, o) => { if (u === '/api/control') { sent.push(JSON.parse(o.body)); return new Response('{}', { headers: { 'Content-Type': 'application/json' } }); } return fetchWas(u, o); }`);
     await b.run(`document.querySelector('.zone.item[data-key="k2"] [data-do="drop"] svg').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
-    await sleep(100);
+    await waitFor(() => b.run(`sent.length`), '点撤下以后发出请求');
     assert.deepEqual(await b.run(`sent`), [{ action: 'stack', op: 'drop', key: 'k2' }], '撤的是点的那一条');
     // 图标在按钮正中
     const off = await b.run(`(() => { delete document.getElementById('itemzones').dataset.sig; paintStack(last.stack); const z = document.querySelector('.zone.item[data-key="k1"]'); z.focus(); return [...z.querySelectorAll('.tools .ico')].map(x => { const r = x.getBoundingClientRect(), v = x.querySelector('svg').getBoundingClientRect(); return [Math.round((v.left + v.width / 2) - (r.left + r.width / 2)), Math.round((v.top + v.height / 2) - (r.top + r.height / 2))]; }); })()`);
@@ -386,7 +405,8 @@ test('直播台：选麦克风、选摄像头单独一行（左麦克风、右�
     for (let i = 0; i < 30 && !site.micked.length; i++) await sleep(50);
     assert.deepEqual(site.micked, ['dji-rx'], '选了麦克风就叫 OBS 换');
     // 麦克风开关：没有声音进来是灰的；点一下静音，静音了是红的、划一道
-    await sleep(600);
+    // 按钮的样子由 paintMicBtn 照 OBS 的状态和最近有没有声音画（每半秒画一遍）：这里直接叫它画一遍再看，不等那半秒
+    await b.run(`paintMicBtn()`);
     assert.deepEqual(await b.run(`(() => { const m = document.getElementById('micbtn'); return [m.disabled, m.classList.contains('quiet-mic'), m.classList.contains('on-air'), /几秒没有声音/.test(m.title)]; })()`), [false, false, true, true], '开着就是绿的，没声音也不变灰，没声音只写在提示里');
     await b.run(`document.getElementById('micbtn').click()`);
     for (let i = 0; i < 30 && !site.muted.length; i++) await sleep(50);
@@ -427,8 +447,8 @@ test('直播台：选麦克风、选摄像头单独一行（左麦克风、右�
     await b.drag(raw[0], raw[1], raw[2] / 5);
     for (let i = 0; i < 30 && !(site.framed.at(-1).x > .6); i++) await sleep(50);
     assert.ok(Math.abs(site.framed.at(-1).x - .7) < .03 && site.framed.at(-1).zoom === 2, `往右拖了五分之一：${JSON.stringify(site.framed.at(-1))}`);
-    // 拖右下角往右：框变大（变焦变小），左上角不动
-    await sleep(200);
+    // 拖右下角往右：框变大（变焦变小），左上角不动（上一下已经松手、取景也报给 OBS 了，框停在新位置上）
+    assert.equal(await b.run(`document.getElementById('raw').classList.contains('dragging')`), false, '上一下拖完已经松手');
     const grip = await b.run(`(() => { const g = document.querySelector('.grip[data-corner="se"]').getBoundingClientRect(), r = document.getElementById('raw').getBoundingClientRect(), f = document.getElementById('frame').getBoundingClientRect(); return [g.left + g.width / 2, g.top + g.height / 2, r.width, (f.left - r.left) / r.width]; })()`);
     await b.drag(grip[0], grip[1], grip[2] * .1);
     for (let i = 0; i < 30 && site.framed.at(-1).zoom === 2; i++) await sleep(50);
@@ -436,7 +456,7 @@ test('直播台：选麦克风、选摄像头单独一行（左麦克风、右�
     assert.ok(grown.zoom > 1.1 && grown.zoom < 1.4 && Math.abs(left - grip[3]) < .02, `拉角：框变大、左上角不动（差一两个像素算不动）：${JSON.stringify(grown)} ${left} / ${grip[3]}`);
     assert.equal(await b.run(`document.getElementById('zoomval').textContent`), `${grown.zoom.toFixed(1)}×`, '变焦的数跟着框变');
     // 框外面按住拖：重新画一个框
-    await sleep(200);
+    assert.equal(await b.run(`document.getElementById('raw').classList.contains('dragging')`), false, '上一下拖完已经松手');
     const at = await b.run(`(() => { const r = document.getElementById('raw').getBoundingClientRect(); return [r.left + r.width * .05, r.top + r.height * .1, r.width]; })()`);
     await b.drag(at[0], at[1], at[2] * .2);
     for (let i = 0; i < 30 && Math.abs(site.framed.at(-1).x - .15) > .03; i++) await sleep(50);
@@ -467,7 +487,7 @@ test('直播台：选麦克风、选摄像头单独一行（左麦克风、右�
     assert.deepEqual(await b.run(`[!!document.getElementById('gear'), document.getElementById('gear').previousElementSibling?.id === 'modes', !!document.getElementById('model')]`), [true, true, false], '齿轮紧跟在页面切换那一排后面；旧版自动接话的模型选择没回来');
     // 齿轮那一格和文字标签一样高、底边齐
     await b.run(`(() => { const m = document.getElementById('modes'); m.innerHTML = '<button type="button" role="tab" aria-selected="true">直播</button><button type="button" role="tab" aria-selected="false">剪辑</button>'; m.hidden = false; })()`);
-    await new Promise(r => setTimeout(r, 150));
+    await b.run(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);   // 换了标签以后排一遍版（量尺寸时浏览器本来就会排，过两帧是让跟着尺寸变的回调也跑完）
     const tabs = await b.run(`(() => { const t = document.querySelector('#modes button').getBoundingClientRect(), g = document.getElementById('gear').getBoundingClientRect(); return [Math.round(g.height - t.height), Math.round(g.bottom - t.bottom)]; })()`);
     assert.deepEqual(tabs, [0, 0], `齿轮和标签一样高、底边齐：${JSON.stringify(tabs)}`);
     await b.run(`(() => { const m = document.getElementById('modes'); m.replaceChildren(); m.hidden = true; })()`);
@@ -475,7 +495,7 @@ test('直播台：选麦克风、选摄像头单独一行（左麦克风、右�
     assert.deepEqual(b.errors, [], '页面脚本不该抛错');
     // 横屏时下面两栏中间那条线只在两栏之间分宽度，预览（两栏加起来）不变；窗口高了预览照旧 16:9
     await b.send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1100, deviceScaleFactor: 1, mobile: false });
-    await b.run(`events.close(); obs = { ...obs, connected: true, wide: true }; paintCamera()`); await sleep(200);   // 先断开状态推送：不让服务推来的状态把手设的横屏刷回去
+    await b.run(`events.close(); obs = { ...obs, connected: true, wide: true }; paintCamera()`); await still(b, '换成横屏');   // 先断开状态推送：不让服务推来的状态把手设的横屏刷回去
     const measure = () => b.run(`(() => { const g = s => document.querySelector(s).getBoundingClientRect(), sc = g('.screen'), bar = document.querySelector('.split[data-col="mid"]').getBoundingClientRect(); return { w: Math.round(sc.width), ratio: Math.round(sc.width / sc.height * 100) / 100, sum: Math.round(g('.stage').width + g('.ops').width), left: Math.round(g('.ops').width), x: bar.left + bar.width / 2, y: bar.top + 120 }; })()`);
     const m0 = await measure();
     await b.drag(m0.x, m0.y, 60);
@@ -502,12 +522,12 @@ test('直播台：栏边不切东西——阴影、焦点框都不被左栏、�
     await b.open(site.url);
     const states = {};
     states.平时 = await b.run(CLIP_SCAN);
-    await b.run(`document.getElementById('lensbtn').click()`); await sleep(200); states.摄像头控制台 = await b.run(CLIP_SCAN); await b.run(`document.body.click()`);
-    await b.run(`document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.helpbtn').click()`); await sleep(150); states.说明 = await b.run(CLIP_SCAN); await b.run(`document.body.click()`);
-    await b.run(`events.close(); obs = { ...obs, connected: true, wide: true }; paintCamera()`); await sleep(300); states.横屏 = await b.run(CLIP_SCAN);
+    await b.run(`document.getElementById('lensbtn').click()`); await waitFor(() => b.run(`!document.getElementById('console').hidden`), '摄像头控制台打开'); await still(b, '摄像头控制台'); states.摄像头控制台 = await b.run(CLIP_SCAN); await b.run(`document.body.click()`);
+    await b.run(`document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.helpbtn').click()`); await waitFor(() => b.run(`!!document.querySelector('.helppop:not([hidden])')`), '「?」说明打开'); await still(b, '「?」说明'); states.说明 = await b.run(CLIP_SCAN); await b.run(`document.body.click()`);
+    await b.run(`events.close(); obs = { ...obs, connected: true, wide: true }; paintCamera()`); await still(b, '换成横屏'); states.横屏 = await b.run(CLIP_SCAN);
     assert.deepEqual(states, { 平时: [], 摄像头控制台: [], 说明: [], 横屏: [] });
     // 滤镜那几格：选中那一格的外框不压到上下左右相邻的格
-    await b.run(`document.getElementById('lookbtn').click()`); await sleep(150); states.滤镜 = await b.run(CLIP_SCAN);
+    await b.run(`document.getElementById('lookbtn').click()`); await waitFor(() => b.run(`!document.getElementById('looks').hidden`), '滤镜格子打开'); await still(b, '滤镜格子'); states.滤镜 = await b.run(CLIP_SCAN);
     const overlap = await b.run(`(() => { const rows = [...document.querySelectorAll('.look')].filter(r => !r.hidden), px = v => parseFloat(v) || 0, out = []; for (const on of rows) { const cs = getComputedStyle(on); const ring = px(cs.outlineWidth) + px(cs.outlineOffset); for (const other of rows) { if (other === on) continue; const a = on.getBoundingClientRect(), b = other.getBoundingClientRect(); const side = a.top < b.bottom && b.top < a.bottom; const gap = side ? (b.left >= a.right ? b.left - (a.right + ring) : a.left - ring - b.right) : b.top >= a.bottom ? b.top - (a.bottom + ring) : a.top - ring - b.bottom; if (gap < 2) out.push(on.dataset.theme + '→' + other.dataset.theme + ' ' + Math.round(gap)); } } return out; })()`);
     assert.deepEqual([overlap, states.滤镜], [[], []], '选中的外框和相邻那一格之间至少留 2px；弹出的格子不被栏边切掉');
   } finally { await b.close(); await site.done(); }
@@ -534,7 +554,7 @@ test('DJ 台的框：贴图片显示在框里并直接上屏；图片链接、Yo
     const sb = await b.run(box('#stickbox')), pv = await b.run(box('#preview'));
     // 框照图的比例收紧：64×48 的图放进默认那一块，宽占满、上下居中
     assert.ok(Math.abs((sb.x - pv.x) / pv.w - .05) < .02 && Math.abs(sb.w / pv.w - .9) < .02 && Math.abs(sb.w / sb.h - 64 / 48) < .03 && Math.abs((sb.y + sb.h / 2 - pv.y) / pv.h - .46) < .02, `框就是图在画面上那一块：${JSON.stringify([sb, pv])}`);
-    const drag = async (x0, y0, x1, y1) => { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 }); await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', clickCount: 1 }); for (let i = 1; i <= 5; i++) { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + (x1 - x0) * i / 5, y: y0 + (y1 - y0) * i / 5, button: 'left', buttons: 1 }); await sleep(30); } await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1 }); };
+    const drag = async (x0, y0, x1, y1) => { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 }); await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', clickCount: 1 }); for (let i = 1; i <= 5; i++) { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + (x1 - x0) * i / 5, y: y0 + (y1 - y0) * i / 5, button: 'left', buttons: 1 }); await b.run(`new Promise(r => requestAnimationFrame(r))`); } await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1 }); };
     await drag(sb.x + sb.w / 2, sb.y + sb.h / 2, sb.x + sb.w / 2, sb.y + sb.h / 2 + pv.h * .1);
     // 拖的途中也在报，等到松手那一次的位置出来为止（最多 4 秒；机器忙的时候固定等 0.3 秒不够）
     let saved; const wantY = (sb.y - pv.y) / pv.h + .1;
@@ -545,10 +565,12 @@ test('DJ 台的框：贴图片显示在框里并直接上屏；图片链接、Yo
     // 等到松手那一次的大小出来为止（机器忙的时候固定等 0.2 秒不够）
     for (let i = 0; i < 80; i++) { saved = site.app.snapshot().settings.sticker.tall; if (saved.w < .8) break; await sleep(50); }
     assert.ok(Math.abs(saved.x + saved.w - .95) < .02 && saved.w < .8 && saved.w > .6, `拖角改大小：${JSON.stringify(saved)}`);
-    await b.run(`document.getElementById('stickbox').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`); await sleep(200);
+    await b.run(`document.getElementById('stickbox').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
+    await waitFor(() => site.app.snapshot().settings.sticker.tall === undefined, '双击以后存回默认').catch(() => {});
     assert.equal(site.app.snapshot().settings.sticker.tall, undefined, '双击回默认');
     // 贴图的「撤下」和屏上每条字的是同一个图标：在虚线框右上角，鼠标指到框上才出
-    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 }); await sleep(100);
+    await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: 2 });
+    await waitFor(() => b.run(`getComputedStyle(document.getElementById('unsticker')).display === 'none'`), '鼠标移开，撤下图标收起').catch(() => {});
     assert.deepEqual(await b.run(`(() => { const x = document.getElementById('unsticker'), z = document.querySelector('.zone .ico') || x; return [x.parentElement.id, x.title, !!x.querySelector('svg'), x.textContent.trim(), x.className, getComputedStyle(x).display] })()`), ['stickbox', '撤下', true, '', 'ico', 'none'], '框上一个垃圾桶图标，平时不显示');
     const sbx = await b.run(box('#stickbox')); await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(sbx.x + sbx.w / 2), y: Math.round(sbx.y + sbx.h / 2) });
     assert.equal(await until(`getComputedStyle(document.getElementById('unsticker')).display`, 'grid'), 'grid', '鼠标指到框上才出');
@@ -562,7 +584,8 @@ test('DJ 台的框：贴图片显示在框里并直接上屏；图片链接、Yo
     await paste(`dt.setData('text/plain', 'data:image/png;base64,' + btoa(String.fromCharCode(137, 80, 78, 71, 13, 10, 26, 10)))`);
     assert.equal(await until(`document.querySelector('#djnow .meta b')?.textContent`, '贴进来的图片'), '贴进来的图片', 'data:image 拆成文件贴进来');
     for (const [what, data] of [['别的链接', `dt.setData('text/plain', 'https://example.com/page')`], ['音频', `dt.items.add(new File([new Uint8Array([1, 2])], '歌.mp3', { type: 'audio/mpeg' }))`], ['视频', `dt.items.add(new File([new Uint8Array([1, 2])], '片.mp4', { type: 'video/mp4' }))`]]) {
-      await b.run(`document.getElementById('djnote').textContent = ''`); await paste(data); await sleep(200);
+      await b.run(`document.getElementById('djnote').textContent = ''`); await paste(data);
+      await waitFor(() => b.run(`document.getElementById('djnote').textContent`), `${what}贴进来以后框下面写出说明`);
       assert.equal(await b.run(`document.getElementById('djnote').textContent`), '只收图片、图片链接和 YouTube 链接', `${what}不收`);
     }
     // 图片链接：服务把图取回来，框里是这条链接，框下面显示这张图，直接上屏
@@ -574,8 +597,10 @@ test('DJ 台的框：贴图片显示在框里并直接上屏；图片链接、Yo
     const type = async text => { await b.run(`document.getElementById('djq').focus()`); await b.send('Input.insertText', { text }); };
     await type('大家好');
     assert.deepEqual(await b.run(`[document.getElementById('djq').textContent, document.getElementById('djq').dataset.done || '']`), ['大家好', ''], '放过链接的框里再打字：先清掉上一样');
+    // 上屏都走 djRoute：数它叫了几次。按键的处理是同步的，按键事件发完它要叫早就叫了
+    await b.run(`window.routed = 0; window.routeWas = djRoute; djRoute = t => { routed++; return routeWas(t); }`);
     await b.enter(8);
-    await sleep(150);
+    assert.equal(await b.run(`routed`), 0, 'Shift 加回车不上屏');
     assert.equal(site.app.snapshot().stack.length, 0, 'Shift 加回车不上屏');
     await b.run(`document.getElementById('djq').replaceChildren()`); await type('大家好');
     await b.enter();
@@ -583,8 +608,7 @@ test('DJ 台的框：贴图片显示在框里并直接上屏；图片链接、Yo
     assert.deepEqual(site.app.snapshot().stack.map(x => [x.kind, x.text]), [['host', '大家好']], '打的字回车上屏');
     assert.equal(await until(`document.getElementById('djq').textContent`, ''), '', '上屏以后框清空');
     await paste(`dt.setData('text/plain', '贴进来的一句话')`);
-    await sleep(150);
-    assert.deepEqual([await b.run(`document.getElementById('djq').textContent`), site.app.snapshot().stack.length], ['贴进来的一句话', 1], '贴进来的字先进框');
+    assert.deepEqual([await b.run(`document.getElementById('djq').textContent`), await b.run(`routed`), site.app.snapshot().stack.length], ['贴进来的一句话', 1, 1], '贴进来的字先进框（粘贴是同步进框的，没叫上屏）');
     await b.enter();
     for (let i = 0; i < 40 && site.app.snapshot().stack.length < 2; i++) await sleep(50);
     assert.equal(site.app.snapshot().stack.at(-1).text, '贴进来的一句话');
@@ -633,7 +657,8 @@ test('信息流里的直播间标签：只在 Mac 应用里出现；点开把那
     assert.deepEqual(await b.run(`[...document.querySelectorAll('.push .head > :first-child')].map(i => i.alt || i.textContent).sort()`), ['B站', '小红书', '抖音', '视频号'].sort(), '平时 YouTube、TikTok 不列');
     assert.deepEqual(await b.run(`[...document.querySelectorAll('#where option')].map(o => o.value)`), ['', 'douyin', 'bilibili', 'xiaohongshu', 'weixin'], '信息流的平台筛选里也没有');
     await b.run(`document.querySelector('#roomtabs [data-tab="room:douyin"]').click()`);
-    await sleep(200);
+    // 点开以后信息流列表收起、那一块变大，应用会再收到一次新位置：等报上去的就是那一块现在的位置
+    await waitFor(() => b.run(`(() => { const m = sent.at(-1), r = document.getElementById('roomslot').getBoundingClientRect(); return m?.op === 'room' && m.platform === 'douyin' && document.getElementById('stream-list').hidden && JSON.stringify(m.rect) === JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }); })()`), '点了直播间标签，把那一块收好以后的位置报给应用');
     const got = await b.run(`(() => { const r = document.getElementById('roomslot').getBoundingClientRect(); return { last: sent.at(-1), r: [r.left, r.top, r.width, r.height].map(Math.round), list: document.getElementById('stream-list').hidden, box: document.getElementById('roombox').hidden }; })()`);
     assert.deepEqual(got.last, { op: 'room', platform: 'douyin', rect: { x: got.r[0], y: got.r[1], w: got.r[2], h: got.r[3] } }, '把那一块的位置报给应用');
     assert.ok(got.r[2] > 200 && got.r[3] > 300 && got.list && !got.box, `盖网页的那一块够大，信息流列表收起：${JSON.stringify(got)}`);
@@ -651,7 +676,8 @@ test('信息流里的直播间标签：只在 Mac 应用里出现；点开把那
     await b.run(`sent.length = 0; outputs = { xiaohongshu: { saved: true, state: 'off' } }; noteAir(); outputs = { xiaohongshu: { saved: true, state: 'live' } }; noteAir()`);
     assert.deepEqual(await b.run(`sent`), [{ op: 'onair', platform: 'xiaohongshu' }], '停了再推，再说一次');
     site.app.snapshot();
-    await b.run(`document.querySelector('#tabs [data-tab="all"]').click()`); await sleep(100);
+    await b.run(`document.querySelector('#tabs [data-tab="all"]').click()`);
+    await waitFor(() => b.run(`sent.at(-1)?.op === 'room' && sent.at(-1).platform === ''`), '切回信息流，叫应用收起网页窗口').catch(() => {});
     assert.deepEqual(await b.run(`[sent.at(-1), document.getElementById('stream-list').hidden]`), [{ op: 'room', platform: '' }, false], '切回信息流：叫应用把网页窗口收到后面去');
   } finally { await b.close(); await site.done(); }
 });
@@ -663,7 +689,8 @@ test('画笔：在预览上按住拖就画，笔迹送给服务、转到直播�
     await b.open(site.url);
     const base = site.url.replace('/studio', '');
     await c.send('Emulation.setDeviceMetricsOverride', { width: 540, height: 960, deviceScaleFactor: 1, mobile: false });
-    await c.send('Page.navigate', { url: `${base}/wall?front=1` }); await sleep(800);
+    await c.send('Page.navigate', { url: `${base}/wall?front=1` });
+    await waitFor(() => c.run(`typeof boot !== 'undefined' && !!boot && typeof ink === 'object'`).catch(() => false), '直播画面那一页载完、收到开场状态');
     assert.equal(await b.run(`document.getElementById('inkbar').hidden`), true, '平时没有工具条');
     await b.run(`document.getElementById('pen').click()`);
     assert.deepEqual(await b.run(`[document.getElementById('inkbar').hidden, document.body.classList.contains('inking'), getComputedStyle(document.getElementById('zones')).display, document.querySelectorAll('#inkcolors button').length, document.querySelectorAll('#inksizes button').length]`), [false, true, 'none', 6, 3], '按下笔：工具条出来，改字的热区收起');
@@ -722,12 +749,13 @@ test('名牌：终端风格、绿字、透明底、更高、字更大，最宽 9
     assert.equal(site.app.snapshot().settings.plate, '主播夜谈', '跟着设置存盘');
     await fetch(`${base}/api/control`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ action: 'write', where: 'plate', text: '自媒体主播的深夜读心术直播间欢迎各位' }) });
     for (let i = 0; i < 40 && !(await c.run(`document.getElementById('plate-text').textContent.length > 10`)); i++) await sleep(100);
-    await sleep(200);
+    // 字体文件下完字宽会变、名牌再缩一遍（wall.js fitPlate）：等它缩到放得下
+    await waitFor(() => c.run(`(() => { const r = document.getElementById('plate').getBoundingClientRect(); return r.width <= 540 * .92 + 1 && parseFloat(document.getElementById('plate-text').style.fontSize) < 540 * .064; })()`), '字多了名牌缩到放得下');
     const long = await c.run(`(() => { const r = document.getElementById('plate').getBoundingClientRect(); return { w: r.width, font: parseFloat(document.getElementById('plate-text').style.fontSize) }; })()`);
     assert.ok(long.w <= 540 * .92 + 1 && long.font < 540 * .064, `字多了：最宽 92%，字号缩小：${JSON.stringify(long)}`);
     // 滤镜：左栏一个「滤镜」按钮，点开是一格一格的图标，点一格就换，格子上的齿轮展开设置
     assert.deepEqual([await b.run(`document.getElementById('looks').hidden`), await b.run(`document.getElementById('lookname').textContent`)], [true, '黑客帝国'], '平时收着，按钮上写着现在用的是哪个');
-    await b.run(`document.getElementById('lookbtn').click()`); await sleep(100);
+    await b.run(`document.getElementById('lookbtn').click()`); await waitFor(() => b.run(`!document.getElementById('looks').hidden`), '滤镜格子打开');
     const pop = await b.run(`(() => { const r = document.getElementById('looks').getBoundingClientRect(); return { open: !document.getElementById('looks').hidden, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, expanded: document.getElementById('lookbtn').getAttribute('aria-expanded') }; })()`);
     assert.deepEqual(pop, { open: true, inside: true, expanded: 'true' }, '点开浮出格子，整块在窗口里面');
     assert.deepEqual(await b.run(`[...document.querySelectorAll('#looks .look')].map(r => r.dataset.theme + ':' + r.classList.contains('on'))`), ['matrix:true', 'board:false', 'mirror:false', 'night:false', 'noir:false', 'paper:false', 'retro:false', 'tv:false', 'clear:false'], '九格，默认黑客帝国，透明背景在最后');
@@ -747,13 +775,13 @@ test('名牌：终端风格、绿字、透明底、更高、字更大，最宽 9
     await b.run(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
     assert.equal(await b.run(`document.getElementById('looks').hidden`), true, '按 Esc 收起');
     // 透明背景：点那一格先弹确认框，「先不换」不换，「露出背景」才换
-    await b.run(`document.getElementById('lookbtn').click()`); await sleep(100);
-    await b.run(`document.querySelector('.look[data-theme="clear"] .lookpick').click()`); await sleep(100);
+    await b.run(`document.getElementById('lookbtn').click()`); await waitFor(() => b.run(`!document.getElementById('looks').hidden`), '滤镜格子打开');
+    await b.run(`document.querySelector('.look[data-theme="clear"] .lookpick').click()`); await waitFor(() => b.run(`!document.getElementById('clearbox').hidden`), '弹出透明背景的确认框');
     assert.deepEqual([await b.run(`document.getElementById('clearbox').hidden`), await b.run(`document.activeElement.id`), site.app.snapshot().settings.theme], [false, 'clearno', 'board'], '点透明背景：先弹框（停在「先不换」），特效没换');
-    await b.run(`document.getElementById('clearno').click()`); await sleep(300);
+    await b.run(`document.getElementById('clearno').click()`); await waitFor(() => b.run(`document.getElementById('clearbox').hidden`), '「先不换」框收起');   // 「先不换」不发请求、当场收起
     assert.deepEqual([await b.run(`document.getElementById('clearbox').hidden`), site.app.snapshot().settings.theme], [true, 'board'], '「先不换」：框收起，还是原来的');
-    await b.run(`document.getElementById('lookbtn').click()`); await sleep(100);
-    await b.run(`document.querySelector('.look[data-theme="clear"] .lookpick').click()`); await sleep(100);
+    await b.run(`document.getElementById('lookbtn').click()`); await waitFor(() => b.run(`!document.getElementById('looks').hidden`), '滤镜格子打开');
+    await b.run(`document.querySelector('.look[data-theme="clear"] .lookpick').click()`); await waitFor(() => b.run(`!document.getElementById('clearbox').hidden`), '弹出透明背景的确认框');
     await b.run(`document.getElementById('clearyes').click()`);
     for (let i = 0; i < 40 && site.app.snapshot().settings.theme !== 'clear'; i++) await sleep(100);
     assert.equal(site.app.snapshot().settings.theme, 'clear', '「露出背景」才换成透明背景');
@@ -794,7 +822,7 @@ test('名牌：终端风格、绿字、透明底、更高、字更大，最宽 9
     const named = {};
     for (const p of ['xiaohongshu', 'bilibili', 'weixin', 'douyin']) { await c.run(`show('颜色 ${p}', '${p}', '某人：')`); named[p] = await c.run(`(() => { const s = getComputedStyle(document.querySelector('#topic .from')); return [s.color, s.fontFamily.split(',')[0], s.textShadow.includes('rgb(255, 255, 255)')]; })()`); }
     assert.deepEqual(named, { xiaohongshu: ['rgb(255, 122, 140)', 'CupcatHanzipen', false], bilibili: ['rgb(111, 211, 255)', 'CupcatHanzipen', false], weixin: ['rgb(255, 210, 63)', 'CupcatHanzipen', false], douyin: ['rgb(0, 0, 0)', 'CupcatHanzipen', true] }, `用户名颜色：${JSON.stringify(named)}`);
-    await b.run(`document.getElementById('lookbtn').click()`); await sleep(100);
+    await b.run(`document.getElementById('lookbtn').click()`); await waitFor(() => b.run(`!document.getElementById('looks').hidden`), '滤镜格子打开');
     await b.run(`document.querySelector('.look[data-theme="board"] .lookpick').click()`);
     for (let i = 0; i < 40 && site.app.snapshot().settings.theme !== 'board'; i++) await sleep(100);
     for (let i = 0; i < 40 && !(await c.run(`document.body.classList.contains('board')`)); i++) await sleep(100);
@@ -897,6 +925,8 @@ test('设置「平台」：直播那一格选关、虚拟摄像头、推流码�
     for (let i = 0; i < 40; i++) { saved = await fetch(site.url.replace(/\/studio$/, '/api/platforms')).then(r => r.json()); if (saved.liveMode.douyin === 'key') break; await sleep(100); }
     assert.equal(saved.liveMode.douyin, 'key', '选了推流码就存下来');
     assert.ok(saved.live.includes('douyin'), '直播还开着');
+    // 服务存上了不等于页面知道存上了：页面拿到回话才记下「平台改过」（settings.js store，同时写 cupcat-platforms），之后关上才重新加载
+    await waitFor(() => b.run(`!!localStorage.getItem('cupcat-platforms')`), '页面拿到存好的回话');
     // 关上设置页面重新加载，抖音那一行换成推流码的样子
     await b.run(`document.getElementById('gear').click()`);
     let key = false;
@@ -935,7 +965,9 @@ test('设置页（/settings）是单页且平台信息只读；直播页（/live
     assert.ok(liveSet.names.length < 13 && !liveSet.names.includes('GitHub'), `只列能直播的平台：${liveSet.names}`);
     await b.run(`[...document.querySelector('.plat .plive .seg').querySelectorAll('button')].find(x => x.textContent === '虚拟摄像头').click()`);
     for (let i = 0; i < 40 && await b.run(`document.querySelector('.plat .plive .seg button[aria-pressed=true]')?.textContent`) !== '虚拟摄像头'; i++) await sleep(50);
-    const saved = await (await fetch(`${base}/api/platforms`)).json();
+    // 按钮亮了不一定已经存上：等服务那边存上
+    let saved = null;
+    await waitFor(async () => (saved = await (await fetch(`${base}/api/platforms`)).json()).liveMode?.douyin === 'cam', '服务存上虚拟摄像头').catch(() => {});
     assert.deepEqual([saved.live.includes('douyin'), saved.liveMode?.douyin], [true, 'cam'], '在直播的设置里选了就存');
 
     await b.open(`${base}/live`, 1280, 900, `!!document.querySelector('#frames iframe')`);
@@ -1048,8 +1080,10 @@ test('设置里拿来看的几类：规范、数据库（只读）、文件、�
     await b.run(`(() => { const s = document.createElement('style'); s.id = 'shortnav'; s.textContent = '.skillnav { max-height: 200px !important; }'; document.head.append(s); document.querySelector('.skillnav').scrollTop = 9999; })()`);
     const before = await b.run(`document.querySelector('.skillnav').scrollTop`);
     assert.ok(before > 100, `左边那一列能滚：${before}`);
+    const lastItem = await b.run(`(() => { const x = [...document.querySelectorAll('.skillnav .skillitem')].at(-1); return x.textContent; })()`);
     await b.run(`[...document.querySelectorAll('.skillnav .skillitem')].at(-1).click()`);
-    await sleep(300);
+    // 点开那一篇：它那一行成了正在看的、右边那篇读出来了（读完会再画一遍左边那一列）
+    await waitFor(() => b.run(`(() => { const x = [...document.querySelectorAll('.skillnav .skillitem')].find(i => i.textContent === ${JSON.stringify(lastItem)}); return x?.getAttribute('aria-current') === 'true' && !!document.querySelector('.skilldoc .doch') && !document.querySelector('.skilldoc .cb-loading'); })()`), '点开底下那一篇');
     assert.ok(Math.abs(await b.run(`document.querySelector('.skillnav').scrollTop`) - before) < 40, '点了底下一篇，左边那一列不跳回顶上');
     await b.run(`document.getElementById('shortnav').remove()`);
     // 读过的存在这台电脑上：再打开时服务卡着不回，规范照样马上出来、不转圈；点刷新也不清掉正在看的

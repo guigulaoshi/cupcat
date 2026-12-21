@@ -21,8 +21,9 @@ export const DRIVERS = {
 };
 
 // log：写日志（终端服务的输出进自媒体日志）；stillMs：在干活时多久没动静算卡住；stopMs：停下以后等它应答多久；
+// onTick：看门狗每看一次之后叫一下（测试照它等，不照时间等）；
 // onFarewell：自己收掉时留的话（为什么收、没送出去的），宿主下次开这一条时放在最后
-export function createSession({ id, agent, options = {}, drivers = DRIVERS, onNative = () => {}, onChange = () => {}, onFarewell = () => {}, log = line => console.error(line), stillMs = STILL_MS, stopMs = STOP_MS }) {
+export function createSession({ id, agent, options = {}, drivers = DRIVERS, onNative = () => {}, onChange = () => {}, onFarewell = () => {}, log = line => console.error(line), stillMs = STILL_MS, stopMs = STOP_MS, onTick = () => {} }) {
   const make = drivers[agent];
   if (!make) throw Object.assign(new Error(`${agent} 还不能用对话方式`), { code: 'NO_DRIVER' });
   const items = [], listeners = new Set();
@@ -61,9 +62,8 @@ export function createSession({ id, agent, options = {}, drivers = DRIVERS, onNa
   function watch() {
     const now = Date.now(), dt = now - tickAt;
     tickAt = now;
-    if (phase !== 'run' || stuck || dt > tick * 3) return;
-    quiet += dt;
-    if (quiet >= stillMs) setStuck(true);
+    if (phase === 'run' && !stuck && dt <= tick * 3) { quiet += dt; if (quiet >= stillMs) setStuck(true); }
+    onTick();
   }
   // 收掉这一段（停不下来、你点了重开）：留话给下次开的那一段，页面重新接上原来那段
   function hard(why) {

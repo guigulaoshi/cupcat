@@ -55,7 +55,8 @@ export async function editor() {
     res.writeHead(404); res.end();
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const b = await browser();
+  // 浏览器起不来就把服务也关了：不然它一直开着，测试进程永远退不出去
+  let b; try { b = await browser(); } catch (e) { server.close(); throw e; }
   const base = `http://127.0.0.1:${server.address().port}/vibecut/?doc=/doc.otio&zoom=${ZOOM}`;
   const mouse = (type, x, y, extra = {}) => b.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra });
   const page = {

@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { web, CHROME, sleep, browser } from './browser.mjs';
+import { until } from './until.mjs';
 
 // YouTube、TikTok 的读法（仿的是照真的直播间核对过的结构）：在真浏览器里放一页仿真的弹幕栏，跑插件的读取脚本，看它报给服务的是什么。
 test('插件读 YouTube、TikTok 直播间：发言、付费留言当礼物、在线人数；进场提示不算发言；同一条不报两次', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
@@ -36,7 +37,9 @@ test('插件读 YouTube、TikTok 直播间：发言、付费留言当礼物、�
   await new Promise(r => site.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${site.address().port}`, b = await browser();
   try {
-    const read = async url => { await b.send('Page.navigate', { url }); for (let i = 0; i < 40 && !(await b.run(`(window.sent || []).length > 0`).catch(() => false)); i++) await sleep(100); await sleep(1200); return b.run('window.sent'); };
+    // 读取器每秒报到一次（reader.js）：等它再报一轮——这一轮里该有的都报了，也看得出同一条有没有再报一遍
+    const nextBeat = async () => { const n = await b.run('window.sent.length'); await until(() => b.run(`window.sent.length > ${n}`), '读取器再报到一轮'); };
+    const read = async url => { await b.send('Page.navigate', { url }); await until(() => b.run(`(window.sent || []).length > 0`).catch(() => false), '读取器头一回报到'); await nextBeat(); return b.run('window.sent'); };
     const yt = await read(`${base}/live_chat?v=abc123`);
     assert.deepEqual([yt[0].platform, yt[0].room.id], ['youtube', 'abc123']);
     const ytAll = yt.flatMap(x => x.messages);
@@ -46,7 +49,7 @@ test('插件读 YouTube、TikTok 直播间：发言、付费留言当礼物、�
     assert.deepEqual(await b.run('[window.opened, window.view]'), [1, 'all'], '聊天框从 Top chat 切到 Live chat（所有消息），先打开菜单再点');
     await b.send('Page.navigate', { url: `${base}/1234567` });
     let bili = []; for (let i = 0; i < 60 && bili.flatMap(x => x.messages).length < 2; i++) { await sleep(100); bili = await b.run('window.sent || []').catch(() => []); }
-    await sleep(1200); bili = await b.run('window.sent');
+    await nextBeat(); bili = await b.run('window.sent');
     assert.deepEqual(bili.flatMap(x => x.messages).map(m => [m.externalId, m.author, m.text]), [['bili-d1', '甲', '列表上的'], ['bili-d2', '乙', '列表没画出来的']], 'B站：列表读到的加上往回取补上的，重复的只报一次');
     assert.match((await b.run('window.asked'))[0], /gethistory\?roomid=1234567/);
     // 看直播页面里嵌着的聊天框不带 v（是 /live_chat?continuation=…）：编号从外面那一页取，人数也从外面那一页读
@@ -68,7 +71,8 @@ test('插件替主播点平台自己的按钮：在聊天栏里找到这个人�
   await new Promise(r => site.listen(0, '127.0.0.1', r));
   const b = await browser();
   try {
-    await b.send('Page.navigate', { url: `http://127.0.0.1:${site.address().port}/` }); await sleep(500);
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${site.address().port}/` });
+    await until(() => b.run(`document.readyState === 'complete' && typeof cupcatAct === 'function'`).catch(() => false), '页面和点按钮的脚本载完');
     assert.deepEqual(await b.run(`cupcatAct({ id: 'o1', act: 'mute', author: '捣乱的' }, { chat: '#chat-items' })`), { ok: true });
     assert.deepEqual(await b.run('log'), ['ban', 'ok'], '点了「禁言」又点了「确定」');
     assert.match((await b.run(`cupcatAct({ id: 'o2', act: 'mute', author: '不在这儿的人' }, { chat: '#chat-items' })`)).reason, /找不到这个人的发言/);

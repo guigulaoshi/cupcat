@@ -49,7 +49,7 @@ export function createLiveStore({ db, account = DEFAULT_ACCOUNT, put = records =
     if (!db || !existsSync(db)) return null;
     let d;
     try {
-      d = new DatabaseSync(db, { readOnly: true });
+      d = new DatabaseSync(db, { readOnly: true }); d.exec('PRAGMA busy_timeout = 5000');   // 写库的正锁着时等它放开（见 common/db.mjs open）
       const rows = d.prepare('SELECT e.platform AS source, e.kind, e.body, e.occurred_at, e.count, e.value, u.external_id AS uid, u.name AS author FROM live_events e JOIN lives l ON l.id = e.live_id LEFT JOIN people u ON u.id = e.author_id WHERE l.external_id = ? ORDER BY e.occurred_at, e.id').all(id);
       const out = { comments: [], gifts: [], host: [], viewers: [] };
       for (const r of rows) {
@@ -81,7 +81,7 @@ export function createLiveStore({ db, account = DEFAULT_ACCOUNT, put = records =
     if (!db || !existsSync(db)) return [];
     let d;
     try {
-      d = new DatabaseSync(db, { readOnly: true });
+      d = new DatabaseSync(db, { readOnly: true }); d.exec('PRAGMA busy_timeout = 5000');
       return d.prepare('SELECT external_id, metadata_json FROM lives').all()
         .map(r => { const m = JSON.parse(r.metadata_json || '{}'); return { id: r.external_id, start: m.start, end: m.end || null, lastAt: m.lastAt || m.end || m.start }; })
         .filter(x => Number.isFinite(x.start));

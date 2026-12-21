@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createTerm, sessionEnv } from '../term/term-server.mjs';
 import { createEditProjects, findMainRoot, idOk, matchProject, nameOk } from '../edit/edit-projects.mjs';
+import { until as waitFor } from './until.mjs';
 import { shellOf as shellOfRaw, AUTO_FLAGS } from '../platform/agent/agents.mjs';
 // 终端里开的各家都带全自动开关（下面别的断言看的是去掉它以后的）
 const strip = v => String(v).replace(/ ?--dangerously-(skip-permissions|bypass-approvals-and-sandbox)/g, '');
@@ -111,7 +112,13 @@ test('终端服务：只报了焦点、点击、滚轮之后程序跟着出的�
   const { term, call, until } = await setup();
   const s = () => term.sessions.get('p:测试项目');
   const outAt = async () => (await (await call('/api/sessions')).json()).sessions[0].outAt;
-  const send = async body => { await call('/api/in' + Q, { method: 'POST', body }); await new Promise(r => setTimeout(r, 300)); };
+  // sh 的行编辑会把打进去的字回显出来（认不得的 ESC [ 连同后面一个字换成一声响铃 \x07，再后面的字照写）：回显是这次输入引出的输出，等回显全到了再看算没算新东西
+  const shown = () => Buffer.concat(s().chunks).toString();
+  const send = async body => {
+    const echo = body.replace(/\x1b\[./g, '\x07').replace(/\r$/, ''), from = shown().length;
+    await call('/api/in' + Q, { method: 'POST', body });
+    await waitFor(() => shown().slice(from).includes(echo), `终端回显 ${JSON.stringify(echo)}`);
+  };
   const fresh = () => { s().quiet = 0; s().calm = 0; s().outAt = 0; };
   try {
     await call('/api/open' + Q, { method: 'POST', body: '{}' });

@@ -5,15 +5,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { CHROME, sleep, serve, browser } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
 
-// 拦住地址合 pattern 的接口：hold 扣着（__release() 放行），fail 直接失败
+// 页面只剩在等扣着的 n 条：再过两帧让拿到别的数据后的重画也画完，这时看到的就是「等数据」的样子
+const waiting = async (b, n) => { await waitFor(() => b.run(`__settled(${n})`), `页面只剩在等扣着的 ${n} 条`); await b.run(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`); };
+
+// 拦住地址合 pattern 的接口：hold 扣着（__release() 放行），fail 直接失败。
+// __settled(n)：扣着的已经有 n 条、别的接口都回完了——页面这时只剩在等扣着的数据
 const gate = (pattern, mode, before = '') => `(() => {
   ${before}
   const real = window.fetch.bind(window), re = new RegExp(${JSON.stringify(pattern)}), held = [];
+  let busy = 0;
   window.__release = () => { window.__open = true; held.splice(0).forEach(go => go()); };
+  window.__settled = n => held.length >= n && !busy;
   window.fetch = (u, o) => {
     const path = new URL(typeof u === 'string' ? u : u.url, location.href).pathname;
-    if (!re.test(path) || window.__open) return real(u, o);
+    if (!re.test(path) || window.__open) { busy++; const done = () => { busy--; }; const p = real(u, o); p.then(r => r.clone().arrayBuffer()).then(done, done); return p; }
     if (${JSON.stringify(mode)} === 'fail') return Promise.reject(new TypeError('Failed to fetch'));
     return new Promise((ok, no) => held.push(() => real(u, o).then(ok, no)));
   };
@@ -36,7 +43,7 @@ test('等数据转圈、读失败写「没连上」：数据、直播记录、�
   try {
     // 数据页：汇总那块先转圈，读到了换成三张卡；读失败写没连上，不画「—」
     await visit('/accounts', '^/api/(accounts/stats|lives)$', 'hold', `!!document.querySelector('#sumright .cb-loading')`, 1280, 860, LIST);
-    await sleep(300);
+    await waiting(b, 1);
     assert.ok(await b.run(`!!document.querySelector('#sumright .cb-loading') && !document.querySelector('#sumright .card-num')`), '数据还没回来：转圈，不先画「—」');
     await b.run('__release()');
     await until(`!document.querySelector('#sumright .cb-loading') && !!document.querySelector('#sumright .card-num')`, '数据来了圈要没');
@@ -45,7 +52,7 @@ test('等数据转圈、读失败写「没连上」：数据、直播记录、�
 
     // 日历：先转圈，读到了再画格子，不先画空日历
     await visit('/accounts', '^/api/calendar$', 'hold', `!!document.querySelector('.calbox .calgrid .cb-loading')`, 1280, 860, CAL);
-    await sleep(300);
+    await waiting(b, 1);
     assert.ok(await b.run(`!document.querySelector('.calbox .calgrid .calmonth, .calbox .calgrid table, .calbox .calgrid .days')`) && await b.run(`!!document.querySelector('.calbox .calgrid .cb-loading')`), '日历没读到：只转圈');
     await b.run('__release()');
     await until(`!document.querySelector('.calbox .cb-loading') && document.querySelector('.calbox .calgrid').children.length > 0`, '日历读到了换成格子');
@@ -66,7 +73,7 @@ test('等数据转圈、读失败写「没连上」：数据、直播记录、�
 
     // 剪辑页清单：先转圈；读失败写没连上
     await visit('/edit', '^/api/edit/sessions$', 'hold', `!!document.querySelector('#editlist .cb-loading')`);
-    await sleep(300);
+    await waiting(b, 1);
     assert.ok(await b.run(`!document.querySelector('#editlist .edsec')`), '清单没回来不先画分组');
     await visit('/edit', '^/api/edit/sessions$', 'fail', `!!document.querySelector('#editlist .cb-fail')`);
 

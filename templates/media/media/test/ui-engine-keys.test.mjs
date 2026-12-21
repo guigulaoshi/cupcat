@@ -3,7 +3,8 @@
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { CHROME, sleep } from './browser.mjs';
+import { CHROME } from './browser.mjs';
+import { until } from './until.mjs';
 import { editor, sample, expected } from './engine-page.mjs';
 import { DEFAULT_KEYS, ACTION_NAMES } from '../../../vibecut/engine/web/keys.js';
 
@@ -131,19 +132,21 @@ test('剪辑快捷键：⇧M 到下一个标记，⌥⇧M 到上一个', { skip 
 test('剪辑快捷键：空格播放再按停，L 往前放、J 往回放、K 停', { skip }, async () => {
   await ed.open();
   await ed.key('Space');
-  await sleep(300);
+  await until(async () => await ed.playhead() > 0, '按空格放起来，播放头往前走');
   await ed.key('Space');
   const a = await ed.playhead();
   assert.ok(a > 0, `播放头 ${a}`);
-  await sleep(100);
+  assert.equal(await ed.run('vibecut.rate'), 0);
+  // 播放头每一画面帧走一步：再过两个画面帧还在原地，就是真停了
+  await ed.run('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
   assert.equal(await ed.playhead(), a);
   await ed.key('KeyL');
-  await sleep(200);
+  await until(async () => await ed.playhead() > a, 'L 往前放');
   await ed.key('KeyK');
   const b = await ed.playhead();
   assert.ok(b > a);
   await ed.key('KeyJ');
-  await sleep(200);
+  await until(async () => await ed.playhead() < b, 'J 往回放');
   await ed.key('KeyK');
   assert.ok(await ed.playhead() < b);
 });
