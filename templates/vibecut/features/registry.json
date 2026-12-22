@@ -5,6 +5,7 @@
   "placeholders": {
     "${repo}": "仓库根目录（含 skills/）；所有 entry/check 命令的工作目录",
     "${workspace}": "含 .local/ 的工作区根目录；在 git worktree 里运行时自动向上查找（可用环境变量 VIBECUT_WORKSPACE 覆盖）",
+    "${tool:名/路径}": "本机工具和模型里的文件（清单 engine/tool-dirs.json）：CatBox 里是总目录的 tools/<名>/（工作树里也认主目录那份），没有再看工作区的旧目录（如 .local/audio-tools/<名>）",
     "${home}": "当前用户主目录"
   },
   "statusMeaning": {
@@ -184,7 +185,7 @@
           "name": "deep-filter（DeepFilterNet3 内置）",
           "kind": "model",
           "version": "0.5.6 aarch64-apple-darwin",
-          "path": "${workspace}/.local/audio-tools/deepfilternet3/deep-filter",
+          "path": "${tool:deepfilternet3/deep-filter}",
           "sha256": "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
           "sizeBytes": 27877081,
           "license": "MIT / Apache-2.0",
@@ -257,13 +258,13 @@
           "name": "ClearerVoice",
           "kind": "python-venv",
           "version": "clearvoice 0.1.2 / torch 2.15.0 / Python 3.12",
-          "path": "${workspace}/.local/audio-tools/clearvoice/venv/bin/python",
+          "path": "${tool:clearvoice/venv/bin/python}",
           "license": "Apache-2.0"
         },
         {
           "name": "MossFormer2_SE_48K",
           "kind": "model",
-          "path": "${workspace}/.local/audio-tools/clearvoice/checkpoints/MossFormer2_SE_48K/last_best_checkpoint.pt",
+          "path": "${tool:clearvoice/checkpoints/MossFormer2_SE_48K/last_best_checkpoint.pt}",
           "sha256": "03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6",
           "sizeBytes": 221552019,
           "license": "Apache-2.0"
@@ -306,7 +307,7 @@
       ],
       "entry": {
         "kind": "cli",
-        "command": "python3 templates/vibecut/scripts/plan-speech-pauses.py ORIGINAL.wav PROCESSED.wav --model ${workspace}/.local/ai-cut/models/silero-vad-6.2.0.jit --fps 30 --output PLAN.json [--guard 0.08 --minimum 0.27]"
+        "command": "python3 templates/vibecut/scripts/plan-speech-pauses.py ORIGINAL.wav PROCESSED.wav --model ${tool:silero-vad/silero-vad-6.2.0.jit} --fps 30 --output PLAN.json [--guard 0.08 --minimum 0.27]"
       },
       "inputs": [
         "对齐的未处理人声 stem 与剪后人声 mix"
@@ -318,7 +319,7 @@
         {
           "name": "Silero VAD 6.2.0（TorchScript）",
           "kind": "model",
-          "path": "${workspace}/.local/ai-cut/models/silero-vad-6.2.0.jit",
+          "path": "${tool:silero-vad/silero-vad-6.2.0.jit}",
           "sha256": "e1122837f4154c511485fe0b9c64455f7b929c96fbb8d79fbdb336383ebd3720",
           "sizeBytes": 2272526,
           "license": "MIT"
@@ -337,7 +338,7 @@
         "command": [
           "python3",
           "-c",
-          "import numpy, torch; torch.jit.load('${workspace}/.local/ai-cut/models/silero-vad-6.2.0.jit', map_location='cpu'); print('silero vad loads, torch', torch.__version__)"
+          "import numpy, torch; torch.jit.load('${tool:silero-vad/silero-vad-6.2.0.jit}', map_location='cpu'); print('silero vad loads, torch', torch.__version__)"
         ],
         "timeoutSeconds": 120
       },
@@ -498,7 +499,7 @@
       ],
       "entry": {
         "kind": "command",
-        "command": "whisper-cli -m ${workspace}/.local/media/models/ggml-large-v3-turbo-q5_0.bin -f IN.wav -l zh -otxt -of OUT -nt"
+        "command": "whisper-cli -m ${tool:whisper-ggml/ggml-large-v3-turbo-q5_0.bin} -f IN.wav -l zh -otxt -of OUT -nt"
       },
       "inputs": [
         "16k/48k WAV"
@@ -517,7 +518,7 @@
         {
           "name": "ggml-large-v3-turbo-q5_0",
           "kind": "model",
-          "path": "${workspace}/.local/media/models/ggml-large-v3-turbo-q5_0.bin",
+          "path": "${tool:whisper-ggml/ggml-large-v3-turbo-q5_0.bin}",
           "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
           "sizeBytes": 574041195,
           "license": "MIT",
@@ -548,7 +549,7 @@
       ],
       "entry": {
         "kind": "command",
-        "command": "${workspace}/.local/audio-tools/funasr/venv/bin/python ${workspace}/.local/audio-tools/funasr/asr.py IN.wav [起秒 止秒]"
+        "command": "${tool:funasr/venv/bin/python} ${tool:funasr/asr.py} IN.wav [起秒 止秒]"
       },
       "inputs": [
         "任意音视频（脚本内转 16k 单声道）"
@@ -572,11 +573,11 @@
         {
           "name": "paraformer-zh + fsmn-vad",
           "kind": "model",
-          "path": "${workspace}/.local/audio-tools/funasr/models",
+          "path": "${tool:funasr/models}",
           "note": "约 958MB，首次运行从 ModelScope 下载"
         }
       ],
-      "setup": "python3.12 -m venv .local/audio-tools/funasr/venv，装 funasr、modelscope、torch、torchaudio；asr.py 把 MODELSCOPE_CACHE 指向 models/",
+      "setup": "python3.12 -m venv ${tool:funasr}/venv，装 funasr、modelscope、torch、torchaudio；asr.py 把 MODELSCOPE_CACHE 指向 models/",
       "check": null,
       "limits": [
         "从句中切进去、没有上下文时，快读的字容易听错；判断重复用包含前后几秒的整段",
@@ -602,7 +603,7 @@
       ],
       "entry": {
         "kind": "cli",
-        "command": "${workspace}/.local/audio-tools/fish-s2/venv/bin/mlx-speech tts --model ${workspace}/.local/audio-tools/fish-s2/model --text 文本 --reference-audio REF.wav --reference-text 参考音准确文本 --language Chinese -o OUT.wav",
+        "command": "${tool:fish-s2/venv/bin/mlx-speech} tts --model ${tool:fish-s2/model} --text 文本 --reference-audio REF.wav --reference-text 参考音准确文本 --language Chinese -o OUT.wav",
         "python": "import mlx_speech; model = mlx_speech.tts.load(MODEL_DIR)"
       },
       "inputs": [
@@ -617,13 +618,13 @@
           "name": "mlx-speech",
           "kind": "python-venv",
           "version": "mlx-speech 0.5.6 / mlx 0.32.4 / Python 3.13",
-          "path": "${workspace}/.local/audio-tools/fish-s2/venv/bin/mlx-speech",
+          "path": "${tool:fish-s2/venv/bin/mlx-speech}",
           "license": "MIT"
         },
         {
           "name": "Fish Audio S2 Pro MLX int8",
           "kind": "model",
-          "path": "${workspace}/.local/audio-tools/fish-s2/model/model.safetensors",
+          "path": "${tool:fish-s2/model/model.safetensors}",
           "sha256": "98cc58881489808dbe46e2def8dc2a34ccd03352f19aa33785b45f60a39685e2",
           "sizeBytes": 4847255597,
           "license": "Fish Audio Research License（非商业）"
@@ -631,7 +632,7 @@
         {
           "name": "Fish S2 codec-mlx",
           "kind": "model",
-          "path": "${workspace}/.local/audio-tools/fish-s2/model/codec-mlx/model.safetensors",
+          "path": "${tool:fish-s2/model/codec-mlx/model.safetensors}",
           "sha256": "543445a2ebc5224d2af5956d422f88c2cd21f4018c1a26d81b51ec231bb630f2",
           "sizeBytes": 1874070622,
           "license": "Fish Audio Research License（非商业）"
@@ -640,7 +641,7 @@
       "setup": "已装；重装需联网下载约 6.7GB，先问用户",
       "check": {
         "command": [
-          "${workspace}/.local/audio-tools/fish-s2/venv/bin/mlx-speech",
+          "${tool:fish-s2/venv/bin/mlx-speech}",
           "tts",
           "--help"
         ],
@@ -672,7 +673,7 @@
       ],
       "entry": {
         "kind": "cli",
-        "command": "TORCH_HOME=${workspace}/.local/audio-tools/torch ${workspace}/.local/audio-tools/venv/bin/demucs -n htdemucs --two-stems=vocals -o OUTDIR SONG.wav"
+        "command": "TORCH_HOME=${tool:demucs} ${tool:demucs/venv/bin/demucs} -n htdemucs --two-stems=vocals -o OUTDIR SONG.wav"
       },
       "inputs": [
         "歌曲音频"
@@ -685,13 +686,13 @@
           "name": "demucs",
           "kind": "python-venv",
           "version": "demucs 4.0.1 / torch 2.8.0 / Python 3.9（系统 site-packages）",
-          "path": "${workspace}/.local/audio-tools/venv/bin/demucs",
+          "path": "${tool:demucs/venv/bin/demucs}",
           "license": "MIT"
         },
         {
           "name": "htdemucs 权重",
           "kind": "model",
-          "path": "${workspace}/.local/audio-tools/torch/hub/checkpoints/955717e8-8726e21a.th",
+          "path": "${tool:demucs/hub/checkpoints/955717e8-8726e21a.th}",
           "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
           "sizeBytes": 84141911,
           "license": "MIT"
@@ -700,7 +701,7 @@
       "setup": "已装；缺失时 python3 -m venv 后 pip install demucs==4.0.1，首次运行下载权重到 TORCH_HOME",
       "check": {
         "command": [
-          "${workspace}/.local/audio-tools/venv/bin/demucs",
+          "${tool:demucs/venv/bin/demucs}",
           "--help"
         ],
         "timeoutSeconds": 120
@@ -870,7 +871,7 @@
         {
           "name": "BiRefNet-portrait",
           "kind": "model",
-          "path": "${workspace}/.local/cover-matting/models/BiRefNet-portrait/model.safetensors",
+          "path": "${tool:birefnet-portrait/model.safetensors}",
           "sha256": "4a4eb3a5469b75f0cccaec6772c22fc30e6c12ed429c2c0ba71b43e3d8d97182",
           "sizeBytes": 884878856,
           "license": "MIT"
@@ -886,7 +887,7 @@
           "path": "${workspace}/.local/video-fx/venv"
         }
       ],
-      "setup": "模型已下载；视频脚本环境：python3.12 -m venv .local/video-fx/venv 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图（2026-11-28 封面）：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前；2026-11-28 补装 transformers 4.57、kornia 0.9，去掉了 numpy）。运行用 .local/audio-tools/clearvoice/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
+      "setup": "模型已下载；视频脚本环境：python3.12 -m venv .local/video-fx/venv 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图（2026-11-28 封面）：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前；2026-11-28 补装 transformers 4.57、kornia 0.9，去掉了 numpy）。运行用 ${tool:clearvoice}/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
       "check": null,
       "limits": [
         "不用于替换真人底图（封面真人保持原帧像素）",

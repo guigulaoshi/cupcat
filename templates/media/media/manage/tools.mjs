@@ -9,6 +9,7 @@ import { readVideoRecords } from '../common/db.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { sizeOf } from '../common/disk.mjs';
 import { secretsDir } from '../common/paths.mjs';
+import { catboxRoot, toolPath } from '../../../vibecut/engine/tools/tool-dirs.mjs';
 
 const HOME = homedir();
 const h = p => path.join(HOME, p);
@@ -36,33 +37,34 @@ const list = p => readdir(p).then(n => n.filter(x => !x.startsWith('.')), () => 
 export const SIDES = ['剪辑工具', '其他工具', '缓存', '视频数据', '自媒体数据'];
 const VIBECUT_MODELS = new URL('../../../vibecut/engine/models.json', import.meta.url).pathname, VIBECUT_PLUGINS = new URL('../../../vibecut/engine/plugins/', import.meta.url).pathname;
 const KINDS = ['模型', '命令行工具', '程序', '剪辑', '自媒体', '视频项目', '原本', '直播', '设置', '密钥', '素材', '没在用'];
-export async function scanTools({ repo, skill, runtime, recordDir, liveModel, obsDir = h('Movies'), db, secrets = secretsDir() }) {
+// catbox：CatBox 总目录（'' 表示不在 CatBox）；剪辑的工具和模型在 CatBox 里放总目录 tools/<名>/，不在放 repo 的旧目录（规则见 vibecut 的 tool-dirs.mjs）
+export async function scanTools({ repo, skill, runtime, recordDir, liveModel, obsDir = h('Movies'), db, secrets = secretsDir(), catbox = catboxRoot() }) {
   const groups = [];
   const push = (side, kind, item) => { let g = groups.find(x => x.side === side && x.name === kind); if (!g) groups.push(g = { side, name: kind, items: [] }); g.items.push(item); };
   const add = async (side, kind, name, use, p, keep) => { if (await exists(p)) push(side, kind, { name, use, path: p, size: await sizeOf(p), at: await mtime(p), ...(keep ? { keep } : {}) }); };
   const local = path.join(repo, '.local');
-  const R = f => path.join(runtime, f), S = f => path.join(secrets, f), L = f => path.join(local, f), app = f => path.join(HOME, 'Library', 'Application Support', f);
+  const T = rel => toolPath(rel, { root: catbox, workspaces: [repo] }), R = f => path.join(runtime, f), S = f => path.join(secrets, f), L = f => path.join(local, f), app = f => path.join(HOME, 'Library', 'Application Support', f);
 
   // —— 剪辑工具 ——
   for (const f of await list(h('.cache/whisper'))) await add('剪辑工具', '模型', f, fileUse(f), h(`.cache/whisper/${f}`));
-  for (const f of await list(L('ai-cut/models'))) await add('剪辑工具', '模型', f, fileUse(f), L(`ai-cut/models/${f}`));
-  await add('剪辑工具', '模型', 'BiRefNet-portrait', '人像抠像', L('cover-matting/models/BiRefNet-portrait'));
-  await add('剪辑工具', '模型', 'ClearVoice（MossFormer2）', '风声、换气多时的降噪', L('audio-tools/clearvoice'));
-  await add('剪辑工具', '模型', 'DeepFilterNet3', '口播降噪（平常用这个）', L('audio-tools/deepfilternet3'));
-  await add('剪辑工具', '模型', 'FunASR', '直播转写、剪辑逐字转写', L('audio-tools/funasr'));
-  await add('剪辑工具', '模型', 'Fish Speech S2', '语音合成', L('audio-tools/fish-s2'));
+  for (const f of await list(T('silero-vad'))) if (f !== 'tool.json') await add('剪辑工具', '模型', f, fileUse(f), path.join(T('silero-vad'), f));
+  await add('剪辑工具', '模型', 'BiRefNet-portrait', '人像抠像', T('birefnet-portrait'));
+  await add('剪辑工具', '模型', 'ClearVoice（MossFormer2）', '风声、换气多时的降噪', T('clearvoice'));
+  await add('剪辑工具', '模型', 'DeepFilterNet3', '口播降噪（平常用这个）', T('deepfilternet3'));
+  await add('剪辑工具', '模型', 'FunASR', '直播转写、剪辑逐字转写', T('funasr'));
+  await add('剪辑工具', '模型', 'Fish Speech S2', '语音合成', T('fish-s2'));
   await add('剪辑工具', '程序', 'Codex（剪辑专用）', '剪辑里生图、改图', L('ai-cut/tools'));
   await add('剪辑工具', '程序', '视频特效环境', '抠像、特效', L('video-fx'));
   await add('剪辑工具', '程序', '剪辑的 OTIO 检查环境', '测试里用官方 OpenTimelineIO 读回剪辑的工程', L('vibecut/otio-venv'));
-  // 剪辑插件要的模型（engine/models.json，路径从仓库根算起）：上面没登记到的补上，写明哪几个插件用
+  // 剪辑插件要的模型（engine/models.json，写 tool 的照工具目录找，写 path 的从仓库根算起）：上面没登记到的补上，写明哪几个插件用
   const users = new Map();
   for (const d of await list(VIBECUT_PLUGINS)) {
     const m = await readJson(path.join(VIBECUT_PLUGINS, d, 'plugin.json'), null);
     for (const id of Array.isArray(m?.models) ? m.models : []) users.set(id, [...(users.get(id) || []), m.name || d]);
   }
   for (const m of (await readJson(VIBECUT_MODELS, [])) || []) {
-    const p = path.join(repo, m.path || '');
-    if (!m.path || groups.some(g => g.items.some(i => p === i.path || p.startsWith(i.path + path.sep)))) continue;
+    const p = m.tool ? T(m.tool) : path.join(repo, m.path || '');
+    if (!(m.tool || m.path) || groups.some(g => g.items.some(i => p === i.path || p.startsWith(i.path + path.sep)))) continue;
     await add('剪辑工具', '模型', m.name || m.id, `剪辑${(users.get(m.id) || []).map(x => `「${x}」`).join('')}`, p);
   }
 

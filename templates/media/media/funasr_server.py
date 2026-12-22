@@ -1,7 +1,7 @@
 # 直播转写（FunASR）：常驻的本机小服务，模型只加载一次。主播几乎只讲中文，FunASR 认中文更准。
 # local.mjs 起它：python funasr_server.py <端口>；只听 127.0.0.1。
 # POST /inference，请求体就是一段 16k 单声道 PCM WAV（切好的一句话），回 {"text": "..."}；GET / 回 ok（等它起来用）。
-# 模型：paraformer-zh（本机那份 seaco paraformer large）加标点 ct-punc-c，和剪辑查重复用的是同一份（.local/audio-tools/funasr/models）。
+# 模型：paraformer-zh（本机那份 seaco paraformer large）加标点 ct-punc-c，和剪辑查重复用的是同一份（FunASR 工具目录的 models/，CatBox 里是总目录 tools/funasr/models）。
 # 声音只在内存里过一遍，不落盘。
 import io, json, os, sys, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

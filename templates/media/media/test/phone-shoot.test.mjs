@@ -12,7 +12,7 @@ const H = 3600e3, M = 60e3;
 test('记「看过」：每次显示记一个时刻，记在那条视频的 .catbox/shoots.json', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'shoot-'));
   try {
-    await markShow(dir, 2000); await markShow(dir, 1000);
+    await Promise.all([markShow(dir, 2000), markShow(dir, 1000)]);
     assert.deepEqual(await readShows(dir), [1000, 2000]);
     assert.ok(JSON.parse(await readFile(path.join(dir, '.catbox', 'shoots.json'), 'utf8')).shows);
   } finally { await rm(dir, { recursive: true, force: true }); }
@@ -88,6 +88,32 @@ test('手机插着：新录好的（大小不再变、录完一分钟以上）�
     await call('p1'); assert.equal(got.code, 200); assert.equal((await readShows(dirB)).at(-1), now);
     await call('p9'); assert.equal(got.code, 404);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('两台手机同名同大小的不同视频分别保存，服务重启后也不重复导入', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'shoot-collision-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const videosDir = path.join(root, 'videos'), inboxDir = path.join(root, 'inbox');
+  const project = path.join(videosDir, '甲'), imported = path.join(project, 'sources', '手机');
+  const now = 100 * H, end = now - 5 * M;
+  await markShow(project, now - 10 * M);
+  const exec = async (program, a) => {
+    if (a[0] === 'devices') return 'SER1\tdevice\nSER2\tdevice\n';
+    if (a[2] === 'shell') return `${end / 1000} 3 /sdcard/DCIM/Camera/片段.mp4\n`;
+    if (a[2] === 'pull') { await writeFile(a[5], a[1] === 'SER1' ? 'aaa' : 'bbb'); return ''; }
+    if (program === 'ffprobe') return '10\n';
+    throw new Error('没有这个命令');
+  };
+  const make = () => createPhoneShoot({ videosDir, inboxDir, exec, log: () => {}, now: () => now });
+  const first = make();
+  await first.poll();
+  await first.poll();
+  assert.equal(await readFile(path.join(imported, '片段.mp4'), 'utf8'), 'aaa');
+  assert.equal(await readFile(path.join(imported, '片段-2.mp4'), 'utf8'), 'bbb');
+  const restarted = make();
+  await restarted.poll();
+  await restarted.poll();
+  assert.deepEqual((await readdir(imported)).sort(), ['片段-2.mp4', '片段.mp4']);
 });
 
 test('手机钥匙从局域网进来能存提词稿、报拍摄时段', () => {

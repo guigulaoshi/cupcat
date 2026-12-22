@@ -28,7 +28,11 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-DEFAULT_MODEL = ".local/media/models/ggml-large-v3-turbo-q5_0.bin"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tool_dirs import tool_path  # noqa: E402
+
+# CatBox 里在总目录 tools/whisper-ggml/，脱离 CatBox 在当前目录的 .local/media/models/（规则见 tool_dirs.py）
+DEFAULT_MODEL = str(tool_path("whisper-ggml/ggml-large-v3-turbo-q5_0.bin", workspace=os.getcwd()))
 
 
 def run(cmd):

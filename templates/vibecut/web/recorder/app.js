@@ -256,6 +256,11 @@ window.addEventListener('message', e => {
     applyLangText();
     if (recorderReady) paint();
   }
+  if (e.data?.catbox === 'shown' && typeof e.data.on === 'boolean') {
+    window.__cupcatAsleep = !e.data.on;
+    if (e.data.on) window.cupcatWake?.();
+    else void window.cupcatSleep?.();
+  }
 });
 applyLangText();
 const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -378,7 +383,7 @@ async function openMedia() {
   })().finally(() => { opening = null; if (window.__cupcatAsleep || document.hidden) closeMedia(); });
   return opening;
 }
-// 摄像头旋转（0/90/180/270°）与构图（缩放、拖拽平移）：按摄像头名记住，预览与录制共用同一套几何计算（预览仅在最外层左右镜像，保证竖直方向和构图一致）
+// 摄像头旋转（0/90/180/270°）与构图（缩放、拖拽平移）：按摄像头名记住，预览与录制共用同一套几何计算（预览不镜像，框里看到的就是录下来的，拍屏幕、拍字都是正的）
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const finder = $('stage').querySelector('.finder');
 let camKey = 'default', frame = { rot: 0, zoom: 1, panX: 0, panY: 0 };
@@ -415,7 +420,7 @@ function applyFrame() {
   finder.classList.add('framed');
   finder.classList.toggle('pannable', !busy() && (L.maxX > 0.5 || L.maxY > 0.5));
   v.style.width = L.w + 'px'; v.style.height = L.h + 'px';
-  v.style.transform = `translate(-50%, -50%) scaleX(-1) translate(${L.dx}px, ${L.dy}px) rotate(${frame.rot}deg)`;
+  v.style.transform = `translate(-50%, -50%) translate(${L.dx}px, ${L.dy}px) rotate(${frame.rot}deg)`;
 }
 function paint() {
   const b = busy();
@@ -435,7 +440,8 @@ $('shape-tall').onclick = () => { if (busy()) return; shape = 'tall'; store('rec
 $('cam').onclick = () => { if (busy()) return; camOn = !camOn; store('recorder-cam', camOn ? 'on' : 'off'); void openMedia(); };
 $('camera').onchange = () => { if (busy()) return; store('recorder-camera', $('camera').value); void openMedia(); };
 $('mic').onchange = () => { if (busy()) return; store('recorder-mic', $('mic').value); void openMedia(); };
-$('rotate').onclick = () => { if (busy() || !camOn) return; frame.rot = (frame.rot + 90) % 360; frame.panX = 0; frame.panY = 0; saveFrame(); applyFrame(); };
+// 转 90° 画面横竖对调，取景框（也就是录出来的画幅）跟着横竖对调，整个画面都在框里，不被裁掉一大半
+$('rotate').onclick = () => { if (busy() || !camOn) return; frame.rot = (frame.rot + 90) % 360; frame.panX = 0; frame.panY = 0; saveFrame(); shape = shape === 'tall' ? 'wide' : 'tall'; store('recorder-shape', shape); paint(); };
 $('cam-zoom').addEventListener('input', e => { if (busy() || !camOn) return; frame.zoom = clamp(Number(e.target.value) || 1, 1, 3); saveFrame(); applyFrame(); });
 $('frame-reset').onclick = () => { if (busy() || !camOn) return; frame = { rot: 0, zoom: 1, panX: 0, panY: 0 }; saveFrame(); applyFrame(); };
 let drag = null;
@@ -451,8 +457,8 @@ finder.addEventListener('pointerdown', e => {
 });
 finder.addEventListener('pointermove', e => {
   if (!drag || e.pointerId !== drag.id) return;
-  // 预览外层左右镜像（scaleX(-1)），所以向右拖画面时实际平移量 dx 减小
-  if (drag.maxX > 0.5) frame.panX = clamp(drag.panX - (e.clientX - drag.x) / drag.maxX, -1, 1);
+  // 画面跟着手走：往右拖，画面往右挪
+  if (drag.maxX > 0.5) frame.panX = clamp(drag.panX + (e.clientX - drag.x) / drag.maxX, -1, 1);
   if (drag.maxY > 0.5) frame.panY = clamp(drag.panY + (e.clientY - drag.y) / drag.maxY, -1, 1);
   applyFrame();
 });

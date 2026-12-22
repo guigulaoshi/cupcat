@@ -98,6 +98,10 @@
       "name": "终端服务",
       "port": 4359,
       "command": "zsh {template}/media/scripts/start.sh term"
+    },
+    {
+      "name": "录音室",
+      "port": 64979
     }
   ],
   "list": "node {template}/media/bin/videos.mjs",

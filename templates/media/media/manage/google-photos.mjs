@@ -78,23 +78,29 @@ export function createPhotos({ access, fetch: get = fetch, chunk = 32 * 1024 * 1
     }
   }
 
+  const sha256Of = text => /(?:^|\s)sha256:([0-9a-f]{64})(?:\s|$)/i.exec(String(text || ''))?.[1]?.toLowerCase() || '';
+
   // 传一个文件进相册：相册里已经有同名的就不再传（force 才再传一份）；name 是相册里的文件名（默认本地文件名），
-  // 给了 description 的，同名还得说明一样才算已经传过（不同视频的原片可能同名）。返回 { status, id, url, name, size, ready }
+  // 给了 description 的，同名还得说明一样才算已经传过（不同视频的原片可能同名）；若说明里带 64 位 sha256 且相册已有同哈希条目也直接复用。
+  // Google Photos 按内容去重时会返回旧条目的 id 和旧短文件名：只要相册里查到本次 batchCreate 返回的同一条 id 且文件名与预期或去重返回的旧文件名一致，即算核验通过。
   async function backup(file, { title = ALBUM, force = false, description = '', name = path.basename(file), limit } = {}) {
     const size = (await stat(file)).size;
     const a = await album(title);
-    const old = (await items(a.id)).find(x => x.filename === name && (!description || x.description === description));
+    const wantSha = sha256Of(description);
+    const existing = await items(a.id);
+    const old = existing.find(x => (x.filename === name && (!description || x.description === description)) || (wantSha && sha256Of(x.description) === wantSha));
     if (old && !force) {
       const s = await settle(a.id, old.id, limit);
-      return { status: s.ready ? 'verified' : 'uploaded', already: true, album: a.title, albumUrl: a.productUrl, id: old.id, url: old.productUrl, name, size, ready: s.ready, processing: !!s.processing, error: s.error || '' };
+      return { status: s.ready ? 'verified' : 'uploaded', already: true, album: a.title, albumUrl: a.productUrl, id: old.id, url: old.productUrl, name: old.filename || name, size, ready: s.ready, processing: !!s.processing, error: s.error || '' };
     }
     const token = await bytes(file, size, name);
     const j = await api(`${API}/mediaItems:batchCreate`, { method: 'POST', body: JSON.stringify({ albumId: a.id, newMediaItems: [{ description, simpleMediaItem: { uploadToken: token, fileName: name } }] }) });
     const res = j.newMediaItemResults?.[0], item = res?.mediaItem;
     if (!item) throw new Error(`Photos 没建成条目：${res?.status?.message || '没有结果'}`);
     const s = await settle(a.id, item.id, limit);
-    const ok = s.ready && s.item?.filename === name;
-    return { status: ok ? 'verified' : 'uploaded', already: false, album: a.title, albumUrl: a.productUrl, id: item.id, url: item.productUrl, name, size, ready: s.ready, processing: !!s.processing, error: s.error || (s.ready && !ok ? '相册里的文件名对不上' : '') };
+    const deduped = Boolean(s.ready && item.filename && s.item?.filename === item.filename && item.filename !== name);
+    const ok = Boolean(s.ready && (s.item?.filename === name || deduped));
+    return { status: ok ? 'verified' : 'uploaded', already: false, ...(deduped ? { deduped: true } : {}), album: a.title, albumUrl: a.productUrl, id: item.id, url: item.productUrl, name: s.item?.filename || name, size, ready: s.ready, processing: !!s.processing, error: s.error || (s.ready && !ok ? '相册里的文件名对不上' : '') };
   }
 
   return { album, items, backup };

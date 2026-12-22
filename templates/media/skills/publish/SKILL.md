@@ -32,7 +32,8 @@ description: 多平台视频发布流程：含发布前核对、标题与标签�
 
 ### 成片
 
-- 锁定当前成片版本，不凭文件编号猜版本。`final/` 布局和交付清单见 [vibecut](../../../vibecut/SKILL.md)。
+- 锁定当前成片版本，不凭文件编号猜版本。发的成片只用剪辑命令行 `deliver` 交付到 `final/` 的那份（[vibecut](../../../vibecut/SKILL.md)「导出与交付」），不手工处理 `final/`，不拿 `export` 的导出或 `drafts/` 里的待审稿顶替。
+- 每个要传的成片上传前跑 `node templates/vibecut/engine/tools/cli.mjs verify videos/<项目>/project/剪辑[.<版本>].otio videos/<项目>/final/<成片>.mp4`：零退出才传；不过（工程导出后改过，包括用户在剪辑页自己改的；没有版本标记；读不出）就用 `deliver` 重新交付、给用户看过再发。前台用 human 往文件选择框填 `final/` 路径时有上传钩子（`templates/media/media/bin/final-guard.mjs`）兜底照样核对，没过直接拦下。
 - 需要多语言版本时，对应语言版本须经用户认可后才上传填表、建定时稿，不拿未认可版本顶替，也不为赶时间擅自改成即时发布。
 - 成片锁定后，备份（见 [backup](../backup/SKILL.md)）和各平台上传可并行，一路卡住不挡其余；同一目标只由一个执行者做。
 

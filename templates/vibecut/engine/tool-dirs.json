@@ -1,0 +1,13 @@
+{
+  "about": "剪辑要的本机工具和模型各在哪。在 CatBox 里统一放总目录的 tools/<名>/（工作树里跑也认主目录那份）；脱离 CatBox 时放工作区的 legacy 目录。legacyParts 是工具里某一部分在旧布局里另放的地方。JS 由 engine/tools/tool-dirs.mjs、Python 由 scripts/tool_dirs.py 读这份。",
+  "tools": {
+    "deepfilternet3": { "name": "DeepFilterNet3", "kind": "model", "use": "口播降噪", "legacy": ".local/audio-tools/deepfilternet3" },
+    "clearvoice": { "name": "ClearVoice（MossFormer2）", "kind": "model", "use": "声音降噪", "legacy": ".local/audio-tools/clearvoice" },
+    "demucs": { "name": "Demucs htdemucs", "kind": "model", "use": "人声分离", "legacy": ".local/audio-tools/torch", "legacyParts": { "venv": ".local/audio-tools/venv" } },
+    "funasr": { "name": "FunASR", "kind": "model", "use": "语音转文字", "legacy": ".local/audio-tools/funasr" },
+    "fish-s2": { "name": "Fish Speech S2", "kind": "model", "use": "文字转语音", "legacy": ".local/audio-tools/fish-s2" },
+    "silero-vad": { "name": "Silero VAD", "kind": "model", "use": "找人声（剪辑切句）", "legacy": ".local/ai-cut/models" },
+    "whisper-ggml": { "name": "Whisper（ggml）", "kind": "model", "use": "核字幕、逐字转写", "legacy": ".local/media/models" },
+    "birefnet-portrait": { "name": "BiRefNet-portrait", "kind": "model", "use": "人像抠像", "legacy": ".local/cover-matting/models/BiRefNet-portrait" }
+  }
+}

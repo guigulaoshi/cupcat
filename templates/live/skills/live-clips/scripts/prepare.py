@@ -54,6 +54,26 @@ def find_media_chat(d, depth=3):
     return None
 
 
+def catbox_root(start=HERE):
+    """CatBox 总目录：往上最外层带 platform/tools.json 的（工作树里也落到主目录）；不在 CatBox 里回 None。"""
+    hit, d = None, os.path.abspath(start)
+    while True:
+        if os.path.isfile(os.path.join(d, 'platform', 'tools.json')):
+            hit = d
+        if os.path.dirname(d) == d:
+            return hit
+        d = os.path.dirname(d)
+
+
+def whisper_model(name='ggml-large-v3-turbo-q5_0.bin'):
+    """Whisper 模型：CatBox 里在总目录 tools/whisper-ggml/，没有再看主目录 .local/media/models/（和剪辑模板的 tool-dirs.json 同一规则）。"""
+    root = catbox_root()
+    fresh = os.path.join(root, 'tools', 'whisper-ggml', name) if root else None
+    if fresh and os.path.exists(fresh):
+        return fresh
+    return os.path.join(main_root(), '.local/media/models', name)
+
+
 def main_root():
     """自媒体对话目录（和 media/common/paths.mjs 的 findMainRoot 同一找法）：CUPCAT_MAIN_ROOT 优先；
     否则在 Git 仓库的 chats/ 下找用 media 模板的对话（从工作树里跑也落到主目录那份）；找不到用仓库根。"""
@@ -122,7 +142,7 @@ def build_audio(live, out):
 
 def transcribe(wav, base):
     if not os.path.exists(base + '.json'):
-        model = os.environ.get('CUPCAT_WHISPER_MODEL') or os.path.join(main_root(), '.local/media/models/ggml-large-v3-turbo-q5_0.bin')
+        model = os.environ.get('CUPCAT_WHISPER_MODEL') or whisper_model()
         # -mc 0：不带上文，碎段之间的静音里少编、少复读
         sh('whisper-cli', '-m', model, '-l', 'zh', '-t', '8', '-mc', '0', '--prompt', WHISPER_PROMPT, '-oj', '-of', base, '-f', wav)
     segs = []

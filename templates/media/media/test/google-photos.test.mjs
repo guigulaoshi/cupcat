@@ -66,6 +66,44 @@ test('Photos：能指定相册里的文件名；给了说明的，同名还得�
   assert.equal(fake.items.length, 2);
 });
 
+test('Photos：原片曾用短文件名传过，按长文件名再传时 Google Photos 去重返回旧短文件名也能核验通过；同 64 位 sha256 提前跳过', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'photos-dedup-'));
+  const file = path.join(dir, 'clip.mov');
+  await writeFile(file, Buffer.from('same-video-bytes'));
+  const sha = 'a'.repeat(64);
+  const albums = [{ id: 'a1', title: '网红', productUrl: 'https://photos/album' }];
+  // 模拟相册里已有一条之前用短文件名 clip.mov 传过的记录
+  const items = [{ id: 'm_old', filename: 'clip.mov', description: '旧说明', productUrl: 'https://photos/old', albumId: 'a1', mediaMetadata: { video: { status: 'READY' } } }];
+  let uploads = 0;
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url), h = init.headers || {};
+    if (u.pathname === '/v1/albums') return json({ albums });
+    if (u.pathname === '/v1/uploads') { uploads++; return new Response('', { headers: { 'x-goog-upload-url': 'https://up/s', 'x-goog-upload-chunk-granularity': '4' } }); }
+    if (url === 'https://up/s') return new Response(h['X-Goog-Upload-Command'].includes('finalize') ? 'TOK' : '');
+    if (u.pathname === '/v1/mediaItems:batchCreate') {
+      // Google Photos 按内容去重返回旧条目的 id 与短文件名 clip.mov
+      return json({ newMediaItemResults: [{ status: { message: 'Success' }, mediaItem: items[0] }] });
+    }
+    if (u.pathname === '/v1/mediaItems:search') return json({ mediaItems: items });
+    throw new Error(`没想到的请求 ${url}`);
+  };
+  const p = createPhotos({ access: async () => 'x', fetch, chunk: 8, wait: async () => {} });
+  const r = await p.backup(file, { name: '示例视频-sources-clip.mov', description: `示例视频 sources/clip.mov sha256:${sha}` });
+  assert.equal(r.status, 'verified');
+  assert.equal(r.ready, true);
+  assert.equal(r.deduped, true);
+  assert.equal(r.name, 'clip.mov');
+  assert.equal(r.id, 'm_old');
+  assert.equal(uploads, 1);
+
+  // 若旧条目说明里已带同一 64 位 sha256，再次用新名字传会直接命中 already，不再上传
+  items[0].description = `示例视频 sources/clip.mov sha256:${sha}`;
+  const again = await p.backup(file, { name: '另一个名字.mov', description: `另一个项目 sources/clip.mov sha256:${sha}` });
+  assert.equal(again.status, 'verified');
+  assert.equal(again.already, true);
+  assert.equal(uploads, 1);
+});
+
 test('Photos：谷歌还在转码也算传好了；相册里看不到、或者谷歌报处理失败，才算没核验完', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'photos-'));
   const file = path.join(dir, 'a.mp4');

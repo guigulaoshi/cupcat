@@ -1,0 +1,18 @@
+{
+  "id": "loudness",
+  "name": "响度",
+  "version": "1.0.1",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "audio": { "rate": 48000 },
+  "apply": "sound",
+  "refuse": ["loudness"],
+  "params": {
+    "lufs": { "type": "float", "default": -14, "min": -30, "max": -5, "name": "目标响度（LUFS-I）" },
+    "tp": { "type": "float", "default": -1, "min": -6, "max": 0, "name": "真峰值上限（dBTP）" }
+  },
+  "license": "LGPL-2.1-or-later (FFmpeg)",
+  "about": "整条声音拉到目标响度（LUFS-I），超出真峰值上限的用 4 倍过采样限幅压住；降噪之后做"
+}

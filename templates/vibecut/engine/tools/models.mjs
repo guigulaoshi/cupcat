@@ -1,13 +1,15 @@
 // 剪辑的模型清单（engine/models.json）：插件要用的模型各记一行——在哪、下载地址、sha256、大小、许可、能不能商用。
 // 用之前 ensureModel 查一遍：文件在、大小对就直接用；不在就下，先下成 .part，大小和 sha256 都对了才改成正式的名字，不对就删掉 .part 报错。
 // 许可不允许商用的不收（清单里有一条 commercial 不是 true，整份清单不认）。VIBECUT_MODELS 可以换一份清单（测试用）。
-// path 是相对仓库主目录的路径（模型都在主目录的 .local 下，工作树共用），写绝对路径也行。
+// 位置写 tool 或 path：tool 是「工具名/工具里的路径」，照 tool-dirs.mjs 找（CatBox 里在总目录 tools/<名>/，脱离 CatBox 在工作区的旧目录），下载也落到那里；
+// path 是相对仓库主目录的路径（工作树共用主目录那份），写绝对路径也行。
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { readFile, stat, mkdir, rename, rm, chmod } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { findMainRoot } from '../core/root.mjs';
+import { toolPath, markTool } from './tool-dirs.mjs';
 
 const LIST = fileURLToPath(new URL('../models.json', import.meta.url));
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -21,7 +23,7 @@ export function checkModels(list) {
     if (!isObj(m) || typeof m.id !== 'string' || !/^[\w.-]+$/.test(m.id)) { out.push('有一条没写 id'); continue; }
     if (seen.has(m.id)) out.push(`${who} 重了`);
     seen.add(m.id);
-    if (typeof m.path !== 'string' || !m.path) out.push(`${who} 没写 path`);
+    if ((typeof m.path !== 'string' || !m.path) && (typeof m.tool !== 'string' || !m.tool)) out.push(`${who} 没写 tool 或 path`);
     if (typeof m.url !== 'string' || !/^https:\/\//.test(m.url)) out.push(`${who} 的 url 要是 https 地址`);
     if (typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256)) out.push(`${who} 的 sha256 不对`);
     if (!Number.isInteger(m.size) || m.size <= 0) out.push(`${who} 的 size 不对`);
@@ -36,7 +38,7 @@ export async function loadModels(file = process.env.VIBECUT_MODELS || LIST) {
   if (bad.length) throw new Error(`模型清单不对：${bad.join('；')}`);
   return list;
 }
-export const modelPath = m => path.isAbsolute(m.path) ? m.path : path.join(findMainRoot(), m.path);
+export const modelPath = m => m.tool ? toolPath(m.tool) : path.isAbsolute(m.path) ? m.path : path.join(findMainRoot(), m.path);
 
 // 模型在不在：在回路径；不在就下、校验、改名，再回路径
 export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}) {
@@ -47,6 +49,7 @@ export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}
     if (have.size !== m.size) throw new Error(`模型 ${id} 的大小不对（${file}：${have.size}，清单上是 ${m.size}）`);
     return file;
   }
+  if (m.tool) markTool(file, { name: m.name });
   await mkdir(path.dirname(file), { recursive: true });
   const part = `${file}.part`;
   log(`下载模型 ${m.name || id}（${Math.round(m.size / 1e6)} MB）`);

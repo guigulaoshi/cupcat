@@ -233,6 +233,17 @@ function blankView() {
 // 切走的框立刻睡下（停播、放掉连接），露出来的叫醒；应用里由应用做（app/review.mjs）。别的来源的（录像，本机 64979）调不到，发消息叫它
 const pauseFrame = f => { try { const w = f.contentWindow; (w.cupcatSleep || w.cupcatPause || (() => w.document.querySelectorAll('video, audio').forEach(m => m.pause())))(); } catch { f.contentWindow?.postMessage({ type: 'vibecut-recorder-sleep' }, '*'); } };
 const wakeFrame = f => { try { f.contentWindow.cupcatWake?.(); } catch { f.contentWindow?.postMessage({ type: 'vibecut-recorder-wake' }, '*'); } };
+// 外壳切走或切回整个「剪辑」页时（{ catbox: 'shown', on }），把里面当前露着的子框一并睡下或叫醒，避免后台一直占着麦克风、摄像头或预览连接
+let shellShown = true;
+window.addEventListener('message', e => {
+  if (paneShell || e.data?.catbox !== 'shown' || typeof e.data.on !== 'boolean' || e.data.on === shellShown) return;
+  shellShown = e.data.on;
+  for (const [, x] of views) {
+    if (x.el.hasAttribute('data-off')) continue;
+    if (shellShown) wakeFrame(x.el);
+    else pauseFrame(x.el);
+  }
+});
 // 浏览器里录像在别的来源的框里：它自己报在不在录（vibecut-recorder-state），记进 busyFrames，在录的不关、不挤、不重开
 window.addEventListener('message', e => {
   if (paneShell || e.origin !== 'http://127.0.0.1:64979' || e.data?.type !== 'vibecut-recorder-state') return;
@@ -258,12 +269,12 @@ function showFrame(key, url, label, reopen) {
     frame.allow = "microphone 'src' http://127.0.0.1:64979; camera 'src' http://127.0.0.1:64979";
     const it = { el: frame, tone: tone(), loaded: false };
     // 加载完时已经切走了的（睡下时页面还没起来）再叫一次睡下
-    frame.addEventListener('load', () => { it.loaded = true; if (frame.hasAttribute('data-off')) pauseFrame(frame); else paneLoading(false); }, { once: true });
+    frame.addEventListener('load', () => { it.loaded = true; if (frame.hasAttribute('data-off') || !shellShown) pauseFrame(frame); else paneLoading(false); }, { once: true });
     $('vstage').append(frame);
     f = it; views.set(key, f);
   }
   f.at = Date.now(); paneLoading(!f.loaded);
-  for (const [k, x] of views) { const off = k !== key, was = x.el.hasAttribute('data-off'); x.el.toggleAttribute('data-off', off); if (off) pauseFrame(x.el); else if (was) wakeFrame(x.el); }
+  for (const [k, x] of views) { const off = k !== key, was = x.el.hasAttribute('data-off'); x.el.toggleAttribute('data-off', off); if (off || !shellShown) pauseFrame(x.el); else if (was) wakeFrame(x.el); }
   for (const [k] of [...views].filter(([k]) => k !== key && !busyFrames.has(k)).sort((a, b) => a[1].at - b[1].at)) { if (views.size <= MAX_VIEWS) break; views.get(k).el.remove(); views.delete(k); }
 }
 async function loadAgent(id) {

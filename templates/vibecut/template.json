@@ -1,6 +1,6 @@
 {
   "name": "剪辑",
-  "description": "自媒体下的一条视频：时间轴剪辑、提词录像，在剪辑页面「发布」里定时并看各平台定时状态（挂在自媒体对话下）。",
+  "description": "自媒体下的一条视频：时间轴剪辑、提词录像，在剪辑页面「发布」里定时并看各平台定时状态（挂在自媒体对话下，也能挂在另一条视频下面当它的下级）。",
   "requiresTools": [
     "ffmpeg",
     "chrome"
@@ -8,7 +8,7 @@
   "welcome": "这是一条视频。可以：\n· 写稿、审稿，在「录像」页面对着提词录口播\n· 说怎么剪，我在「剪辑」页面的时间轴上剪、加字幕和花字、导出\n· 做封面，在「剪辑」页面的「发布」里定时发到各平台、看各平台定好没有；发完说「上传删除」就备份后清掉本地",
   "en": {
     "name": "Edit",
-    "description": "One video under Creator: timeline editing, teleprompter recording, and scheduling with per-platform status in Edit › Publish.",
+    "description": "One video under Creator (or nested under another video): timeline editing, teleprompter recording, and scheduling with per-platform status in Edit › Publish.",
     "tabs": {
       "edit": {
         "name": "Edit",
@@ -26,7 +26,10 @@
     "welcome": "One video:\n· Write and review the script and record with the teleprompter (Record)\n· Tell me how to cut it and I edit the timeline, add subtitles and titles, and export (Edit)\n· Make covers, schedule posts and check each platform in Edit › Publish; when done, say “upload and delete” to back up and clear local files"
   },
   "icon": "icon.svg",
-  "requires": "media",
+  "requires": [
+    "media",
+    "vibecut"
+  ],
   "requiresSkills": [
     "video-writing"
   ],
@@ -57,7 +60,7 @@
     }
   ],
   "test": {
-    "command": "node --test test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs",
+    "command": "node --test test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs",
     "cwd": "{template}",
     "push": "npm test"
   }

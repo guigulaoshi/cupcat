@@ -1,22 +1,61 @@
-// 手机端「剪辑」极简低清预览页（/edit/cut/film?id=…&variant=…）：没有视频时整页只有一行「还没有视频，视频还没有生成」（body.empty），有了自动换成预览；先显示封面，点播放再加载；向电脑要 720p 预览流（iOS / 原生 HLS 边出边放，安卓 WebView 播零重编码封装好的 preview.mp4）；工程为空时回退看已导出的成片/待审视频。
+// 手机端「剪辑」页（/edit/cut/film?id=…&variant=…）：「预览」「素材」两张卡片（素材见文件后半）。预览：没有视频时整页只有一行「还没有视频，视频还没有生成」（body.empty），有了自动换成预览；先显示封面，点播放再加载；
+// 等数据（还没出片、网络或电脑没跟上）时画面上压一层转圈和进度；每换上一个新视频都从头放；页面不在前台（外壳说切走、手机划到别的栏、App 退到后台、滚出屏幕）就暂停。
+//向电脑要 720p 预览流（iOS / 原生 HLS 边出边放，安卓 WebView 播零重编码封装好的 preview.mp4）；工程为空时回退看已导出的成片/待审视频。
 const v = document.getElementById('v');
 const note = document.getElementById('note');
 const vtabs = document.getElementById('vtabs');
 const reload = document.getElementById('reload');
+const buf = document.getElementById('buf'), bufText = document.getElementById('buf-text');
 const BASE = (/^\/svc\/\d+/.exec(location.pathname) || [''])[0];
 const here = new URLSearchParams(location.search);
 const id = here.get('id') || '';
 let variant = here.get('variant') || '';
 let key = '', timer = 0, fallbackLoaded = false, lastMp4 = '', preferMp4 = false;
+// want：用户按了播放、还想看（暂停或切走就不想了）；stalled：播放器在等数据；rewind：刚换上新视频，开播前回到开头；making：电脑正在生成时的进度那句
+let want = false, stalled = false, rewind = false, making = '';
 
 const canHls = Boolean(v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL'));
+// 换上一个新视频：记着回到开头；用户已经按过播放就接着放
+function setSrc(src) {
+  rewind = true; stalled = want;
+  v.src = src;
+  if (want) v.play().catch(() => {});
+  showBuf();
+}
 v.addEventListener('error', () => {
   if (!preferMp4 && lastMp4 && key.endsWith(':hls')) {
     preferMp4 = true;
     key = key.replace(/:hls$/, ':mp4');
-    v.src = lastMp4;
+    setSrc(lastMp4);
   }
 });
+// 缓冲遮罩：想看但画面还没动起来时显示（还没有视频、在等数据、在跳）
+function showBuf() {
+  const on = want && (!v.currentSrc || stalled || v.seeking);
+  buf.hidden = !on;
+  if (on) bufText.textContent = making ? `正在缓冲 · ${making}` : '正在缓冲…';
+}
+// 边出边放的片单播放器会从最新那段开始：换了新视频以后一律回到开头再放
+const toStart = () => { if (rewind && v.readyState >= 1) { rewind = false; if (v.currentTime > 0.2) v.currentTime = 0; } };
+v.addEventListener('loadedmetadata', toStart);
+v.addEventListener('play', () => { want = true; toStart(); if (!v.currentSrc) { stalled = true; void tick(false); } showBuf(); });
+v.addEventListener('pause', () => { if (!v.currentSrc || v.ended) return showBuf(); want = false; stalled = false; showBuf(); });
+v.addEventListener('ended', () => { want = false; stalled = false; showBuf(); });
+// 只有 waiting 才是画面停下来等数据；stalled 只说下载暂时没动静（缓存够了、安卓 WebView 暂停拉流都会发），画面照放，不能当缓冲
+v.addEventListener('waiting', () => { if (!v.paused) { stalled = true; showBuf(); } });
+// 画面在走就一定不在缓冲：有的播放器等完数据不补发 playing，靠时间往前走收起遮罩
+let lastT = -1;
+v.addEventListener('timeupdate', () => { const t = v.currentTime; if (stalled && !v.paused && !v.seeking && lastT >= 0 && t > lastT) { stalled = false; showBuf(); } lastT = t; });
+for (const t of ['playing', 'seeked', 'canplay']) v.addEventListener(t, () => { toStart(); if (t !== 'canplay' || !v.paused) stalled = false; showBuf(); });
+v.addEventListener('seeking', showBuf);
+
+// 不在前台就暂停：外壳发 { catbox: 'shown', on: false }（切到别的页、手机划到别的栏），App 退到后台、页面滚出屏幕也算
+const away = () => { want = false; stalled = false; if (!v.paused) v.pause(); showBuf(); };
+window.addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on === false) away(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
+window.addEventListener('pagehide', away);
+window.addEventListener('blur', () => { if (document.hidden) away(); });
+if ('IntersectionObserver' in window) new IntersectionObserver(es => { if (!es.some(e => e.isIntersecting)) away(); }).observe(v);
 const spinner = () => { const s = document.createElement('span'); s.className = 'cb-loading inline'; s.setAttribute('aria-label', '正在读'); return s; };
 const withBase = u => (typeof u === 'string' && u.startsWith('/') && !u.startsWith('/svc/') ? BASE + u : u);
 const fmtDur = sec => {
@@ -24,7 +63,7 @@ const fmtDur = sec => {
   return n >= 60 ? `${Math.floor(n / 60)} 分 ${n % 60} 秒` : `${n} 秒`;
 };
 
-window.cupcatPause = () => v.pause();
+window.cupcatPause = away;
 // 一打开先放封面（和剪辑清单同一张小图：竖版封面 → 成片一帧 → 原片缩略图），点播放才开始拉视频
 if (id) v.poster = withBase(`/api/edit/thumb?id=${encodeURIComponent(id)}&size=big`);
 
@@ -50,10 +89,11 @@ async function loadVariants() {
       b.onclick = () => {
         if (x.id === variant) return;
         variant = x.id; key = ''; fallbackLoaded = false;
-        v.pause(); v.removeAttribute('src'); v.load();
+        away(); v.removeAttribute('src'); v.load();
         for (const btn of vtabs.querySelectorAll('button')) btn.setAttribute('aria-selected', String(btn === b));
         note.replaceChildren(spinner()); note.classList.remove('click'); note.onclick = null;   // 等电脑回话：转小圈，不写字
         tick(false);
+        void exportCheck(); if (document.body.classList.contains('assets')) void loadAssets();
       };
       return b;
     }));
@@ -71,7 +111,7 @@ async function tryDeliverFallback() {
     if (!first?.url) return false;
     fallbackLoaded = true;
     v.hidden = false; document.body.classList.remove('empty');
-    v.src = withBase(first.url);
+    setSrc(withBase(first.url));
     note.textContent = `已导出的视频：${first.name}`;
     return true;
   } catch { return false; }
@@ -119,8 +159,10 @@ async function tick(retry) {
         : null;
   if (pick && pick.tag !== key && (v.paused || !v.currentSrc)) {
     key = pick.tag;
-    v.src = pick.src;
+    setSrc(pick.src);
   }
+  making = s.status === 'complete' ? '' : `电脑正在生成预览${s.segments ? `，已出 ${s.segments * 2} 秒` : ''}`;
+  showBuf();
   if (s.status === 'complete') {
     const res = s.width && s.height ? ` · ${Math.min(s.width, s.height)}p 预览` : '';
     note.textContent = `${fmtDur(s.duration)}${res}`;
@@ -131,5 +173,97 @@ async function tick(retry) {
   schedule(s.status === 'complete' ? 6000 : 2000);
 }
 
+// —— 两张卡片：预览、素材 ——
+const cards = document.getElementById('cards');
+function showCard(which) {
+  document.body.classList.toggle('assets', which === 'assets');
+  for (const b of cards.querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.card === which));
+  if (which === 'assets') { away(); void loadAssets(); }
+}
+for (const b of cards.querySelectorAll('button')) b.onclick = () => showCard(b.dataset.card);
+
+// —— 素材：工程素材表里的，用上的在前；能从手机挑文件传进这条视频的 sources/，再加进素材表 ——
+const aList = document.getElementById('a-list'), aSum = document.getElementById('a-sum'), aUp = document.getElementById('a-up');
+const pickInput = document.getElementById('pick'), importBtn = document.getElementById('import');
+const KIND = { video: '视频', audio: '音频', image: '图片', other: '文件' };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+async function loadAssets() {
+  if (!id) return;
+  if (!aList.childElementCount) aList.replaceChildren(spinner());
+  let list = null;
+  try { const r = await fetch(withBase(`/edit/cut/assets?${new URLSearchParams({ id, variant })}`)); if (r.ok) list = (await r.json()).media; } catch { /* 连不上 */ }
+  if (!list) { aList.replaceChildren(el('div', 'a-empty', '这条视频还没有剪辑工程，导入的素材会先放进素材文件夹')); aSum.textContent = '素材'; return; }
+  const used = list.filter(m => m.used).length;
+  aSum.textContent = list.length ? `${list.length} 个素材 · 时间轴上用了 ${used} 个` : '素材';
+  if (!list.length) { aList.replaceChildren(el('div', 'a-empty', '还没有素材，点「从手机导入」加进来')); return; }
+  aList.replaceChildren(...list.map(m => {
+    const row = el('div', 'a-row');
+    let ico;
+    if (m.kind === 'image' && m.url) { ico = el('img', 'a-ico'); ico.src = withBase(m.url); ico.alt = ''; ico.loading = 'lazy'; }
+    else ico = el('div', 'a-ico', KIND[m.kind] || '文件');
+    const text = el('div', 'a-text'), name = el('div', 'a-name', m.name);
+    name.setAttribute('translate', 'no');
+    text.append(name, el('div', 'a-meta', [KIND[m.kind] || '文件', m.duration ? fmtDur(m.duration) : ''].filter(Boolean).join(' · ')));
+    const badge = el('span', `a-badge${m.used ? ' on' : ''}`, m.missing ? '文件不在了' : m.used ? '已用上' : '没用上');
+    row.append(ico, text, badge);
+    return row;
+  }));
+}
+importBtn.onclick = () => pickInput.click();
+pickInput.onchange = async () => {
+  const files = [...pickInput.files];
+  pickInput.value = '';
+  if (!files.length || !id) return;
+  importBtn.disabled = true;
+  const done = [];
+  for (const f of files) {
+    const row = el('div', 'a-row'), text = el('div', 'a-text'), name = el('div', 'a-name', f.name), meta = el('div', 'a-meta', '正在上传 0%'), bar = el('div', 'a-bar'), fill = el('i');
+    name.setAttribute('translate', 'no'); bar.append(fill); text.append(name, meta, bar); row.append(el('div', 'a-ico', '上传'), text); aUp.append(row);
+    const got = await new Promise(resolve => {
+      const x = new XMLHttpRequest();
+      x.open('POST', withBase(`/api/edit/upload?${new URLSearchParams({ id, name: f.name })}`));
+      x.upload.onprogress = e => { if (e.lengthComputable) { const k = Math.round(e.loaded / e.total * 100); meta.textContent = `正在上传 ${k}%`; fill.style.width = `${k}%`; } };
+      x.onload = () => { try { resolve(x.status === 200 ? JSON.parse(x.responseText) : null); } catch { resolve(null); } };
+      x.onerror = () => resolve(null);
+      x.send(f);
+    });
+    if (got?.name) { done.push(got.name); row.remove(); }
+    else { meta.textContent = '没传上，再试一次'; fill.style.width = '0'; setTimeout(() => row.remove(), 6000); }
+  }
+  if (done.length) {
+    aSum.replaceChildren(spinner());
+    try { await fetch(withBase('/edit/cut/assets'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names: done }) }); } catch { /* 下面重读时看得出 */ }
+    await loadAssets();
+  }
+  importBtn.disabled = false;
+};
+
+// —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器下载） ——
+const exportBtn = document.getElementById('export');
+let exportTimer = 0, exportState = null;
+function paintExport(s) {
+  exportState = s;
+  exportBtn.hidden = !s || s.status === 'none';
+  exportBtn.disabled = s?.status === 'running';
+  exportBtn.textContent = s?.status === 'running' ? `导出中 ${s.progress || 0}%` : s?.status === 'done' ? '存到手机' : s?.status === 'failed' ? '导出没成，重试' : s?.status === 'stale' ? '重新导出高清版' : '导出高清版';
+  exportBtn.title = s?.status === 'failed' ? s.error || '' : '';
+}
+async function exportCheck() {
+  clearTimeout(exportTimer);
+  if (!id) return;
+  try { const r = await fetch(withBase(`/edit/cut/export?${new URLSearchParams({ id, variant })}`)); if (r.ok) paintExport(await r.json()); } catch { /* 下次再看 */ }
+  if (exportState?.status === 'running') exportTimer = setTimeout(exportCheck, 2000);
+}
+exportBtn.onclick = async () => {
+  if (exportState?.status === 'done' && exportState.url) {
+    const a = el('a'); a.href = withBase(`${exportState.url}?download=1`); a.download = exportState.name || ''; document.body.append(a); a.click(); a.remove();
+    return;
+  }
+  exportBtn.disabled = true;
+  try { const r = await fetch(withBase('/edit/cut/export'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, variant }) }); if (r.ok) paintExport(await r.json()); } catch { /* 下面重查 */ }
+  exportTimer = setTimeout(exportCheck, 1500);
+};
+
 void loadVariants();
 void tick(false);
+void exportCheck();

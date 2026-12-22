@@ -1,6 +1,6 @@
 // 剪辑的播放器画面：照 core/render.mjs 算第几帧画哪几层，视频用 <video>、图片用 <img> 解码，画布叠起来，字幕和文字用 text.js 画在最上面；声音就是这些 <video> 自己的声音。
 // 停着的时候每换一帧把要用的几个跳到那一秒、都跳好了再画；正着 1 倍速放的时候让它们自己放，差得多了再拉回来；倒放、快放和浏览器放不了的变速只跳帧不出声。
-// 每段片段一个元素（同一个素材用在两处也各一个），不再用的收掉；往后一秒要开始的先载入。
+// 每段片段一个元素（同一个素材用在两处也各一个），不再用的收掉；往后一秒要开始的（连同换过的声音）先载入、跳好，快到点时静音着先放起来。
 import { frameLayers, frameTexts, audioClips, sourceSeconds, gainAt } from '../core/render.mjs';
 import { drawText } from './text.js';
 
@@ -33,6 +33,8 @@ const decoded = el => el.tagName === 'IMG' ? el.complete && el.naturalWidth > 0 
 
 // onLoading(true / false)：要画的那一帧读了 LOADING_MS 还没读出来就叫 true（页面转圈），画出来了叫 false
 const LOADING_MS = 300, REBUILD_MS = 1000, SEEK_TIMEOUT_MS = 6000, IDLE_RESET_MS = 60000;
+// 放着的时候，下一段（画面和换过的声音）提前这么多秒静音起播，到点只取消静音
+const PREROLL_S = 0.3;
 export function createPreview(canvas, getProject, onLoading = () => {}) {
   const ctx = canvas.getContext('2d'), els = new Map(), rebuiltAt = new Map();
   let token = 0, painted = -1, waiters = [], audio = null, slow = null, loading = false, lastShowAt = Date.now();
@@ -153,15 +155,31 @@ export function createPreview(canvas, getProject, onLoading = () => {}) {
   function playing(f, rate) {
     const p = getProject(), { layers, sounds, byId } = wanted(p, f);
     const keep = new Set([...layers.map(l => l.id), ...sounds.map(s => s.id)]), audible = new Map(sounds.map(s => [s.id, s]));
-    const soon = rate > 0 ? [...byId.values()].filter(c => c.media && p.media[c.media] && !keep.has(c.id) && c.enabled && c.start > f && c.start <= f + p.fps * rate) : [];
+    const ahead = start => start > f && start <= f + p.fps * rate;
+    const soon = rate > 0 ? [
+      ...[...byId.values()].filter(c => c.media && p.media[c.media] && !keep.has(c.id) && c.enabled && ahead(c.start)),
+      ...audioClips(p).filter(a => !keep.has(a.id) && !byId.has(a.id) && byId.has(a.clip) && ahead(Math.round(a.start * p.fps))).map(a => ({ ...byId.get(a.clip), id: a.id, media: a.media })),
+    ] : [];
     prune(new Set([...keep, ...soon.map(c => c.id)]));
     token++;
     for (const c of soon) {
       const el = element(c, p.media[c.media]);
       if (el.tagName !== 'VIDEO') continue;
-      el.muted = true; if (!el.paused) el.pause();
-      const t = c.in / p.fps;
-      if (!el.seeking && el.readyState >= 1 && Math.abs(el.currentTime - aim(p, t, el)) > 0.5 / p.fps) el.currentTime = aim(p, t, el);
+      el.muted = true;
+      const t = c.in / p.fps, lead = (c.start - f) / p.fps, speed = c.speed || 1;
+      const runs = rate === 1 && !c.freeze && speed >= RATE_MIN && speed <= RATE_MAX;
+      const window = runs ? Math.min(PREROLL_S, t / speed) : 0;
+      if (window > 0 && lead <= window) {
+        // 快到了：静音着先放起来，到点只取消静音，不用等它起播（起播要一小会儿，到点才放会吞掉开头的字）
+        const at = t - lead * speed;
+        el.playbackRate = speed;
+        if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - at) > 0.15) el.currentTime = at;
+        if (el.paused) el.play().catch(() => {});
+        continue;
+      }
+      if (!el.paused) el.pause();
+      const at = aim(p, t - window * speed, el);
+      if (!el.seeking && el.readyState >= 1 && Math.abs(el.currentTime - at) > 0.5 / p.fps) el.currentTime = at;
     }
     for (const id of keep) {
       const c = byId.get(id), el = element(c, p.media[c.media]);

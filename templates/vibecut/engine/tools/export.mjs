@@ -1,5 +1,7 @@
 // 剪辑的导出：把工程照 core/render.mjs 的算法拼成一条 ffmpeg 命令，出 H.264 + AAC 的 mp4（画幅、帧率照工程）。
 // 字幕和文字先在后台 Chrome 里画成透明 PNG（tools/text-images.mjs，跟预览同一个画法），再当图片叠在最上面。
+// 正式导出（不是手机预览）在 mp4 里写上工程版本（store.mjs 的 revOf，就是 show 第一行的「版本」），交付和发布前拿它核对成片是不是从工程当前版本导出的（tools/deliver.mjs）。
+// 版本记在自定义标签里（use_metadata_tags）：导出后另用 ffmpeg 处理过的成片默认不带过去，核对时就不认。
 // 用法：node engine/tools/export.mjs 工程.otio 成片.mp4；素材按工程里素材的 url（file:// 或本机绝对路径）找。
 import { spawn, execFile } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
@@ -10,6 +12,10 @@ import path from 'node:path';
 import { videoClips, textClips, audioClips, geometry, totalFrames } from '../core/render.mjs';
 import { renderTexts } from './text-images.mjs';
 import { fromOtio } from '../core/otio.mjs';
+import { revOf } from '../store.mjs';
+
+// 成片里记工程版本的标签名
+export const STAMP_KEY = 'vibecut_rev';
 
 const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, e => e ? reject(e) : resolve()));
 
@@ -63,8 +69,9 @@ export function previewSize(p) {
 }
 
 // ffmpeg 的参数（纯函数）：回 [参数…]。captions 是一条条文字轨画好的字（从下往上），每条是一个 ffconcat 清单（见 captionList），整条轨一个输入、叠一层。
-// preview 是手机预览：缩到 previewSize，out 是 HLS 清单（.m3u8），2 秒一段（part-000000.ts…）写在它旁边，边出边写
-export function exportArgs(p, out, file = id => mediaFile(p, id), captions = [], { preview = false } = {}) {
+// preview 是手机预览：缩到 previewSize，out 是 HLS 清单（.m3u8），2 秒一段（part-000000.ts…）写在它旁边，边出边写；
+// rev 是工程版本，正式导出时写进成片（STAMP_KEY）
+export function exportArgs(p, out, file = id => mediaFile(p, id), captions = [], { preview = false, rev = '' } = {}) {
   const total = totalFrames(p), fps = p.fps, seconds = total / fps;
   if (!total) throw new Error('工程是空的，没东西可导出');
   const inputs = [], graph = [];
@@ -102,8 +109,8 @@ export function exportArgs(p, out, file = id => mediaFile(p, id), captions = [],
       '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-t', num(seconds),
       '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_playlist_type', 'event', '-hls_segment_filename', path.join(path.dirname(out), 'part-%06d.ts'), out];
   }
-  return [...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(fps), '-c:a', 'aac', '-b:a', '192k', '-ar', '48000',
-    '-t', num(seconds), '-movflags', '+faststart', out];
+  return [...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-r', String(fps), '-c:a', 'aac', '-b:a', '320k', '-ar', '48000',
+    '-t', num(seconds), ...(rev ? ['-metadata', `${STAMP_KEY}=${rev}`] : []), '-movflags', rev ? '+faststart+use_metadata_tags' : '+faststart', out];
 }
 
 // 一条文字轨的字排成一个 ffconcat 清单：没字的地方放一张全透明的图，每张图放多少秒照片段的帧数算。
@@ -121,8 +128,8 @@ export function captionList(clips, texts, blank, fps) {
   return lines.join('\n') + '\n';
 }
 
-// 导出：progress(0～1) 跟着报；回成片路径
-export async function exportProject(p, out, { progress = () => {}, file, signal, preview = false } = {}) {
+// 导出：progress(0～1) 跟着报；rev 是工程版本（正式导出要给，写进成片）；回成片路径
+export async function exportProject(p, out, { progress = () => {}, file, signal, preview = false, rev = '' } = {}) {
   const words = textClips(p), dir = words.length ? await mkdtemp(path.join(tmpdir(), 'vibecut-texts-')) : null;
   try {
     const captions = [];
@@ -137,7 +144,7 @@ export async function exportProject(p, out, { progress = () => {}, file, signal,
         captions.push(list);
       }
     }
-    const args = exportArgs(p, out, file, captions, { preview }), total = totalFrames(p) / p.fps;
+    const args = exportArgs(p, out, file, captions, { preview, rev: preview ? '' : rev }), total = totalFrames(p) / p.fps;
     return await new Promise((resolve, reject) => {
       const child = spawn(process.env.VIBECUT_FFMPEG || 'ffmpeg', ['-progress', 'pipe:1', '-nostats', ...args], { stdio: ['ignore', 'pipe', 'pipe'], signal });
       let err = '';
@@ -152,8 +159,8 @@ export async function exportProject(p, out, { progress = () => {}, file, signal,
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const [doc, out] = process.argv.slice(2);
   if (!doc || !out) { console.error('用法：node engine/tools/export.mjs 工程.otio 成片.mp4'); process.exit(2); }
-  const p = fromOtio(JSON.parse(await readFile(doc, 'utf8')));
-  await exportProject(p, path.resolve(out), { progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
+  const text = await readFile(doc, 'utf8'), p = fromOtio(JSON.parse(text));
+  await exportProject(p, path.resolve(out), { rev: revOf(text), progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
   process.stderr.write('\n');
   console.log(path.resolve(out));
 }

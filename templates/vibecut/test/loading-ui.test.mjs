@@ -107,3 +107,79 @@ test('录像页：录好的和稿子读到之前转圈、条数先空着，读�
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('录像页：收到外壳 shown=false 时立即释放麦克风，shown=true 时重新打开', { skip }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-rec-shown-'));
+  const server = await createRecorderServer({ projectDir: root, token: 'shown-token', port: 0 });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      window.__mic = { opens: 0, active: 0 };
+      if (!navigator.mediaDevices) return;
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm1', label: 'Fake Mic' }];
+      navigator.mediaDevices.getUserMedia = async () => {
+        window.__mic.opens++;
+        const a = new AudioContext(), o = a.createOscillator(), d = a.createMediaStreamDestination();
+        o.connect(d); o.start();
+        for (const tr of d.stream.getTracks()) {
+          window.__mic.active++;
+          const orig = tr.stop.bind(tr);
+          tr.stop = () => { if (tr.readyState !== 'ended') window.__mic.active--; orig(); void a.close().catch(() => {}); };
+        }
+        return d.stream;
+      };
+    });
+    await page.goto(`${base}/?key=shown-token&lang=zh`);
+    await page.waitForFunction(() => window.__mic.opens === 1 && window.__mic.active > 0);
+    await page.evaluate(() => window.postMessage({ catbox: 'shown', on: false }, '*'));
+    await page.waitForFunction(() => window.__mic.active === 0);
+    await page.evaluate(() => window.postMessage({ catbox: 'shown', on: true }, '*'));
+    await page.waitForFunction(() => window.__mic.opens === 2 && window.__mic.active > 0);
+  } finally {
+    await page.close();
+    await new Promise(r => server.close(r));
+    server.closeAllConnections?.();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('录像页：摄像头转 90° 时取景框横竖跟着对调，再转回来复原', { skip }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-rec-rotate-'));
+  const server = await createRecorderServer({ projectDir: root, token: 'rotate-token', port: 0 });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('recorder-shape', 'wide'); localStorage.removeItem('recorder-cam-frames');
+      if (!navigator.mediaDevices) return;
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm1', label: 'Fake Mic' }, { kind: 'videoinput', deviceId: 'v1', label: 'Fake Cam' }];
+      navigator.mediaDevices.getUserMedia = async () => {
+        const c = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }), g = c.getContext('2d');
+        setInterval(() => { g.fillStyle = '#4a8'; g.fillRect(0, 0, 320, 180); }, 50);
+        const v = c.captureStream(20), a = new AudioContext(), o = a.createOscillator(), d = a.createMediaStreamDestination();
+        o.connect(d); o.start();
+        return new MediaStream([...v.getVideoTracks(), ...d.stream.getAudioTracks()]);
+      };
+    });
+    await page.setViewportSize({ width: 620, height: 900 });   // 右栏那么窄
+    await page.goto(`${base}/?key=rotate-token&lang=zh`);
+    await page.waitForFunction(() => document.getElementById('preview').videoWidth > 0 && !document.getElementById('rotate').hidden);
+    const box = () => page.evaluate(() => { const r = document.querySelector('#stage .finder').getBoundingClientRect(); return { w: r.width, h: r.height, cls: document.getElementById('stage').className }; });
+    const a = await box();
+    assert.match(a.cls, /\bwide\b/); assert.ok(Math.abs(a.w / a.h - 16 / 9) < 0.03, `窄的时候横版取景框也是 16:9：${a.w}×${a.h}`);
+    assert.doesNotMatch(await page.evaluate(() => getComputedStyle(document.getElementById('preview')).transform + document.getElementById('preview').style.transform), /scaleX\(-1\)|matrix\(-1/, '预览不左右镜像，拍屏幕字是正的');
+    await page.click('#rotate');
+    const b = await box();
+    assert.match(b.cls, /\btall\b/); assert.ok(Math.abs(b.w / b.h - 9 / 16) < 0.03, `转 90° 后取景框竖过来、9:16：${b.w}×${b.h}`);
+    assert.equal(await page.evaluate(() => localStorage.getItem('recorder-shape')), 'tall');
+    await page.click('#rotate');
+    const c = await box();
+    assert.match(c.cls, /\bwide\b/); assert.ok(c.w > c.h, '转到 180° 取景框横回来');
+  } finally {
+    await page.close();
+    await new Promise(r => server.close(r));
+    server.closeAllConnections?.();
+    await rm(root, { recursive: true, force: true });
+  }
+});

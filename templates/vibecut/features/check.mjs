@@ -13,6 +13,8 @@ import {homedir} from 'node:os';
 import {command,python,which as findOnPath} from '../engine/tools/portable.mjs';
 import {fileURLToPath} from 'node:url';
 import { realpathSync } from 'node:fs';
+import {toolPath} from '../engine/tools/tool-dirs.mjs';
+import {findMainRoot} from '../engine/core/root.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(here,'../../..');
@@ -21,11 +23,17 @@ const HASH_LIMIT=300*1024*1024; // 不加 --deep 时只对 300MB 以下模型算
 
 function findWorkspace(){
  if(process.env.VIBECUT_WORKSPACE)return resolve(process.env.VIBECUT_WORKSPACE);
- // 与 python 脚本同一规则：以 .local/audio-tools 为标志（worktree 里只有入库的 .local/ai-cut/preferences.json）
- for(let d=repo;;d=dirname(d)){if(existsSync(join(d,'.local/audio-tools')))return d;if(dirname(d)===d)return repo;}
+ // 以 .local/audio-tools 为标志（worktree 里只有入库的 .local/ai-cut/preferences.json）
+ for(let d=repo;;d=dirname(d)){if(existsSync(join(d,'.local/audio-tools')))return d;if(dirname(d)===d)break;}
+ // 找不到就和剪辑后台同一个工作区（CatBox 里是用自媒体模板的那段对话）
+ return resolve(findMainRoot());
 }
 const workspace=findWorkspace();
-const expand=v=>typeof v==='string'?v.replaceAll('${repo}',repo).replaceAll('${workspace}',workspace).replaceAll('${home}',homedir()):Array.isArray(v)?v.map(expand):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,expand(x)])):v;
+// git worktree 里 .git 是个文件（主目录里是目录）
+const inWorktree=existsSync(join(repo,'.git'))&&statSync(join(repo,'.git')).isFile();
+// ${tool:名/路径}：CatBox 里认总目录 tools/<名>/，没有再看工作区的旧目录
+const toolWorkspaces=[workspace];
+const expand=v=>typeof v==='string'?v.replace(/\$\{tool:([^}]+)\}/g,(_,rel)=>toolPath(rel,{workspaces:toolWorkspaces})).replaceAll('${repo}',repo).replaceAll('${workspace}',workspace).replaceAll('${home}',homedir()):Array.isArray(v)?v.map(expand):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,expand(x)])):v;
 
 export function loadRegistry(){
  const reg=JSON.parse(readFileSync(registryFile,'utf8'));
@@ -74,7 +82,7 @@ async function checkFeature(raw,{deep}){
   const r=run(c.command,c.cwd?resolve(repo,c.cwd):repo,c.timeoutSeconds||60);
   items.push({dep:'check: '+c.command.join(' ').replace(workspace,'${workspace}'),ok:r.ok,detail:r.ok?(r.tail.split('\n').pop()||'退出码 0').slice(0,160):`退出码 ${r.code}${r.error?' '+r.error:''}\n${r.tail}`});
  }
- if(repo!==workspace&&items.some(i=>!i.ok&&/node_modules|ERR_MODULE_NOT_FOUND/.test(i.detail)))items.push({dep:'提示',ok:false,detail:`当前在 git worktree（${repo}）里运行，npm 依赖只装在主目录；服务类功能请在 ${workspace} 下检查，或在本目录 npm ci`});
+ if(inWorktree&&items.some(i=>!i.ok&&/node_modules|ERR_MODULE_NOT_FOUND/.test(i.detail)))items.push({dep:'提示',ok:false,detail:`当前在 git worktree（${repo}）里运行，npm 依赖只装在主目录；服务类功能请在 ${workspace} 下检查，或在本目录 npm ci`});
  const ok=items.every(i=>i.ok);
  return {id:f.id,name:f.name,status:f.status,ok,checked:items.length>0,items};
 }

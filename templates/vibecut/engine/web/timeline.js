@@ -1,5 +1,5 @@
 // 剪辑的时间轴：画刻度、轨道头、片段、播放头、标记，处理鼠标——点选、框选、拖动换位置和换轨道、拖边裁剪、左右全选工具、
-// 拖素材进来（落在片段中间是替换）、刻度上拖播放头、⌘+滚轮缩放、⌥+滚轮横滚。改工程一律交给 ui.act(操作)，跟快捷键、命令行同一套核心库。
+// 拖素材进来（落在片段中间是替换）、刻度上拖播放头、滚轮缩放（触控板左右划横滚，⌥+滚轮横滚，⇧+滚轮上下滚）。改工程一律交给 ui.act(操作)，跟快捷键、命令行同一套核心库。
 // ui 是 app.js 给的：{ project, sel, state, act(op), select(ids, add), seek(f), render(), toast(msg) }。
 import { end, findItem, FITS, fits, EditError, beatsIn } from '../core/model.mjs';
 import { apply } from '../core/ops.mjs';
@@ -37,6 +37,39 @@ export function mountTimeline(root, ui) {
   scroll.append(sheet);
   root.append(scroll);
   playhead.append(h('div', 'tl-playhead-cap'));
+  // 底下一条一直看得见的横向滚动条：平板上系统滚动条藏着，时间轴长了看不出能滚、也没处拖；
+  // 拖滑块左右滚，点空处往那边翻一屏；滑块长短照看得见的占全长多少（系统的横向滚动条藏掉，见 engine.css）
+  const hbar = h('div', 'tl-hbar'), thumb = h('div', 'tl-hbar-thumb');
+  hbar.append(thumb);
+  root.append(hbar);
+  const barSpan = () => scroll.scrollWidth - scroll.clientWidth;
+  function paintBar() {
+    const max = barSpan(), hw = headW();
+    hbar.hidden = max <= 1;
+    if (hbar.hidden) return;
+    hbar.style.left = `${hw}px`;
+    hbar.style.right = `${scroll.offsetWidth - scroll.clientWidth}px`;
+    const track = hbar.clientWidth, w = Math.max(36, Math.min(track, track * (scroll.clientWidth - hw) / (scroll.scrollWidth - hw)));
+    thumb.style.width = `${w}px`;
+    thumb.style.transform = `translateX(${(track - w) * Math.min(1, scroll.scrollLeft / max)}px)`;
+  }
+  scroll.addEventListener('scroll', paintBar, { passive: true });
+  if (typeof ResizeObserver === 'function') { const ro = new ResizeObserver(paintBar); ro.observe(scroll); ro.observe(sheet); }
+  hbar.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.target !== thumb) {
+      const t = thumb.getBoundingClientRect();
+      scroll.scrollLeft += (e.clientX < t.left ? -1 : 1) * (scroll.clientWidth - headW()) * 0.9;
+      return;
+    }
+    const x0 = e.clientX, s0 = scroll.scrollLeft, room = hbar.clientWidth - thumb.offsetWidth, max = barSpan();
+    thumb.setPointerCapture(e.pointerId);
+    thumb.classList.add('dragging');
+    const move = ev => { scroll.scrollLeft = s0 + (ev.clientX - x0) * (room > 0 ? max / room : 0); };
+    const up = () => { thumb.classList.remove('dragging'); thumb.removeEventListener('pointermove', move); thumb.removeEventListener('pointerup', up); thumb.removeEventListener('pointercancel', up); };
+    thumb.addEventListener('pointermove', move); thumb.addEventListener('pointerup', up); thumb.addEventListener('pointercancel', up);
+  });
 
   const fx = f => headW() + f * ui.state.ppf;
   const sheetBox = () => sheet.getBoundingClientRect();
@@ -452,13 +485,17 @@ export function mountTimeline(root, ui) {
     };
   }
 
-  // ——— 滚轮：⌘ 缩放（以鼠标处为准），⌥ 横着滚 ———
+  // ——— 滚轮：直接滚就缩放（以鼠标处为准，⌘、捏合也一样）；触控板左右划照常横滚；⌥ 横着滚，⇧ 上下滚 ———
   scroll.addEventListener('wheel', e => {
-    if (e.metaKey || e.ctrlKey) {
-      e.preventDefault();
-      const f = (e.clientX - sheetBox().left - headW()) / ui.state.ppf;
-      zoomTo(ui.state.ppf * Math.exp(-e.deltaY * 0.004), f, e.clientX - scroll.getBoundingClientRect().left);
-    } else if (e.altKey) { e.preventDefault(); scroll.scrollLeft += e.deltaY || e.deltaX; }
+    const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? scroll.clientHeight : 1, dx = e.deltaX * k, dy = e.deltaY * k;
+    if (e.altKey) { e.preventDefault(); scroll.scrollLeft += dy || dx; return; }
+    if (e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); scroll.scrollTop += dy || dx; return; }
+    // 横着划为主（触控板左右划）：交给浏览器横滚
+    if (!e.metaKey && !e.ctrlKey && Math.abs(dx) > Math.abs(dy)) return;
+    if (!dy) return;
+    e.preventDefault();
+    const f = (e.clientX - sheetBox().left - headW()) / ui.state.ppf;
+    zoomTo(ui.state.ppf * Math.exp(-dy * (e.ctrlKey && !e.metaKey ? 0.01 : 0.003)), f, e.clientX - scroll.getBoundingClientRect().left);
   }, { passive: false });
   // 缩放到 ppf，让第 f 帧留在离左边 x 像素的地方
   function zoomTo(ppf, f = ui.state.playhead, x = fx(ui.state.playhead) - scroll.scrollLeft) {

@@ -93,6 +93,10 @@ test('剪辑接口：版本照剪辑的几个工程，串流按版本出，稿�
     assert.equal((await call('/edit/cut/stream?id=p2')).status, 'none');
     // 稿子：没有 文案.txt 时拿字幕轨（role: captions）的字；有就用文案
     assert.equal((await call('/edit/cut/script?id=p1')).text, '大家好\n王小明');
+    const otio = await readFile(versions[0].file, 'utf8');
+    await writeFile(versions[0].file, otio.replace('大家好', '字'.repeat(200001)));
+    const longScript = await call('/edit/cut/script?id=p1');
+    assert.deepEqual([longScript.text.length, longScript.partial], [200000, true]);
     await writeFile(path.join(dir, 'project', '文案.txt'), '我写的稿子\n');
     assert.deepEqual(await call('/edit/cut/script?id=p1'), { code: 200, text: '我写的稿子\n', from: 'project/文案.txt' });
     // 成片网页：地址里的参数不进页面（换成脚本自己读），带上只许本站脚本的 CSP

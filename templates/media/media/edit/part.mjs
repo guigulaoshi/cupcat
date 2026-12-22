@@ -12,6 +12,7 @@ import { createAgentHandoff } from './agent-handoff.mjs';
 import { createEditCut } from './edit-cut.mjs';
 import { createPhoneShoot } from './phone-shoot.mjs';
 import { createEditEngine } from './edit-engine.mjs';
+import { createCutTools } from './cut-tools.mjs';
 import { createEditStream } from './edit-stream.mjs';
 import { createPhone } from './phone.mjs';
 import { createTermProxy } from '../platform/term-proxy.mjs';
@@ -26,7 +27,7 @@ export const registry = {
   settings: ['edit-sessions'],
   state: ['edit'],
   tables: [],
-  timers: ['开机时把剪辑清单的小图和会话先备好', '剪辑：中栏 Agent 在忙时每 2 秒续一次工程锁', '剪辑：每 20 秒看插着的手机有没有新录好的视频，按开拍前最后看的是哪条视频的「录像」页，拷进那条视频'],
+  timers: ['开机时把剪辑清单的小图和会话先备好', '剪辑：每 20 秒看插着的手机有没有新录好的视频，按开拍前最后看的是哪条视频的「录像」页，拷进那条视频'],
 };
 
 // sendFile：发文件（能按段取）；agents：设置里的 Agent；bus：跟别的部分说话；mainRoot：测试里可以换
@@ -45,11 +46,12 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const files = createEditFiles({ dirFor: id => edit.dirFor(id), cacheDir: path.join(localDir, 'edit-thumbs', 'files'), sendFile });
   // 每条视频的「资料」页（资料清单、文档、图片）
   const materials = createEditMaterials({ dirFor: id => edit.dirFor(id) });
-  const cut = createEditCut({ vibecutFor: id => edit.vibecutFor(id), dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), sendFile, streams: cutStreams });
+  const cut = createEditCut({ vibecutFor: id => edit.vibecutFor(id), dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), sendFile, streams: cutStreams,
+    tools: createCutTools({ dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), log: text => console.log(text) }) });
   // 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（phone-shoot.mjs）
   const shoot = createPhoneShoot({ dirFor: id => edit.dirFor(id), videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
   // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的
-  const bee = createEditEngine({ mainRoot: edit.mainRoot, dirFor: id => edit.dirFor(id), busy: () => edit.running(), create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
+  const bee = createEditEngine({ mainRoot: edit.mainRoot, dirFor: id => edit.dirFor(id), create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
   // 手机 App 的对话（edit-chat.mjs）：读对话记录、把话和按键送进终端服务里那个会话
   const chat = createEditChat({ edit, imageDir: path.join(localDir, 'edit-chat-images') });
   const handoff = createAgentHandoff({ agents, chat, edit, dir: path.join(localDir, 'agent-handoff') });
@@ -77,5 +79,5 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // start：几个部分都建好以后再开后台的活（要问别的部分）
   // 电脑上的客户端也只认主入口：/term/ 下面转给对话服务
   const term = createTermProxy({ termInfo: () => edit.termInfo() });
-  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => { edit.warm(); shoot.start(); }, close: () => { cutStreams.close(); shoot.close(); } };
+  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => { edit.warm(); shoot.start(); }, close: async () => { cutStreams.close(); shoot.close(); } };
 }

@@ -40,7 +40,7 @@ const openRecorder = async dir => new Promise(async (done, fail) => execFile(pro
 // 加进项目的文件：剪辑后台认的那几种，一个最大 8 GB
 const IMPORT_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.aac', '.png', '.jpg', '.jpeg', '.webp']);
 const IMPORT_MAX = 8 * 1024 ** 3;
-export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, streams = null, recorder = openRecorder, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
+export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, streams = null, tools = null, recorder = openRecorder, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
   // 手机改稿：同一个文件排队写，记住写到第几次（seq）
   const scriptSeq = new Map(), scriptWrites = new Map();
   // 只在 vendorDir / webDir 里面的文件
@@ -109,7 +109,7 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
   // 字幕轨（role: captions）上的字，按时间连起来
   const captionText = p => p.tracks.filter(t => t.role === 'captions' && !t.hidden).flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
     .sort((a, b) => a.start - b.start).map(c => String(c.props?.text || '').trim()).filter(Boolean).join('\n');
-  // 手机端「剪辑」极简低清预览页（/edit/cut/film）：只放远端 720p 预览视频、可选版本切换和进度提示；参数由 cut/film.js 从地址里读，不拼进 HTML
+  // 手机端「剪辑」页（/edit/cut/film）：预览播放器贴顶，操作栏紧随其后；「素材」列工程用的素材、能从手机导入
   const themeVars = tone => {
     const light = '--bg:#fff;--ink:#14151a;--mute:#7b7f8c;--line:#e7e8ec;--wash:#f4f5f7;--honey:#f5b92e;--honey-ink:#8a5600;--rec:#e5342b;';
     const dark = '--bg:#16171c;--ink:#eceef3;--mute:#9a9cab;--line:#2a2c35;--wash:#22242c;--honey:#f5b92e;--honey-ink:#f5b92e;--rec:#ef4444;';
@@ -119,24 +119,48 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
   };
   const film = tone => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
-body{display:flex;flex-direction:column;min-height:100dvh}[hidden]{display:none!important}
+body{display:flex;flex-direction:column;height:100dvh}[hidden]{display:none!important}
+#cards{display:flex;padding:4px 14px 0;border-bottom:1px solid var(--line);flex:none}
+#cards button{flex:1;border:0;border-bottom:2px solid transparent;background:none;color:var(--mute);font:inherit;font-size:14.5px;padding:8px 0;cursor:pointer;white-space:nowrap}
+#cards button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--honey);font-weight:600}
+#assets{flex:1;overflow:auto;min-height:0}
+.a-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.a-head span{color:var(--mute);font-size:13.5px}
+#import,#export{border:0;border-radius:99px;background:var(--honey);color:#14151a;font:inherit;font-size:13.5px;font-weight:600;padding:6px 14px;cursor:pointer;flex:none;white-space:nowrap}
+#import:disabled,#export:disabled{opacity:.6;cursor:default}
+.a-row{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.a-ico{width:44px;height:44px;flex:none;background:var(--wash);display:flex;align-items:center;justify-content:center;object-fit:cover;color:var(--mute);font-size:11.5px;white-space:nowrap}
+.a-text{flex:1;min-width:0}
+.a-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.a-meta{font-size:12.5px;color:var(--mute)}
+.a-badge{flex:none;font-size:12px;color:var(--mute);white-space:nowrap}
+.a-badge.on{color:var(--honey-ink)}
+.a-bar{height:3px;background:var(--line);margin-top:6px}.a-bar i{display:block;height:100%;background:var(--honey);width:0}
+.a-empty{padding:32px 16px;text-align:center;color:var(--mute)}
+body:not(.assets) #assets{display:none!important}
+body.assets .stage,body.assets .bar{display:none!important}
 #vtabs{display:flex;gap:8px;padding:10px 14px;overflow-x:auto;border-bottom:1px solid var(--line);flex:none}
 #vtabs button{flex:none;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mute);font:inherit;font-size:13.5px;padding:5px 14px;cursor:pointer}
 #vtabs button[aria-selected="true"]{border-color:var(--honey);color:var(--honey-ink);font-weight:600}
-.stage{flex:1;display:flex;align-items:center;justify-content:center;background:#000;min-height:0}
-video{display:block;width:100%;max-height:78dvh;background:#000;object-fit:contain}
+.stage{position:relative;display:flex;flex-direction:column;min-height:0;background:#000}
+#buf{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.5);color:#fff;font-size:14px;text-align:center;padding:0 24px;pointer-events:none}
+#buf .cb-loading{min-height:0}#buf .cb-loading::before{width:40px;height:40px}
+video{display:block;width:100%;min-height:0;object-fit:contain;object-position:top center}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
 #note{color:var(--mute);font-size:13.5px;min-width:0;flex:1}
 #note.click{color:var(--ink);cursor:pointer;text-decoration:underline}
 #reload{border:1px solid var(--line);border-radius:99px;background:var(--wash);color:var(--ink);font:inherit;font-size:13px;padding:5px 12px;cursor:pointer;flex:none}
 body.empty .stage,body.empty #vtabs{display:none!important}
+body.assets.empty #vtabs{display:none!important}
 body.empty .bar{flex:1;flex-direction:column;justify-content:center;border:0}
 body.empty #note{flex:none;text-align:center}
 ${LOADING_CSS}
 </style></head><body class="empty">
+<div id="cards" role="tablist"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button></div>
 <div id="vtabs" role="tablist" hidden></div>
-<div class="stage"><video id="v" controls playsinline preload="none"></video></div>
-<div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button></div>
+<div class="stage"><video id="v" controls playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span></div></div>
+<div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button><button id="export" type="button" hidden>导出高清版</button></div>
+<div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
 <script src="/edit/cut/web/film.js"></script></body></html>`;
   // 手机端纯录音页（/edit/cut/recorder 手机访问时）：不要摄像头和录像。提词稿占满中间，录音的几样挤在最下面一条，录好的在「已录音频」页签里试听（存回本项目 sources/）；参数由 cut/mobile-audio.js 从地址里读
   const mobileAudio = (tone, lang = '') => {
@@ -160,7 +184,7 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .take audio{width:100%;height:38px}.empty{margin:12px 0;color:var(--mute);font-size:13.5px}
 .deck{flex:none;border-top:1px solid var(--line);background:var(--wash);padding:8px 14px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px}
 .deck-row{display:flex;align-items:center;gap:12px}
-.clock{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;min-width:3.2em}
+.clock{font-size:18px;font-weight:600;font-feature-settings:"tnum";min-width:3.2em}
 #meter{flex:1;min-width:0;height:6px;border-radius:99px;background:var(--line)}
 .rec{width:52px;height:52px;border-radius:50%;border:3px solid var(--ink);background:transparent;position:relative;cursor:pointer;padding:0;font-size:0;flex:none}
 .rec::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--rec);transition:inset .15s,border-radius .15s}
@@ -268,6 +292,8 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         const [id, ...parts] = rel.slice('file/'.length).split('/');
         const where = await dirFor(id), file = where ? await inProject(where.dir, parts.join('/')) : null;
         if (!file) { send(404, { error: '没有这个文件' }); return true; }
+        // 手机「存到手机」：带 download=1 的当附件发，App 和浏览器才会存下来而不是打开播放
+        if (url.searchParams.get('download') === '1') res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
         await sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()] || (/\.(mp4|m4v)$/i.test(file) ? 'video/mp4' : /\.mov$/i.test(file) ? 'video/quicktime' : 'application/octet-stream'));
         return true;
       }
@@ -356,6 +382,21 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         await streams.serve(req, res, vs[0].file, piece[2], piece[3]);
         return true;
       }
+      // 手机「素材」：这一版素材表（GET ?id=&variant=），手机传进 sources/ 的文件加进素材表（POST { id, names }）——cut-tools.mjs
+      if (p === '/edit/cut/assets' && tools) {
+        if (req.method === 'GET') { const got = await tools.media(url.searchParams.get('id') || '', url.searchParams.get('variant') || ''); send(got ? 200 : 404, got ? { media: got } : { error: '这条视频还没有剪辑工程' }); return true; }
+        if (req.method === 'POST') {
+          const got = await body(), names = Array.isArray(got?.names) ? got.names.filter(n => typeof n === 'string').slice(0, 50) : [];
+          const r = await tools.add(String(got?.id || ''), names);
+          send(r ? 200 : 404, r || { error: '这条视频还没有剪辑工程' });
+          return true;
+        }
+      }
+      // 手机「导出」：跟 Agent 同一条交付命令把这一版交付到 final/（GET 看进度，POST 开始导）——cut-tools.mjs
+      if (p === '/edit/cut/export' && tools) {
+        if (req.method === 'GET') { send(200, await tools.exportStatus(url.searchParams.get('id') || '', url.searchParams.get('variant') || '')); return true; }
+        if (req.method === 'POST') { const got = await body(); send(200, await tools.startExport(String(got?.id || ''), String(got?.variant || ''))); return true; }
+      }
       // 手机网页的「成片」标签：放上面那个串流，没出完就边出边放
       if (p === '/edit/cut/film' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -388,7 +429,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
             } catch { text = ''; }
           }
         }
-        send(200, { text: text.slice(0, SCRIPT_MAX), from: '' });
+        send(200, { text: text.slice(0, SCRIPT_MAX), from: '', ...(text.length > SCRIPT_MAX ? { partial: true } : {}) });
         return true;
       }
       // 手机上改了稿子：存回读出来的那个文件（不是这几个之一、或原来是拿字幕拼的，就存 project/文案.txt）；按 seq 只认更新的，旧的晚到不盖新的

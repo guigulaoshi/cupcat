@@ -1,0 +1,74 @@
+"""本机工具和模型在哪（清单 engine/tool-dirs.json，和 engine/tools/tool-dirs.mjs 同一套规则）。
+
+在 CatBox 里统一放总目录的 tools/<名>/，工作树里跑也认主目录那份；脱离 CatBox 时放工作区的旧目录（清单里的 legacy）。
+找一个文件或目录：tools/ 下有就用；没有再看旧目录；两边都没有，在 CatBox 里回 tools/ 下那个（装和下载都落到这里），不在回旧目录。
+"""
+import json
+import os
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TOOL_DIRS = json.loads((HERE.parent / 'engine' / 'tool-dirs.json').read_text(encoding='utf-8'))['tools']
+
+
+def catbox_root(start=HERE):
+    """CatBox 总目录：往上最外层带 platform/tools.json 的；不在 CatBox 里回 None。"""
+    hit, start = None, Path(os.path.abspath(start))
+    for p in [start, *start.parents]:
+        if (p / 'platform' / 'tools.json').is_file():
+            hit = p
+    return hit
+
+
+def workspace_root(start=HERE):
+    """旧布局的工作区：VIBECUT_WORKSPACE 优先；否则往上找含 .local/audio-tools 的目录（工作树里也能找到）；都没有取仓库根。"""
+    env = os.environ.get('VIBECUT_WORKSPACE')
+    if env:
+        return Path(env).resolve()
+    start = Path(start).resolve()
+    for p in start.parents:
+        if (p / '.local' / 'audio-tools').is_dir():
+            return p
+    return start.parents[2] if len(start.parents) > 2 else start
+
+
+def legacy_path(rel):
+    name, *rest = [x for x in rel.split('/') if x]
+    t = TOOL_DIRS.get(name, {})
+    for part, to in (t.get('legacyParts') or {}).items():
+        p = part.split('/')
+        if rest[:len(p)] == p:
+            return Path(to, *rest[len(p):])
+    return Path(t.get('legacy') or f'.local/audio-tools/{name}', *rest)
+
+
+def tool_path(rel, root=..., workspace=None):
+    """rel 是「工具名/工具里的路径」；root 是 CatBox 总目录（None 表示不在 CatBox），workspace 是旧布局的工作区。"""
+    root = catbox_root() if root is ... else root
+    fresh = Path(root, 'tools', *[x for x in rel.split('/') if x]) if root else None
+    if fresh and fresh.exists():
+        return fresh
+    old = Path(workspace or workspace_root()) / legacy_path(rel)
+    if old.exists() or not fresh:
+        return old
+    return fresh
+
+
+def mark_tool(path, root=...):
+    """往 CatBox 的 tools/<名>/ 装东西前调：目录建好、没有 tool.json 就照清单写一份；path 不在 tools/ 下什么都不做。"""
+    root = catbox_root() if root is ... else root
+    if not root:
+        return
+    try:
+        rel = Path(path).relative_to(Path(root, 'tools'))
+    except ValueError:
+        return
+    if not rel.parts:
+        return
+    name = rel.parts[0]
+    d = Path(root, 'tools', name)
+    d.mkdir(parents=True, exist_ok=True)
+    info = TOOL_DIRS.get(name, {})
+    f = d / 'tool.json'
+    if not f.exists():
+        f.write_text(json.dumps({'name': info.get('name', name), 'kind': info.get('kind', 'model'), 'use': info.get('use', '剪辑')}, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

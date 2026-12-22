@@ -349,6 +349,8 @@ test('终端服务：会话收掉时，里面还在跑的程序一定被带走�
     await call('/api/open' + Q, { method: 'POST', body: '{}' });
     await call('/api/in' + Q, { method: 'POST', body: 'sleep 31415 & echo started-$((1+1))\r' });
     await until('p:测试项目', 'started-2');
+    // 放到后台的那个先分出一份 shell 再换成 sleep：echo 打出来时它可能还没换过去，等它出现
+    for (let i = 0; i < 50 && alive() !== 1; i++) await new Promise(r => setTimeout(r, 100));
     assert.equal(alive(), 1);
     await call('/api/close' + Q, { method: 'POST' });
     for (let i = 0; i < 50 && alive(); i++) await new Promise(r => setTimeout(r, 100));

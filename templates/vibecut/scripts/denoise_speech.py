@@ -21,17 +21,11 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 
-def _workspace_root():
-    # 工作区根目录：向上找到含 .local/audio-tools 的目录（兼容在 git worktree 里运行），否则取仓库根。
-    here = Path(__file__).resolve()
-    for p in here.parents:
-        if (p / '.local/audio-tools').is_dir():
-            return p
-    return here.parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tool_dirs import tool_path, mark_tool  # noqa: E402
 
-
-ROOT = _workspace_root()
-CACHE = ROOT / '.local/audio-tools/deepfilternet3'
+# CatBox 里在总目录 tools/deepfilternet3/，脱离 CatBox 在工作区 .local/audio-tools/deepfilternet3/（规则见 tool_dirs.py）
+CACHE = tool_path('deepfilternet3')
 BIN = CACHE / 'deep-filter'
 URL = 'https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin'
 SHA256 = '4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081'
@@ -59,12 +53,13 @@ def lock(path):
 
 def check_binary():
     if not BIN.is_file() or digest(BIN) != SHA256:
-        raise RuntimeError('Shared binary missing or hash mismatch; coordinator must run --setup.')
+        raise RuntimeError(f'Shared binary missing or hash mismatch at {BIN}; coordinator must run --setup.')
 
 
 def setup():
     if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
         raise RuntimeError('Pinned runtime currently supports Apple Silicon macOS only.')
+    mark_tool(CACHE)
     with lock(CACHE / 'setup.lock'):
         if BIN.exists():
             check_binary()

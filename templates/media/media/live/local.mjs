@@ -1,19 +1,21 @@
 // 本机语音转写：一个常驻的本机小服务，模型只加载一次。声音片段只在本机处理，转完即弃，不落盘。
 // 默认用 FunASR（funasr_server.py；主播几乎只讲中文，FunASR 中文同音字认得准、不编句子、快），
-// 本机没装好 FunASR（仓库主目录 .local/audio-tools/funasr 里没有 venv 或模型）就退回 whisper-server。CUPCAT_ASR=whisper 强制用 whisper。
+// 本机没装好 FunASR（工具目录 funasr 里没有 venv 或模型；CatBox 里是总目录 tools/funasr）就退回 whisper-server。CUPCAT_ASR=whisper 强制用 whisper。
 import { spawn, execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { findMainRoot, runtime } from '../common/paths.mjs';
+import { toolPath } from '../../../vibecut/engine/tools/tool-dirs.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 // 仓库主目录：数据目录、FunASR 都只认这里（在 worktree 里跑也用主目录那份，worktree 会被清掉）
 const mainRepo = findMainRoot();
 export { runtime };
 export const whisperModel = process.env.CUPCAT_WHISPER_MODEL || path.join(runtime, 'models/ggml-large-v3-turbo-q5_0.bin');
-export const funasrDir = process.env.CUPCAT_FUNASR_DIR || path.join(mainRepo, '.local/audio-tools/funasr');
+// CatBox 里在总目录 tools/funasr/，不在 CatBox 时在主目录 .local/audio-tools/funasr（规则见 vibecut 的 tool-dirs.mjs）
+export const funasrDir = process.env.CUPCAT_FUNASR_DIR || toolPath('funasr', { workspaces: [mainRepo] });
 const funasrPython = path.join(funasrDir, 'venv/bin/python');
 const funasrReady = async () => { try { await access(funasrPython); await access(path.join(funasrDir, 'models')); return true; } catch { return false; } };
 // 用哪个：没指定就 FunASR，FunASR 没装好就 whisper

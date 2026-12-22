@@ -1,5 +1,5 @@
 // 剪辑页右栏的时间轴：FableCut 工程单向导入（片段数、时长、次序、轨道、字幕、位置）、打开项目时没有工程就建（转剪辑后台的、或空的，已有的不覆盖）、
-// 只放行 videos/ 下各项目的 project/剪辑.otio 和它们引用的素材。
+// 只放行 videos/ 下各层视频对话的 project/剪辑.otio 和它们引用的素材；对话在忙不锁。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
@@ -152,24 +152,6 @@ test('剪辑页的工程接口：只认各项目的 project/剪辑.otio 和它�
   } finally { server.close(); }
 });
 
-test('中栏 Agent 在忙（8 秒内出过字）的整段时间替它占着打开过的项目的工程锁，停下来就放手', async () => {
-  const { lockState, GRACE_MS } = await import('../../../vibecut/engine/store.mjs');
-  const { root } = await setup();
-  let t = 100000, out = new Map();
-  const bee = createEditEngine({ mainRoot: root, dirFor: async id => ({ dir: path.join(root, 'videos', id.slice(2)) }), busy: async () => out, now: () => t });
-  const c = await bee.open('p:项目丙');
-  try {
-    await bee.watch();
-    for (const v of c.versions) assert.equal(await lockState(v.file), null, '没在忙不占');
-    out = new Map([['p:项目丙', t - 1000]]);
-    await bee.watch();
-    for (const v of c.versions) assert.equal((await lockState(v.file))?.who, 'agent');
-    t += 9000;
-    await bee.watch();
-    for (const v of c.versions) assert.equal(await lockState(v.file, Date.now() + GRACE_MS + 50), null, '放手以后过一会儿就解开');
-  } finally { await bee.stop(); }
-});
-
 test('服务重启后（未先调 open / doc）直接读工程引用的素材依然放行，未引用的仍拒绝', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'edit-engine-restart-'));
   const home = path.join(root, 'videos', '项目丁');
@@ -211,7 +193,6 @@ test('服务重启后（未先调 open / doc）直接读工程引用的素材依
     assert.equal(await ok2.text(), 'new-video-bytes');
   } finally {
     server.close();
-    await bee.stop();
   }
 });
 
@@ -245,6 +226,87 @@ test('新建项目第一次直接进 /vibecut/?file=.../project/剪辑.otio：pr
     assert.match(await desktopRes.text(), /id="timeline"/);
   } finally {
     server.close();
-    await bee.stop();
+  }
+});
+
+test('下级视频对话（videos/<项目>/<下级>/project/）的工程能开能写、引用的素材能读；对话在忙也不锁，越界的照样挡', async () => {
+  const { lockState } = await import('../../../vibecut/engine/store.mjs');
+  const { createProject } = await import('../../../vibecut/engine/core/model.mjs');
+  const { toOtioString } = await import('../../../vibecut/engine/core/otio.mjs');
+  const real = await import('node:fs/promises').then(async f => f.realpath(await mkdtemp(path.join(tmpdir(), 'edit-engine-nested-'))));
+  const home = path.join(real, 'videos', '上级视频', '英文版');
+  await mkdir(path.join(home, 'project'), { recursive: true });
+  await mkdir(path.join(home, '.catbox'), { recursive: true });
+  await writeFile(path.join(home, '.catbox', 'chat.json'), JSON.stringify({ id: '英文版', template: 'vibecut', name: '英文版' }));
+  await mkdir(path.join(home, 'sources'), { recursive: true });
+  const clip = path.join(home, 'sources', 'a.bin');
+  await writeFile(clip, 'a');
+  const p = createProject({ name: '英文版' });
+  p.media.m1 = { name: 'a.bin', url: clip, duration: 5, video: true, audio: true, width: 1080, height: 1440 };
+  const doc = path.join(home, 'project', DOC_NAME);
+  await writeFile(doc, toOtioString(p));
+  await writeFile(path.join(real, '别处.txt'), '不给看');
+  const bee = createEditEngine({ mainRoot: real, dirFor: async id => (id === 'p:英文版' ? { dir: home } : null), fablecutDb: path.join(real, 'no.db') });
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const handled = await bee.handle({ req, res, url, send: (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); } });
+    if (!handled) { res.writeHead(404); res.end(); }
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`, q = f => encodeURIComponent(f);
+  try {
+    // 还没打开过任何工程（服务刚重启）：素材按下级视频对话的工程认出来
+    assert.equal((await fetch(`${base}/vibecut/file?path=${q(clip)}`)).status, 200);
+    assert.equal(await bee.docOk(doc), true);
+    assert.equal((await fetch(`${base}/api/edit/engine?id=${q('p:英文版')}`)).status, 200);
+    const g = await fetch(`${base}/vibecut/doc?path=${q(doc)}`);
+    assert.equal(g.status, 200);
+    assert.ok(!g.headers.get('x-vibecut-lock'), '对话在不在忙都不锁');
+    const put = await fetch(`${base}/vibecut/doc?path=${q(doc)}`, { method: 'PUT', headers: { 'If-Match': g.headers.get('etag') }, body: await g.text() });
+    assert.ok(put.status < 300, `界面写得进（${put.status}）`);
+    assert.equal(await lockState(doc), null);
+    // 越界：.. 绕出去、videos 外面、太深的都不认
+    assert.equal(await bee.docOk(`${real}/videos/上级视频/英文版/../英文版/project/${DOC_NAME}`), false);
+    assert.equal(await bee.docOk(path.join(real, 'project', DOC_NAME)), false);
+    assert.equal(await bee.docOk(path.join(real, 'videos', 'a', 'b', 'c', 'd', 'e', 'project', DOC_NAME)), false);
+    assert.equal((await fetch(`${base}/vibecut/file?path=${q(path.join(real, '别处.txt'))}`)).status, 404);
+  } finally { server.close(); }
+});
+
+test('edit-projects.running() 从 CatBox /api/chat/list 识别正在运行的视频对话（含下级视频对话）并映射为 p:<目录名>', async () => {
+  const { createEditProjects } = await import('../edit/edit-projects.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'edit-running-'));
+  const real = await import('node:fs/promises').then(f => f.realpath(root));
+  await mkdir(path.join(real, 'videos', '活跃视频'), { recursive: true });
+  await mkdir(path.join(real, 'videos', '空闲视频'), { recursive: true });
+  const fakeCatbox = http.createServer((req, res) => {
+    if (req.url === '/api/chat/list') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([
+        { id: 'media.活跃视频', name: '活跃视频', phase: 'run', dir: path.join(real, 'videos', '活跃视频') },
+        { id: 'media.空闲视频', name: '空闲视频', phase: '', dir: path.join(real, 'videos', '空闲视频') },
+        { id: 'media', name: '自媒体', phase: 'run', dir: real },
+        { id: 'media.活跃视频.英文版', name: '英文版', phase: 'run', dir: path.join(real, 'videos', '活跃视频', '英文版') },
+      ]));
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(r => fakeCatbox.listen(0, '127.0.0.1', r));
+  try {
+    const edit = createEditProjects({
+      mainRoot: real,
+      cacheDir: path.join(real, 'cache'),
+      ownFile: path.join(real, 'own.json'),
+      catboxUrl: `http://127.0.0.1:${fakeCatbox.address().port}`,
+      now: () => 123456,
+    });
+    const map = await edit.running();
+    assert.equal(map.get('p:活跃视频'), 123456);
+    assert.equal(map.has('p:空闲视频'), false);
+    assert.equal(map.has('p:自媒体'), false);
+    assert.equal(map.get('p:英文版'), 123456, '视频对话下面的下级视频对话也算');
+  } finally {
+    fakeCatbox.close();
   }
 });

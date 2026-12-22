@@ -7,7 +7,7 @@
 
 遮罩文件名为 OUT_DIR/000000.png 起，第 i 张对应时刻 start + i/fps。
 画面按 ffmpeg 自动旋转后的方向读取（手机竖拍会是竖的）。
-模型与依赖：${workspace}/.local/cover-matting/models/BiRefNet-portrait，环境 ${workspace}/.local/video-fx/venv。
+模型：CatBox 里在总目录 tools/birefnet-portrait，脱离 CatBox 在 ${workspace}/.local/cover-matting/models/BiRefNet-portrait（规则见 tool_dirs.py）；环境 ${workspace}/.local/video-fx/venv。
 """
 import argparse
 import json
@@ -16,6 +16,9 @@ import subprocess
 import sys
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tool_dirs import tool_path  # noqa: E402
 
 # Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
 for _stream in (sys.stdout, sys.stderr):
@@ -65,7 +68,7 @@ def main():
     a = ap.parse_args()
 
     ws = workspace_root()
-    model_dir = os.path.join(ws, ".local", "cover-matting", "models", "BiRefNet-portrait")
+    model_dir = str(tool_path("birefnet-portrait", workspace=ws))
     os.environ.setdefault("HF_MODULES_CACHE", os.path.join(ws, ".local", "cover-matting", "modules"))
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
 

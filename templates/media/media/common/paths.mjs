@@ -1,6 +1,7 @@
 // Cupcat 用到的固定位置和项目编号的规矩：仓库主目录（视频项目、数据库、本机数据都只在主目录，从工作树里跑也找主目录）、本机数据目录；不依赖别的模块，谁都能引。
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { findMediaChat } from './media-chat.mjs';
@@ -71,3 +72,24 @@ export const secretsFor = (...rels) => { for (const r of rels) secret(r); return
 export const nameOk = name => typeof name === 'string' && name.length > 0 && name.length <= 120 && !/[\/\\:\x00-\x1f]/.test(name) && !name.startsWith('.') && name === name.trim();
 // 剪辑清单里一条的编号：p:项目名（正在剪的），或 v:十二位十六进制（已经发布的）
 export const idOk = id => typeof id === 'string' && (/^v:[0-9a-f]{12}$/.test(id) || (id.startsWith('p:') && nameOk(id.slice(2))));
+
+// 视频对话下面再挂的下级视频对话（videos/<项目>/<下级>[/<再下级>]，带 .catbox/chat.json 和 project/）：回 [{ name, dir, rel, chatName }]。
+// 第一层由调用方自己列；只顺着视频对话往下找，不进素材目录，不跟软链，最多四层。
+export async function nestedVideoDirs(root, depth = 4) {
+  const out = [];
+  const isDir = d => stat(d).then(i => i.isDirectory(), () => false);
+  async function walk(dir, level) {
+    if (level >= depth) return;
+    for (const e of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (!e.isDirectory() || !nameOk(e.name) || ['sources', 'drafts', 'project', 'final'].includes(e.name)) continue;
+      const sub = path.join(dir, e.name);
+      let chat = null;
+      try { chat = JSON.parse(await readFile(path.join(sub, '.catbox', 'chat.json'), 'utf8')); } catch { continue; }
+      if (!(await isDir(path.join(sub, 'project')))) continue;
+      out.push({ name: e.name, dir: sub, rel: path.relative(root, sub), chatName: String(chat?.name || '').trim() });
+      await walk(sub, level + 1);
+    }
+  }
+  for (const e of await readdir(root, { withFileTypes: true }).catch(() => [])) if (e.isDirectory() && nameOk(e.name)) await walk(path.join(root, e.name), 1);
+  return out;
+}

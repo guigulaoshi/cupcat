@@ -73,12 +73,14 @@ test('界面切一刀，文件里就有；命令再切一刀，界面不用刷�
   assert.deepEqual(await onDisk(file), [[0, 30], [30, 60], [90, 10], [100, 50], [150, 120]]);
 });
 
-test('Agent 占着锁：顶上浮一条写着 Agent 正在做什么，按键、拖动都改不了，照样能放；解开以后那条收起、能改、存得进', { skip }, async () => {
+test('Agent 占着锁：整页压一层、正中牌子写着 Agent 正在做什么，按键、拖动都改不了，照样能放；解开以后那条收起、能改、存得进', { skip }, async () => {
   const file = await open(), before = await onDisk(file);
   const lease = await hold(file, 'agent', { lease: 600, renew: 150, grace: 100, what: '去停顿「口播」' });
   await until('vibecut.locked');
-  await until(`document.getElementById('agent-doing').textContent === 'Agent 正在去停顿「口播」'`);
+  await until(`document.querySelector('#agent-doing b')?.textContent === 'Agent 正在去停顿「口播」'`);
   assert.equal(await ed.run(`getComputedStyle(document.getElementById('agent-doing')).display !== 'none'`), true);
+  // 整页压着一层：时间线、素材栏上点到的都是这层，不是底下的东西
+  assert.equal(await ed.run(`[[20, innerHeight - 20], [innerWidth - 20, 60]].every(([x, y]) => document.elementFromPoint(x, y)?.id === 'agent-doing')`), true);
   await ed.seek(30);
   await ed.key('Mod+KeyB');
   const a = await ed.clip(A);
@@ -112,17 +114,21 @@ test('界面正拖着一段，工程被 Agent 改了：拖动作废，界面是�
   assert.deepEqual(await onDisk(file), [[0, 90], [90, 60], [150, 50], [200, 70]]);
 });
 
-test('界面存的时候 Agent 刚好占上了锁：这一步不算，界面变回文件里的样子', { skip }, async () => {
+test('界面存的时候 Agent 刚好占上了锁：锁着时不写，这一步留在界面上，解锁后存上，界面和文件一致', { skip }, async () => {
   const file = await open(), before = await onDisk(file);
-  // 占上锁马上按键：页面多半还没收到通知，存的时候被服务挡回来；收到了就是按键直接不让做，结果一样
+  // 占上锁马上按键：页面多半还没收到通知，存的时候被服务挡回来、留着等解锁；收到了就是按键直接不让做
   const lease = await hold(file, 'agent', { lease: 2000, renew: 500, grace: 50 });
   await ed.seek(30);
   await ed.key('Mod+KeyB');
   await ed.run('vibecut.saved()');
   await until('vibecut.locked');
   assert.deepEqual(await onDisk(file), before);
-  assert.deepEqual(await onPage(), before);
+  const kept = await onPage();
   await lease.release();
+  await until('!vibecut.locked');
+  await ed.run('vibecut.saved()');
+  assert.deepEqual(await onDisk(file), kept);
+  assert.deepEqual(await onPage(), kept);
 });
 
 test('Agent 占着锁时点片段：选中的不变、播放头不动；改东西的按钮看得出点不了', { skip }, async () => {
@@ -230,7 +236,10 @@ test('素材栏只露原片（有版本的那格叠着画），降噪、抠像�
   assert.deepEqual(await ed.run(`[...document.querySelectorAll('#media-list .tile')].map(t => t.dataset.media + (t.classList.contains('stack') ? '+' : ''))`), ['m1+', 'm2', 'm3']);
   await ed.click(await ed.clip(A));
   await ed.clickOn('#side-tabs [data-tab="props"]');
-  const rows = () => ed.run(`[...document.querySelectorAll('#props .prop')].map(r => [r.querySelector('label').textContent, [...r.querySelectorAll('.prop-choice')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : ''))])`);
+  const rows = () => ed.run(`[...document.querySelectorAll('#props .prop-choices[role="group"]')].map(group => [
+    group.getAttribute('aria-label'),
+    [...group.querySelectorAll('.prop-choice')].map(button => button.textContent + (button.getAttribute('aria-pressed') === 'true' ? '*' : '')),
+  ])`);
   assert.deepEqual(await rows(), [['画面', ['原片*', '抠像']], ['声音', ['原声*', '降噪']]]);
   await ed.run(`[...document.querySelectorAll('#props .prop-choice')].find(b => b.textContent === '降噪').click()`);
   await ed.run('vibecut.saved()');
@@ -267,4 +276,26 @@ test('推送中途断连并回 503：自动退避重连后对齐版本，外部�
   assert.equal(JSON.parse(await ed.project()).tracks.find(tr => tr.id === 't9').items[0].start, 60);
   assert.equal((await readDoc(file)).project.tracks.find(tr => tr.id === 't9').items[0].start, 60);
   assert.deepEqual(ed.b.errors, []);
+});
+
+test('Agent 已经持锁时才新打开剪辑页：首屏立刻进入锁定态（无需等 SSE），拖动与快捷键均拦截', { skip }, async () => {
+  const file = path.join(dir, `首屏锁${++n}.otio`), p = sample();
+  p.seq = 20;
+  await writeDoc(file, p, { rev: null });
+  const before = await onDisk(file);
+  const lease = await hold(file, 'agent', { lease: 4000, renew: 1000, grace: 100, what: '剪辑中' });
+  try {
+    await ed.openFile(file, p);
+    assert.equal(await ed.run('vibecut.locked'), true, '首屏加载完毕即锁定');
+    assert.equal(await ed.run('document.body.hasAttribute("data-locked")'), true);
+    assert.equal(await ed.run(`document.querySelector('#agent-doing b')?.textContent`), 'Agent 正在剪辑中');
+    const a = await ed.clip(A);
+    await ed.drag(a, { x: a.x + 160, y: a.y });
+    await ed.key('Mod+KeyB');
+    await ed.run('vibecut.saved()');
+    assert.deepEqual(await onDisk(file), before);
+    assert.deepEqual(ed.b.errors, []);
+  } finally {
+    await lease.release();
+  }
 });

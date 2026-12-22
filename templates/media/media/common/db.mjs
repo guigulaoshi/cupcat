@@ -127,11 +127,13 @@ export function readState({ db = storeDb(), namespace, key, fallback = null }) {
 export const stateRecord = (namespace, key, value) => ({ record_type: 'state', namespace, key, value });
 
 // 发布、备份、清理记录（库里 work_log，挂在作品 works 下）和发版、搬家记录（app_records），一件事一行：按项目、种类读，从旧到新；没给项目就是全部
-export function readVideoRecords({ db = storeDb(), project = null, kind = null } = {}) {
+export function readVideoRecords({ db = storeDb(), project = null, projects = null, kind = null } = {}) {
+  if (projects?.length === 0) return [];
   let d; try { d = open(db); } catch { return []; }
   try {
     const where = [], args = [];
-    if (project) { where.push('project = ?'); args.push(project); }
+    if (projects) { where.push(`project IN (${projects.map(() => '?').join(', ')})`); args.push(...projects); }
+    else if (project) { where.push('project = ?'); args.push(project); }
     if (kind) { where.push('kind = ?'); args.push(kind); }
     const rows = d.prepare(`SELECT * FROM (SELECT l.id, w.name AS project, l.kind, l.target, l.status, l.title, l.url, l.scheduled_at, l.message, l.data_json, l.recorded_at FROM work_log l JOIN works w ON w.id = l.work_id UNION ALL SELECT id, name, kind, target, status, title, url, NULL, message, data_json, recorded_at FROM app_records)${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY recorded_at, id`).all(...args);
     return rows.map(({ data_json, ...r }) => ({ ...r, data: data_json ? JSON.parse(data_json) : null }));

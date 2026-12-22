@@ -1,10 +1,10 @@
-// 剪辑给 Agent 用的命令行：看工程、做操作、加素材、识别字幕、导入导出 SRT、降噪、人声分离、踩点、去停顿、收拾素材、导出成片。调的是界面用的同一个核心库，改的是同一个工程文件。
+// 剪辑给 Agent 用的命令行：看工程、做操作、加素材、识别字幕、导入导出 SRT、降噪、人声分离、踩点、去停顿、收拾素材、导出成片、交付成片、核对成片版本。调的是界面用的同一个核心库，改的是同一个工程文件。
 // 用法：node engine/tools/cli.mjs <命令> <工程.otio> [参数…]；命令和操作的说明在 engine/AGENT.md。
-// 会改工程的命令从头到尾占着锁（界面那时不能改），结束后几秒自己解开；每次都先读文件里最新的工程再改。
+// 会改工程的命令从头到尾占着锁（界面那时不能改），结束后一秒左右自己解开；每次都先读文件里最新的工程再改。
 // 降噪、人声分离、踩点先在旁路文件夹里做好（不占锁，做得久界面照样能改），做好了再占锁改工程。
 import { execFile } from 'node:child_process';
 import { readFile, writeFile, mkdtemp, rm, access, stat, readdir, rename, mkdir } from 'node:fs/promises';
-import { createReadStream, existsSync, realpathSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import { parseSrt, formatSrt, groupWords } from '../core/srt.mjs';
 import { totalFrames } from '../core/render.mjs';
 import { readDoc, writeDoc, edit, hold, lockState } from '../store.mjs';
 import { exportProject, audioArgs, mediaFile } from './export.mjs';
+import { deliver, verifyExport } from './deliver.mjs';
 import { sidecarDir, processFile } from './process.mjs';
 import { scanPlugins, findPlugin } from './plugins.mjs';
 import { paramValues, applyPatch } from '../core/plugins.mjs';
@@ -45,7 +46,9 @@ const USAGE = `用法：node engine/tools/cli.mjs <命令> <工程.otio> [参数
   beats <工程> <片段>… [--every 1]                                    踩点：片段上标出节拍（跟着素材走；every 2 是隔一拍一个）
   pauses <工程> <片段>… [--min 0.5] [--pad 0.15] [--db -38]            去停顿：片段里比 min 秒长的安静处去掉（两头各留 pad 秒），后面的往前合上
   tidy <工程>                                                        收拾：没用到的插件版本从素材表去掉，旁路文件夹里没人用的文件移到废纸篓
-  export <工程> <成片.mp4>                                           导出成片
+  export <工程> <成片.mp4>                                           导出成片（审片、草稿用；成片里记着工程版本）
+  deliver <工程> [--force]                                           交付成片：导到 final/<项目名>[-<版本名>].mp4，逐项检查全过才换上；已经是当前版本的跳过（--force 照样重导）
+  verify <工程> <成片.mp4>                                           核对成片是不是从工程当前版本导出的，不是就非零退出并说原因
   import-fablecut <工程> <剪辑后台的工程名或编号> [--db 库]            把剪辑后台（FableCut）那个工程的最新版单向转成新工程（原工程不动，工程文件已经有了不覆盖）
 操作有哪些、参数是什么见 engine/AGENT.md。时间一律是帧。`;
 
@@ -55,6 +58,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') opts.json = true;
+    else if (a === '--force') opts.force = true;
     else if (a.startsWith('--') && a.length > 2) opts[a.slice(2)] = argv[++i];
     else rest.push(a);
   }
@@ -167,14 +171,17 @@ function sameSource(p, id, plugin, src) {
 }
 // 插件做出来的文件当素材：记着是哪个插件做的（made）、从哪个素材做的（from）、是哪一份（output）、片段上显示的角标（badge）
 // offset：只做了片段用到的那一截（range）时，新素材的第 0 帧是原素材的第几帧
-async function madeMedia(out, p, from, plugin, output, { fill = true, offset = 0 } = {}) {
+// params 是这次用的插件参数，记在素材上（交付时从响度插件的参数取目标响度）
+async function madeMedia(out, p, from, plugin, output, { fill = true, offset = 0, params = null } = {}) {
   const x = await probe(out, p.fps), m = p.media[from], label = plugin.outputs?.[output] || plugin.name || plugin.id;
   // 声音比原素材短一点的也换得上（后面是静音）
-  return { ...x, name: `${m.name || x.name}（${label}）`, duration: fill ? Math.max(x.duration, m.duration || 0) : x.duration, made: plugin.id, from, label, ...(offset ? { offset } : {}), ...(plugin.outputs ? { output } : {}), ...(plugin.badge ? { badge: plugin.badge } : {}) };
+  return { ...x, name: `${m.name || x.name}（${label}）`, duration: fill ? Math.max(x.duration, m.duration || 0) : x.duration, made: plugin.id, from, label, ...(offset ? { offset } : {}), ...(plugin.outputs ? { output } : {}), ...(plugin.badge ? { badge: plugin.badge } : {}), ...(params && Object.keys(params).length ? { params } : {}) };
 }
 // 素材表里已有同一个文件就用它，没有就加：回 { project, id }
 function addOnce(p, media) {
   const have = Object.entries(p.media).find(([, m]) => m.url === media.url)?.[0];
+  // 早先加进来、没记插件参数的补上
+  if (have && media.params && !p.media[have].params) return { project: { ...p, media: { ...p.media, [have]: { ...p.media[have], params: media.params } } }, id: have };
   if (have) return { project: p, id: have };
   const r = apply(p, { type: 'addMedia', media });
   return { project: r.project, id: r.result };
@@ -252,7 +259,7 @@ async function runPlugin(file, plugin, ids, opts) {
       const ready = new Map();
       for (const [id, x] of made) {
         if (!x.files[output]) throw new Error(`插件 ${plugin.id} 没交回 ${output}`);
-        if (!ready.has(x.files[output])) ready.set(x.files[output], await madeMedia(x.files[output], (await readDoc(file)).project, x.media, plugin, output, { fill: plugin.apply === 'sound', offset: plugin.apply === 'picture' && x.range ? x.range.in : 0 }));
+        if (!ready.has(x.files[output])) ready.set(x.files[output], await madeMedia(x.files[output], (await readDoc(file)).project, x.media, plugin, output, { fill: plugin.apply === 'sound', offset: plugin.apply === 'picture' && x.range ? x.range.in : 0, params }));
       }
       const { rev } = await edit(file, p => {
         for (const [id, x] of made) {
@@ -464,10 +471,22 @@ async function main(argv) {
   }
   if (cmd === 'export') {
     if (!args[0]) throw new Error('要给成片的路径');
-    const { project } = await readDoc(file), out = path.resolve(args[0]);
-    await exportProject(project, out, { progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
+    const { project, rev } = await readDoc(file), out = path.resolve(args[0]);
+    await exportProject(project, out, { rev, progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
     process.stderr.write('\n');
     console.log(out);
+    return 0;
+  }
+  if (cmd === 'deliver') {
+    const r = await deliver(file, { force: !!opts.force, log: t => console.log(t), progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
+    if (!r.skipped) process.stderr.write('\n');
+    return 0;
+  }
+  if (cmd === 'verify') {
+    if (!args[0]) throw new Error('要给成片的路径');
+    const r = await verifyExport(file, path.resolve(args[0]));
+    if (!r.ok) { console.error(r.reason); return 1; }
+    console.log(`成片是从工程当前版本（${r.rev}）导出的`);
     return 0;
   }
   // 下面的都要改工程：先看命令认不认识、工程在不在
@@ -482,7 +501,7 @@ async function main(argv) {
     console.log(JSON.stringify(await runPlugin(file, m, [...new Set(cmd === 'run' ? args.slice(1) : args)], opts)));
     return 0;
   }
-  const ops = cmd !== 'do' ? null : args.length === 1 && args[0] === '-' ? JSON.parse(await readFile(0, 'utf8')) : args.map(a => JSON.parse(a));
+  const ops = cmd !== 'do' ? null : args.length === 1 && args[0] === '-' ? JSON.parse(await (async () => { let t = ''; for await (const c of process.stdin) t += c; return t; })()) : args.map(a => JSON.parse(a));
   if (cmd === 'do' && (!Array.isArray(ops) || !ops.length)) throw new Error('没给操作');
   const what = cmd === 'do' ? opsWhat(ops) : cmd === 'media' ? `加素材「${args.map(f => path.basename(f)).join('、')}」` : '放字幕';
   const lease = await hold(file, 'agent', { what });

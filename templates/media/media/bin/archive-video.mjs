@@ -22,10 +22,14 @@ if (!process.env.CUPCAT_MAIN_ROOT) {
     const common = execFileSync('git', ['-C', here, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     const main = findMediaChat(path.join(path.dirname(common), 'chats'));
     if (main) process.env.CUPCAT_MAIN_ROOT = main;
-  } catch { /* 不在 Git 里：照 paths.mjs 的办法找 */ }
+  } catch { /* 不在 Git 里：下面按视频目录上溯兜底 */ }
+  if (!process.env.CUPCAT_MAIN_ROOT) {
+    const up2 = path.resolve(dir, '..', '..');
+    if (existsSync(path.join(up2, '.local', 'media', 'media.sqlite3'))) process.env.CUPCAT_MAIN_ROOT = up2;
+  }
 }
 process.env.CATBOX_CONNECTIONS ||= '1';
-const { ingest, readVideoRecords } = await import('../common/db.mjs');
+const { ingest, latestByTarget, readVideoRecords } = await import('../common/db.mjs');
 const { createDrive } = await import('../common/google-drive.mjs');
 const { secretsFor } = await import('../common/paths.mjs');
 const { ALBUM, createPhotos } = await import('../manage/google-photos.mjs');
@@ -48,8 +52,21 @@ async function walk(p, rel) {
 }
 await walk(dir, '');
 const under = (f, top) => f.rel.split('/')[0] === top;
-// 发出去了：有一条发布记录是 published…（只定了时还没发的不算，改期还要用成片）
-const published = readVideoRecords({ project, kind: 'publish' }).some(r => /^published/.test(r.status || ''));
+// 发出去了：任一平台最新状态已公开（published* / public_verified / live_verified / done 等，排除等待/草稿/取消/删除）或定时已到点（未到点的定时不算，改期还要用成片）
+const SHOWN = /^(?!.*schedul).*(publish|public|live_verified|^done$)/i;
+const OPEN = /awaiting|pending|ready|needs_user|blocked|draft|discard|cancel|delet|not_requested/i;
+const isPublishedRow = r => {
+  const st = String(r?.status || '');
+  if (!st) return false;
+  if (/^scheduled/i.test(st)) {
+    const at = Date.parse(r.scheduled_at || '');
+    return Number.isFinite(at) && at <= Date.now();
+  }
+  return SHOWN.test(st) && !OPEN.test(st);
+};
+const projectAliases = [...new Set([project, chat.name, path.basename(dir)].filter(Boolean))];
+const pubRows = readVideoRecords({ projects: projectAliases, kind: 'publish' });
+const published = latestByTarget(pubRows).some(isPublishedRow);
 const send = videos.filter(f => under(f, 'sources') || (under(f, 'final') && !published));
 const mb = n => `${(n / 1048576).toFixed(1)} MB`;
 console.log(`「${project}」：${videos.length} 个视频 ${mb(videos.reduce((n, f) => n + f.size, 0))}；传 Photos ${send.length} 个${published ? '（成片已经发出去，不另备）' : ''}，核验完全部删掉`);

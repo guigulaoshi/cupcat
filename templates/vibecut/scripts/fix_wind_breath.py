@@ -19,17 +19,11 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
-def _workspace_root():
-    # 工作区根目录：向上找到含 .local/audio-tools 的目录（兼容在 git worktree 里运行），否则取仓库根。
-    here = Path(__file__).resolve()
-    for p in here.parents:
-        if (p / '.local/audio-tools').is_dir():
-            return p
-    return here.parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tool_dirs import tool_path, mark_tool  # noqa: E402
 
-
-ROOT = _workspace_root()
-TOOL = ROOT / '.local/audio-tools/clearvoice'
+# CatBox 里在总目录 tools/clearvoice/，脱离 CatBox 在工作区 .local/audio-tools/clearvoice/（规则见 tool_dirs.py）
+TOOL = tool_path('clearvoice')
 VENV_PY = TOOL / 'venv/bin/python'
 CKPT = TOOL / 'checkpoints/MossFormer2_SE_48K/last_best_checkpoint.pt'
 CKPT_SHA256 = '03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6'
@@ -56,6 +50,7 @@ def digest(path):
 
 @contextlib.contextmanager
 def lock():
+    mark_tool(TOOL)
     TOOL.mkdir(parents=True, exist_ok=True)
     with open(TOOL / '.lock', 'a', encoding='utf-8') as f:
         fcntl.flock(f, fcntl.LOCK_EX)

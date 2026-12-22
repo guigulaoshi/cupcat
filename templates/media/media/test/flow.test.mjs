@@ -89,5 +89,4 @@ test('从直播记录「剪这条」到管理的日历：开项目、截原片�
   const accounts = createAccounts({ db, cacheDir: path.join(root, 'acc'), account: '测试账号', ask: async () => '{}', lives: { list: async () => [] }, plans: now => edit.plans(now) });
   const planned = (await accounts.calendar()).videos.filter(v => v.planned);
   assert.deepEqual(planned.map(v => [v.title, v.item, v.at, v.platforms.map(x => x.p)]), [['测试口播的标题', 'p:测试口播', Date.parse(at), ['douyin', 'youtube']]]);
-  await bee.stop();
 });

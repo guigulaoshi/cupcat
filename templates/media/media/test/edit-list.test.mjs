@@ -53,3 +53,26 @@ test('新建项目：CatBox 建的空项目（有 .catbox/ 和 project/）即使
     assert.ok((await stat(path.join(videos, '手动新开', sub))).isDirectory(), sub);
   }
 });
+
+test('视频对话下面再挂的下级视频对话：列进清单，按目录名或对话名都找得到它自己的目录；跟第一层重名的让给第一层', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'list-nested-')));
+  const repo = path.join(root, 'repo'), videos = path.join(repo, 'videos');
+  const chat = async (rel, name) => {
+    for (const sub of ['.catbox', 'project']) await mkdir(path.join(videos, rel, sub), { recursive: true });
+    await writeFile(path.join(videos, rel, '.catbox', 'chat.json'), JSON.stringify({ id: path.basename(rel), template: 'vibecut', name }));
+  };
+  await chat('上级', '上级');
+  await chat('上级/英文版', '上级 英文版');
+  await chat('上级/英文版/再下级', '再下级');
+  await chat('同名', '同名');
+  await chat('上级/同名', '下级同名');
+  await mkdir(path.join(videos, '上级', 'sources', '不是对话'), { recursive: true });
+  const edit = createEditProjects({ mainRoot: repo, cacheDir: path.join(root, 'cache'), ownFile: path.join(root, 'own.json'), desktopDir: path.join(root, 'none'), transcriptRoot: path.join(root, 'none'), trashDir: path.join(root, 'Trash') });
+  const names = (await edit.page(0, 30)).sessions.map(s => s.title).sort();
+  assert.deepEqual(names, ['上级', '同名', '英文版', '再下级'].sort());
+  assert.equal((await edit.dirFor('p:英文版'))?.dir, path.join(videos, '上级', '英文版'));
+  assert.equal((await edit.dirFor('p:上级 英文版'))?.dir, path.join(videos, '上级', '英文版'));
+  assert.equal((await edit.dirFor('p:再下级'))?.dir, path.join(videos, '上级', '英文版', '再下级'));
+  assert.equal((await edit.dirFor('p:同名'))?.dir, path.join(videos, '同名'));
+  assert.equal(await edit.dirFor('p:不是对话'), null);
+});

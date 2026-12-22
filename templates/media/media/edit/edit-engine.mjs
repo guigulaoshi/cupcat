@@ -1,38 +1,36 @@
-// 剪辑页右栏的时间轴：每个视频项目的工程文件在 videos/<项目>/project/ 下，打开时没有就建——剪辑后台（FableCut）里有同名工程的单向转过来（原工程不动），没有就建空的。
+// 剪辑页右栏的时间轴：每个视频项目的工程文件在 videos/<项目>/project/ 下（下级视频对话在 videos/<项目>/<下级>/project/ 下），打开时没有就建——剪辑后台（FableCut）里有同名工程的单向转过来（原工程不动），没有就建空的。
 //   一个版本一个文件：剪辑.otio 是默认那一版，别的版本是 剪辑.<版本编号>.otio（编号是字母数字和减号）；版本叫什么记在 project/剪辑版本.json：
 //   [{ file: '剪辑.otio', label: '中文版' }, { file: '剪辑.en.otio', label: '中英双语版' }]。剪辑后台给工程记了几个版本（reviewVariants）就转成几个文件。
 // 挂在本机服务上：GET /api/edit/engine?id=<项目编号> 回 { file, url, versions: [{ label, file, url }] }（url 是右栏打开的地址，versions 每个版本一个标签）；
 //   /vibecut/ 下的页面、工程读写、素材、缩略图、波形、封面和文案交给 engine/serve.mjs。
 // create: false 时不建新的工程文件（测试里打开的是真项目清单）。
-// busy()：回 Map(项目编号 → 中栏 Agent 最后一次出字的时刻)；Agent 在忙（8 秒内出过字）的整段时间替它占着这条的工程锁（跟命令行同一个名字 agent），
-//   剪辑页那时能看不能改；停下来几秒后解开。只管打开过的项目。
-// 只放行 videos/ 下各项目的 project/剪辑.otio，素材只放行这些工程里引用的文件；手机、平板入口不给（由调用的人挡）。
+// 工程锁只在剪辑命令行（vibecut/engine/tools/cli.mjs）真正改工程时占着（store.mjs 的 hold），对话在忙不锁：剪辑页平时都能改。
+// 只放行 videos/ 下各层视频对话的 project/剪辑*.otio（视频对话下面再挂的下级视频对话也算），素材只放行这些工程里引用的文件；手机、平板入口不给（由调用的人挡）。
 import { readFile, writeFile, readdir, stat, mkdir, realpath, access } from 'node:fs/promises';
 import path from 'node:path';
 import { handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from '../../../vibecut/engine/serve.mjs';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { createProject } from '../../../vibecut/engine/core/model.mjs';
 import { check } from '../../../vibecut/engine/core/invariants.mjs';
-import { writeDoc, hold } from '../../../vibecut/engine/store.mjs';
+import { writeDoc } from '../../../vibecut/engine/store.mjs';
 import { readFableCut, versionsOf } from '../../../vibecut/engine/tools/fablecut.mjs';
-import { nameOk } from '../common/paths.mjs';
+import { nameOk, nestedVideoDirs } from '../common/paths.mjs';
 import { isMobileReq } from './edit-cut.mjs';
 
 export const DOC_NAME = '剪辑.otio', LABELS = '剪辑版本.json';
 const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/;
 
-export const BUSY_MS = 8000, WATCH_MS = 2000;
-
-export function createEditEngine({ mainRoot, dirFor, busy = null, now = Date.now, create: creating = true, fablecutDb = path.join(mainRoot, '.local', 'ai-cut', 'workspace.sqlite'), log = () => {} }) {
+export function createEditEngine({ mainRoot, dirFor, create: creating = true, fablecutDb = path.join(mainRoot, '.local', 'ai-cut', 'workspace.sqlite'), log = () => {} }) {
   let videosReal = '';
   const videos = async () => (videosReal ||= await realpath(path.join(mainRoot, 'videos')).catch(() => path.join(mainRoot, 'videos')));
-  // 是不是某个项目的工程文件：videos/<项目>/project/剪辑.otio，路径里不许绕（.. 和软链出去的都不认）
+  // 是不是某个项目的工程文件：videos/<项目>[/<下级视频>…]/project/剪辑.otio，路径里不许绕（.. 和软链出去的都不认），最多四层
   async function docOk(file) {
     if (!path.isAbsolute(file) || path.resolve(file) !== file || !DOC.test(path.basename(file))) return false;
     const proj = path.dirname(file);
     if (path.basename(proj) !== 'project') return false;
     const home = path.dirname(proj);
-    if (path.dirname(home) !== await videos() || !nameOk(path.basename(home))) return false;
+    const rel = path.relative(await videos(), home), parts = rel.split(path.sep);
+    if (!rel || path.isAbsolute(rel) || parts.length > 4 || !parts.every(nameOk)) return false;
     const real = await realpath(home).catch(() => null);
     return real === home;
   }
@@ -72,10 +70,10 @@ export function createEditEngine({ mainRoot, dirFor, busy = null, now = Date.now
         for (const file of seen.keys()) if ((await mediaOf(file)).has(f)) return true;
       }
     }
-    // 有些素材在项目目录之外（例如直播录像、共享素材）：补扫一遍 videos/ 下的工程文件
-    for (const name of await readdir(root).catch(() => [])) {
-      if (!nameOk(name)) continue;
-      await scanProjectDocs(path.join(root, name));
+    // 有些素材在项目目录之外（例如直播录像、共享素材），或在下级视频对话里：补扫一遍 videos/ 下各层的工程文件
+    const homes = [...(await readdir(root).catch(() => [])).filter(nameOk).map(name => path.join(root, name)), ...(await nestedVideoDirs(root)).map(x => x.dir)];
+    for (const home of homes) {
+      await scanProjectDocs(home);
       for (const file of seen.keys()) if ((await mediaOf(file)).has(f)) return true;
     }
     return false;
@@ -136,8 +134,6 @@ export function createEditEngine({ mainRoot, dirFor, busy = null, now = Date.now
     }
     const versions = (await versionsIn(dir)).map(v => ({ ...v, url: `/vibecut/?file=${encodeURIComponent(v.file)}` }));
     for (const v of versions) await mediaOf(v.file);
-    opened.set(id, versions.map(v => v.file));
-    start();
     return { file, url: `/vibecut/?file=${encodeURIComponent(file)}`, versions };
   }
   // 只读：这一条现有的几个版本（不建工程），id 是文件名中间那段（剪辑.otio 是空的，剪辑.en.otio 是 en）；手机「成片」、录音室用
@@ -149,18 +145,6 @@ export function createEditEngine({ mainRoot, dirFor, busy = null, now = Date.now
     if (!(await docOk(path.join(dir, DOC_NAME)))) return [];
     return (await versionsIn(dir)).map(v => ({ id: path.basename(v.file).slice(3, -5).replace(/^\./, ''), label: v.label, file: v.file }));
   }
-  // Agent 在忙时替它占锁：每条打开过的项目记下它的几个版本文件
-  const opened = new Map(), leases = new Map();
-  async function watch() {
-    const on = busy ? await busy().catch(() => null) : null;
-    const want = new Set();
-    for (const [id, files] of opened) if (on && now() - (on.get(id) || 0) < BUSY_MS) for (const f of files) want.add(f);
-    for (const [f, lease] of leases) if (!want.has(f)) { leases.delete(f); await lease.release().catch(() => {}); }
-    for (const f of want) if (!leases.has(f)) { leases.set(f, null); try { leases.set(f, await hold(f, 'agent')); } catch { leases.delete(f); } }
-  }
-  let timer = null;
-  const start = () => { if (!busy || timer) return; timer = setInterval(() => { watch().catch(() => {}); }, WATCH_MS); timer.unref?.(); };
-  const stop = async () => { clearInterval(timer); timer = null; for (const [f, lease] of leases) { leases.delete(f); await lease?.release().catch(() => {}); } };
   async function serve({ req, res, url, send }) {
     if (url.pathname === '/api/edit/engine' && req.method === 'GET') {
       try { const got = await open(url.searchParams.get('id') || ''); send(got ? 200 : 404, got || { error: '这条没有本机的项目目录' }); return true; }
@@ -196,5 +180,5 @@ export function createEditEngine({ mainRoot, dirFor, busy = null, now = Date.now
     if (await handleWave(req, res, url, mediaOk)) return true;
     return handle(req, res, url);
   }
-  return { open, versions, handle: serve, docOk, watch, stop };
+  return { open, versions, handle: serve, docOk };
 }

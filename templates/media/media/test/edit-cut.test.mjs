@@ -218,3 +218,14 @@ test('素材转发：浏览器半路掐掉（拖进度条），这边不卡在�
     assert.equal(cancelled, true, '剪辑后台那条断了');
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+test('录音室是自媒体模板声明的服务（端口和录音室默认端口一样）：CatBox 认得它是谁的，不当成没人认领的进程', async () => {
+  const { readFile: rf } = await import('node:fs/promises');
+  const { fileURLToPath: f2p } = await import('node:url');
+  const p = await import('node:path');
+  const here = p.dirname(f2p(import.meta.url)), tpl = p.resolve(here, '..', '..');
+  const services = JSON.parse(await rf(p.join(tpl, 'template.json'), 'utf8')).services;
+  const src = await rf(p.resolve(tpl, '..', 'vibecut', 'src', 'voice-recorder.mjs'), 'utf8');
+  const port = Number(/createRecorderServer\(\{[^)]*port = (\d+)/.exec(src)[1]);
+  assert.ok(services.some(s => s.name === '录音室' && s.port === port && !s.command), '声明了、不由平台起');
+});

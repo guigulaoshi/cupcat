@@ -4,10 +4,13 @@
 // 2. 认领：一段视频的开拍时刻 = 录完时刻（文件修改时间）− 时长；开拍前最后一次显示过「录像」页的那条视频（不超过 WINDOW 以前）就是它的。
 // 3. 拷：服务每隔一会儿问 adb 插着哪些手机，一直插着也照样每次看相机目录；录完一分钟以上、大小不再变的才拷（还在录的不碰）。
 //    时间对得上某条视频的才拉回来：先拉进收件目录、读出时长认领，认上了挪进那条视频的 sources/手机/，认不上就删掉；
-//    已经有同名同大小的跳过，手机上的原文件不动。
+//    同名的素材按内容去重，不同素材分别保存，手机上的原文件留在原处。
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { constants, createReadStream } from 'node:fs';
+import { copyFile, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { nestedVideoDirs } from '../common/paths.mjs';
 
 const WINDOW = 3 * 3600e3, SETTLE = 60e3, KEEP = 500, MAX_AGE = 30 * 86400e3;
 const CAMERA_DIRS = ['/sdcard/DCIM/Camera'];
@@ -21,14 +24,23 @@ export async function readShows(dir) {
   try { const j = JSON.parse(await readFile(shootsFile(dir), 'utf8')); return (Array.isArray(j.shows) ? j.shows : []).filter(Number.isFinite).sort((a, b) => a - b); } catch { return []; }
 }
 
-export async function markShow(dir, at = Date.now()) {
-  const shows = await readShows(dir);
-  shows.push(at);
-  await mkdir(path.dirname(shootsFile(dir)), { recursive: true });
-  const file = shootsFile(dir), temp = `${file}.${process.pid}.tmp`;
-  await writeFile(temp, JSON.stringify({ shows: shows.slice(-KEEP) }, null, 2) + '\n');
-  await rename(temp, file);
-  return at;
+const showWrites = new Map();
+export function markShow(dir, at = Date.now()) {
+  const file = shootsFile(path.resolve(dir));
+  const pending = (showWrites.get(file) || Promise.resolve()).catch(() => {}).then(async () => {
+    const shows = await readShows(dir);
+    shows.push(at);
+    shows.sort((a, b) => a - b);
+    await mkdir(path.dirname(file), { recursive: true });
+    const temp = `${file}.${process.pid}.tmp`;
+    try {
+      await writeFile(temp, JSON.stringify({ shows: shows.slice(-KEEP) }, null, 2) + '\n');
+      await rename(temp, file);
+    } finally { await rm(temp, { force: true }); }
+    return at;
+  });
+  showWrites.set(file, pending);
+  return pending.finally(() => { if (showWrites.get(file) === pending) showWrites.delete(file); });
 }
 
 // 开拍时刻归哪条：开拍前（容几秒误差）最后显示过的那条，最多往前找 WINDOW
@@ -49,15 +61,43 @@ export function parseListing(text) {
     .map(m => ({ time: Number(m[1]) * 1000, size: Number(m[2]), path: m[3] })).filter(f => VIDEO.test(f.path));
 }
 
-const move = async (from, to) => { try { await rename(from, to); } catch (e) { if (e.code !== 'EXDEV') throw e; await copyFile(from, to); await rm(from, { force: true }); } };
+async function digest(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function saveClip(source, dir, name, size) {
+  await mkdir(dir, { recursive: true });
+  const { name: stem, ext } = path.parse(name);
+  let sourceDigest;
+  for (let index = 1; ; index++) {
+    const filename = index === 1 ? name : `${stem}-${index}${ext}`;
+    const dest = path.join(dir, filename);
+    try {
+      try { await link(source, dest); }
+      catch (e) {
+        if (!['EXDEV', 'ENOTSUP', 'EPERM'].includes(e.code)) throw e;
+        await copyFile(source, dest, constants.COPYFILE_EXCL);
+      }
+      return filename;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      if ((await stat(dest)).size !== size) continue;
+      sourceDigest ??= await digest(source);
+      if (sourceDigest === await digest(dest)) return null;
+    }
+  }
+}
 
 export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffprobe = 'ffprobe', exec = run, log = text => console.log(text), now = () => Date.now() }) {
   const done = new Set(), sizes = new Map();   // 处理过的（手机|路径|大小|时间）；上一次看到的大小（还在录的会变）
   let busy = false;
   const projects = async () => {
     const out = [];
-    for (const name of await readdir(videosDir).catch(() => [])) {
-      const dir = path.join(videosDir, name), shows = await readShows(dir);
+    const dirs = [...(await readdir(videosDir).catch(() => [])).map(name => path.join(videosDir, name)), ...(await nestedVideoDirs(videosDir)).map(x => x.dir)];
+    for (const dir of dirs) {
+      const shows = await readShows(dir);
       if (shows.length) out.push({ dir, shows });
     }
     return out;
@@ -76,19 +116,15 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
       if (now() - f.time < SETTLE || was !== f.size) continue;   // 还在录、刚录完：下一次再看
       if (!maybe(f.time, all)) { done.add(key); continue; }
       const name = path.posix.basename(f.path);
-      let had = false;   // 已经拷进某条视频了：不再拉
-      for (const p of all) if ((await stat(path.join(p.dir, 'sources', '手机', name)).catch(() => null))?.size === f.size) had = true;
-      if (had) { done.add(key); continue; }
       await mkdir(inboxDir, { recursive: true });
       const tmp = path.join(inboxDir, `${serial}-${name}`);
       try {
         await exec(adb, ['-s', serial, 'pull', '-a', f.path, tmp], 30 * 60e3);
+        if ((await stat(tmp)).size !== f.size) continue;
         const dir = claim(f.time - await duration(tmp), all);
         if (dir) {
-          const target = path.join(dir, 'sources', '手机', name);
-          await mkdir(path.dirname(target), { recursive: true });
-          await move(tmp, target);
-          got.push({ project: path.basename(dir), file: name });
+          const file = await saveClip(tmp, path.join(dir, 'sources', '手机'), name, f.size);
+          if (file) got.push({ project: path.basename(dir), file });
         }
         done.add(key);
       } catch (e) { log(`手机素材：${name} 没拷过来（${e.message.split('\n')[0]}）`); }

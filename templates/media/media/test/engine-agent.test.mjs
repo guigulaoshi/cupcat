@@ -103,8 +103,8 @@ test('界面改一步、命令改一步、界面再改一步：三步都在；�
   // 命令：在第 100 帧切一刀（切的是补上来以后的第三段）
   const out = JSON.parse(await cli('do', file, '{"type":"split","ids":[],"at":100}'));
   assert.notEqual(out.rev, ui1.rev);
-  // 界面：等锁解开，再把第一段裁短 10 帧
-  assert.equal((await lockState(file))?.who, 'agent');
+  // 界面：等锁解开，再把第一段裁短 10 帧（命令退出后锁只多留一小会儿，忙的机器上读到时可能已经解开了，不拿它断言）
+  assert.ok([undefined, 'agent'].includes((await lockState(file))?.who));
   await until(async () => (await lockState(file)) === null, '命令做完放手、锁解开');
   now = await readDoc(file);
   assert.equal(now.rev, out.rev);
@@ -622,4 +622,48 @@ test('锁上记着在做什么：同一个 Agent 好几条一起占着时显示�
   assert.equal((await lockState(file)).what, '降噪「旁白」');
   await a.release();
   await until(async () => (await lockState(file)) === null, '都放手、留的那一小会儿过去、锁解开');
+});
+
+// 量整体响度和真峰值（ebur128；单声道按两边一样响的双声道量，跟导出放出来的一样）
+const loudness = file => new Promise((resolve, reject) => execFile('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-af', 'ebur128=peak=true:dualmono=true', '-f', 'null', '-'], { maxBuffer: 1 << 26 }, (e, _o, err) => {
+  if (e) return reject(e);
+  const sum = String(err).slice(String(err).lastIndexOf('Summary'));
+  resolve({ lufs: Number(sum.match(/I:\s+(-?[\d.]+) LUFS/)[1]), tp: Number(sum.match(/True peak:\s+Peak:\s+(-?[\d.]+) dBFS/)[1]) });
+}));
+
+test('响度：很小声、峰值很尖的人声拉到目标响度，真峰值压在上限以下；导出的 AAC 也不超；同一份再做直接用做好的、做过的不再做', async () => {
+  // 小声的嗡声里夹着响的短脉冲：只加增益加限幅拉不高，要压缩才够
+  const src = path.join(dir, 'quiet-talk.mp4');
+  await new Promise((resolve, reject) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=gray:s=270x360:r=30:d=6', '-f', 'lavfi', '-i',
+    "aevalsrc='0.02*sin(2*PI*220*t)*(0.6+0.4*sin(2*PI*3*t))+0.3*sin(2*PI*900*t)*lt(mod(t,0.5),0.01)':s=48000:d=6",
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'pcm_s24le', '-shortest', src.replace('.mp4', '.mov')], e => e ? reject(e) : resolve()));
+  const mov = src.replace('.mp4', '.mov');
+  const m = { name: 'quiet', url: pathToFileURL(mov).href, duration: 180, video: true, audio: true, width: 270, height: 360 };
+  const file = await soundSeed('响度', { m1: m }, [['main', { start: 0, duration: 90, media: 'm1' }], ['main', { start: 90, duration: 90, media: 'm1', in: 90 }]]);
+  const [a, b] = (await readDoc(file)).project.tracks[0].items.map(c => c.id);
+  const out = JSON.parse(await cli('run', file, 'loudness', a, b, '--lufs', '-10', '--tp', '-2'));
+  const got = await loudness(out.files[0]);
+  assert.ok(Math.abs(got.lufs + 10) <= 1, `响度 ${got.lufs}`);
+  assert.ok(got.tp <= -2, `真峰值 ${got.tp}`);
+  let { project } = await readDoc(file);
+  assert.equal(project.media[audioOf(project, a).props.sound].made, 'loudness');
+  assert.deepEqual(project.media[audioOf(project, a).props.sound].params, { lufs: -10, tp: -2 }, '做的时候用的目标记在素材上');
+  assert.equal(audioOf(project, b).props.sound, audioOf(project, a).props.sound);
+  await assert.rejects(cli('run', file, 'loudness', a), /「响度」做出来的素材/);
+  const mp4 = path.join(dir, '响度.mp4');
+  await cli('export', file, mp4);
+  const exported = await loudness(mp4);
+  assert.ok(exported.tp <= -2, `导出后真峰值 ${exported.tp}`);
+  assert.ok(Math.abs(exported.lufs + 10) <= 1, `单声道的原声导出成双声道后响度还在目标上：${exported.lufs}`);
+});
+
+test('do -：操作从标准输入读一个 JSON 数组', async () => {
+  const src = await solid({ dir, color: 'red', seconds: 2, width: 270, height: 360, name: 'stdin.mp4' });
+  const file = await soundSeed('标准输入', { m1: { name: 's', url: pathToFileURL(src).href, duration: 60, video: true, audio: true, width: 270, height: 360 } }, [['main', { start: 0, duration: 60, media: 'm1' }]]);
+  const res = await new Promise((resolve, reject) => {
+    const p = execFile(process.execPath, [CLI, 'do', file, '-'], { encoding: 'utf8', env: { ...process.env, VIBECUT_GRACE_MS: '200' } }, (e, o, err) => e ? reject(new Error(err || e.message)) : resolve(JSON.parse(o)));
+    p.stdin.end(JSON.stringify([{ type: 'split', ids: [], at: 20 }, { type: 'split', ids: [], at: 40 }]));
+  });
+  assert.equal(res.results.length, 2);
+  assert.equal((await readDoc(file)).project.tracks[0].items.length, 3);
 });

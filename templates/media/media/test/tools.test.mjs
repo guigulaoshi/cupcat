@@ -22,7 +22,8 @@ test('文件清单：剪辑工具、其他工具、缓存、视频数据（每�
   await mkdir(obs, { recursive: true });
   await writeFile(path.join(obs, '2026-12-04 06-31-42.mov'), Buffer.alloc(7000));
   await writeFile(path.join(obs, '别的电影.mov'), Buffer.alloc(9000));
-  const opts = { repo, skill: path.join(root, 'skill'), runtime: run, recordDir: path.join(repo, 'videos/直播录像'), liveModel: path.join(run, 'models/ggml-large.bin'), obsDir: obs };
+  // 不在 CatBox 里（catbox: ''）：剪辑的工具和模型照旧目录 repo/.local/audio-tools 找
+  const opts = { repo, skill: path.join(root, 'skill'), runtime: run, recordDir: path.join(repo, 'videos/直播录像'), liveModel: path.join(run, 'models/ggml-large.bin'), obsDir: obs, catbox: '' };
   const find = (groups, side, kind) => groups.find(g => g.side === side && g.name === kind)?.items || [];
   // 没有视频项目：视频数据里只有 OBS 录的直播
   let groups = await scanTools(opts);
@@ -42,6 +43,14 @@ test('文件清单：剪辑工具、其他工具、缓存、视频数据（每�
   // 剪辑插件的模型：上面登记过的（DeepFilterNet3 整个目录）不重复列，没登记的照 models.json 补上、写明哪个插件用
   assert.deepEqual(find(groups, '剪辑工具', '模型').filter(i => i.path.startsWith(repo)).map(i => [i.name, i.use, i.size]).sort(), [['DeepFilterNet3', '口播降噪（平常用这个）', 800], ['Demucs htdemucs', '剪辑「人声分离」', 1000]]);
   assert.deepEqual(find(groups, '其他工具', '模型').map(i => [i.name, i.use]), [['ggml-large.bin', '核字幕；直播转写的备用']]);
+  // 在 CatBox 里：认总目录 tools/<名>/（DeepFilterNet3 整个目录、Demucs 权重、Silero 模型），没有的照旧目录
+  const cb = path.join(root, 'CatBox');
+  for (const [f, n] of [['deepfilternet3/deep-filter', 900], ['demucs/hub/checkpoints/955717e8-8726e21a.th', 1100], ['silero-vad/silero-vad-6.2.0.jit', 50], ['silero-vad/tool.json', 10]]) {
+    await mkdir(path.dirname(path.join(cb, 'tools', f)), { recursive: true }); await writeFile(path.join(cb, 'tools', f), Buffer.alloc(n));
+  }
+  const inCb = await scanTools({ ...opts, db, catbox: cb });
+  assert.deepEqual(find(inCb, '剪辑工具', '模型').filter(i => i.path.startsWith(cb)).map(i => [i.name, i.size, path.relative(cb, i.path)]).sort(), [
+    ['DeepFilterNet3', 900, path.join('tools', 'deepfilternet3')], ['Demucs htdemucs', 1100, path.join('tools', 'demucs', 'hub', 'checkpoints', '955717e8-8726e21a.th')], ['silero-vad-6.2.0.jit', 50, path.join('tools', 'silero-vad', 'silero-vad-6.2.0.jit')]]);
   // 直播录像和 OBS 录的（只认按时间起名的文件）归视频数据
   assert.deepEqual(find(groups, '视频数据', '直播').map(i => [i.name, i.size]), [['直播录像', 8000], ['OBS 录的直播（1 个）', 7000]]);
 });

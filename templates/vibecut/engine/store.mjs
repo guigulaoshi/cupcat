@@ -1,6 +1,6 @@
 // 剪辑的工程文件读写和锁：工程文件是唯一的原本，界面（经服务）和 Agent 的命令行都从这里读、往这里写。
 // 版本（rev）是文件内容的指纹：写的时候带上读到时的版本，文件中途被别人改过就不写（StaleError），重新读了再做，不覆盖对方的改动。
-// 锁是带期限的租约，记在工程旁边的 <工程>.lock：Agent 的命令在跑时不停续期，结束后留几秒；没人续期就自己过期，进程死了也不会一直锁着。
+// 锁是带期限的租约，记在工程旁边的 <工程>.lock：Agent 的命令在跑时不停续期，结束后留一秒左右；没人续期就自己过期，进程死了也不会一直锁着。
 // 界面不占锁；锁着的时候界面的写入被拒（LockedError），Agent 的写入照常。
 import { readFile, writeFile, rename, unlink, open, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,7 +8,7 @@ import { fromOtio, toOtioString } from './core/otio.mjs';
 import { validate } from './core/schema.mjs';
 
 // 租约一次续多久、多久续一次、命令结束后还留多久（毫秒；最后这个测试里用 VIBECUT_GRACE_MS 调短）
-export const LEASE_MS = 10000, RENEW_MS = 2500, GRACE_MS = Number(process.env.VIBECUT_GRACE_MS) || 4000;
+export const LEASE_MS = 10000, RENEW_MS = 2500, GRACE_MS = Number(process.env.VIBECUT_GRACE_MS) || 1000;
 // 写入那一下的互斥：等多久、别人的多久算丢下不管的（毫秒）
 const WRITE_WAIT_MS = 5000, WRITE_STALE_MS = 5000;
 
@@ -132,9 +132,10 @@ export async function hold(file, who = 'agent', { lease = LEASE_MS, renew = RENE
       await exclusive(path, async () => {
         const lock = await current();
         if (lock?.who !== who) return;
-        // 锁上记的是自己才改成倒数；记的是别的同 who 命令，说明它还在跑、在续期。自己在做的那句都去掉
-        const until = lock.token === token ? Date.now() + grace : lock.until;
-        await replaceFile(path, JSON.stringify({ ...lock, until, doing: others(lock, Date.now()) }));
+        // 自己是最后一条：开始倒数。同 who 还有别的在跑：锁留到它们各自续到的时候（下一次续期前不能先过期）。自己在做的那句都去掉
+        const rest = others(lock, Date.now());
+        const until = Math.max(Date.now() + grace, ...Object.values(rest).map(d => d.until));
+        await replaceFile(path, JSON.stringify({ ...lock, until, doing: rest }));
       }).catch(() => {});
     },
   };

@@ -162,8 +162,8 @@ test('对话页底下选 Agent 和模型：剪辑页把这一段能选的模型�
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
       try { localStorage.setItem('cupcat-edit-session', 'p:甲'); } catch {}
       window.__picks = [];
-      // 对话页那一层（框里）：记下剪辑页告诉它的
-      if (window !== top) { window.__got = []; window.__use = []; addEventListener('message', e => { if (e.data?.cupcat === 'tune') __got.push(e.data); if (e.data?.cupcat === 'usage') __use.push(e.data); }); }
+      // 对话页那一层（框里）：记下剪辑页告诉它的；提供 __send 避免 contentWindow.eval 撞 CSP script-src 'self'
+      if (window !== top) { window.__got = []; window.__use = []; window.__send = d => parent.postMessage(d, '*'); addEventListener('message', e => { if (e.data?.cupcat === 'tune') __got.push(e.data); if (e.data?.cupcat === 'usage') __use.push(e.data); }); }
       const now = { 'p:甲': { agent: 'claude', model: 'opus', effort: '' }, 'p:乙': { agent: 'codex', model: 'gpt-6', effort: 'high' } };
       const models = [{ agent: 'claude', model: 'opus', name: 'Opus', group: 'Claude', efforts: ['low', 'high'] }, { agent: 'antigravity', model: 'gemini-4-neon', name: 'Gemini 4 Neon', group: 'Antigravity', efforts: ['low', 'high'] }];
       const real = window.fetch.bind(window), json = v => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
@@ -180,7 +180,7 @@ test('对话页底下选 Agent 和模型：剪辑页把这一段能选的模型�
     })()` });
     const chat = `[...document.querySelectorAll('#editterm iframe.term')].find(x => !x.hasAttribute('data-off'))`;
     const told = () => b.run(`${chat}?.contentWindow.__got?.at(-1) || null`);
-    const pickIn = v => b.run(`${chat}.contentWindow.eval("parent.postMessage(Object.assign({ cupcat: 'pick' }, ${JSON.stringify(v).replace(/"/g, "'")}), '*')")`);
+    const pickIn = v => b.run(`${chat}.contentWindow.__send(Object.assign({ cupcat: 'pick' }, ${JSON.stringify(v)}))`);
     await b.open(site.url.replace('/studio', '/edit'), 1400, 860, `!!${chat}?.contentWindow.__got?.length`);
     assert.equal(await b.run(`document.querySelectorAll('.midbar select').length`), 0, '顶上不放选框');
     let t = await told();
@@ -204,7 +204,7 @@ test('对话页底下选 Agent 和模型：剪辑页把这一段能选的模型�
     // 跟在后面再从对话页发一条记号：同一个来源的消息按顺序到，记号到了，前面那条已经处理完（要送早就送了）
     await b.run(`window.__marks = 0; addEventListener('message', e => { if (e.data?.cupcat === 'mark') __marks++; })`);
     await pickIn({ agent: 'antigravity', model: 'gemini-4-neon', effort: 'low' });
-    await b.run(`${chat}.contentWindow.eval("parent.postMessage({ cupcat: 'mark' }, '*')")`);
+    await b.run(`${chat}.contentWindow.__send({ cupcat: 'mark' })`);
     await until(() => b.run(`window.__marks`), '对话页发的记号到了');
     assert.equal(await b.run(`window.__picks.length`), 2);
     await b.run(`[...document.querySelectorAll('.editem')].find(x => x.querySelector('.name')?.textContent === '乙').click()`);

@@ -42,6 +42,8 @@ const ui = {
 // 那一步也记进撤销历史；Agent 在改的时候锁着（能看能放，不能改）。带 ?doc=<地址> 的只读进来，不存 ———
 const docFile = params.get('file'), docUrl = () => `/vibecut/doc?path=${encodeURIComponent(docFile)}`;
 let rev = null, locked = false, unsaved = false, saving = Promise.resolve();
+// 上次存进去以后界面做过的操作；撤销、重做、改视图这类不是操作的记成 null（撞上别人改过文件时没法在新版本上重做）
+let pending = [];
 // 读写文件一件一件排着做；哪一件出了错只提示，后面的照常排
 function queue(job) { saving = saving.then(job).catch(error => { console.error(error); toast('工程文件读写出错'); }); return saving; }
 // 界面改了工程以后调：排队存（连着几步只存最后的样子）
@@ -50,19 +52,49 @@ function changed() {
   unsaved = true;
   queue(save);
 }
-async function save() {
+async function save(tries = 0) {
   if (!unsaved) return;
   unsaved = false;
+  const ops = pending;
+  pending = [];
   const res = await fetch(docUrl(), { method: 'PUT', headers: { 'If-Match': rev || '' }, body: toOtioString(history.present) }).catch(() => null);
   if (res?.ok) { rev = (await res.json()).rev; return; }
-  // 没存进去：文件已经被别人改过，或者 Agent 正在改——以文件为准重新读，界面这一步不算
-  if (res && [409, 423].includes(res.status)) { await reload(false); toast('Agent 正在改，这一步没做'); return; }
+  // 文件在这之前被别人改过（界面手里的版本旧了）：读最新的，把这几步在新版本上重做一遍再存，不把用户刚做的退回去
+  if (res?.status === 409 && ops?.length && tries < 3 && await rebase(ops)) return save(tries + 1);
+  // Agent 正占着工程（锁是在这一步做完以后才到的）：这几步先留着，等解锁后在它改完的版本上重做再存
+  if (res?.status === 423 && ops?.length) { pending = ops; unsaved = true; setLocked(true); return; }
+  // 没存进去：这几步在新版本上做不成，或者没法重做（撤销这类）——先同步锁状态再以文件为准重新读，不双重写入
+  if (res && [409, 423].includes(res.status)) {
+    if (res.status === 423) setLocked(true);
+    await reload(false);
+    toast(res.status === 423 ? 'Agent 正在改，这一步没做' : '工程刚被改过，这一步做不成，退回了');
+    return;
+  }
   // 服务说这份工程不对：以文件为准退回去
   if (res) { await reload(false); toast('这一步存不进去，退回了'); return; }
   // 服务连不上：过一会儿再存
   unsaved = true;
   toast('没存进去');
   setTimeout(() => { if (unsaved) queue(save); }, 2000);
+}
+// 读最新的文件，在它上面重做 ops；都做成了换上去、记下新版本、标成待存，回 true；锁着或做不成回 false（界面不动）
+async function rebase(ops) {
+  const res = await fetch(docUrl(), { cache: 'no-store' }).catch(() => null);
+  if (!res?.ok || res.headers.get('X-Vibecut-Lock')) return false;
+  let base;
+  try { base = fromOtio(JSON.parse(await res.text())); } catch { return false; }
+  return replay(base, res.headers.get('ETag'), ops);
+}
+function replay(base, etag, ops) {
+  let h = { past: [...history.past, base].slice(-LIMIT), present: base, future: [] };
+  try { for (const op of ops) h = perform(h, op); } catch (error) { if (error instanceof EditError) return false; throw error; }
+  tl.cancel();
+  history = { past: h.past, present: h.present, future: [] };
+  rev = etag;
+  pending = ops;
+  unsaved = true;
+  render();
+  return true;
 }
 // 重新读文件。别人改的记成一步（能撤销）；keep 是 false 时界面现在这份不留（它没存进去）
 async function reload(keep = true) {
@@ -73,24 +105,47 @@ async function reload(keep = true) {
   const now = res.headers.get('ETag');
   setLocked(!!res.headers.get('X-Vibecut-Lock'), decodeURIComponent(res.headers.get('X-Vibecut-Doing') || ''));
   if (now === rev && keep) return;
+  // 界面还有没存的步：不盖掉，在这份新文件上重做（等着解锁再存的那几步也一样，Agent 改的照样看得见）；重做不了就留给存的时候处理
+  if (keep && unsaved) { if (pending?.length) replay(p, now, pending); return; }
   rev = now;
+  if (!keep) pending = [];
   if (JSON.stringify(p) === JSON.stringify(history.present)) return;
   tl.cancel();
   history = { past: keep ? [...history.past, history.present].slice(-LIMIT) : history.past, present: p, future: [] };
   if (ui.state.playhead > total()) ui.state.playhead = ui.state.pos = total();
   render();
 }
-// 锁着的时候顶上浮一条：Agent 正在做什么（锁里记的那句，命令行写的；中栏 Agent 在忙、没在跑命令时是「干活」）
+// 锁着的时候整页压暗铺斜纹、正中一块牌子：Agent 正在做什么（锁里记的那句，命令行写的；没写的是「干活」）
+let lockLater = null;
 function setLocked(now, doing = '') {
+  // 正拖着的时候锁来了：让这一下拖完（不缩回去），松手以后再压上；拖完那一步存的时候撞上锁，就留着等解锁再存
+  if (now && !locked && tl?.dragging) {
+    if (!lockLater) requestAnimationFrame(function wait() { if (tl.dragging) return requestAnimationFrame(wait); const [n, d] = lockLater; lockLater = null; setLocked(n, d); });
+    lockLater = [now, doing];
+    return;
+  }
+  if (lockLater) { lockLater = [now, doing]; return; }
   const bar = $('agent-doing');
   bar.hidden = !now;
-  if (now) { bar.innerHTML = ICONS.lock; bar.append(Object.assign(h('span'), { textContent: `Agent 正在${doing || '干活'}` })); }
+  if (now) {
+    const card = h('div', 'card');
+    card.innerHTML = ICONS.lock;
+    const note = unsaved && pending?.length ? '你刚做的那一步留着，Agent 改完自动存上' : '改完自动解锁，这会儿先别动';
+    card.append(Object.assign(h('b'), { textContent: `Agent 正在${doing || '干活'}` }), Object.assign(h('small'), { textContent: note }), h('i', 'sweep'));
+    bar.replaceChildren(card);
+  }
   if (now === locked) return;
   locked = now;
   document.body.toggleAttribute('data-locked', locked);
-  if (locked) { tl.cancel(); closeMenus(); }
+  clearInterval(setLocked.check);
+  // 锁着时自己隔一会儿问一下文件还锁不锁：推送是轮询的，锁来去太快（或者是存的时候被挡才知道锁着）就收不到「解锁了」
+  if (locked) { tl?.cancel(); closeMenus(); setLocked.check = setInterval(() => { if (!window.__cupcatAsleep) queue(() => reload()); }, 1500); }
+  // 解锁了：等着的那几步接着存
+  else if (unsaved) queue(save);
 }
-// 锁着的时候不让改：顶上那条晃一下
+// 锁着时整页压着的那层接住点击：点哪儿都是牌子晃一下
+$('agent-doing').addEventListener('pointerdown', e => { e.preventDefault(); busy(); });
+// 锁着的时候不让改：正中那块牌子晃一下
 function busy() {
   if (locked) { const bar = $('agent-doing'); bar.classList.remove('nudge'); void bar.offsetWidth; bar.classList.add('nudge'); }
   return locked;
@@ -140,7 +195,7 @@ function act(op) {
   if ((op.type === 'split' || op.type === 'splitAll') && history.present === before) toast('当前位置无法分割');
   if (['add', 'freeze', 'detachAudio'].includes(op.type) && typeof r === 'string') ui.sel = new Set([r]);
   if (op.type === 'paste' && Array.isArray(r)) ui.sel = new Set(r);
-  if (history.present !== before) changed();
+  if (history.present !== before) { pending?.push(op); changed(); }
   render();
   return r;
 }
@@ -616,7 +671,10 @@ function drawProps() {
   const field = pane.querySelector('textarea');
   // 正在打字的框不重画
   if (c && field && field.dataset.id === c.id && document.activeElement === field) return;
-  if (!c) { pane.replaceChildren(...(f ? versionRows(f.item) : [])); return; }
+  // 正在填倍数、拖滑杆的不重画
+  const typing = document.activeElement;
+  if (typing && f && pane.contains(typing) && typing.matches('.prop-speed-in, .prop-speed-slide[data-drag]') && typing.dataset.id === f.item.id) return;
+  if (!c) { pane.replaceChildren(...(f ? [...speedRows(f.item, f.track), ...versionRows(f.item)] : [])); return; }
   const box = h('div', 'prop'), label = h('label', null, { for: 'prop-text' }), area = h('textarea', null, { id: 'prop-text', 'data-id': c.id, rows: 4 });
   label.textContent = '文字';
   area.value = c.props.text || '';
@@ -625,6 +683,40 @@ function drawProps() {
   area.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); commit(); area.blur(); } });
   box.append(label, area);
   pane.replaceChildren(box);
+}
+
+// 视频、音频片段的速度：滑杆（对数刻度 0.1x–10x，1x 在正中、挨近了吸上去）拖着看数字、松手生效，一次拖动只记一步；
+// 框里能填 0.1 到 100 倍（回车或离开框生效）。片段长度跟着倍数变（核心库的 speed 操作，跟命令行同一套）。定格的片段不能变速，不画
+const SPEED_LO = 0.1, SPEED_HI = 10, SLIDE = 1000;
+const slideOf = v => Math.round(Math.log(Math.min(SPEED_HI, Math.max(SPEED_LO, v)) / SPEED_LO) / Math.log(SPEED_HI / SPEED_LO) * SLIDE);
+const speedOfSlide = n => { const v = SPEED_LO * (SPEED_HI / SPEED_LO) ** (n / SLIDE); return Math.abs(v - 1) < 0.04 ? 1 : Math.round(v * 100) / 100; };
+function speedRows(c, track) {
+  if ((c.kind !== 'video' && c.kind !== 'audio') || c.freeze) return [];
+  const now = c.speed || 1, box = h('div', 'prop'), label = h('label', null, { for: 'prop-speed' }), line = h('div', 'prop-speed');
+  label.textContent = '速度';
+  const off = track.locked ? { disabled: '' } : {};
+  const slider = h('input', 'prop-speed-slide', { 'data-id': c.id, type: 'range', min: '0', max: String(SLIDE), step: '1', 'aria-label': '速度', ...off });
+  slider.value = String(slideOf(now));
+  const input = h('input', 'prop-speed-in', { id: 'prop-speed', type: 'number', min: '0.1', max: '100', step: '0.05', inputmode: 'decimal', 'data-id': c.id, 'aria-label': '自定义倍数', ...off });
+  const show = v => { input.value = String(Math.round(v * 100) / 100); };
+  show(now);
+  const cur = () => findItem(ui.project, c.id)?.item.speed || 1;
+  // 改完（或改不了，比如素材不够长）都照工程里现在的倍数摆回滑杆和框
+  const set = v => { if (Number.isFinite(v) && Math.abs(v - cur()) > 1e-9) act({ type: 'speed', id: c.id, value: v }); show(cur()); slider.value = String(slideOf(cur())); };
+  // 按着拖的时候别的改动来了也不重画这一栏（松手才生效）
+  slider.addEventListener('pointerdown', () => { slider.dataset.drag = '1'; });
+  slider.addEventListener('input', () => show(speedOfSlide(Number(slider.value))));
+  slider.addEventListener('change', () => { delete slider.dataset.drag; set(speedOfSlide(Number(slider.value))); });
+  slider.addEventListener('pointerup', () => { delete slider.dataset.drag; });
+  // 双击滑杆回到 1x
+  slider.addEventListener('dblclick', () => set(1));
+  const commit = () => { const v = Math.round(Number(input.value) * 100) / 100; if (!(v >= 0.1 && v <= 100)) { toast('变速在 0.1 到 100 倍之间'); show(cur()); return; } set(v); };
+  input.addEventListener('change', commit);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } e.stopPropagation(); });
+  const x = h('span', 'prop-speed-x'); x.textContent = 'x';
+  line.append(slider, input, x);
+  box.append(label, line);
+  return [box];
 }
 
 // 视频、音频片段的版本：同一个原片做出来的（降噪、抠像……）在这里点着换。视频分「画面」「声音」两行（声音只列跟现在的画面从原片同一帧做起的），音频只有「声音」；只有原片的不画
@@ -851,7 +943,13 @@ window.cupcatPause = () => { if (ui.state.rate) play(0); };
 // 切走时睡下：停播、关掉点开看的素材、关掉推送、放掉读视频的连接（应用里连同一个本机地址最多六条，睡着的页不占）；
 // 切回来醒：重新接推送（接上就收到最新版本，改过就重读）、重画这一帧。还没起来的醒了不用做什么，boot 会接
 window.cupcatSleep = () => { window.__cupcatAsleep = true; window.cupcatPause(); document.getElementById('viewer')?.close(); document.getElementById('reselect-dialog')?.cupcatCancel?.(); stopWatch(); preview?.release(); };
-window.cupcatWake = () => { window.__cupcatAsleep = false; if (!history) return; if (docFile) watch(); drawPlayer(); };
+window.cupcatWake = () => { window.__cupcatAsleep = false; if (!history) return; if (docFile) { watch(); queue(() => reload()); } drawPlayer(); };
+window.addEventListener('message', e => {
+  if (e.data?.catbox === 'shown' && typeof e.data.on === 'boolean') {
+    if (e.data.on) window.cupcatWake();
+    else window.cupcatSleep();
+  }
+});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && !asleep() && history) {
     if (docFile) watch();
@@ -889,8 +987,8 @@ const ACTIONS = {
   home: () => seek(0),
   end: () => seek(total()),
   delete: () => ui.sel.size && act({ type: 'delete', ids: selected() }),
-  undo: () => { if (history.past.length && !busy()) { history = undo(history); done.push({ type: 'undo' }); changed(); render(); } },
-  redo: () => { if (history.future.length && !busy()) { history = redo(history); done.push({ type: 'redo' }); changed(); render(); } },
+  undo: () => { if (history.past.length && !busy()) { history = undo(history); done.push({ type: 'undo' }); pending = null; changed(); render(); } },
+  redo: () => { if (history.future.length && !busy()) { history = redo(history); done.push({ type: 'redo' }); pending = null; changed(); render(); } },
   split: () => act({ type: 'split', ids: selected(), at: ui.state.playhead }),
   splitAll: () => act({ type: 'splitAll', at: ui.state.playhead }),
   cutLeft: () => act({ type: 'cut', side: 'left', ...(ui.sel.size ? { ids: selected() } : {}), at: ui.state.playhead }),
@@ -900,9 +998,9 @@ const ACTIONS = {
   toolRight: () => setTool('right'),
   magnet: () => act({ type: 'setting', key: 'magnet', value: !ui.project.settings.magnet }),
   // 吸附、预览轴只管看，不算一步：不进撤销
-  snap: () => { if (busy()) return; history = view(history, 'snap', !ui.project.settings.snap); changed(); drawToolbar(); },
+  snap: () => { if (busy()) return; history = view(history, 'snap', !ui.project.settings.snap); pending = null; changed(); drawToolbar(); },
   link: () => act({ type: 'setting', key: 'link', value: !ui.project.settings.link }),
-  preview: () => { if (busy()) return; history = view(history, 'preview', !ui.project.settings.preview); changed(); drawToolbar(); if (!ui.project.settings.preview) { ui.state.hover = null; tl.place(); } drawPlayer(); },
+  preview: () => { if (busy()) return; history = view(history, 'preview', !ui.project.settings.preview); pending = null; changed(); drawToolbar(); if (!ui.project.settings.preview) { ui.state.hover = null; tl.place(); } drawPlayer(); },
   zoomIn: () => tl.zoomTo(ui.state.ppf * 1.5),
   zoomOut: () => tl.zoomTo(ui.state.ppf / 1.5),
   zoomFit: () => tl.fit(),
@@ -970,10 +1068,14 @@ function noVideo() {
 async function boot() {
   const doc = params.get('doc');
   let p = createProject();
+  let initialLock = false, initialDoing = '';
   if (docFile) {
     const res = await fetch(docUrl(), { cache: 'no-store' });
     if (res.status === 404) return noVideo();
-    rev = res.headers.get('ETag'); p = fromOtio(JSON.parse(await res.text()));
+    rev = res.headers.get('ETag');
+    initialLock = !!res.headers.get('X-Vibecut-Lock');
+    initialDoing = decodeURIComponent(res.headers.get('X-Vibecut-Doing') || '');
+    p = fromOtio(JSON.parse(await res.text()));
   }
   else if (doc) p = fromOtio(await (await fetch(doc)).json());
   if (docFile && !hasClips(p)) return noVideo();
@@ -998,6 +1100,7 @@ async function boot() {
   buildToolbar();
   tl = mountTimeline($('timeline'), ui);
   $('timeline').addEventListener('contextmenu', clipMenu);
+  if (initialLock) setLocked(true, initialDoing);
   render();
   const zoom = Number(params.get('zoom'));
   if (zoom > 0) tl.zoomTo(zoom, 0, tl.headWidth); else tl.fit();
@@ -1015,6 +1118,8 @@ self.vibecut = {
   get rate() { return ui.state.rate; },
   get rev() { return rev; },
   get locked() { return locked; },
+  // 拖着的时候来了锁：先记着，松手才锁上（测试等它确认锁已经到了）
+  get lockPending() { return !!lockLater; },
   // 存完了以后回（测试用）
   saved: () => saving,
   get tool() { return ui.state.tool; },

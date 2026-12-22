@@ -48,3 +48,16 @@ test('VIBECUT_CHROME 指到不能跑的文件：openPage 报一句起不来，�
     assert.match(r.stdout, /^REJECTED .*起不来/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('cli do - 从标准输入读一批操作：照做并存进工程', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-cli-'));
+  try {
+    const file = path.join(dir, '示例.otio');
+    const cli = path.join(engine, 'tools', 'cli.mjs');
+    assert.equal(spawnSync(process.execPath, [cli, 'new', file], { encoding: 'utf8', timeout: 30000 }).status, 0);
+    const ops = [{ type: 'marker', at: 5 }];
+    const r = spawnSync(process.execPath, [cli, 'do', file, '-'], { input: JSON.stringify(ops), encoding: 'utf8', timeout: 30000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /"results"/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
