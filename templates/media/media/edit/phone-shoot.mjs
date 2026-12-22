@@ -12,7 +12,7 @@ import { copyFile, link, mkdir, readFile, readdir, rename, rm, stat, writeFile }
 import path from 'node:path';
 import { nestedVideoDirs } from '../common/paths.mjs';
 
-const WINDOW = 3 * 3600e3, SETTLE = 60e3, KEEP = 500, MAX_AGE = 30 * 86400e3;
+const WINDOW = 3 * 3600e3, MAX_DURATION = 12 * 3600e3, SETTLE = 60e3, KEEP = 500, MAX_AGE = 30 * 86400e3;
 const CAMERA_DIRS = ['/sdcard/DCIM/Camera'];
 const VIDEO = /\.(mp4|mov|3gp|mkv|webm)$/i;
 const shootsFile = dir => path.join(dir, '.catbox', 'shoots.json');
@@ -53,7 +53,7 @@ export function claim(start, projects) {
   return best?.dir || null;
 }
 // 录完时刻往前一段里有没有哪条视频显示过：没有就不用拉回来读时长
-const maybe = (end, projects) => projects.some(p => p.shows.some(t => t <= end && end - t <= WINDOW + 3600e3));
+const maybe = (end, projects) => projects.some(p => p.shows.some(t => t <= end + 5e3 && end - t <= WINDOW + MAX_DURATION));
 
 // 手机相机目录里的视频：stat 出「修改时间(秒) 大小 路径」
 export function parseListing(text) {
@@ -102,7 +102,16 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
     }
     return out;
   };
-  const duration = async file => Number((await exec(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])).trim()) * 1000 || 0;
+  const duration = async file => {
+    let out;
+    try { out = await exec(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file]); }
+    catch (e) {
+      if (e?.code === 'ENOENT' || e?.killed || e?.signal || e?.code === 'ETIMEDOUT') throw e;
+      return null;
+    }
+    const sec = Number(String(out).trim());
+    return Number.isFinite(sec) && sec > 0 ? sec * 1000 : null;
+  };
   // 从一台手机拷新录好的：回拷了哪些
   async function importFrom(serial) {
     const all = await projects();
@@ -117,11 +126,14 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
       if (!maybe(f.time, all)) { done.add(key); continue; }
       const name = path.posix.basename(f.path);
       await mkdir(inboxDir, { recursive: true });
-      const tmp = path.join(inboxDir, `${serial}-${name}`);
+      const tmp = path.join(inboxDir, `${serial.replace(/[^\w.-]/g, '_')}-${name}`);
       try {
         await exec(adb, ['-s', serial, 'pull', '-a', f.path, tmp], 30 * 60e3);
         if ((await stat(tmp)).size !== f.size) continue;
-        const dir = claim(f.time - await duration(tmp), all);
+        // 整段拷过来了、读不出时长（坏的、不是视频）：记住，不再一遍遍拉；ffprobe 缺失或超时会抛错走外层 catch，不记 done
+        const long = await duration(tmp);
+        if (long === null) { done.add(key); log(`手机素材：${name} 读不出时长，跳过`); continue; }
+        const dir = claim(f.time - long, all);
         if (dir) {
           const file = await saveClip(tmp, path.join(dir, 'sources', '手机'), name, f.size);
           if (file) got.push({ project: path.basename(dir), file });

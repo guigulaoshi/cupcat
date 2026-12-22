@@ -6,19 +6,25 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { hold, lockState } from '../engine/store.mjs';
 
-test('同 who 两条同时占着：最后续期的先放手，另一条还在跑时锁不提前过期', async () => {
+test('同 who 两条同时占着：最后续期的先放手，另一条还在跑时锁不提前过期', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-hold-'));
+  const file = path.join(dir, 'p.otio');
+  t.mock.timers.enable({ apis: ['Date'] });
+  let a, b;
   try {
-    const file = path.join(dir, 'p.otio');
     await writeFile(file, '{}');
-    const a = await hold(file, 'agent', { lease: 2000, renew: 60000, grace: 20, what: '甲' });
-    const b = await hold(file, 'agent', { lease: 2000, renew: 60000, grace: 20, what: '乙' });
+    a = await hold(file, 'agent', { lease: 2000, renew: 60000, grace: 20, what: '甲' });
+    b = await hold(file, 'agent', { lease: 2000, renew: 60000, grace: 20, what: '乙' });
     await b.release();
-    await new Promise(r => setTimeout(r, 200));
+    t.mock.timers.tick(200);
     const lock = await lockState(file);
     assert.ok(lock && lock.who === 'agent', '另一条还在跑，锁还在');
     await a.release();
-    await new Promise(r => setTimeout(r, 200));
+    t.mock.timers.tick(200);
     assert.equal(await lockState(file), null, '都放手后倒数过完就没锁了');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally {
+    await b?.release();
+    await a?.release();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

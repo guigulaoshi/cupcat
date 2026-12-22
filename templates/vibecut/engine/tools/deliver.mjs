@@ -1,16 +1,17 @@
 // 交付成片：从工程当前版本导出到 final/<项目名>[-<版本名>].mp4，导完逐项检查，全过才换上；final 里已经是工程当前版本的就跳过不重导。
 // 手机剪辑页的「导出」和 Agent 走同一条（cli.mjs deliver），出来的成片、检查都一样。
 // 核对成片（verifyExport）：成片里记的工程版本（export.mjs 写的 STAMP_KEY）要等于工程文件现在的版本（store.mjs 的 revOf）；
-//   没有标记、读不出、对不上都不算，发布前和上传钩子都靠它。
+//   帧数也要对得上（导到一半断掉的不算）；没有标记、读不出、对不上都不算，发布前和上传钩子都靠它。
 // 响度目标：交付清单 project/deliverables.json 的 loudness（{ lufs, tp, tolerance? }）优先，没写就取时间轴上用着的响度插件做的声音记下的参数；
-//   都没有就不导，要求先把响度做进工程。
+//   都没有就不导，要求先把响度做进工程。工程里本来就没有声音的不查响度。
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { readDoc } from '../store.mjs';
 import { allItems } from '../core/model.mjs';
-import { totalFrames } from '../core/render.mjs';
-import { exportProject, STAMP_KEY } from './export.mjs';
+import { audioClips, totalFrames } from '../core/render.mjs';
+import { children, works } from './plugins.mjs';
+import { evenSize, exportProject, STAMP_KEY, tmpFor } from './export.mjs';
 
 export const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/, LABELS = '剪辑版本.json', DELIVERABLES = 'deliverables.json';
 // 文件名里不能有的字换成减号
@@ -18,9 +19,19 @@ export const safeName = s => String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').tr
 // 响度允许差多少（LU）
 const LUFS_TOLERANCE = 1;
 
-const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 26 }, (e, stdout, stderr) => {
-  if (e) { const err = new Error(e.code === 'ENOENT' ? `缺 ${cmd}（装 ffmpeg 就有）` : String(stderr || e.message).trim().split('\n').slice(-2).join(' ')); err.stderr = String(stderr || ''); reject(err); } else resolve({ stdout: String(stdout), stderr: String(stderr) });
-}));
+// idle 毫秒没有新输出就当卡住，停掉报错（整片解码时 ffmpeg 一直在报进度）
+const run = (cmd, args, { idle = 120000 } = {}) => new Promise((resolve, reject) => {
+  let timer, stuck = false;
+  const child = execFile(cmd, args, { maxBuffer: 1 << 26 }, (e, stdout, stderr) => {
+    clearTimeout(timer); children.delete(child);
+    if (stuck) return reject(new Error(`${path.basename(cmd)} 卡住不动`));
+    if (e) { const err = new Error(e.code === 'ENOENT' ? `缺 ${cmd}（装 ffmpeg 就有）` : String(stderr || e.message).trim().split('\n').slice(-2).join(' ')); err.stderr = String(stderr || ''); reject(err); } else resolve({ stdout: String(stdout), stderr: String(stderr) });
+  });
+  children.add(child);
+  const watch = () => { clearTimeout(timer); timer = setTimeout(() => { stuck = true; child.kill('SIGKILL'); }, idle); };
+  child.stdout.on('data', watch); child.stderr.on('data', watch);
+  watch();
+});
 const ffprobe = () => process.env.VIBECUT_FFPROBE || 'ffprobe';
 const ffmpeg = () => process.env.VIBECUT_FFMPEG || 'ffmpeg';
 const exists = f => stat(f).then(s => s.isFile(), () => false);
@@ -44,25 +55,33 @@ export async function finalPath(doc) {
   const file = path.resolve(doc), projectDir = path.dirname(file), home = path.dirname(projectDir);
   if (path.basename(projectDir) !== 'project' || !DOC.test(path.basename(file))) throw new Error(`不是视频项目的工程（要是 <项目>/project/剪辑[.<版本>].otio）：${file}`);
   const id = path.basename(file).slice(3, -5).replace(/^\./, '');
-  const label = id ? (await labelsIn(projectDir)).get(path.basename(file)) || id : '';
+  const named = await labelsIn(projectDir), labelOf = f => named.get(f) || f.slice(3, -5).replace(/^\./, ''), same = safeName(labelOf(path.basename(file))).toLowerCase();
+  // 几个版本起了一样的名：带上版本编号，不互相盖掉
+  const twin = id && (await readdir(projectDir).catch(() => [])).some(f => DOC.test(f) && f !== '剪辑.otio' && f !== path.basename(file) && safeName(labelOf(f)).toLowerCase() === same);
+  const label = id ? `${labelOf(path.basename(file))}${twin && named.get(path.basename(file)) ? `-${id}` : ''}` : '';
   return path.join(home, 'final', `${safeName(path.basename(home)) || '成片'}${label ? `-${safeName(label)}` : ''}.mp4`);
 }
 
 // 成片里记的工程版本；没有回 ''，读不出（不是视频、ffprobe 起不来）抛错
-export async function readStamp(mp4) {
-  const { stdout } = await run(ffprobe(), ['-v', 'error', '-show_entries', `format_tags=${STAMP_KEY}`, '-of', 'json', mp4]);
-  return String(JSON.parse(stdout).format?.tags?.[STAMP_KEY] || '');
+export const readStamp = async mp4 => (await readFinal(mp4)).stamp;
+// 成片里记的工程版本和画面帧数（都在文件头里，不用整片读）
+export async function readFinal(mp4) {
+  const { stdout } = await run(ffprobe(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', `format_tags=${STAMP_KEY}:stream=nb_frames`, '-of', 'json', mp4]), info = JSON.parse(stdout);
+  return { stamp: String(info.format?.tags?.[STAMP_KEY] || ''), frames: Number(info.streams?.[0]?.nb_frames) || 0 };
 }
+// 帧数对得上工程（差一帧以内）
+export const whole = (p, frames) => Math.abs(frames - totalFrames(p)) <= 1;
 
 // 核对成片是不是从工程当前版本导出的：回 { ok, reason, rev, stamp }
 export async function verifyExport(doc, mp4) {
-  let rev;
-  try { ({ rev } = await readDoc(path.resolve(doc))); } catch (e) { return { ok: false, reason: `读不了工程 ${doc}：${e.code === 'ENOENT' ? '没有这个文件' : e.message}` }; }
+  let rev, project;
+  try { ({ rev, project } = await readDoc(path.resolve(doc))); } catch (e) { return { ok: false, reason: `读不了工程 ${doc}：${e.code === 'ENOENT' ? '没有这个文件' : e.message}` }; }
   if (!(await exists(mp4))) return { ok: false, rev, reason: `没有这个成片：${mp4}` };
-  let stamp;
-  try { stamp = await readStamp(mp4); } catch (e) { return { ok: false, rev, reason: `读不出成片里的版本标记（${e.message}），先重新导出` }; }
+  let stamp, frames;
+  try { ({ stamp, frames } = await readFinal(mp4)); } catch (e) { return { ok: false, rev, reason: `读不出成片里的版本标记（${e.message}），先重新导出` }; }
   if (!stamp) return { ok: false, rev, stamp, reason: '成片里没有版本标记：不是从剪辑工程直接导出的，或导出后又另外处理过；先用 deliver 从工程重新导出' };
   if (stamp !== rev) return { ok: false, rev, stamp, reason: `成片不是从工程当前版本导出的（成片是 ${stamp} 版，工程现在是 ${rev} 版）：工程导出后改过，先用 deliver 重新导出` };
+  if (!whole(project, frames)) return { ok: false, rev, stamp, reason: `成片不完整（${frames} 帧，工程 ${totalFrames(project)} 帧）：先用 deliver 重新导出` };
   return { ok: true, rev, stamp, reason: '' };
 }
 
@@ -92,8 +111,14 @@ export async function measure(mp4) {
   const v = info.streams?.find(s => s.codec_type === 'video'), a = info.streams?.find(s => s.codec_type === 'audio');
   const [n, d] = String(v?.r_frame_rate || '0/1').split('/').map(Number);
   let log = '', decodeError = '';
-  try { log = (await run(ffmpeg(), ['-hide_banner', '-nostats', '-i', mp4, ...(a ? ['-af', 'ebur128=peak=true'] : []), '-f', 'null', '-'])).stderr; } catch (e) { decodeError = e.message; log = e.stderr || ''; }
-  const bad = log.split('\n').find(l => /error while decoding|invalid data found|corrupt/i.test(l));
+  try { log = (await run(ffmpeg(), ['-hide_banner', '-stats', '-i', mp4, ...(a ? ['-af', 'ebur128=peak=true'] : []), '-f', 'null', '-'])).stderr; } catch (e) { decodeError = e.message; log = e.stderr || ''; }
+  let inMeta = false;
+  const bad = log.split(/[\r\n]+/).find(l => {
+    if (/^\s*Metadata:\s*$/.test(l)) { inMeta = true; return false; }
+    if (inMeta) { if (/^\s{4,}/.test(l)) return false; inMeta = false; }
+    if (/^(Input|Output)\s+#\d+/.test(l)) return false;
+    return /error while decoding|invalid data found|corrupt/i.test(l);
+  });
   const sum = log.slice(log.lastIndexOf('Summary')), num = re => { const m = re.exec(sum); return m ? Number(m[1]) : NaN; };
   return {
     video: !!v, audio: !!a, width: v?.width || 0, height: v?.height || 0, fps: d ? n / d : 0,
@@ -105,17 +130,18 @@ export async function measure(mp4) {
 
 // 逐项检查：回 [{ name, ok, detail }]
 export function checkDelivery(p, rev, stamp, m, target) {
-  const total = totalFrames(p), out = [];
+  const total = totalFrames(p), out = [], size = evenSize(p), silent = !audioClips(p).length;
   const add = (name, ok, detail) => out.push({ name, ok: !!ok, detail });
   add('版本标记', stamp === rev, stamp === rev ? `工程版本 ${rev}` : `成片 ${stamp || '没有'}，工程 ${rev}`);
-  add('画幅', m.width === p.width && m.height === p.height, `${m.width}×${m.height}，工程 ${p.width}×${p.height}`);
+  add('画幅', m.width === size.width && m.height === size.height, `${m.width}×${m.height}，工程 ${size.width}×${size.height}`);
   add('帧率', Math.abs(m.fps - p.fps) < 0.01, `${Math.round(m.fps * 1000) / 1000}，工程 ${p.fps}`);
-  add('时长', Math.abs(m.frames - total) <= 1, `${m.frames} 帧，工程 ${total} 帧`);
+  add('时长', whole(p, m.frames), `${m.frames} 帧，工程 ${total} 帧`);
   add('音轨', m.audio, m.audio ? '有' : '没有声音');
   const end = m.videoSeconds || total / p.fps;
   add('声音没截短', m.audio && m.audioSeconds >= end - 1 / p.fps && m.audioSeconds <= end + 0.1, `声音 ${m.audioSeconds.toFixed(3)} 秒，画面 ${end.toFixed(3)} 秒`);
   add('完整解码', !m.decodeError, m.decodeError || '没有坏帧');
-  if (!target) add('响度', false, '没有响度目标');
+  if (silent) add('响度', true, '工程里没有声音，不查');
+  else if (!target) add('响度', false, '没有响度目标');
   else {
     add('响度', Number.isFinite(m.lufs) && Math.abs(m.lufs - target.lufs) <= target.tolerance, `${Number.isFinite(m.lufs) ? m.lufs : '量不出'} LUFS，目标 ${target.lufs}±${target.tolerance}（${target.from}）`);
     add('真峰值', Number.isFinite(m.tp) && m.tp <= target.tp, `${Number.isFinite(m.tp) ? m.tp : '量不出'} dBTP，上限 ${target.tp}`);
@@ -130,11 +156,12 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
   const file = path.resolve(doc), out = await finalPath(file);
   const { project, rev } = await readDoc(file);
   if (!force && await exists(out)) {
-    const stamp = await readStamp(out).catch(() => '');
-    if (stamp === rev) { log(`${out} 已经是工程当前版本（${rev}），跳过不重导`); return { out, rev, skipped: true, checks: [] }; }
+    const have = await readFinal(out).catch(() => null);
+    if (have?.stamp === rev && whole(project, have.frames)) { log(`${out} 已经是工程当前版本（${rev}），跳过不重导`); return { out, rev, skipped: true, checks: [] }; }
   }
-  const target = await loudnessTarget(file, project);
-  const tmp = path.join(path.dirname(out), `.导出中-${path.basename(out)}`);
+  const target = audioClips(project).length ? await loudnessTarget(file, project) : null;
+  const tmp = tmpFor(out);
+  works.add(tmp);
   await mkdir(path.dirname(out), { recursive: true });
   try {
     await exportProject(project, tmp, { rev, progress });
@@ -147,5 +174,5 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
     await rename(tmp, out);
     log(`交付好了 ${out}（工程版本 ${rev}）`);
     return { out, rev, skipped: false, checks };
-  } finally { await rm(tmp, { force: true }).catch(() => {}); }
+  } finally { await rm(tmp, { force: true }).catch(() => {}); works.delete(tmp); }
 }

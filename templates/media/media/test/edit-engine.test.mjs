@@ -273,7 +273,7 @@ test('下级视频对话（videos/<项目>/<下级>/project/）的工程能开�
   } finally { server.close(); }
 });
 
-test('edit-projects.running() 从 CatBox /api/chat/list 识别正在运行的视频对话（含下级视频对话）并映射为 p:<目录名>', async () => {
+test('edit-projects.running() 从 CatBox 对话列表按项目相对路径识别正在运行的视频对话', async () => {
   const { createEditProjects } = await import('../edit/edit-projects.mjs');
   const root = await mkdtemp(path.join(tmpdir(), 'edit-running-'));
   const real = await import('node:fs/promises').then(f => f.realpath(root));
@@ -305,7 +305,7 @@ test('edit-projects.running() 从 CatBox /api/chat/list 识别正在运行的视
     assert.equal(map.get('p:活跃视频'), 123456);
     assert.equal(map.has('p:空闲视频'), false);
     assert.equal(map.has('p:自媒体'), false);
-    assert.equal(map.get('p:英文版'), 123456, '视频对话下面的下级视频对话也算');
+    assert.equal(map.get('p:活跃视频/英文版'), 123456, '视频对话下面的下级视频对话也算');
   } finally {
     fakeCatbox.close();
   }

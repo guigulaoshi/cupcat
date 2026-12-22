@@ -212,7 +212,7 @@ export function mountTimeline(root, ui) {
           else if (!was) ui.select([id, ...group.filter(x => x !== id)], true);
           drag = { kind: 'move', id, x0: e.clientX, y0: e.clientY, s0: scroll.scrollLeft, armed: !toggle || !was, collapse: !toggle && was };
         }
-      } else drag = { kind: 'marquee', x0: e.clientX, y0: e.clientY, sx0: e.clientX - sheetBox().left, add: e.metaKey || e.shiftKey };
+      } else drag = { kind: 'marquee', x0: e.clientX, y0: e.clientY, sx0: e.clientX - sheetBox().left, add: e.metaKey || e.shiftKey, base: [...ui.sel] };
     }
     sheet.setPointerCapture(e.pointerId);
     e.preventDefault();
@@ -279,7 +279,7 @@ export function mountTimeline(root, ui) {
     }
   });
   sheet.addEventListener('pointerleave', () => { if (!drag) delete sheet.dataset.grip; if (ui.state.hover != null && !drag) { ui.state.hover = null; place(); ui.hovered?.(null); } });
-  sheet.addEventListener('lostpointercapture', () => { stopEdge(); if (drag) { if (drag.kind === 'trim' || drag.kind === 'roll') ui.peek?.(null); drag = null; render(); } });
+  sheet.addEventListener('lostpointercapture', () => cancel());
 
   function marqueeTo(e) {
     const d = drag;
@@ -291,7 +291,7 @@ export function mountTimeline(root, ui) {
     marquee.hidden = false;
     // 碰到就算选中（剪映的框选）
     const hit = [...rows.querySelectorAll('.tl-row:not(.locked) .tl-clip')].filter(el => { const b = el.getBoundingClientRect(); return b.left < x2 && b.right > x1 && b.top < y2 && b.bottom > y1; }).map(el => el.dataset.id);
-    ui.select(d.add ? [...new Set([...ui.sel, ...hit])] : hit, true);
+    ui.select(d.add ? [...new Set([...d.base, ...hit])] : hit, true);
   }
 
   function snapping(e) { return ui.project.settings.snap && !e.metaKey; }

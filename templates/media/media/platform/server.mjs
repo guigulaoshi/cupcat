@@ -23,7 +23,7 @@ export function createPlatform({ registries = [], devices, term, gates = [], app
     let url;
     try { url = new URL(req.url || '/', 'http://127.0.0.1'); }
     catch { return send(400, { error: '请求地址无效' }); }
-    const body = () => new Promise((resolve, reject) => { let data = ''; req.on('data', c => { data += c; if (data.length > 12000000) { reject(new Error('请求太大')); req.destroy(); } }); req.on('end', () => { try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('请求格式不正确')); } }); req.on('error', reject); });
+    const body = () => new Promise((resolve, reject) => { const chunks = []; let size = 0; req.on('data', c => { const buf = Buffer.isBuffer(c) ? c : Buffer.from(c); size += buf.length; if (size > 12000000) { reject(new Error('请求太大')); req.destroy(); return; } chunks.push(buf); }); req.on('end', () => { const data = Buffer.concat(chunks).toString('utf8'); try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('请求格式不正确')); } }); req.on('error', reject); });
     // 新地址（/api/<部分>/…）换回各 App 认的老地址；外面的门也照老地址查
     const old = oldAddress(registries, url.pathname);
     if (old) url.pathname = old;
@@ -74,5 +74,8 @@ export function createPlatform({ registries = [], devices, term, gates = [], app
   };
   const server = http.createServer(handler(false));
   const site = tls ? https.createServer(tls, handler(true)) : null;
+  // 手机传大文件（原片、录屏）要好几分钟，两个口都不按 Node 默认的五分钟掐断（只收请求头仍有时限）
+  server.requestTimeout = 0;
+  if (site) site.requestTimeout = 0;
   return { server, site };
 }

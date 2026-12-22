@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { scriptRev } from '../src/script-file.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -123,13 +124,18 @@ test('录像：收视频分块，存成作品 sources/ 里的「口播-…」（
     server = await createRecorderServer({ projectDir: root, token, port: 0 });
     const base = 'http://127.0.0.1:' + server.address().port;
     const request = (route, options = {}) => fetch(base + route, { ...options, headers: { Cookie: 'vibecut_recorder_' + server.address().port + '=' + token, ...options.headers } });
-    assert.deepEqual(await (await request('/api/script')).json(), { text: '大家好\n今天聊录像。\n', from: 'project/文案.txt' });
+    assert.deepEqual(await (await request('/api/script')).json(), { text: '大家好\n今天聊录像。\n', from: 'project/文案.txt', rev: scriptRev('大家好\n今天聊录像。\n') });
     // 提词器里改稿：存回同一个文件；旧的晚到不盖新的；不认的文件名写到 project/文案.txt
     const save = b => request('/api/script', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json());
-    assert.deepEqual(await save({ text: '改过的稿', from: 'project/文案.txt', seq: 20 }), { ok: true, from: 'project/文案.txt' });
-    assert.equal((await save({ text: '旧的', from: 'project/文案.txt', seq: 10 })).stale, true);
+    const first = scriptRev('大家好\n今天聊录像。\n'), mine = { from: 'project/文案.txt', base: first, by: '这一页' };
+    assert.deepEqual(await save({ ...mine, text: '改过的稿', seq: 2 }), { ok: true, from: 'project/文案.txt', rev: scriptRev('改过的稿') });
+    assert.equal((await save({ ...mine, text: '旧的', seq: 1 })).stale, true);
     assert.equal(await readFile(path.join(root, 'project', '文案.txt'), 'utf8'), '改过的稿');
-    assert.deepEqual(await save({ text: '别处', from: '../外面.txt', seq: 30 }), { ok: true, from: 'project/文案.txt' });
+    // 没读到过就存、照旧版本存：都不收，交回现在的内容
+    for (const old of ['', first]) assert.deepEqual(await save({ text: '盖掉', from: 'project/文案.txt', base: old, by: '另一页', seq: 1 }), { conflict: true, text: '改过的稿', rev: scriptRev('改过的稿'), from: 'project/文案.txt' });
+    await writeFile(path.join(root, 'project', '文案.txt'), 'Agent 改的');
+    assert.equal((await save({ ...mine, base: scriptRev('改过的稿'), text: '接着写', seq: 3 })).conflict, true, '外面改过文件');
+    assert.deepEqual(await save({ text: '别处', from: '../外面.txt', base: scriptRev('Agent 改的'), seq: 30 }), { ok: true, from: 'project/文案.txt', rev: scriptRev('别处') });
     assert.equal(await readFile(path.join(root, 'project', '文案.txt'), 'utf8'), '别处');
     assert.equal((await request('/api/script', { method: 'POST', body: JSON.stringify({ text: 1, seq: 40 }) })).status >= 400, true);
     const page = await fetch(base + '/?key=' + token);

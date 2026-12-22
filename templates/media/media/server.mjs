@@ -248,8 +248,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   if (tabletKey) {
     // 局域网入口的地址里带着钥匙，不打进日志（日志进数据库、跟着备份走）：地址在应用菜单里看
     app.site?.on('error', error => console.error(`局域网入口没开起来：${error.message}`));
-    // 手机传大文件（原片、录屏）可能要好几分钟：不按默认的五分钟掐断
-    if (app.site) app.site.requestTimeout = 0;
     // 默认关着：开关开着（设置里打开过）或 CUPCAT_LAN=1 才开
     if (process.env.CUPCAT_LAN === '1' || await app.lan.saved()) await app.lan.open().then(() => console.log('局域网入口开了'), e => console.error(`局域网入口没开起来：${e.message}`));
   }

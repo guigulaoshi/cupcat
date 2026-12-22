@@ -5,7 +5,7 @@
 // - 接口都在 handle() 里，处理了就回 true；只在本机入口给（server.mjs 里挂在本机入口后面）。
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { groupRecord, ingest, platformReadRecord, readGroupsDb, readPlatformReads, readState, readVideos, stateRecord, toRecords } from '../common/db.mjs';
@@ -29,8 +29,8 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
   const coverDir = path.join(cacheDir, 'covers');
   const loadVideos = () => { try { return readVideos({ db }); } catch { return {}; } };
   // 对照表的原本在数据库：works / posts 是哪几条是同一个视频，app_state（video_groups/账号）是认到什么时候、出的错、认过但不在任何组里的编号。
-  async function readGroups() {
-    const groups = db && readGroupsDb({ db });
+  async function readGroups(strict = false) {
+    const groups = db && readGroupsDb({ db, strict });
     if (!groups) return { groups: [], judged: [] };
     const meta = readState({ db, namespace: 'video_groups', key: account, fallback: {} });
     return { groups, judged: [...new Set([...groups.flat(), ...(meta.judged || [])])], at: meta.at || 0, error: meta.error || '' };
@@ -42,13 +42,27 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
   };
   // 读平台后台的每一次结果存在库里 platform_reads
   const reads = () => (db ? readPlatformReads({ db }) : {});
-  let matching = null, progress = null, last = null;   // progress：正在认时认到哪了（全部重认时页面上的组先不换，只看这个数）
+  let matching = null, matchingForce = false, pendingForce = false, progress = null, last = null;   // progress：正在认时认到哪了（全部重认时页面上的组先不换，只看这个数）
   function matchVideos(force = false) {
-    matching ||= (async () => {
-      const archive = loadVideos(), vids = [];
+    if (matching) {
+      if (force && !matchingForce) {
+        pendingForce = true;
+        return matching.catch(() => {}).then(() => matchVideos(true));
+      }
+      return matching;
+    }
+    matchingForce = !!force;
+    pendingForce = false;
+    matching = (async () => {
+      // 库读不出来就停下：当成一条视频都没有的话，会把认好的对照表写成空的
+      let archive, state;
+      try { archive = readVideos({ db }); state = await readGroups(true); }
+      catch (e) { log(`认视频没开始，数据库读不出来：${e.message}`); throw new Error('数据库暂时读不了，这次没认，原来的分组没动'); }
+      const vids = [];
       for (const [p, byId] of Object.entries(archive)) if (PLATFORM_NAMES[p]) for (const v of Object.values(byId)) if (v.id) vids.push({ ...v, p });
       const byId = new Map(vids.map(v => [v.id, v]));
-      let state = await readGroups(); const before = state;
+      const before = state;
+      if (!vids.length) return state;
       if (force) state = { groups: [], judged: [] };   // 全部重认（第一批就失败的话保留原来的表）
       const judged = new Set(state.judged || []), todo = vids.filter(v => !judged.has(v.id)).sort((a, b) => b.at - a.at);   // 从最新的往前认：最近的视频最要紧，先合好（老视频在后面慢慢认）
       if (!todo.length && !force) return state;
@@ -97,7 +111,8 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       // ① 只有一个平台的组：一次 25 条，把它们前后一周里的所有组都给 Agent，让它说哪条该并进哪一组（同一平台重发的也可以并）。
       // ② 看着可疑的组（组里时长差 3 秒以上、最早最晚相差 3 天以上、或者同一平台有两条）：一次 20 组给 Agent 看是不是合错了，错了就把那条拆出来单独成组。
       const plat = id => id.split(':')[0], atOf = g => Math.min(...g.map(id => byId.get(id)?.at || 0)), WEEK = 7 * 864e5;
-      const save = async (error = '') => { state = { groups, judged: [...judged], at: Date.now(), error }; if (!force) await saveGroups(state); };
+      let reviewError = '';
+      const save = async (error = reviewError) => { state = { groups, judged: [...judged], at: Date.now(), error }; if (!force) await saveGroups(state); };
       const askJson = async prompt => jsonFrom(await ask(prompt));
       const HINTS = `线索：时长差一两秒以内是很强的证据（0 秒表示没读到，视频号读不到时长）；同一个视频各平台一般在一两天之内先后发出；各平台标题常常写得完全不一样，视频号经常不写标题或只写话题；标题相似但时长差很多的不是同一个。${hints ? `这位创作者的习惯：${hints}` : ''}`;
       // 平时（不是全部重认）只复查这次新认的视频前后一周的，每次复查全部历史要十几分钟；全部重认时全看
@@ -115,10 +130,11 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
           for (const [id, l] of (await askJson(prompt)).merge || []) {
             const single = part.find(g => g[0] === id), g = byLabel.get(l);
             if (!single || !g || g === single || !groups.includes(single) || !groups.includes(g)) continue;
-            g.push(id); groups = groups.filter(o => o !== single);
+            for (const x of single) if (!g.includes(x)) g.push(x);
+            groups = groups.filter(o => o !== single);
           }
           await save();
-        } catch (e) { await save(`复查没成：${e.message}`.slice(0, 300)); }
+        } catch (e) { reviewError = `复查没成：${e.message}`.slice(0, 300); await save(reviewError); }
       }
       const odd = g => { const vs = g.map(id => byId.get(id)).filter(Boolean), durs = vs.map(v => v.dur).filter(Boolean), ats = vs.map(v => v.at); return g.length > 1 && ((durs.length > 1 && Math.max(...durs) - Math.min(...durs) > 3) || Math.max(...ats) - Math.min(...ats) > 3 * 864e5 || new Set(g.map(plat)).size < g.length); };   // 同一平台两条的也给 Agent 再看一眼
       const suspect = groups.filter(g => odd(g) && nearNew(g));
@@ -134,15 +150,16 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
             g.splice(g.indexOf(id), 1); groups.push([id]);
           }
           await save();
-        } catch (e) { await save(`复查没成：${e.message}`.slice(0, 300)); }
+        } catch (e) { reviewError = `复查没成：${e.message}`.slice(0, 300); await save(reviewError); }
       }
       if (force) await saveGroups(state);   // 全部重认：认完、复查完一次换上
       last = state; return state;
     })().finally(() => {
-      matching = null; progress = null;
+      matching = null; matchingForce = false; progress = null;
+      if (pendingForce) { pendingForce = false; void matchVideos(true).catch(() => {}); }
       // 认的时候又读到了新视频（这一轮开始时还没有这几条，不接着认的话新视频会一直“待认”）：
       // 没出错、还有没认的，就接着再认一轮；这里同步接上，中间页面问不到“认完了”，不会先刷新出一排“待认”
-      if (last && !last.error) { const judged = new Set(last.judged || []); if (Object.values(loadVideos()).some(m => Object.keys(m).some(id => !judged.has(id)))) void matchVideos().catch(() => {}); }
+      else if (last && !last.error) { const judged = new Set(last.judged || []); if (Object.values(loadVideos()).some(m => Object.keys(m).some(id => !judged.has(id)))) void matchVideos().catch(() => {}); }
       last = null;
     });
     return matching;
@@ -162,8 +179,9 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       coverJobs.set(file, (async () => {
         await mkdir(coverDir, { recursive: true });
         const args = ['-s', '-f', '-m', '20', '--proto', '=https', '--max-filesize', '8000000', '-o', `${file}.tmp`, '-A', COVER_AGENT, '--', at.href];
-        await new Promise(done => execFile('curl', args, () => done()));
-        try { await rename(`${file}.tmp`, file); return await readFile(file); } catch { return null; }
+        const ok = await new Promise(done => execFile('curl', args, err => done(!err)));
+        if (!ok) { await unlink(`${file}.tmp`).catch(() => {}); return null; }
+        try { await rename(`${file}.tmp`, file); return await readFile(file); } catch { await unlink(`${file}.tmp`).catch(() => {}); return null; }
       })().finally(() => coverJobs.delete(file)));
     }
     return coverJobs.get(file);
@@ -242,7 +260,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
     const hours = await Promise.resolve(collectHours()).catch(() => 0);
     if (round && hours > 0 && now - round > 2 * hours * 3600e3) {
       const ago = Math.floor((now - round) / 3600e3);
-      out.push({ id: 'collect:stale', platform: '', name: '', kind: 'stale', title: `${ago} 小时没读到各平台的数了`, what: `定时读数是每 ${hours} 小时一次，最近一次读到是 ${ago} 小时前。CatBox 应用没开着就读不了；开着也没读到，看 CatBox「定时」页里「抓各平台数据」最近几次的记录。`, fix: '开着 CatBox，到「数据」页点「刷新数据」；还读不到就让 Agent 看那条定时任务的记录和应用的 app.log。', at: round, since: round });
+      out.push({ id: 'collect:stale', platform: '', name: '', kind: 'stale', title: `${ago} 小时没读到各平台的数了`, what: `定时读数是每 ${hours} 小时一次，最近一次读到是 ${ago} 小时前。CatBox 应用没开着就读不了；开着也没读到，看 CatBox「任务」页里「抓各平台数据」最近几次的记录。`, fix: '开着 CatBox，到「数据」页点「刷新数据」；还读不到就让 Agent 看那条定时任务的记录和应用的 app.log。', at: round, since: round });
     }
     for (const [p, name] of Object.entries(PLATFORM_NAMES)) {
       const list = all[p] || [], last = list.at(-1);

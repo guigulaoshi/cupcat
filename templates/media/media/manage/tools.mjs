@@ -2,9 +2,10 @@
 // 只读、只统计，不删不改。清单在下面写死（在哪、叫什么、干什么用的）；没有的不列。
 // 五个标签：剪辑工具、其他工具、缓存（删了也没事，下次自动再生成）、视频数据（每支视频一行）、自媒体数据。
 // 数大小要走一遍目录，所以事先数好存在运行目录的 tools-cache.json；服务一起来在后台数一遍，之后每 6 小时数一遍；打开设置直接给存好的，点「重新数」才当场数。
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readdir, realpath, stat, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { readVideoRecords } from '../common/db.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { sizeOf } from '../common/disk.mjs';
@@ -35,7 +36,7 @@ const list = p => readdir(p).then(n => n.filter(x => !x.startsWith('.')), () => 
 
 // 回 { sides, groups: [{ side, name, items: [{ name, use, path, size, at, keep? }] }] }；sides 五个都在，没东西的标签也列（大小 0）
 export const SIDES = ['剪辑工具', '其他工具', '缓存', '视频数据', '自媒体数据'];
-const VIBECUT_MODELS = new URL('../../../vibecut/engine/models.json', import.meta.url).pathname, VIBECUT_PLUGINS = new URL('../../../vibecut/engine/plugins/', import.meta.url).pathname;
+const VIBECUT_MODELS = fileURLToPath(new URL('../../../vibecut/engine/models.json', import.meta.url)), VIBECUT_PLUGINS = fileURLToPath(new URL('../../../vibecut/engine/plugins/', import.meta.url));
 const KINDS = ['模型', '命令行工具', '程序', '剪辑', '自媒体', '视频项目', '原本', '直播', '设置', '密钥', '素材', '没在用'];
 // catbox：CatBox 总目录（'' 表示不在 CatBox）；剪辑的工具和模型在 CatBox 里放总目录 tools/<名>/，不在放 repo 的旧目录（规则见 vibecut 的 tool-dirs.mjs）
 export async function scanTools({ repo, skill, runtime, recordDir, liveModel, obsDir = h('Movies'), db, secrets = secretsDir(), catbox = catboxRoot() }) {
@@ -116,7 +117,8 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
         size += await sizeOf(p); at = Math.max(at, await mtime(p));
         parts.push({ sources: '原片', drafts: '草稿', final: '成片', assets: '素材' }[part] || '其他');
       }
-      const keep = backedUp.get(name)?.has('photos') ? '原片在 Photos，其余随快照' : '原片只在本机，其余随快照';
+      const chat = await readFile(path.join(dir, '.catbox', 'chat.json'), 'utf8').then(JSON.parse).catch(() => null);
+      const keep = [name, chat?.name].some(x => backedUp.get(x)?.has('photos')) ? '原片在 Photos，其余随快照' : '原片只在本机，其余随快照';
       push('视频数据', '视频项目', { name, use: ['原片', '工程', '素材', '草稿', '成片', '其他'].filter(x => parts.includes(x)).join('、'), keep, path: dir, size, at });
     }
     if (cache) push('缓存', '剪辑', { name: '剪辑渲染缓存', use: '各项目 project/.cache', path: root, size: cache, at: cacheAt });

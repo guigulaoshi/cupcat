@@ -25,7 +25,12 @@ export function reachHosts(nets = networkInterfaces(), host = hostname()) {
 export function createDevices({ file, now = Date.now }) {
   const codes = new Map();
   let book = null;
-  const load = async () => (book ||= await readJson(file, { devices: [] }));
+  // 这会儿读不了：先当没有配过的（不记住，下次再读）；要写的（change）停下报错，不拿空的盖掉配过的设备
+  const load = async (change = false) => {
+    if (book) return book;
+    try { const got = await readJson(file, null, { strict: true }); return (book ||= Array.isArray(got?.devices) ? got : { devices: [] }); }
+    catch { if (change) throw new Error('配对记录暂时读不了，稍后再试'); return { devices: [] }; }
+  };
   const save = () => writeJson(file, book);
   // 一次性的配对码
   function newCode() {
@@ -38,9 +43,9 @@ export function createDevices({ file, now = Date.now }) {
   async function pair(code, name) {
     const until = codes.get(code);
     if (!until || until < now()) return '';
-    codes.delete(code);
+    await load(true);
+    if (!codes.delete(code)) return '';   // 读记录的工夫别的设备先用掉了
     const token = randomBytes(32).toString('hex');
-    await load();
     book.devices.push({ id: randomBytes(4).toString('hex'), name: String(name || '设备').slice(0, 60), hash: sha(token).toString('hex'), at: now(), seen: now() });
     await save();
     return token;
@@ -48,14 +53,13 @@ export function createDevices({ file, now = Date.now }) {
   // 带来的凭据是哪台配过对的设备：回那台（没有就回空）；用过的时间记在内存里，一小时写一次盘
   async function check(token) {
     if (!/^[0-9a-f]{64}$/.test(token || '')) return null;
-    await load();
-    const h = sha(token);
-    const d = book.devices.find(x => timingSafeEqual(Buffer.from(x.hash, 'hex'), h));
+    const h = sha(token), all = await load();
+    const d = all.devices.find(x => timingSafeEqual(Buffer.from(x.hash, 'hex'), h));
     if (!d) return null;
     if (now() - (d.seen || 0) > 3600e3) { d.seen = now(); await save(); }
     return d;
   }
   const list = async () => (await load()).devices.map(({ id, name, at, seen }) => ({ id, name, at, seen }));
-  async function remove(id) { await load(); const n = book.devices.length; book.devices = book.devices.filter(d => d.id !== id); if (book.devices.length !== n) await save(); return n !== book.devices.length; }
+  async function remove(id) { await load(true); const n = book.devices.length; book.devices = book.devices.filter(d => d.id !== id); if (book.devices.length !== n) await save(); return n !== book.devices.length; }
   return { newCode, pair, check, list, remove };
 }

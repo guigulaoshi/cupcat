@@ -95,8 +95,8 @@ button.mat-link:hover { border-color: var(--edge); background: var(--wash); }
 .mat-doc table { border-collapse: collapse; font-size: 14px; }
 .mat-doc th, .mat-doc td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .mat-doc th { background: var(--wash); white-space: nowrap; }
-.mat-zoom { position: fixed; inset: 0; z-index: 9; display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 20px; background: rgba(0, 0, 0, .86); cursor: zoom-out; }
-.mat-zoom[hidden] { display: none; }
+.mat-zoom { position: fixed; inset: 0; z-index: 9; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 20px; background: rgba(0, 0, 0, .86); cursor: zoom-out; }
+.mat-zoom:not([open]) { display: none; }
 .mat-zoom img { max-width: 100%; max-height: calc(100vh - 80px); object-fit: contain; }
 .mat-zoom-name { margin: 8px 0 0; color: #ddd; font-size: 12px; }
 .mat-reader img.mat-img { display: block; max-width: min(100%, 420px); margin: 8px 0; border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.25)); cursor: zoom-in; }

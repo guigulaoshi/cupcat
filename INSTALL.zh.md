@@ -6,14 +6,14 @@ CupCat 是 [猫窝 CatBox](https://github.com/guigulaoshi/catbox) 的一组模�
 |---|---|---|---|
 | 自媒体 | `templates/media/` | 数据、直播记录、设置 | 上级模板：共享数据库和本机服务，各平台粉丝播放汇总，发布日历 |
 | 直播 | `templates/live/` | 直播、设置 | 「自媒体」下的对话：多平台同时开播（OBS），评论礼物汇成一条信息流并上屏 |
-| 剪辑 | `templates/vibecut/` | 剪辑、录像 | 「自媒体」下的对话，一个视频一段：Agent 驱动的剪辑和提词录像（OpenTimelineIO 时间轴）；离开猫窝也能单独跑 |
+| 剪辑 | `templates/vibecut/` | 剪辑、录像、资料 | 「自媒体」下的对话，一个视频一段：Agent 驱动的剪辑和提词录像（OpenTimelineIO 时间轴）；离开猫窝也能单独跑 |
 | 审稿技能 | `skills/video-writing/` | — | 审口播稿：开头抓不抓人、结构顺不顺、依据够不够 |
 
 全部在你自己电脑上跑。平台登录和 Google 授权统一在猫窝「设置 › 连接」。
 
 ## 环境
 
-- macOS、Node.js 22.5+、Python 3、[猫窝 CatBox](https://github.com/guigulaoshi/catbox)。Windows 上只有剪辑能用，单独跑（见 `templates/vibecut/SKILL.md`）。
+- macOS、Node.js 22.13+、Python 3、[猫窝 CatBox](https://github.com/guigulaoshi/catbox)。Windows 上只有剪辑能用，单独跑（见 `templates/vibecut/SKILL.md`）。
 - 直播另需 OBS Studio（开 WebSocket 服务器并设密码）、obs-shaderfilter 插件，以及 `brew install mediamtx ffmpeg`。
 - 剪辑需要 `ffmpeg`；Agent 用你已登录的 Claude Code、Codex 或 Antigravity。
 

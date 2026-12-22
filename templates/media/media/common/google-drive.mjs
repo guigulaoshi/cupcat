@@ -36,8 +36,9 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
   }
   async function saveToken(t) {
     await mkdir(dir, { recursive: true });
-    await writeFile(`${tokenFile}.tmp`, JSON.stringify(t, null, 2), { mode: 0o600 });
-    await rename(`${tokenFile}.tmp`, tokenFile);
+    const tmp = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
+    await writeFile(tmp, JSON.stringify(t, null, 2), { mode: 0o600 });
+    await rename(tmp, tokenFile);
   }
   async function status() {
     if (platformMode) {
@@ -61,9 +62,10 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
   }
   async function exchange(code, state) {
     const p = pending.get(state);
-    if (!p) throw new Error('这次授权已经过期，再打开一次授权地址');
     pending.delete(state);
+    if (!p || Date.now() - p.at > 600e3) throw new Error('这次授权已经过期，再打开一次授权地址');
     const c = await client();
+    if (!c) throw new Error('还没有授权用的应用凭据（youtube-client.json）');
     const r = await get(TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: c.id, client_secret: c.secret, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: p.verifier }) });
     const j = await r.json();
     if (!r.ok || !j.refresh_token) throw new Error(j.error_description || j.error || '谷歌没给长期钥匙');
@@ -75,6 +77,7 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
     if (!t?.refresh_token) throw new Error('Drive 还没授权');
     if (t.access_token && t.expires_at > Date.now()) return t.access_token;
     const c = await client();
+    if (!c) throw new Error('还没有授权用的应用凭据（youtube-client.json）');
     const r = await get(TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, refresh_token: t.refresh_token, grant_type: 'refresh_token' }) });
     const j = await r.json();
     if (!r.ok || !j.access_token) { await saveToken({ ...t, error: j.error_description || j.error || '换钥匙没成' }); throw new Error(`Drive 授权失效了：${j.error || r.status}`); }
@@ -86,7 +89,17 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
     if (!r.ok) { let m = ''; try { m = (await r.json()).error?.message || ''; } catch { /* 不是 JSON */ } throw new Error(`Drive 接口出错（${r.status}）${m}`); }
     return r.status === 204 ? null : r.json();
   }
-  const list = async q => (await api(`${API}/files?${new URLSearchParams({ q, fields: 'files(id,name,size,md5Checksum,modifiedTime)', pageSize: '1000', spaces: 'drive' })}`)).files || [];
+  async function list(q) {
+    const out = [];
+    for (let pageToken = ''; ;) {
+      const params = new URLSearchParams({ q, fields: 'nextPageToken,files(id,name,size,md5Checksum,modifiedTime)', pageSize: '1000', spaces: 'drive', ...(pageToken ? { pageToken } : {}) });
+      const j = await api(`${API}/files?${params}`);
+      if (Array.isArray(j?.files)) out.push(...j.files);
+      pageToken = j?.nextPageToken || '';
+      if (!pageToken) break;
+    }
+    return out;
+  }
   // 按路径（['网红', '数据库']）找文件夹，从「我的云端硬盘」根下找（也可以从 parent 下找）；最后一层没有就建，deep 时每一层没有都建
   async function folder(parts, { parent = 'root', deep = false } = {}) {
     for (const [k, name] of parts.entries()) {
@@ -117,6 +130,7 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
   }
   // 一块一块 PUT，中间每块回 308；断了问 Drive 收到哪儿再接着传，同一块最多重试 3 次
   const pause = ms => new Promise(r => setTimeout(r, ms));
+  const MAX_TRIES = 3;
   async function chunks(file, size, at) {
     const fh = await open(file, 'r');
     try {
@@ -126,17 +140,17 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
         await fh.read(buf, 0, len, from);
         try {
           r = await get(at, { method: 'PUT', headers: { 'Content-Length': String(len), 'Content-Range': `bytes ${from}-${from + len - 1}/${size}` }, body: buf });
-        } catch (e) { r = null; if (++tries > 6) throw e; }
+        } catch (e) { r = null; if (++tries > MAX_TRIES) throw e; }
         if (r && (r.ok || r.status === 308)) { tries = 0; if (r.ok) return r; from = got(r.headers.get('range')); continue; }
         if (r && r.status < 500 && r.status !== 429) return r;
-        if (r && ++tries > 6) return r;
+        if (r && ++tries > MAX_TRIES) return r;
         // 断线或服务端出错：等一会儿（2、4、8…秒）再问谷歌收到哪儿了，从那儿接着传；问的时候断了也接着等
         await pause(Math.min(60e3, 1000 * 2 ** tries));
         try {
           const q = await get(at, { method: 'PUT', headers: { 'Content-Length': '0', 'Content-Range': `bytes */${size}` } });
           if (q.ok) return q;
-          from = got(q.headers.get('range'));
-        } catch (e) { if (tries > 6) throw e; }
+          if (q.status === 308) from = got(q.headers.get('range'));
+        } catch (e) { if (tries > MAX_TRIES) throw e; }
       }
       return r;
     } finally { await fh.close(); }

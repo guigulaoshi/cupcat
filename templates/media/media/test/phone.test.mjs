@@ -131,6 +131,50 @@ test('上传和文件清单：存进项目的 sources/，重名不覆盖，没�
   } finally { server.close(); }
 });
 
+test('上传能取消：半截的、手机断开的、一直没动静的都不留文件；刚传完说不要的也删；别的文件不动', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'phone-drop-')));
+  await mkdir(path.join(root, 'videos'), { recursive: true });
+  const edit = createEditProjects({ mainRoot: root, desktopDir: path.join(root, 'sessions'), transcriptRoot: path.join(root, 'logs'), ownFile: path.join(root, 'own.json'), cacheDir: path.join(root, 'cache'), published: async () => [], agentShell: async () => ({ start: 'sh', resume: 'sh' }), uploadIdle: 400 });
+  const { id } = await edit.create('取消测试');
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const send = (s, v) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
+    if (!(await edit.handle({ req, res, url, send, body: async () => ({}) }))) send(404, {});
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const port = server.address().port, dir = path.join(root, 'videos', '取消测试', 'sources');
+  const list = async () => (await readdir(dir).catch(() => [])).sort();
+  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await cond()) return; await new Promise(r => setTimeout(r, 20)); } assert.fail(`等不到：${what}（${await list()}）`); };
+  const where = q => `/api/edit/upload?${new URLSearchParams(q)}`;
+  // 只发一点就停住的上传
+  const half = up => { const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: where({ id, name: 'a.mp4', up }), headers: { 'Content-Length': 1000000 } }); q.on('error', () => {}); q.write('abc'); return q; };
+  const parts = async () => (await list()).filter(n => n.startsWith('.')).length;
+  const drop = async up => (await (await fetch(`http://127.0.0.1:${port}${where({ drop: up })}`, { method: 'POST' })).json()).dropped;
+  try {
+    await mkdir(path.join(dir, '手机'), { recursive: true });
+    await writeFile(path.join(dir, '手机', 'a.mp4'), '自动拷来的');
+    half('1'.repeat(32));
+    await until(async () => await parts() === 1, '半截文件');
+    assert.equal(await drop('1'.repeat(32)), true);
+    await until(async () => await parts() === 0, '取消后半截文件删掉');
+    const gone = half('2'.repeat(32));
+    await until(async () => await parts() === 1, '半截文件');
+    gone.destroy();
+    await until(async () => await parts() === 0, '手机断开后半截文件删掉');
+    half('3'.repeat(32));
+    await until(async () => await parts() === 1, '半截文件');
+    await until(async () => await parts() === 0, '没动静的自己停、删掉');
+    // 传完才说不要：删这一份；同名的另一份、自动拷来的都不动
+    const put = up => fetch(`http://127.0.0.1:${port}${where({ id, name: 'a.mp4', up })}`, { method: 'POST', body: '整份' }).then(r => r.json());
+    assert.equal((await put('4'.repeat(32))).name, 'a.mp4');
+    assert.equal((await put('5'.repeat(32))).name, 'a-2.mp4');
+    assert.equal(await drop('5'.repeat(32)), true);
+    assert.equal(await drop('6'.repeat(32)), false);
+    assert.deepEqual(await list(), ['a.mp4', '手机']);
+    assert.equal(await readFile(path.join(dir, '手机', 'a.mp4'), 'utf8'), '自动拷来的');
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
 test('局域网入口默认关着：本机开关打开才听、关上就不听，开关记住；局域网那边管不了这个开关；配对会把它打开', async () => {
   process.env.CUPCAT_SITE_PORT = '0';   // 测试里随便挑一个空端口，不碰真的 4322
   const dir = await mkdtemp(path.join(tmpdir(), 'phone-'));

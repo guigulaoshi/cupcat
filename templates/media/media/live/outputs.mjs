@@ -69,6 +69,7 @@ export function createOutputs({ dir, servers = memorySetting({}), port = Number(
       { detached: true, stdio: ['ignore', log.fd, log.fd] });
     child.on?.('error', () => {}); child.unref?.(); await log.close();
     t.pid = child.pid || 0; t.since = now(); await persist();
+    if (!t.pid) throw new Error('转推没起来（ffmpeg 装了吗？）');
   }
   // 转推进程死了：从它的日志里取最后一行当原因（万一里面带着推流码，抹掉）。
   async function reason(platform) {
@@ -97,7 +98,8 @@ export function createOutputs({ dir, servers = memorySetting({}), port = Number(
         else { t.quick = lived >= SETTLE ? 0 : t.quick + 1; if (lived >= SETTLE) t.waiting = 0; }
       }
       if (t.quick >= MAX_QUICK) { t.want = false; t.error ||= '连不上平台'; changed = true; continue; }
-      try { await startRelay(); await feed(feedUrl, feedKey); await startPusher(platform); changed = true; } catch (e) { t.error = clip(e.message); changed = true; }
+      try { await startRelay(); await feed(feedUrl, feedKey); await startPusher(platform); changed = true; }
+      catch (e) { t.error = clip(e.message); t.quick++; changed = true; }   // 起都起不来也算一次，不然会一直显示「连接中」
     }
     if (!wanted() && state.relay) { await unfeed().catch(() => {}); kill(state.relay); state.relay = 0; changed = true; }
     if (changed) { await persist(); onChange(); }

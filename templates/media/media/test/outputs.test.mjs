@@ -193,3 +193,22 @@ test('清推流码只认六个平台：平台名写成 ../ 删不到存放目录
     assert.equal(await readFile(path.join(top, 'outside.key'), 'utf8'), 'keep', '目录外的文件还在');
   } finally { await out.close?.(); await rm(top, { recursive: true, force: true }); }
 });
+
+test('推流：转推进程起都起不来（没装 ffmpeg）说得出原因、停下来，不一直显示「连接中」', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-out-')), r = rig();
+  let missing = true;
+  const spawn = (bin, args) => (missing && path.basename(bin) === 'ffmpeg' ? { on() {}, unref() {} } : r.options.spawn(bin, args));
+  const out = createOutputs({ dir, port: 19998, ...r.options, spawn });
+  try {
+    await out.ready();
+    await out.save('bilibili', { server: 'rtmp://live-push.example.com/live-bvc/', key: KEY });
+    await assert.rejects(out.start('bilibili'), /ffmpeg/);
+    assert.equal(out.view().bilibili.state, 'failed');
+    // 推着的时候断了、再也起不来：几轮以后停下报失败
+    missing = false; await out.start('bilibili');
+    r.dead.add(r.spawned.at(-1).pid); missing = true;
+    for (let i = 0; i < 10; i++) await out.tick();
+    assert.equal(out.view().bilibili.state, 'failed');
+    assert.match(out.view().bilibili.error, /ffmpeg/);
+  } finally { out.close(); await rm(dir, { recursive: true, force: true }); }
+});

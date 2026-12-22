@@ -24,7 +24,7 @@ test('设置清单：各部分登记的设置项列出来、没存过是默认�
   assert.equal((await call(prefs, 'POST', { part: 'manage', key: 'nope', value: 1 })).status, 404, '清单外的键不收');
   assert.equal((await call(prefs, 'POST', { part: 'live', key: 'collect', value: 1 })).status, 404, '别的部分没有这一项');
   assert.equal((await call(prefs, 'GET')).values.manage.collect, 6, '再读还是改过的');
-  stores.manage.write({ collect: 'x' });
+  await stores.manage.write({ collect: 'x' });
   assert.equal((await call(prefs, 'GET')).values.manage.collect, 3, '库里是认不得的值就用默认');
 });
 

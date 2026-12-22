@@ -15,6 +15,6 @@
     "test": "node test/_run.mjs",
     "test:phone": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-m-edit.test.mjs",
     "test:ui": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-*.test.mjs",
-    "test:all": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/"
+    "test:all": "node test/_run.mjs --all"
   }
 }

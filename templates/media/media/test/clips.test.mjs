@@ -10,6 +10,7 @@ import { createClips, parseCandidates, cutPlan } from '../live/clips.mjs';
 const T = Date.UTC(2026, 11, 5, 4, 0, 0);
 // 候选清单按开播那天的本地日期命名：期望值也按本机时区算，不写死某个时区的日期
 const localDay = ms => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const localTime = ms => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, '0')}-${String(d.getMinutes()).padStart(2, '0')}`; };
 const live = dir => ({ id: 'L1', start: T, end: T + 3600e3, recordDir: dir, recordings: [{ name: 'a.mp4', start: T + 60e3, end: T + 1800e3 }, { name: 'b.mp4', start: T + 1800e3, end: T + 3600e3 }] });
 
 test('候选清单：从 Agent 的回答里认出 JSON，字段收拾好，没时长的丢掉', () => {
@@ -42,8 +43,8 @@ test('一键提取：后台跑准备、问 Agent、存候选和本机清单；�
   const s = await clips.status('L1');
   assert.equal(s.state, 'done', s.error);
   assert.equal(s.candidates[0].title, '如何做好时间管理');
-  assert.match(await readFile(path.join(root, `contexts/creator/research/直播口播候选/${localDay(T)}.md`), 'utf8'), /如何做好时间管理[\s\S]*风险：提到雇主/);
-  assert.deepEqual(await clips.pick('L1', 0), { project: 'p:如何做好时间管理' });
+  assert.match(await readFile(path.join(root, `contexts/creator/research/直播口播候选/${localDay(T)} ${localTime(T)}.md`), 'utf8'), /如何做好时间管理[\s\S]*风险：提到雇主/);
+  assert.deepEqual(await Promise.all([clips.pick('L1', 0), clips.pick('L1', 0)]), [{ project: 'p:如何做好时间管理' }, { project: 'p:如何做好时间管理' }], '连点两下只建一个');
   assert.deepEqual(made, ['如何做好时间管理']);
   assert.match(await readFile(path.join(root, 'videos/如何做好时间管理/AGENTS.md'), 'utf8'), /a\.mp4/);
   assert.equal(said[0][0], 'p:如何做好时间管理');

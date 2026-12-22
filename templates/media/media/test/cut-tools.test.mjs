@@ -67,10 +67,13 @@ test('导出：跟 Agent 一样交付（没有响度目标不导，检查全过�
     let f;
     for (const end = Date.now() + 60000; Date.now() < end && (f = await tools.exportStatus('p:样片')).status === 'running';) await new Promise(r => setTimeout(r, 200));
     assert.equal(f.status, 'failed');
-    assert.match(f.error, /响度/);
+    assert.equal(f.why, 'loudness');
+    assert.equal(tools.exporting(), false);
     await rm(path.join(dir, 'final', '样片.mp4'));
     await writeFile(path.join(dir, 'project', 'deliverables.json'), JSON.stringify({ revision: 1, loudness: { lufs: await lufsOf(path.join(dir, 'sources', '口播.mp4')), tp: 0 } }));
     assert.equal((await tools.startExport('p:样片')).status, 'running');
+    assert.equal(tools.exporting(), true, '导着的时候算在忙');
+    assert.deepEqual(await createCutTools({ dirFor, versions }).exportStatus('p:样片'), { status: 'failed', why: 'interrupted' }, '服务重启后说得出上次断了');
     let s;
     for (const end = Date.now() + 90000; Date.now() < end && (s = await tools.exportStatus('p:样片')).status === 'running';) await new Promise(r => setTimeout(r, 200));
     assert.equal(s.status, 'done', JSON.stringify(s));
@@ -96,7 +99,7 @@ test('导出：跟 Agent 一样交付（没有响度目标不导，检查全过�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('导出没成：说清原因，临时文件不留', async () => {
+test('导出没成：给原因编号，不把命令行原话带出去，临时文件不留', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cut-tools-bad-')));
   const dir = path.join(root, '坏片'), doc = path.join(dir, 'project', '剪辑.otio');
   await mkdir(path.dirname(doc), { recursive: true });
@@ -107,7 +110,7 @@ test('导出没成：说清原因，临时文件不留', async () => {
     let s;
     for (const end = Date.now() + 30000; Date.now() < end && (s = await tools.exportStatus('p:坏片')).status === 'running';) await new Promise(r => setTimeout(r, 100));
     assert.equal(s.status, 'failed');
-    assert.ok(s.error);
+    assert.deepEqual(s, { status: 'failed', why: 'failed' });
     assert.deepEqual(await readdir(path.join(dir, 'final')).catch(() => []), []);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

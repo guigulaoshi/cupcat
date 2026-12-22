@@ -83,15 +83,14 @@ def _find_media_chat(chats: Path, depth: int = 3) -> Path | None:
 
 def find_main_root() -> Path:
     """自媒体对话目录（和 media/common/paths.mjs 的 findMainRoot 同一找法）：
-    CUPCAT_MAIN_ROOT 优先；当前目录本身是自媒体对话目录就用它；否则问 Git 公共目录，
-    在仓库 chats/ 下找用 media 模板的对话（从工作树里跑也落到主目录那份）；都没有退回模板上层目录。"""
+    CUPCAT_MAIN_ROOT 优先；从当前目录向上找自媒体对话，再从 Git 公共目录查正式对话。"""
     override = os.environ.get("CUPCAT_MAIN_ROOT")
     if override:
         return Path(override).expanduser()
     cwd = Path.cwd().resolve()
-    inside_template = cwd == TEMPLATE_DIR or TEMPLATE_DIR in cwd.parents
-    if not inside_template and cwd != TEMPLATE_DIR.parent and _is_project_dir(cwd):
-        return cwd
+    for directory in (cwd, *cwd.parents):
+        if _is_media_chat(directory):
+            return directory
     try:
         common = subprocess.run(
             ["git", "-C", str(TEMPLATE_DIR), "rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -99,10 +98,15 @@ def find_main_root() -> Path:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         common = ""
-    if common and Path(common).name == ".git":
-        repo = Path(common).parent
-        return _find_media_chat(repo / "chats") or repo
-    return TEMPLATE_DIR.parent
+    repo = Path(common).parent if common and Path(common).name == ".git" else None
+    if repo:
+        chat = _find_media_chat(repo / "chats")
+        if chat:
+            return chat
+    inside_template = cwd == TEMPLATE_DIR or TEMPLATE_DIR in cwd.parents
+    if not inside_template and cwd != TEMPLATE_DIR.parent and _is_project_dir(cwd):
+        return cwd
+    return repo or TEMPLATE_DIR.parent
 
 
 def default_db_path() -> Path:
@@ -121,7 +125,7 @@ def connect(db_path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     if readonly:
         if not db_path.exists():
             raise FileNotFoundError(f"database does not exist: {db_path}")
-        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        connection = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     else:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(db_path)
@@ -755,6 +759,8 @@ def put_message(connection: sqlite3.Connection, conversation: int, m: dict[str, 
             (conversation, key, *values.values(), first_seen or seen_at, seen_at),
         )
         return "new"
+    if values["occurred_at"] is None and existing["occurred_at"] is not None:
+        values["occurred_precision"] = existing["occurred_precision"]
     changed = any(v is not None and v != existing[k] for k, v in values.items())
     connection.execute(
         "UPDATE messages SET external_id = COALESCE(?, external_id), seq = COALESCE(?, seq), direction = ?, sender_id = COALESCE(?, sender_id), "
@@ -776,6 +782,31 @@ def upsert_interaction(connection: sqlite3.Connection, record: dict[str, Any], s
     if kind in DM_STAGING_KINDS:
         raise ValueError(f"{kind} 是私信识别的中间结果，不进库；只交整理好的 private_conversation")
     raise ValueError(f"interaction kind 只能是 comment、reply、private_message、direct_message、{'、'.join(LIVE_KINDS)}：{kind}")
+
+
+def _link_comment_children(
+    connection: sqlite3.Connection, account: int, post: int | None, parent_id: int, root_id: int, external_id: str | None
+) -> None:
+    if not external_id:
+        return
+    kids = [
+        r["id"]
+        for r in connection.execute(
+            "SELECT id FROM comments WHERE account_id = ? AND post_id IS ? AND parent_external_id = ? AND parent_id IS NULL",
+            (account, post, external_id),
+        ).fetchall()
+    ]
+    if not kids:
+        return
+    placeholders = ",".join("?" * len(kids))
+    connection.execute(
+        f"UPDATE comments SET parent_id = ?, root_id = ? WHERE id IN ({placeholders})",
+        (parent_id, root_id, *kids),
+    )
+    connection.execute(
+        f"UPDATE comments SET root_id = ? WHERE root_id IN ({placeholders})",
+        (root_id, *kids),
+    )
 
 
 def upsert_comment(connection: sqlite3.Connection, record: dict[str, Any], seen_at: str, first_seen: str | None = None) -> str:
@@ -829,13 +860,11 @@ def upsert_comment(connection: sqlite3.Connection, record: dict[str, Any], seen_
             "url, like_count, reply_count, metadata_json, parent_id, root_id, first_seen_at, last_seen_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (account, dedupe_key, *values.values(), parent_id, root_id, first_seen or seen_at, seen_at),
         ).lastrowid
-        # 先进库、在等这条当上级的回复，现在接上
-        if values["external_id"]:
-            connection.execute(
-                "UPDATE comments SET parent_id = ?, root_id = ? WHERE post_id IS ? AND parent_external_id = ? AND parent_id IS NULL",
-                (new_id, root_id or new_id, post, values["external_id"]),
-            )
+        # 先进库、在等这条当上级的回复，现在接上（连同下面已挂着的孙回复一并改 root_id）
+        _link_comment_children(connection, account, post, new_id, root_id or new_id, values["external_id"])
         return "new"
+    if values["occurred_at"] is None and existing["occurred_at"] is not None:
+        values["occurred_precision"] = existing["occurred_precision"]
     changed = any(v is not None and v != existing[k] for k, v in values.items())
     connection.execute(
         "UPDATE comments SET post_id = COALESCE(?, post_id), external_id = COALESCE(?, external_id), parent_external_id = COALESCE(?, parent_external_id), "
@@ -844,6 +873,28 @@ def upsert_comment(connection: sqlite3.Connection, record: dict[str, Any], seen_
         "metadata_json = COALESCE(?, metadata_json), last_seen_at = MAX(last_seen_at, ?) WHERE id = ?",
         (*values.values(), seen_at, existing["id"]),
     )
+    eff_root_id = existing["root_id"] or existing["id"]
+    eff_parent_ext = values["parent_external_id"] or existing["parent_external_id"]
+    if existing["parent_id"] is None and eff_parent_ext:
+        hit = connection.execute(
+            "SELECT id, root_id FROM comments WHERE account_id = ? AND external_id = ?", (account, eff_parent_ext)
+        ).fetchone()
+        if hit:
+            new_parent_id, new_root_id = hit["id"], hit["root_id"] or hit["id"]
+            connection.execute(
+                "UPDATE comments SET parent_id = ?, root_id = ? WHERE id = ?",
+                (new_parent_id, new_root_id, existing["id"]),
+            )
+            connection.execute(
+                "UPDATE comments SET root_id = ? WHERE root_id = ?",
+                (new_root_id, existing["id"]),
+            )
+            eff_root_id = new_root_id
+            changed = True
+    eff_post = values["post_id"] if values["post_id"] is not None else existing["post_id"]
+    eff_ext = values["external_id"] or existing["external_id"]
+    if existing["external_id"] is None and eff_ext:
+        _link_comment_children(connection, account, eff_post, existing["id"], eff_root_id, eff_ext)
     return "updated" if changed else "unchanged"
 
 
@@ -922,6 +973,15 @@ def upsert_metric(connection: sqlite3.Connection, record: dict[str, Any], seen_a
         (account, subject_kind, subject_id, metric_name),
     ).fetchone()
     raw = json_text(record.get("raw"))
+    existing_same = connection.execute(
+        "SELECT * FROM metrics WHERE account_id = ? AND subject_kind = ? AND subject_id = ? AND name = ? "
+        "AND first_observed_at <= ? AND last_observed_at >= ? ORDER BY first_observed_at DESC, id DESC LIMIT 1",
+        (account, subject_kind, subject_id, metric_name, observed_at, observed_at),
+    ).fetchone()
+    if existing_same is not None and float(existing_same["value"]) == value:
+        if raw is not None and existing_same["raw_json"] is None:
+            connection.execute("UPDATE metrics SET raw_json = ? WHERE id = ?", (raw, existing_same["id"]))
+        return "unchanged"
     if latest is not None and float(latest["value"]) == value:
         # 往回补的旧观测不把最后看到的时间往回拉
         connection.execute(
@@ -1033,7 +1093,7 @@ def prune_logs(connection: sqlite3.Connection) -> None:
     connection.execute("DELETE FROM app_logs WHERE logged_at < ?", (cutoff,))
 
 
-PROJECT_STATUSES = ("editing", "scheduled", "published")
+PROJECT_STATUSES = ("editing", "scheduled", "publishing", "published")
 
 
 def upsert_project(connection: sqlite3.Connection, record: dict[str, Any], seen_at: str) -> str:

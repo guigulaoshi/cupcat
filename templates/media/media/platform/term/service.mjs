@@ -45,7 +45,7 @@ export function sessionEnv(base, extra) {
 }
 
 // 用的一方交进来：idOk 认一条的编号；resolve(id) 回这一条在哪个目录、开起来打什么命令；onNative 对话里新开了一段时报一声；uploadDir(cwd) 贴进来的文件存哪（回空存运行目录）
-export async function createTerm({ port = 4359, runtimeDir, tokenFile = '', shell = ['/bin/zsh', '-l'], bridge = path.join(here, 'pty-bridge.py'), python = '/usr/bin/python3', idOk = id => typeof id === 'string' && /^[^\/\\\x00-\x1f]{1,200}$/.test(id), resolve = async () => null, onNative = () => {}, uploadDir = () => '', idleMs = IDLE_MS, drivers, agentTune } = {}) {
+export async function createTerm({ port = 4359, runtimeDir, tokenFile = '', shell = ['/bin/zsh', '-l'], bridge = path.join(here, 'pty-bridge.py'), python = '/usr/bin/python3', idOk = id => typeof id === 'string' && /^[^\/\\\x00-\x1f]{1,200}$/.test(id), resolve = async () => null, onNative = () => {}, uploadDir = () => '', idleMs = IDLE_MS, sweepMs = 60000, drivers, agentTune } = {}) {
   await mkdir(runtimeDir, { recursive: true });
   // 口令重启也不换（网页里记着的还能用）；文件只有本人读得到；tokenFile 给了就记在那里（钥匙目录），不然在运行目录
   const file = tokenFile || path.join(runtimeDir, 'term.json');
@@ -109,7 +109,7 @@ export async function createTerm({ port = 4359, runtimeDir, tokenFile = '', shel
     sessions.delete(id);
   }
 
-  const sweep = setInterval(() => { for (const s of [...sessions.values()]) if (s.exited || (!s.clients.size && Date.now() - s.activeAt > idleMs)) close(s.id); agents.sweep(idleMs); }, 60000);
+  const sweep = setInterval(() => { for (const s of [...sessions.values()]) if (s.exited || (!s.clients.size && Date.now() - s.activeAt > idleMs)) close(s.id); agents.sweep(idleMs); }, sweepMs);
   sweep.unref();
   const tokenOk = value => { const a = Buffer.from(String(value || '')), b = Buffer.from(token); return a.length === b.length && timingSafeEqual(a, b); };
   const readBody = (req, max) => new Promise((resolve, reject) => {
@@ -200,6 +200,9 @@ export async function createTerm({ port = 4359, runtimeDir, tokenFile = '', shel
         let command = where.busy ? where.take : where.command;
         // 没有可接的对话（剪辑页这时显示「复活」）：不开光秃秃的 shell
         if (!command) return send(409, { revive: true });
+        // 等着查目录、换方式的时候别的窗口先开好了：接那一个，不起第二个
+        const other = sessions.get(id);
+        if (other && !other.exited) return send(200, { id, kind: 'term', startedAt: other.startedAt });
         const s = open(id, where.cwd, command, cols, rows);
         return send(200, { id: s.id, kind: 'term', startedAt: s.startedAt });
       }
@@ -239,7 +242,12 @@ export async function createTerm({ port = 4359, runtimeDir, tokenFile = '', shel
         return send(got.file ? 200 : 400, got);
       }
       return send(404, { error: '没有这一页' });
-    } catch (e) { return send(500, { error: String(e?.message || e).slice(0, 200) }); }
+    } catch (e) {
+      const msg = String(e?.message || e);
+      const sys = (!e?.status && typeof e?.code === 'string' && /^E[A-Z]+$/.test(e.code)) || /[/\\]\S+[/\\]/.test(msg);
+      if (sys) { console.error('终端服务出错：', msg); return send(500, { error: '操作失败，请稍后再试' }); }
+      return send(500, { error: msg.slice(0, 200) });
+    }
   });
 
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });

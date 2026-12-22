@@ -118,3 +118,13 @@ test('一场直播的汇总按平台分开：最高在线、评论、礼物、�
     weixin: { peak: 0, comments: 1, gifts: 0, people: 1 },
   });
 });
+
+test('直播列表：某一次没读出来（库被锁着）的空结果不记住，下次读到了就是对的', async () => {
+  const t0 = Date.parse('2026-12-02T03:00:00Z');
+  let busy = true;
+  const data = { viewers: [], comments: [{ at: t0 + 1000, author: '甲', text: '你好', platform: 'douyin' }], host: [], gifts: [] };
+  const lives = createLives({ store: { add() {}, flush: async () => {}, lives: () => [{ id: 'L', start: t0, end: t0 + 60e3, lastAt: t0 + 60e3 }], read: () => (busy ? null : data) } });
+  assert.equal((await lives.list())[0].comments, 0);
+  busy = false;
+  assert.equal((await lives.list())[0].comments, 1);
+});

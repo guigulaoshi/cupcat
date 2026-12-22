@@ -10,7 +10,7 @@ import { checkManifest, safeRel, PluginError } from '../core/plugins.mjs';
 import { python } from './portable.mjs';
 
 const BUILTIN = fileURLToPath(new URL('../plugins/', import.meta.url));
-export const pluginRoots = () => [BUILTIN, ...(process.env.VIBECUT_PLUGINS || '').split(':').filter(Boolean).map(d => path.resolve(d))];
+export const pluginRoots = () => [BUILTIN, ...(process.env.VIBECUT_PLUGINS || '').split(path.delimiter).filter(Boolean).map(d => path.resolve(d))];
 
 const dirs = async d => (await readdir(d, { withFileTypes: true }).catch(() => [])).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => path.join(d, e.name)).sort();
 const isFile = f => stat(f).then(s => s.isFile(), () => false);
@@ -52,6 +52,8 @@ export async function pluginFile(id, rel) {
 
 // 正在跑的插件进程：命令被打断时一起收掉
 export const children = new Set();
+// 正在用的工作目录和临时文件：命令被打断时跟子进程一起收掉（process.mjs）
+export const works = new Set();
 
 // 跑一个处理插件：payload 写进标准输入，回它写在标准输出最后一行的 JSON。退出码不是 0、没写 JSON、写的不是对象都算坏（PluginError）
 export function runProcess(plugin, payload, { timeout = (plugin.timeout || 0) * 1000 } = {}) {
@@ -62,6 +64,8 @@ export function runProcess(plugin, payload, { timeout = (plugin.timeout || 0) * 
     children.add(child);
     let out = '', err = '', timer = null, late = false;
     if (timeout > 0) timer = setTimeout(() => { late = true; child.kill('SIGKILL'); }, timeout);
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
     child.stdout.on('data', d => { out += d; if (out.length > 1 << 26) child.kill('SIGKILL'); });
     child.stderr.on('data', d => { err = (err + d).slice(-4000); });
     child.stdin.on('error', () => {});

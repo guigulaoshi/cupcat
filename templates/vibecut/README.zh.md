@@ -1,6 +1,6 @@
 # VibeCut 剪辑应用
 
-面向命令行 Agent（Antigravity、Claude Code、Codex 等）的本机视频剪辑与提词录像应用：基于 OpenTimelineIO（`.otio`）工程文件，零第三方 npm 依赖（仅需 Node.js 22.5+ 与 `ffmpeg`），既可插进 CatBox，也可在任意 Agent App 里独立使用。
+面向命令行 Agent（Antigravity、Claude Code、Codex 等）的本机视频剪辑与提词录像应用：基于 OpenTimelineIO（`.otio`）工程文件，零第三方 npm 依赖（仅需 Node.js 22.13+ 与 `ffmpeg`），既可插进 CatBox，也可在任意 Agent App 里独立使用。
 
 ## 结构
 

@@ -3,7 +3,7 @@
 // 会改工程的命令从头到尾占着锁（界面那时不能改），结束后一秒左右自己解开；每次都先读文件里最新的工程再改。
 // 降噪、人声分离、踩点先在旁路文件夹里做好（不占锁，做得久界面照样能改），做好了再占锁改工程。
 import { execFile } from 'node:child_process';
-import { readFile, writeFile, mkdtemp, rm, access, stat, readdir, rename, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, access, stat, readdir, rename, mkdir, copyFile } from 'node:fs/promises';
 import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -15,7 +15,7 @@ import { apply } from '../core/ops.mjs';
 import { parseSrt, formatSrt, groupWords } from '../core/srt.mjs';
 import { totalFrames } from '../core/render.mjs';
 import { readDoc, writeDoc, edit, hold, lockState } from '../store.mjs';
-import { exportProject, audioArgs, mediaFile } from './export.mjs';
+import { exportProject, exportSound, mediaFile } from './export.mjs';
 import { deliver, verifyExport } from './deliver.mjs';
 import { sidecarDir, processFile } from './process.mjs';
 import { scanPlugins, findPlugin } from './plugins.mjs';
@@ -104,7 +104,7 @@ export async function probe(file, fps) {
   const abs = path.resolve(file);
   await access(abs);
   if (['.heic', '.heif', '.tif', '.tiff'].includes(path.extname(abs).toLowerCase())) throw new Error(`HEIC、TIFF 预览放不了，先转成 JPEG 或 PNG：${file}`);
-  const info = JSON.parse(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,pix_fmt,width,height,duration,channels:stream_tags=rotate,alpha_mode:stream_side_data=rotation:stream_disposition=attached_pic', '-of', 'json', abs]));
+  const info = JSON.parse(await run(process.env.VIBECUT_FFPROBE || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,pix_fmt,width,height,duration,channels:stream_tags=rotate,alpha_mode:stream_side_data=rotation:stream_disposition=attached_pic', '-of', 'json', abs]));
   // 歌曲里带的封面也是一条视频流（attached_pic），不算画面：带封面的 mp3、m4a 是音频
   const v = (info.streams || []).find(s => s.codec_type === 'video' && !s.disposition?.attached_pic), a = (info.streams || []).find(s => s.codec_type === 'audio');
   if (!v && !a) throw new Error(`不是视频、图片或音频：${file}`);
@@ -163,10 +163,14 @@ async function perClip(file, ids, plugin, params, log) {
 }
 const pluginName = async id => { const m = (await scanPlugins()).plugins.find(x => x.id === id); return m?.name || id; };
 
-// 改工程时再看一眼：处理的时候这段换了素材，就不拿旧素材的结果去改
-function sameSource(p, id, plugin, src) {
+// 改工程时再看一眼：处理的时候这段换了素材或改了范围，就不拿旧素材的结果去改
+function sameSource(p, id, plugin, src, range = null) {
   const c = targetClip(p, id, plugin);
   if (mediaFile(p, sourceOf(c, plugin)) !== src) throw new Error(`处理的时候 ${id} 换了素材，再做一次`);
+  if (range) {
+    const now = rangeOf(p, c, plugin);
+    if (!now || now.in !== range.in || now.frames !== range.frames) throw new Error(`处理的时候 ${id} 改过入点或长度，再做一次`);
+  }
   return c;
 }
 // 插件做出来的文件当素材：记着是哪个插件做的（made）、从哪个素材做的（from）、是哪一份（output）、片段上显示的角标（badge）
@@ -245,7 +249,7 @@ async function runPlugin(file, plugin, ids, opts) {
     const tmp = await mkdtemp(path.join(tmpdir(), 'vibecut-mix-'));
     try {
       const { project } = await readDoc(file), wav = path.join(tmp, 'mix.wav');
-      await run(process.env.VIBECUT_FFMPEG || 'ffmpeg', audioArgs(project, wav));
+      await exportSound(project, wav);
       whole = await processFile(plugin, { src: wav, dir: sidecarDir(file), params, fps: project.fps, keep: false, log });
     } finally { await rm(tmp, { recursive: true, force: true }); }
   } else {
@@ -263,7 +267,7 @@ async function runPlugin(file, plugin, ids, opts) {
       }
       const { rev } = await edit(file, p => {
         for (const [id, x] of made) {
-          sameSource(p, id, plugin, x.src);
+          sameSource(p, id, plugin, x.src, x.range);
           p = plugin.apply === 'sound' ? swapSound(p, id, ready.get(x.files[output])) : swapPicture(p, id, ready.get(x.files[output]), x.range);
         }
         return { project: p };
@@ -275,7 +279,7 @@ async function runPlugin(file, plugin, ids, opts) {
       const { rev, result } = await edit(file, p => {
         const out = {};
         for (const [id, x] of made) {
-          sameSource(p, id, plugin, x.src);
+          sameSource(p, id, plugin, x.src, x.range);
           const { bpm, beats: list = [], strength } = x.data || {};
           // 素材第几秒 → 素材第几帧（节拍跟着素材走）
           const frames = everyOf(list, strength, every).map(b => Math.round(b * p.fps));
@@ -359,7 +363,8 @@ const opsWhat = ops => [...new Set(ops.map(o => OP_NAMES[o?.type] || '改工程'
 async function pausesOf(p, c, { min, pad, db }) {
   const sound = c.kind === 'video' && c.props.sound ? c.props.sound : c.media, src = mediaFile(p, sound);
   const from = c.in / p.fps, seconds = c.duration * c.speed / p.fps;
-  const err = await new Promise((resolve, reject) => execFile(process.env.VIBECUT_FFMPEG || 'ffmpeg', ['-hide_banner', '-nostats', '-ss', String(from), '-t', String(seconds), '-i', src, '-vn', '-af', `silencedetect=noise=${db}dB:d=${min}`, '-f', 'null', '-'], { maxBuffer: 1 << 26 }, (e, _out, stderr) => e ? reject(new Error(String(stderr || e.message).trim().split('\n').slice(-2).join(' '))) : resolve(String(stderr))));
+  const cmd = process.env.VIBECUT_FFMPEG || 'ffmpeg';
+  const err = await new Promise((resolve, reject) => execFile(cmd, ['-hide_banner', '-nostats', '-ss', String(from), '-t', String(seconds), '-i', src, '-vn', '-af', `silencedetect=noise=${db}dB:d=${min}`, '-f', 'null', '-'], { maxBuffer: 1 << 26 }, (e, _out, stderr) => e ? reject(e.code === 'ENOENT' ? missingTool(cmd) : new Error(String(stderr || e.message).trim().split('\n').slice(-2).join(' '))) : resolve(String(stderr))));
   const out = [];
   let open = null;
   for (const line of err.split('\n')) {
@@ -405,7 +410,11 @@ async function toTrash(f) {
   await mkdir(bin, { recursive: true });
   let to = path.join(bin, base);
   if (await access(to).then(() => true, () => false)) to = path.join(bin, `${path.basename(base, path.extname(base))} ${Date.now()}${path.extname(base)}`);
-  await rename(f, to);
+  try { await rename(f, to); } catch (e) {
+    if (e.code !== 'EXDEV') throw e;
+    await copyFile(f, to);
+    await rm(f);
+  }
   return to;
 }
 // 收拾：插件做出来、没有片段在用的版本从素材表去掉；旁路文件夹里没有素材引用的文件移到废纸篓（要用时照做法再做一份）。
@@ -501,7 +510,7 @@ async function main(argv) {
     console.log(JSON.stringify(await runPlugin(file, m, [...new Set(cmd === 'run' ? args.slice(1) : args)], opts)));
     return 0;
   }
-  const ops = cmd !== 'do' ? null : args.length === 1 && args[0] === '-' ? JSON.parse(await (async () => { let t = ''; for await (const c of process.stdin) t += c; return t; })()) : args.map(a => JSON.parse(a));
+  const ops = cmd !== 'do' ? null : args.length === 1 && args[0] === '-' ? JSON.parse(await (async () => { process.stdin.setEncoding('utf8'); let t = ''; for await (const c of process.stdin) t += c; return t; })()) : args.map(a => JSON.parse(a));
   if (cmd === 'do' && (!Array.isArray(ops) || !ops.length)) throw new Error('没给操作');
   const what = cmd === 'do' ? opsWhat(ops) : cmd === 'media' ? `加素材「${args.map(f => path.basename(f)).join('、')}」` : '放字幕';
   const lease = await hold(file, 'agent', { what });

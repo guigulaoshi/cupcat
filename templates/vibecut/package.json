@@ -5,7 +5,7 @@
   "type": "module",
   "description": "VibeCut — local agent-driven OTIO video editor and teleprompter recorder",
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "node server.mjs",

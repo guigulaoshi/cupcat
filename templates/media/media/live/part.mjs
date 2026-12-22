@@ -500,8 +500,9 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
     // 直播台应用开哪几个直播间（studio.js）：每次现读主播资料，设置里改了直播间，直播台重新加载就用新的；库里没有资料（测试）用启动时给的
     if (req.method === 'GET' && url.pathname === '/api/profile') { const saved = readProfile({ db: accountsDb }); return send(200, { rooms: saved ? normalizeProfile(saved).rooms : me.rooms }); }
     if (req.method === 'GET' && url.pathname === '/api/layouts') return send(200, { layouts: THEME_LAYOUT });   // 每套特效的版面：给滤镜格子截图用（scripts/look-shots.mjs），截哪套就摆哪套的版面，不沿用服务里正开着的那套
+    // busy：手机点的导出正在跑，退出、重启、按需停服务时也算在忙
     // 现在在不在直播（liveNow：OBS 在推、某个平台在推、或某个直播间页面显示在播）：直播台应用两秒问一次，只在直播时听麦克风（一直听着的话，摄像头上的灯会一直亮）
-    if (req.method === 'GET' && url.pathname === '/api/live') return send(200, { live: liveNow(Date.now()) });
+    if (req.method === 'GET' && url.pathname === '/api/live') return send(200, { live: liveNow(Date.now()), ...(await Promise.resolve(bus.call('edit.exporting')).catch(() => false) ? { busy: true } : {}) });
     // 直播管理：历次直播的列表和一场的详情（人数走势、评论、礼物、转写）
     if (url.pathname === '/api/lives' && req.method === 'GET') return send(200, { lives: await lives.list() });
     // 一场的录像给页面放（只放这一场列着的文件，能拖进度）
@@ -523,6 +524,7 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
     if (req.method === 'GET' && url.pathname === '/api/crowd') { crowd.note(); return send(200, { crowd: crowd.view() }); }   // 直播画面上的人数图（前景那一层）自己来取，见 wall.js
     if (req.method === 'GET' && url.pathname === '/api/studio/lens.jpg') {
       // 摄像头控制台里的取景小图：摄像头自己的原画面一张。只在本机入口给。
+      if (!obsLink) return send(503, { error: 'OBS 没有打开' });
       try { const jpeg = await obsLink.lensShot(); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); return res.end(jpeg); }
       catch (error) { return send(503, { error: error.message }); }
     }

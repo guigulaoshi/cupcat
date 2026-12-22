@@ -50,17 +50,17 @@
       "id": "record",
       "name": "录像",
       "description": "提词录像和录音",
-      "url": "http://127.0.0.1:4319/edit/cut/recorder?id=p%3A{name}"
+      "url": "http://127.0.0.1:4319/edit/cut/recorder?dir={dir}"
     },
     {
       "id": "materials",
       "name": "资料",
       "description": "这条视频收集的资料：资料清单、文档、截图和图片",
-      "url": "http://127.0.0.1:4319/materials?id=p%3A{name}"
+      "url": "http://127.0.0.1:4319/materials?dir={dir}"
     }
   ],
   "test": {
-    "command": "node --test test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs",
+    "command": "node --test --test-timeout=600000 test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs",
     "cwd": "{template}",
     "push": "npm test"
   }

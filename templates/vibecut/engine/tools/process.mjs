@@ -7,16 +7,26 @@ import { stat, mkdir, mkdtemp, rename, rm, readFile, writeFile, access, readdir,
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { safeRel, PluginError } from '../core/plugins.mjs';
-import { runProcess, children } from './plugins.mjs';
+import { runProcess, children, works } from './plugins.mjs';
 import { ensureModels } from './models.mjs';
 
-// 正在用的工作目录：命令被打断（Ctrl-C、超时被杀）时一起收掉，不留半截文件、不留没人管的进程
-const works = new Set();
+// 命令被打断（Ctrl-C、超时被杀）时把子进程、工作目录、临时文件一起收掉，不留半截文件、不留没人管的进程
 function cleanup() {
   for (const c of children) c.kill('SIGKILL');
   for (const w of works) rmSync(w, { recursive: true, force: true });
 }
-for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { cleanup(); process.exit(130); });
+// 自己崩了也收
+process.on('exit', cleanup);
+// 看进度的那头先走了（终端关了、管道断了）：进度不写了，活照干，不崩在半路
+for (const out of [process.stdout, process.stderr]) out.on('error', e => { if (e.code !== 'EPIPE') throw e; });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { void quit(); });
+// 被打断：先叫停，等它们真退了再删临时文件（刚起的那个还没死透时删了，它会又建出来），最多等两秒
+async function quit() {
+  const over = [...children].filter(c => c.exitCode == null && c.signalCode == null).map(c => new Promise(done => c.once('exit', done)));
+  for (const c of children) c.kill('SIGKILL');
+  await Promise.race([Promise.all(over), new Promise(done => setTimeout(done, 2000))]);
+  cleanup(); process.exit(130);
+}
 const run = (cmd, args) => new Promise((resolve, reject) => {
   const child = execFile(cmd, args, { maxBuffer: 1 << 26 }, (e, stdout, stderr) => { children.delete(child); e ? reject(new Error(String(stderr || e.message).trim().split('\n').slice(-3).join(' '))) : resolve(stdout); });
   children.add(child);
@@ -26,7 +36,7 @@ const exists = f => access(f).then(() => true, () => false);
 
 // 素材的声道数
 async function channels(src) {
-  const info = JSON.parse(await run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=channels', '-of', 'json', src]));
+  const info = JSON.parse(await run(process.env.VIBECUT_FFPROBE || 'ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=channels', '-of', 'json', src]));
   return Number(info.streams?.[0]?.channels) || 0;
 }
 // 把素材的声音解成 wav：从素材第 0 秒算起（声音晚开头的前面补静音，跟画面对齐）；单声道照旧，超过两个声道的混成双声道。
@@ -92,5 +102,5 @@ export async function processFile(plugin, { src = null, dir, params = {}, range 
     const files = keep ? await collect(plugin, result, work, dir, key) : {};
     if (keep && src) await writeFile(index, JSON.stringify({ files, data: result.data ?? null, ops: result.ops ?? [] }));
     return { files: full(files), data: result.data ?? null, ops: result.ops ?? [] };
-  } finally { works.delete(work); await rm(work, { recursive: true, force: true }); }
+  } finally { await rm(work, { recursive: true, force: true }); works.delete(work); }
 }

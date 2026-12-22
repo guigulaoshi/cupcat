@@ -71,7 +71,8 @@ export function mediaPaths(p) {
   const out = new Set();
   for (const m of Object.values(p.media)) {
     const url = m?.url || '';
-    if (url.startsWith('file:')) out.add(fileURLToPath(url)); else if (path.isAbsolute(url)) out.add(url);
+    // 地址写坏的那一条跳过，不连累别的素材
+    if (url.startsWith('file:')) { try { out.add(fileURLToPath(url)); } catch { /* 不是本机文件的地址 */ } } else if (path.isAbsolute(url)) out.add(url);
   }
   return out;
 }
@@ -221,7 +222,8 @@ export async function handleDoc(req, res, url, allowed) {
   } catch (error) {
     if (error instanceof StaleError) return say(409, JSON.stringify({ rev: error.rev }), 'application/json; charset=utf-8');
     if (error instanceof LockedError) return say(423, JSON.stringify({ lock: error.lock.who }), 'application/json; charset=utf-8');
-    return say(400, error.message);
+    if (!error?.code && /^工程不对/.test(error?.message || '')) return say(400, error.message);
+    return say(500, '没存上');
   }
 }
 
@@ -259,11 +261,11 @@ async function deliverables(doc) {
   }
   if (!m) return { dir: null, covers: [], copy: [], tags: [], plan: cleanPlan(null) };
   const clean = x => String(x ?? '').trim();
-  const covers = (Array.isArray(m.covers) ? m.covers : []).map(c => ({ name: clean(c.name), path: clean(c.path) })).filter(c => c.path);
+  const covers = (Array.isArray(m.covers) ? m.covers : []).map(c => ({ name: clean(c?.name), path: clean(c?.path) })).filter(c => c.path);
   if (!covers.length) for (const [name, file] of FINAL_COVERS) if (await stat(path.join(dir, 'final', file)).then(s => s.isFile(), () => false)) covers.push({ name, path: `final/${file}` });
   return {
     dir, covers,
-    copy: (Array.isArray(m.copy) ? m.copy : []).map(c => ({ name: clean(c.name), text: clean(c.text) })).filter(c => c.text),
+    copy: (Array.isArray(m.copy) ? m.copy : []).map(c => ({ name: clean(c?.name), text: clean(c?.text) })).filter(c => c.text),
     tags: (Array.isArray(m.tags) ? m.tags : []).map(clean).filter(Boolean),
     plan: cleanPlan(m.plan),
   };
@@ -278,10 +280,11 @@ export async function handleDeliver(req, res, url, allowed) {
   const m = await deliverables(doc);
   if (req.method === 'PUT') {
     if (!m.dir) return say(404, '找不到这支视频的项目目录');
-    let body = '';
-    try { for await (const c of req) { body += c; if (body.length > 1 << 16) return say(413, '太长了'); } } catch { return true; }
+    const chunks = [];
+    let size = 0;
+    try { for await (const c of req) { size += c.length; if (size > 1 << 16) return say(413, '太长了'); chunks.push(c); } } catch { return true; }
     let want;
-    try { want = JSON.parse(body); } catch { return say(400, '读不懂'); }
+    try { want = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return say(400, '读不懂'); }
     if (!want || typeof want !== 'object') return say(400, '读不懂');
     const file = path.join(m.dir, 'project', 'deliverables.json');
     // 清单在、但读不懂：不改（从空的写起会把封面、文案全丢掉）

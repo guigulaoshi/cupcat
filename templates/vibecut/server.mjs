@@ -68,12 +68,12 @@ async function findPreviewVideo(projectDir) {
   return '';
 }
 
-function filmHtml(projectName, hasVideo) {
+function filmHtml(projectName, hasVideo, stream) {
   const title = projectName.replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${title} · 预览</title><style>
 :root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:canvas;color:canvastext}
 video{max-width:100%;max-height:76dvh;border-radius:12px;background:#000}p{margin:0;opacity:.72}a{color:inherit}
-</style></head><body>${hasVideo ? `<video controls playsinline preload="metadata" src="/stream"></video>` : `<p>暂无可预览成片，导出到 final/*.mp4 后刷新即可播放。</p>`}<p>${title}</p></body></html>`;
+</style></head><body>${hasVideo ? `<video controls playsinline preload="metadata" src="${stream}"></video>` : `<p>暂无可预览成片，导出到 final/*.mp4 后刷新即可播放。</p>`}<p>${title}</p></body></html>`;
 }
 
 export async function createStandaloneServer({ dir = process.cwd(), port = 4370, host = '127.0.0.1', multi = false } = {}) {
@@ -86,13 +86,14 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
   // 只认具体对话目录（含 .catbox/chat.json），拒绝把顶层 chats/（只有 AGENTS.md 和 .catbox/ 里的清单）当项目打开
   const isCatboxProject = d => existsSync(path.join(d, '.catbox', 'chat.json'));
   async function openProject(d) {
-    projectDir = path.resolve(d);
-    docFile = await ensureDoc(projectDir);
-    projectName = path.basename(projectDir);
-    opened.set(projectDir, docFile);
-    const realDir = (() => { try { return realpathSync.native(projectDir); } catch { return projectDir; } })();
-    openedReal.set(realDir, docFile);
-    if (recorder) { recorder.closeAllConnections?.(); await new Promise(r => recorder.close(() => r())); recorder = null; }
+    const dir = path.resolve(d);
+    const doc = await ensureDoc(dir);
+    opened.set(dir, doc);
+    const realDir = (() => { try { return realpathSync.native(dir); } catch { return dir; } })();
+    openedReal.set(realDir, doc);
+    projectDir = dir;
+    docFile = doc;
+    projectName = path.basename(dir);
   }
   const openedReal = new Map();
   if (!multi) openedReal.set((() => { try { return realpathSync.native(projectDir); } catch { return projectDir; } })(), docFile);
@@ -104,21 +105,20 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     if (!same(file).startsWith(prefix)) return false;
     return !hasSecretSeg(file.slice(d.length + 1));
   });
-  let recorder = null;
-  let recorderToken = '';
-  let recorderStarting = null;
 
-  // 几个请求同时进来只起一份：正在起的那份大家一起等，起好了才换上口令
-  function ensureRecorder() {
-    if (recorder) return Promise.resolve(recorder);
-    recorderStarting ||= (async () => {
+  // 录音服务一个项目一份：开了别的项目，这个项目录到一半的不断。几个请求同时进来只起一份，没起成的下次再起
+  const recorders = new Map();
+  function ensureRecorder(dir) {
+    if (!recorders.has(dir)) {
       const token = randomBytes(16).toString('hex');
-      const server = await createRecorderServer({ projectDir, token, port: 0 });
-      recorderToken = token; recorder = server;
-      return server;
-    })().finally(() => { recorderStarting = null; });
-    return recorderStarting;
+      const job = createRecorderServer({ projectDir: dir, token, port: 0 }).then(server => ({ server, token }));
+      recorders.set(dir, job);
+      job.catch(() => recorders.delete(dir));
+    }
+    return recorders.get(dir);
   }
+  // 看片、录音这些页的地址带着是哪个项目（dir）：几个项目同时开着各看各的；没带的是最近打开的那个
+  const dirOf = url => { const d = url.searchParams.get('dir') || ''; return d && opened.has(path.resolve(d)) ? path.resolve(d) : projectDir; };
 
   const allowedDoc = async file => {
     const resolved = await realpath(path.resolve(file)).catch(() => path.resolve(file));
@@ -141,7 +141,16 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     return false;
   };
 
-  const server = http.createServer(async (req, res) => {
+  // 哪个请求出了没料到的错都只坏它自己：记日志、回一句话，服务照常
+  const server = http.createServer((req, res) => {
+    route(req, res).catch(e => {
+      console.error(`请求出错 ${req.method} ${String(req.url).split('?')[0]}：${e?.stack || e}`);
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('这一步没做成，稍后再试');
+    });
+  });
+  async function route(req, res) {
     if (!fromHere(req)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('只给本机用'); return; }
     let url;
     try { url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`); }
@@ -166,7 +175,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
       const d = url.searchParams.get('dir') || '';
       if (!d || !path.isAbsolute(d) || !isCatboxProject(d)) { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('不是 CatBox 项目目录'); return; }
       await openProject(d);
-      res.writeHead(302, { Location: isPhone ? `/film${langQ ? `?${langQ.slice(1)}` : ''}` : `/vibecut/?file=${encodeURIComponent(docFile)}${langQ}` });
+      res.writeHead(302, { Location: isPhone ? `/film?dir=${encodeURIComponent(path.resolve(d))}${langQ}` : `/vibecut/?file=${encodeURIComponent(opened.get(path.resolve(d)))}${langQ}` });
       res.end();
       return;
     }
@@ -185,14 +194,14 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     }
 
     if (req.method === 'GET' && url.pathname === '/film') {
-      const video = await findPreviewVideo(projectDir);
+      const dir = dirOf(url), video = await findPreviewVideo(dir);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(filmHtml(projectName, Boolean(video)));
+      res.end(filmHtml(path.basename(dir), Boolean(video), multi ? `/stream?dir=${encodeURIComponent(dir)}` : '/stream'));
       return;
     }
 
     if (req.method === 'GET' && url.pathname === '/stream') {
-      const video = await findPreviewVideo(projectDir);
+      const video = await findPreviewVideo(dirOf(url));
       if (!video) { res.writeHead(404); res.end('暂无预览视频'); return; }
       const size = (await stat(video)).size;
       const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -214,9 +223,9 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     }
 
     if (req.method === 'GET' && url.pathname === '/recorder') {
-      const rec = await ensureRecorder();
+      const { server: rec, token } = await ensureRecorder(dirOf(url));
       const recPort = rec.address()?.port;
-      const qs = new URLSearchParams({ key: recorderToken });
+      const qs = new URLSearchParams({ key: token });
       if (isPhone) qs.set('phone', '1');
       res.writeHead(302, { Location: `http://127.0.0.1:${recPort}/?${qs}` });
       res.end();
@@ -240,7 +249,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
 
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('未找到页面');
-  });
+  }
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -255,9 +264,10 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     projectDir,
     docFile,
     async close() {
-      if (recorder) {
-        recorder.closeAllConnections?.();
-        await new Promise(resolve => recorder.close(() => resolve()));
+      for (const job of recorders.values()) {
+        const rec = await job.then(r => r.server, () => null);
+        rec?.closeAllConnections?.();
+        if (rec) await new Promise(resolve => rec.close(() => resolve()));
       }
       server.closeAllConnections?.();
       await new Promise(resolve => server.close(() => resolve()));

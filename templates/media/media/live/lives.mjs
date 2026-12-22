@@ -71,17 +71,35 @@ export function createLives({ store, onFinish = null }) {
     store.add(cur, 'live');
     await store.flush(true);
   }
-  async function finish() { if (!cur) return; cur.end = cur.lastAt; offFrom = Math.max(offFrom ?? 0, cur.end); store.add(cur, 'live'); await store.flush(true); cur = null; void onFinish?.(); }
+  async function finish() {
+    if (!cur) return;
+    cur.end = cur.lastAt;
+    offFrom = Math.max(offFrom ?? 0, cur.end);
+    for (const f of Object.keys(seen)) for (const k of seen[f]) offSeen[f].add(k);
+    store.add(cur, 'live');
+    await store.flush(true);
+    cur = null;
+    void onFinish?.();
+  }
   // 不在播时收到的评论、我说的话、礼物也进库（不挂在哪一场下面）；上一场结束以前的不算（那些已经记在那一场里）
   let offFrom = null;
   const offSeen = { comments: new Set(), host: new Set(), gifts: new Set() };
-  async function offAir(state) {
+  async function offAir(state, now) {
+    // 服务在直播中重启且之后没再开播：把超过宽限期仍未结束的旧场次收尾并触发 onFinish
+    let closedAny = false;
+    for (const m of store.lives()) {
+      if (!m.end && Number.isFinite(now) && now - m.lastAt >= LIVE.grace) {
+        store.add({ ...m, end: m.lastAt }, 'live');
+        closedAny = true;
+      }
+    }
     if (offFrom == null) offFrom = Math.max(0, ...store.lives().map(m => m.end || m.lastAt));
     const none = { id: null };
     for (const [list, field, pick] of [[state?.audience, 'comments', pickAudience], [state?.host, 'host', pickHost], [state?.gifts, 'gifts', pickGift]]) {
       for (const x of list || []) if (Number.isFinite(x?.at) && x.at > offFrom) { const v = pick(x), k = key(v); if (!offSeen[field].has(k)) { offSeen[field].add(k); store.add(none, field, [v]); } }
     }
-    await store.flush();
+    await store.flush(closedAny);
+    if (closedAny) void onFinish?.();
   }
 
   return {
@@ -99,7 +117,7 @@ export function createLives({ store, onFinish = null }) {
       } else if (cur) {
         offSince ||= now; absorb(state, now); await store.flush();
         if (now - offSince >= LIVE.grace) await finish();
-      } else await offAir(state);
+      } else await offAir(state, now);
     },
     current: () => cur,
     // 结束了的场次不会再变：汇总算一次记在内存里，之后列表不再把每场的全部评论、人数从库里读一遍
@@ -107,8 +125,11 @@ export function createLives({ store, onFinish = null }) {
       const all = store.lives().filter(m => m.id !== cur?.id).map(m => {
         if (!m.end) return summary(load(m));
         const k = `${m.id}|${m.end}|${m.lastAt}`;
-        if (!done.has(k)) done.set(k, summary(load(m)));
-        return done.get(k);
+        if (done.has(k)) return done.get(k);
+        // 这会儿没读出来（库被锁着）的不记：下次再读
+        const got = store.read(m.id), sum = summary({ ...empty(), ...(got || {}), ...m });
+        if (got) done.set(k, sum);
+        return sum;
       });
       if (cur) all.push({ ...summary(cur), live: !offSince });
       return all.sort((a, b) => b.start - a.start);

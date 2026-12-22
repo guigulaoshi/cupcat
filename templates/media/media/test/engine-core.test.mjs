@@ -478,12 +478,14 @@ test('声音：加片段不给名字用素材的名字；视频换上的声音�
   const { audioClips } = await import('../../../vibecut/engine/core/render.mjs');
   const { beatsIn } = await import('../../../vibecut/engine/core/model.mjs');
   let p = threeClips();
+  p.media.m7 = { name: '无声', url: 'file:///test/mute.mp4', duration: 90, video: true, audio: false, width: 1080, height: 1440 };
   p.media.m8 = { name: '降噪的', url: 'file:///test/a.wav', duration: 90, video: false, audio: true, width: 0, height: 0 };
   const added = apply(p, { type: 'add', item: { kind: 'video', media: 'm9', duration: 10 }, at: 0 });
   assert.equal(findIn(added.project, added.result).name, '红');
   const [a, b] = p.tracks[1].items.map(c => c.id);
   assert.throws(() => apply(p, { type: 'props', ids: [a], props: { sound: 'm404' } }), EditError);
-  assert.throws(() => apply(p, { type: 'props', ids: [a], props: { sound: 'm9' } }).project && apply(p, { type: 'props', ids: [p.tracks[0].items[0].id], props: { sound: 'm8' } }), EditError);
+  assert.throws(() => apply(p, { type: 'props', ids: [a], props: { sound: 'm7' } }), EditError);
+  assert.throws(() => apply(p, { type: 'props', ids: [p.tracks[0].items[0].id], props: { sound: 'm8' } }), EditError);
   p = apply(p, { type: 'props', ids: [a], props: { sound: 'm8' } }).project;
   assert.deepEqual(audioClips(p).filter(s => s.clip === a).map(s => [s.id, s.media]), [[`${a}~sound`, 'm8']]);
   p = apply(p, { type: 'beats', id: b, frames: [10, 20, 30, 50, 200] }).project;
@@ -623,6 +625,17 @@ test('去掉片段里的几截：从前面跨进那一截的字幕剪掉重叠�
   a.link = { to: under.id, offset: 20 - under.start };
   p = apply(p, { type: 'drop', id: a.id, ranges: [[10, 20]] }).project;
   assert.deepEqual(p.tracks.find(x => x.type === 'audio').items.map(c => [c.start, c.duration, c.in]), [[20, 10, 0], [30, 20, 20]]);
+  assert.deepEqual(check(p), []);
+});
+
+test('去掉片段里的几截：联动关着时字幕不动、不删', () => {
+  let p = versioned();
+  const id = p.tracks[0].items[0].id;
+  p = apply(p, { type: 'add', item: { kind: 'text', duration: 5, props: { text: '里' } }, newTrack: { type: 'text' }, at: 12 }).project;
+  p = apply(p, { type: 'add', item: { kind: 'text', duration: 10, props: { text: '后' } }, track: p.tracks.find(t => t.type === 'text').id, at: 70 }).project;
+  p.settings.link = false;
+  p = apply(p, { type: 'drop', id, ranges: [[10, 20], [25, 40]] }).project;
+  assert.deepEqual(p.tracks.filter(t => t.type === 'text').flatMap(t => t.items).map(c => [c.props.text, c.start, c.duration]), [['里', 12, 5], ['后', 70, 10]]);
   assert.deepEqual(check(p), []);
 });
 

@@ -85,11 +85,13 @@ export function openReselect(p, c, tc, done) {
     paintWhole(thumbs, peaks, len / p.fps);
   }
   // 缩略图：另开一个不出声的 <video> 依次跳到各处画下来
+  let filmVideo = null;
+  const dropFilm = () => { filmVideo?.removeAttribute('src'); filmVideo?.load(); filmVideo = null; };
   async function film() {
     if (!m.video) return sound();
-    const v = h('video'); v.muted = true; v.crossOrigin = 'anonymous'; v.preload = 'auto'; v.src = mediaSrc(m);
+    const v = filmVideo = h('video'); v.muted = true; v.crossOrigin = 'anonymous'; v.preload = 'auto'; v.src = mediaSrc(m);
     await new Promise(r => { v.onloadeddata = r; v.onerror = r; });
-    if (v.error || !dialog.isConnected) return;
+    if (v.error || !dialog.isConnected) return dropFilm();
     const box = strip.getBoundingClientRect(), w = Math.max(1, Math.round(box.width)), hh = Math.max(1, Math.round(box.height));
     thumbs.width = w; thumbs.height = hh;
     const g = thumbs.getContext('2d'), cell = w / THUMBS;
@@ -100,7 +102,7 @@ export function openReselect(p, c, tc, done) {
       g.drawImage(v, i * cell + (cell - dw) / 2, (hh - dh) / 2, dw, dh);
       g.restore();
     }
-    v.removeAttribute('src'); v.load();
+    dropFilm();
   }
 
   // 窗口开着时自己接按键：空格放、停，回车确认，Esc 取消，别的不给时间轴
@@ -109,7 +111,7 @@ export function openReselect(p, c, tc, done) {
     // 别的键也不交给浏览器（Tab 留着换焦点）
     if (e.code !== 'Tab') e.preventDefault();
     if (e.code === 'Space') toggle();
-    else if (e.code === 'Enter') finish(true);
+    else if (e.code === 'Enter') finish(document.activeElement !== cancel);
     else if (e.code === 'Escape') finish(false);
   };
   document.addEventListener('keydown', onKey, true);
@@ -117,6 +119,7 @@ export function openReselect(p, c, tc, done) {
   function finish(confirm) {
     document.removeEventListener('keydown', onKey, true);
     video.pause(); video.removeAttribute('src'); video.load();
+    dropFilm();
     dialog.close(); dialog.remove();
     if (confirm && at !== c.in) done(at);
   }

@@ -47,7 +47,9 @@ function row(s) {
   const src = s.thumb ? `/api/edit/thumb?id=${encodeURIComponent(s.id)}` : s.cover ? `/api/accounts/cover?u=${encodeURIComponent(s.cover)}` : '';
   const pic = src ? el('img', 'thumb') : el('span', 'thumb letter', [...s.title][0] || '');
   if (src) { pic.alt = ''; pic.loading = 'lazy'; pic.src = src; }
-  b.append(pic, el('span', 'name', s.title));
+  const name = el('span', 'name', s.title); name.setAttribute('translate', 'no');
+  if (!src) pic.setAttribute('translate', 'no');
+  b.append(pic, name);
   if (s.on && s.out > (seen[s.id] || 0)) b.append(el('i', 'on'));
   b.onclick = () => openItem(s.id);
   return b;
@@ -64,14 +66,22 @@ function section(text, fold) {
   if (fold) { b.type = 'button'; b.setAttribute('aria-expanded', String(showPub)); b.append(el('span', 'chev', '›')); b.onclick = () => { showPub = !showPub; draw(); fill(); }; }
   return b;
 }
+function replaceList(nodes) {
+  if (naming && list.firstElementChild?.classList.contains('newform')) {
+    while (list.children.length > 1) list.lastElementChild.remove();
+    list.append(...nodes);
+  } else {
+    list.replaceChildren(fresh(), ...nodes);
+  }
+}
 function draw() {
   const now = JSON.stringify([items, naming, seen, showPub, listed, listFailed]);
   if (now === sig) return;
   sig = now;
   const at = list.scrollTop;
-  if (!listed) { list.replaceChildren(fresh(), listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner()); return; }
-  const doing = items.filter(x => !x.pub && !x.scheduled), ahead = items.filter(x => !x.pub && x.scheduled), done = items.filter(x => x.pub);
-  list.replaceChildren(fresh(), ...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : []));
+  if (!listed) { replaceList([listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner()]); return; }
+  const doing = items.filter(x => !x.pub && !x.scheduled && !x.publishing), publishing = items.filter(x => x.publishing), ahead = items.filter(x => !x.pub && x.scheduled), done = items.filter(x => x.pub);
+  replaceList([...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(publishing.length ? [section('发布中'), ...publishing.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : [])]);
   list.scrollTop = at;
 }
 const page = (offset, limit) => getJson(`/api/edit/sessions?offset=${offset}&limit=${limit}`);
@@ -97,27 +107,43 @@ async function refresh() {
   draw(); fill();
 }
 setInterval(() => { if (!document.hidden && !naming) refresh(); }, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !naming) refresh(); });
 
 // —— 点开一条 ——
 // 手机返回键回到清单（点开时记一笔历史）
+const detailMeta = new Map();
+async function resolveItem(id) {
+  const found = items.find(x => x.id === id) || detailMeta.get(id);
+  if (found) return found;
+  const info = await getJson(`/api/edit/info?id=${encodeURIComponent(id)}`);
+  if (!info) return null;
+  const meta = { id, title: info.title || '', local: !!info.local };
+  detailMeta.set(id, meta);
+  return meta;
+}
 function openItem(id, want) {
   pick = id; look(id);
   if (want) tab = want;
-  const s = items.find(x => x.id === id);
-  $('title').textContent = s?.title || '';
+  const s = items.find(x => x.id === id) || detailMeta.get(id);
+  $('title').textContent = s?.title || ''; $('title').setAttribute('translate', 'no');
   $('back').hidden = false; list.hidden = true; $('detail').hidden = false;
   if (history.state?.id !== id) history.pushState({ id }, '', `#${encodeURIComponent(id)}`);
+  if (!s) void resolveItem(id).then(m => { if (m && pick === id && !$('title').textContent) $('title').textContent = m.title || ''; });
   showTab();
 }
 function closeItem() {
   pauseAll();
   pick = ''; $('back').hidden = true; list.hidden = false; $('detail').hidden = true;
+  $('title').removeAttribute('translate');
   $('title').replaceChildren(Object.assign(el('img', 'mark'), { src: '/icon.svg', alt: '' }), '剪辑');
   refresh();
 }
 $('back').onclick = () => history.back();
-window.addEventListener('popstate', e => { if (e.state?.id) openItem(e.state.id); else closeItem(); });
+window.addEventListener('popstate', e => {
+  // 看着大图时按返回：只关大图，还停在这一条
+  if ($('viewer').open) { $('viewer').close(); if (pick) history.pushState({ id: pick }, '', `#${encodeURIComponent(pick)}`); return; }
+  if (e.state?.id) openItem(e.state.id); else closeItem();
+});
 
 for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => { tab = b.dataset.tab; store.set('cupcat-m-tab', tab); showTab(); };
 function showTab() {
@@ -200,15 +226,18 @@ async function tabsOf(id) {
   (x?.views || []).forEach((it, i) => tabs.push({ key: `x:${i}:${it.name}`, label: it.name, src: it.url }));
   tabs.push({ key: 'sheet', label: '发布', src: `/edit/cut/sheet?${q}` });
   const out = { tabs, def: v?.default ? `v:${v.default}` : tabs[0].key, at: Date.now() };
-  tabCache.set(id, out);
+  if (v && x) tabCache.set(id, out);
   return out;
 }
 const pauseFrame = f => { try { const w = f.contentWindow; (w.cupcatPause || (() => w.document.querySelectorAll('video, audio').forEach(m => m.pause())))(); } catch { /* 还没加载好 */ } };
 function pauseAll() { for (const [, x] of views) pauseFrame(x.el); for (const m of document.querySelectorAll('.viewer video, .viewer audio')) m.pause(); }
 async function view() {
+  const id = pick;
+  const item = await resolveItem(id);
+  if (id !== pick || tab !== 'view') return;
   // 已归档的什么都不放
-  if (!items.find(x => x.id === pick)?.local) { $('vtabs').replaceChildren(); for (const [, x] of views) { x.el.toggleAttribute('data-off', true); pauseFrame(x.el); } return; }
-  const id = pick, { tabs, def } = await tabsOf(id);
+  if (!item?.local) { $('vtabs').replaceChildren(); for (const [, x] of views) { x.el.toggleAttribute('data-off', true); pauseFrame(x.el); } return; }
+  const { tabs, def } = await tabsOf(id);
   if (id !== pick || tab !== 'view') return;
   const t = tabs.find(x => x.key === vpick[id]) || tabs.find(x => x.key === def) || tabs[0];
   $('vtabs').replaceChildren(...(tabs.length > 1 ? tabs : []).map(x => {
@@ -236,6 +265,8 @@ function reframe() { if (pick) showTab(); }
 const GROUPS = [['final', '成片'], ['drafts', '待审'], ['sources', '原片和上传的']];
 const size = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
 const fileUrl = (id, rel) => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+const VIDEO_FILE = /\.(mp4|m4v|mov|webm)$/i;
+const fileThumb = url => `${url}?thumb=1`;
 async function files() {
   const box = $('filelist');
   // 先转圈；读失败写「没连上」加「重试」，不说「已经没有项目目录」
@@ -253,6 +284,16 @@ async function files() {
     out.push(el('h2', '', label));
     for (const f of mine) {
       const b = el('button', 'file'); b.type = 'button';
+      if (VIDEO_FILE.test(f.path)) {
+        b.classList.add('file-video');
+        const tile = el('span', 'file-thumb');
+        tile.setAttribute('aria-hidden', 'true');
+        const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+        img.onerror = () => img.remove();
+        img.src = fileThumb(fileUrl(id, f.path));
+        tile.append(img);
+        b.append(tile);
+      }
       b.append(el('span', 'n', f.path.slice(dir.length + 1)), el('span', 's', size(f.size)));
       b.onclick = () => show(id, f.path);
       out.push(b);
@@ -264,53 +305,66 @@ async function files() {
 function show(id, rel) {
   const url = fileUrl(id, rel), stage = $('viewer').querySelector('.stage');
   let m;
-  if (/\.(mp4|m4v|mov|webm)$/i.test(rel)) { m = el('video'); m.controls = true; m.playsInline = true; m.preload = 'metadata'; }
+  if (VIDEO_FILE.test(rel)) { m = el('video'); m.controls = true; m.playsInline = true; m.preload = 'metadata'; m.poster = fileThumb(url); }
   else if (/\.(m4a|mp3|wav|aac|ogg|opus)$/i.test(rel)) { m = el('audio'); m.controls = true; m.preload = 'metadata'; }
   else if (/\.(png|jpe?g|webp|gif)$/i.test(rel)) { m = el('img'); m.alt = ''; }
   else { const a = el('a'); a.href = url; a.download = rel.split('/').pop(); a.click(); return; }
-  m.src = url; stage.replaceChildren(m); $('viewer').hidden = false;
+  m.src = url; stage.replaceChildren(m); $('viewer').showModal();
 }
-$('viewer').querySelector('.close').onclick = () => { pauseAll(); $('viewer').hidden = true; $('viewer').querySelector('.stage').replaceChildren(); };
+$('viewer').querySelector('.close').onclick = () => $('viewer').close();
+$('viewer').addEventListener('close', () => { pauseAll(); $('viewer').querySelector('.stage').replaceChildren(); });
 
-// 上传：一个一个传，显示进度；传完刷新清单
+// 上传：一个一个传，显示进度，每个都能取消；传完刷新清单，没传上的说明原因、留着能重试（cut/send-file.js）
 const queue = [];
 let busy = false;
 function upload(file, name, audio, id = pick) {
-  const li = el('li'), bar = el('progress'), pct = el('span', 'p', '等着');
-  bar.max = 1; bar.value = 0;
-  li.append(el('span', 'n', name), pct, bar); $('jobs').append(li);
-  queue.push({ file, name, audio, id, li, bar, pct });
-  pump();
-}
-function pump() {
-  if (busy || !queue.length) return;
-  busy = true;
-  const job = queue.shift(), x = new XMLHttpRequest();
-  x.open('POST', `/api/edit/upload?${new URLSearchParams({ id: job.id, name: job.name, ...(job.audio ? { audio: '1' } : {}) })}`);
-  x.setRequestHeader('X-Cupcat', '1'); x.setRequestHeader('Content-Type', 'application/octet-stream');
-  x.upload.onprogress = e => { if (e.lengthComputable) { job.bar.value = e.loaded / e.total; job.pct.textContent = `${Math.round(e.loaded / e.total * 100)}%`; } };
-  x.onload = () => {
-    busy = false;
-    if (x.status === 200) { job.li.remove(); if (pick === job.id && tab === 'files') files(); }
-    else { job.pct.textContent = '没传上'; job.pct.classList.add('bad'); }
-    pump();
+  const li = el('li'), bar = el('progress'), pct = el('span', 'p', '等着'), retry = el('button', 'x', '重试'), cancel = el('button', 'x', '取消');
+  bar.max = 1; bar.value = 0; retry.type = cancel.type = 'button'; retry.hidden = true;
+  const label = el('span', 'n', name); label.setAttribute('translate', 'no');
+  li.append(label, pct, retry, cancel, bar); $('jobs').append(li);
+  const job = { file, name, audio, id, li, bar, pct, retry, sending: null };
+  retry.onclick = () => { retry.hidden = true; pct.classList.remove('bad'); pct.textContent = '等着'; queue.push(job); void pump(); };
+  cancel.onclick = () => {
+    const at = queue.indexOf(job);
+    if (at >= 0) queue.splice(at, 1);
+    job.sending?.cancel();
+    li.remove();
   };
-  x.onerror = () => { busy = false; job.pct.textContent = '没传上'; job.pct.classList.add('bad'); pump(); };
-  job.pct.textContent = '0%';
-  x.send(job.file);
+  queue.push(job);
+  void pump();
+}
+async function pump() {
+  if (busy) return;
+  busy = true;
+  while (queue.length) {
+    const job = queue.shift();
+    job.pct.textContent = '0%';
+    job.sending = window.sendFile({ id: job.id, file: job.file, name: job.name, audio: job.audio, onProgress: p => { job.bar.value = p; job.pct.textContent = `${Math.round(p * 100)}%`; } });
+    const got = await job.sending.done;
+    job.sending = null;
+    if (got.ok) { job.li.remove(); if (pick === job.id && tab === 'files') files(); }
+    else if (got.why !== 'cancel') {
+      job.bar.value = 0; job.retry.hidden = false; job.pct.classList.add('bad');
+      job.pct.textContent = { stall: '没有进度，停下了', offline: '断开了，没传上' }[got.why] || got.error || '没传上';
+    }
+  }
+  busy = false;
 }
 $('pick').onchange = e => { for (const f of e.target.files) upload(f, f.name, false); e.target.value = ''; };
 $('recfile').onchange = e => { for (const f of e.target.files) upload(f, `录音-${stamp()}${(f.name.match(/\.\w+$/) || ['.m4a'])[0]}`, true); e.target.value = ''; };
 
 // 录音：网页里直接录（要 https，phone.mjs）；录完存成 录音-时间.webm 传上去，电脑那边转成 m4a。手机浏览器不给录就交给手机自带的录音
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
-let rec = null, recTimer = 0;
+let rec = null, recTimer = 0, opening = false;   // opening：正在问麦克风，再点不再开一路
+addEventListener('beforeunload', e => { if (rec || busy || queue.length) { e.preventDefault(); e.returnValue = ''; } });
 const recBtn = $('rec'), recText = recBtn.querySelector('span');
 recBtn.onclick = async () => {
   if (rec) { rec.stop(); return; }
+  if (opening) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { $('recfile').click(); return; }
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch { $('recfile').click(); return; }
+  opening = true;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch { $('recfile').click(); return; } finally { opening = false; }
   const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '';
   const chunks = [], id = pick, started = Date.now(), name = `录音-${stamp()}`;
   rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 160000 } : {});

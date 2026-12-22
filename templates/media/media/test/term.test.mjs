@@ -241,6 +241,8 @@ test('剪辑页的清单：正在剪的（有音视频素材的项目）在前�
   ], '「读书会」只有文稿不列；已发布的「晨跑日记」并到正在剪的那一条上；不是 https 的封面不要');
   assert.equal(all.next, null);
   assert.deepEqual(all.sessions.map(s => s.pub), [false, false, true, true]);
+  const one = await edit.page(0, 3), two = await edit.page(one.next, 3);
+  assert.deepEqual([one.sessions.length, one.next, two.sessions.map(s => s.title), two.next], [3, 3, ['周末去山里露营'], null]);
   // 本地还留着的项目不管有没有发布记录、发布数据里有没有同名的，都算正在做；发布数据里对得上的那条不再单列
   const db = path.join(root, 'store.sqlite3');
   await pub(db, '旧物改造', { title: '咖啡怎么冲？' });
@@ -265,8 +267,6 @@ test('剪辑页的清单：正在剪的（有音视频素材的项目）在前�
   await pub(db, '清掉的片', { scheduled_at: new Date(T - 3e6).toISOString() });
   assert.ok(!(await make().page(0, 30)).sessions.some(s => s.title === '清掉的片'));
   assert.ok(!ahead.sessions.some(s => s.title === '咖啡怎么冲？'), '对上旧物改造发布记录的那条不单列');
-  const one = await edit.page(0, 3), two = await edit.page(one.next, 3);
-  assert.deepEqual([one.sessions.length, one.next, two.sessions.map(s => s.title), two.next], [3, 3, ['周末去山里露营'], null]);
   for (const bad of ['', '   ', '.x', 'a/b', 'a:b', '..']) await assert.rejects(edit.create(bad), /项目名/, JSON.stringify(bad));
   assert.deepEqual(await edit.create(' 新的片子 '), { id: 'p:新的片子' });
   assert.ok((await stat(path.join(repo, 'videos', '新的片子'))).isDirectory());
@@ -360,12 +360,15 @@ test('终端服务：会话收掉时，里面还在跑的程序一定被带走�
 
 test('终端服务：没有窗口接着、很久没动静的会话自己关掉', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'idle-')));
-  const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], resolve: async () => ({ cwd: root, command: 'exec /bin/sh' }), idleMs: 0 });
+  const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], resolve: async () => ({ cwd: root, command: 'exec /bin/sh' }), idleMs: 30, sweepMs: 20 });
   try {
     await fetch(`http://127.0.0.1:${term.port}/api/open?id=v:0123456789ab`, { method: 'POST', body: '{}', headers: { Cookie: `cupcat_term=${term.token}` } });
     const s = term.sessions.get('v:0123456789ab');
     assert.ok(s && !s.exited);
     assert.equal(typeof s.activeAt, 'number');
+    for (let i = 0; i < 50 && term.sessions.has('v:0123456789ab'); i++) await new Promise(r => setTimeout(r, 30));
+    assert.equal(term.sessions.has('v:0123456789ab'), false, '无窗口且超时的会话会被自动收掉');
+    assert.equal(s.closing, true);
   } finally { await term.close(); }
 });
 
@@ -453,4 +456,15 @@ test('停放：换走的那个 Agent 的会话编号记下来（换接别的对�
   await claude.doneHandoff(id);
   assert.deepEqual(Object.fromEntries(Object.entries((await claude.parkedOf(id)).parked).map(([k, v]) => [k, v.id])), { claude: 'cli-aaaaaaaa', codex: 'th-1' });
   assert.match((await claude.resolve(id)).command, /^claude --resume cli-aaaaaaaa/, '以后按接回的那一段接');
+});
+
+test('终端服务：两个窗口同时打开同一条，只起一个会话', async () => {
+  const { term, call } = await setup();
+  try {
+    const got = await Promise.all([1, 2, 3].map(() => call('/api/open' + Q, { method: 'POST', body: '{}' }).then(r => r.json())));
+    assert.equal(new Set(got.map(g => g.startedAt)).size, 1, JSON.stringify(got));
+    assert.equal(term.sessions.size, 1);
+    // 开着的就是回给每个窗口的那一个，没有被后来的顶掉
+    assert.equal(term.sessions.get('p:测试项目').startedAt, got[0].startedAt);
+  } finally { await term.close(); }
 });

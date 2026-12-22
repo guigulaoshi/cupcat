@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
+import { createScriptFiles, scriptRev } from '../../../vibecut/src/script-file.mjs';
 import { findMainRoot } from '../common/paths.mjs';
 import { LOADING_CSS, loading, loadingInline } from '../common/loading.mjs';
 
@@ -40,9 +41,9 @@ const openRecorder = async dir => new Promise(async (done, fail) => execFile(pro
 // 加进项目的文件：剪辑后台认的那几种，一个最大 8 GB
 const IMPORT_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.aac', '.png', '.jpg', '.jpeg', '.webp']);
 const IMPORT_MAX = 8 * 1024 ** 3;
-export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, streams = null, tools = null, recorder = openRecorder, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
+export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, fileThumb = async () => null, streams = null, tools = null, recorder = openRecorder, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
   // 手机改稿：同一个文件排队写，记住写到第几次（seq）
-  const scriptSeq = new Map(), scriptWrites = new Map();
+  const scripts = createScriptFiles();
   // 只在 vendorDir / webDir 里面的文件
   const inside = (dir, rel) => { const file = path.resolve(dir, rel); return file.startsWith(dir + path.sep) ? file : null; };
   const call = async (hit, api, init = {}) => {
@@ -117,7 +118,7 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
     if (tone === 'light') return `:root{${light}color-scheme:light}`;
     return `:root{${light}color-scheme:light dark}@media(prefers-color-scheme:dark){:root{${dark}}}`;
   };
-  const film = tone => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title>
+  const film = tone => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title><script src="/lang-en.js"></script><script src="/lang.js"></script>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
 body{display:flex;flex-direction:column;height:100dvh}[hidden]{display:none!important}
 #cards{display:flex;padding:4px 14px 0;border-bottom:1px solid var(--line);flex:none}
@@ -129,12 +130,14 @@ body{display:flex;flex-direction:column;height:100dvh}[hidden]{display:none!impo
 #import,#export{border:0;border-radius:99px;background:var(--honey);color:#14151a;font:inherit;font-size:13.5px;font-weight:600;padding:6px 14px;cursor:pointer;flex:none;white-space:nowrap}
 #import:disabled,#export:disabled{opacity:.6;cursor:default}
 .a-row{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
-.a-ico{width:44px;height:44px;flex:none;background:var(--wash);display:flex;align-items:center;justify-content:center;object-fit:cover;color:var(--mute);font-size:11.5px;white-space:nowrap}
+.a-ico{position:relative;width:48px;height:48px;flex:none;background:var(--wash);display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:11.5px;white-space:nowrap;border-radius:6px;overflow:hidden}
+.a-ico img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .a-text{flex:1;min-width:0}
 .a-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .a-meta{font-size:12.5px;color:var(--mute)}
 .a-badge{flex:none;font-size:12px;color:var(--mute);white-space:nowrap}
 .a-badge.on{color:var(--honey-ink)}
+.a-act{flex:none;border:0;background:none;color:var(--ink);font:inherit;font-size:13.5px;padding:10px 6px;cursor:pointer;white-space:nowrap}
 .a-bar{height:3px;background:var(--line);margin-top:6px}.a-bar i{display:block;height:100%;background:var(--honey);width:0}
 .a-empty{padding:32px 16px;text-align:center;color:var(--mute)}
 body:not(.assets) #assets{display:none!important}
@@ -148,6 +151,7 @@ body.assets .stage,body.assets .bar{display:none!important}
 video{display:block;width:100%;min-height:0;object-fit:contain;object-position:top center}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
 #note{color:var(--mute);font-size:13.5px;min-width:0;flex:1}
+#export-why{margin:0;padding:0 16px calc(12px + env(safe-area-inset-bottom));color:var(--rec);font-size:13px;flex:none}body.assets #export-why{display:none}
 #note.click{color:var(--ink);cursor:pointer;text-decoration:underline}
 #reload{border:1px solid var(--line);border-radius:99px;background:var(--wash);color:var(--ink);font:inherit;font-size:13px;padding:5px 12px;cursor:pointer;flex:none}
 body.empty .stage,body.empty #vtabs{display:none!important}
@@ -160,8 +164,9 @@ ${LOADING_CSS}
 <div id="vtabs" role="tablist" hidden></div>
 <div class="stage"><video id="v" controls playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span></div></div>
 <div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button><button id="export" type="button" hidden>导出高清版</button></div>
+<p id="export-why" role="status" hidden></p>
 <div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
-<script src="/edit/cut/web/film.js"></script></body></html>`;
+<script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
   // 手机端纯录音页（/edit/cut/recorder 手机访问时）：不要摄像头和录像。提词稿占满中间，录音的几样挤在最下面一条，录好的在「已录音频」页签里试听（存回本项目 sources/）；参数由 cut/mobile-audio.js 从地址里读
   const mobileAudio = (tone, lang = '') => {
     const en = lang === 'en';
@@ -176,7 +181,7 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .tabs .spacer{flex:1}.tabs label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px;color:var(--mute)}.tabs input{width:84px;accent-color:var(--honey)}
 .panel{flex:1;min-height:0;display:flex;flex-direction:column}
 #script-box{padding:12px 16px 0}
-.script-note{color:var(--mute);font-size:12.5px;white-space:nowrap;min-height:1.4em}
+.script-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.script-note{color:var(--mute);font-size:12.5px;min-height:1.4em}
 #script-body{flex:1;min-height:0;width:100%;margin:0;padding:0 0 16px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-weight:500;line-height:1.65;overflow-y:auto}#script-body::placeholder{color:var(--mute);font-weight:400}#script-body[readonly]{opacity:.85}
 #takes-box{overflow-y:auto;padding:4px 16px 16px}
 .take{border-bottom:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}
@@ -197,7 +202,7 @@ ${LOADING_CSS}
 <header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1><span id="status" class="badge" role="status" aria-live="polite">${en ? 'Ready' : '准备好了'}</span><button id="float" class="btn" type="button" hidden>${en ? 'Float prompter' : '浮窗提词'}</button></header>
 <nav class="tabs" role="tablist"><button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Script' : '提词稿'}</button><button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button><span class="spacer"></span><label id="font-wrap"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label></nav>
 <section id="script-box" class="panel" role="tabpanel">
-  <span id="script-note" class="script-note" role="status" aria-live="polite"></span>
+  <div class="script-bar"><span id="script-note" class="script-note" role="status" aria-live="polite"></span><button id="script-a" class="btn" type="button" hidden></button><button id="script-b" class="btn" type="button" hidden></button></div>
   <div id="script-loading">${loading(en ? 'Loading' : '正在读')}</div>
   <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Script' : '提词稿'}" placeholder="${en ? 'Write or paste the script here; it saves to this video automatically' : '在这里写或贴上要念的稿子，自动存进这个视频的文案'}"></textarea>
 </section>
@@ -209,12 +214,14 @@ ${LOADING_CSS}
     <div id="time" class="clock">00:00</div>
     <canvas id="meter" width="200" height="6" aria-label="${en ? 'Volume' : '音量'}"></canvas>
     <button id="pause" class="btn" type="button" hidden>${en ? 'Pause' : '暂停'}</button>
+    <button id="up-retry" class="btn" type="button" hidden>${en ? 'Upload again' : '重新上传'}</button>
+    <button id="up-cancel" class="btn" type="button" hidden>${en ? 'Cancel' : '取消'}</button>
     <button id="pick" class="btn" type="button">${en ? 'Choose audio file' : '选音频文件'}</button>
     <input id="file" type="file" accept="audio/*" capture hidden>
     <button id="toggle" class="rec" type="button" aria-label="${en ? 'Start recording' : '开始录音'}">${en ? 'Start recording' : '开始录音'}</button>
   </div>
 </section>
-<script src="/edit/cut/web/mobile-audio.js"></script></body></html>`;
+<script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/mobile-audio.js"></script></body></html>`;
   };
   // 「发布」那一页：上面三版封面并排（一样高、按比例分满一行，名字写在底下），下面是文案——标题最大，各平台的配文一条一块，最后是标签；
   // 每块右上角「复制」，字也能直接选中。发布照这一页原样填，不另加字（见 templates/media/skills/publish/SKILL.md）
@@ -290,8 +297,15 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       // 项目目录里的文件（封面图、Agent 加的 HTML 动画和它引的东西、视频）：/edit/cut/file/<这一条>/<项目里的路径>
       if (p.startsWith('/edit/cut/file/') && req.method === 'GET') {
         const [id, ...parts] = rel.slice('file/'.length).split('/');
-        const where = await dirFor(id), file = where ? await inProject(where.dir, parts.join('/')) : null;
+        const relative = parts.join('/');
+        const where = await dirFor(id), file = where ? await inProject(where.dir, relative) : null;
         if (!file) { send(404, { error: '没有这个文件' }); return true; }
+        if (url.searchParams.get('thumb') === '1') {
+          const image = await fileThumb(id, relative);
+          if (image) await sendFile(req, res, image, 'image/jpeg');
+          else send(404, { error: '这个文件没有缩略图' });
+          return true;
+        }
         // 手机「存到手机」：带 download=1 的当附件发，App 和浏览器才会存下来而不是打开播放
         if (url.searchParams.get('download') === '1') res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
         await sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()] || (/\.(mp4|m4v)$/i.test(file) ? 'video/mp4' : /\.mov$/i.test(file) ? 'video/quicktime' : 'application/octet-stream'));
@@ -411,7 +425,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         let text = '';
         for (const rel of where ? SCRIPT_FILES : []) {
           try { text = await readFile(path.join(where.dir, rel), 'utf8'); } catch { text = ''; }
-          if (text.trim()) { send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel }); return true; }
+          if (text.trim()) { send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) }); return true; }
         }
         text = '';
         // 剪辑工程里字幕轨（role: captions）的字
@@ -429,25 +443,18 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
             } catch { text = ''; }
           }
         }
-        send(200, { text: text.slice(0, SCRIPT_MAX), from: '', ...(text.length > SCRIPT_MAX ? { partial: true } : {}) });
+        send(200, { text: text.slice(0, SCRIPT_MAX), from: '', rev: '', ...(text.length > SCRIPT_MAX ? { partial: true } : {}) });
         return true;
       }
-      // 手机上改了稿子：存回读出来的那个文件（不是这几个之一、或原来是拿字幕拼的，就存 project/文案.txt）；按 seq 只认更新的，旧的晚到不盖新的
+      // 手机上改了稿子：存回读出来的那个文件（不是这几个之一、或原来是拿字幕拼的，就存 project/文案.txt）；稿子在别处改过的不盖，回 409 让人选（vibecut/src/script-file.mjs）
       if (p === '/edit/cut/script' && req.method === 'POST') {
         const got = await body(), where = await dirFor(String(got?.id || ''));
         if (!where) { send(404, { error: '没有这个视频' }); return true; }
-        const { text, from, seq } = got;
+        const { text, from, seq, base, by } = got;
         if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) { send(400, { error: '稿子无效' }); return true; }
         const rel = SCRIPT_FILES.includes(from) ? from : SCRIPT_FILES[0], file = path.join(where.dir, rel);
-        const run = (scriptWrites.get(file) || Promise.resolve()).then(async () => {
-          if (seq < (scriptSeq.get(file) || 0)) return { ok: true, from: rel, stale: true };
-          scriptSeq.set(file, seq);
-          await mkdir(path.dirname(file), { recursive: true });
-          const temp = `${file}.${process.pid}.${Date.now()}.tmp`; await writeFile(temp, text); await rename(temp, file);
-          return { ok: true, from: rel };
-        });
-        scriptWrites.set(file, run.catch(() => {}));
-        send(200, await run);
+        const saved = await scripts.save(file, { text, base: String(base || ''), by: String(by || ''), seq });
+        send(saved.conflict ? 409 : 200, { ...saved, from: rel });
         return true;
       }
       // 几个版本：有剪辑工程的按它的版本（剪辑版本.json），source 是 vibecut
@@ -508,9 +515,23 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
           if (!name || name.startsWith('.') || !IMPORT_EXT.has(path.extname(name).toLowerCase())) { req.resume(); send(400, { error: '这种文件加不进来' }); return true; }
           const tmp = await mkdtemp(path.join(tmpdir(), 'cupcat-import-')), file = path.join(tmp, name);
           try {
-            let size = 0;
-            req.on('data', d => { size += d.length; if (size > IMPORT_MAX) req.destroy(new Error('太大了')); });
-            try { await pipeline(req, createWriteStream(file, { mode: 0o644 })); } catch (e) { send(400, { error: e.message === '太大了' ? '文件太大了' : '没传完' }); return true; }
+            let size = 0, tooBig = false;
+            const ws = createWriteStream(file, { mode: 0o644 });
+            try {
+              await new Promise((resolve, reject) => {
+                ws.on('error', reject);
+                req.on('error', reject);
+                req.on('aborted', () => reject(new Error('没传完')));
+                req.on('data', d => {
+                  if (tooBig) return;
+                  size += d.length;
+                  if (size > IMPORT_MAX) { tooBig = true; ws.destroy(); resolve(); return; }
+                  if (!ws.write(d)) { req.pause(); ws.once('drain', () => req.resume()); }
+                });
+                req.on('end', () => { if (!tooBig) ws.end(resolve); });
+              });
+            } catch { ws.destroy(); send(400, { error: '没传完' }); return true; }
+            if (tooBig) { req.resume(); send(400, { error: '文件太大了' }); return true; }
             const before = await latest(hit);
             await call(hit, `projects/${encodeURIComponent(hit.project)}/import`, { method: 'POST', body: JSON.stringify({ path: file }), wait: 600000 });
             const to = await latest(hit);

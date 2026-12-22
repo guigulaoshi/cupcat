@@ -2,7 +2,7 @@
 // 拖滑块时间轴跟着滚；点滑块右边的空处往右翻一屏；时间轴滚了滑块跟着走。用平台的无头浏览器，没有就跳过
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createStandaloneServer } from '../server.mjs';
@@ -47,8 +47,17 @@ test('平板尺寸：时间轴超出一屏时底下有横向滚动条，拖滑�
     // 时间轴自己滚回开头：滑块回到最左
     await page.evaluate(() => { document.querySelector('.tl-scroll').scrollLeft = 0; });
     await page.waitForFunction(x => document.querySelector('.tl-hbar-thumb').getBoundingClientRect().left <= x + 1, bar.x);
+    // 手指在时间轴空处拖一下：浏览器接过去滚动，框选的框不留在上面
+    const cdp = await page.context().newCDPSession(page), sheet = await page.locator('.tl-scroll').boundingBox();
+    const at = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const x = sheet.x + sheet.width / 2, y = sheet.y + sheet.height - 30;
+    await at('touchStart', x, y);
+    for (let k = 1; k <= 6; k++) await at('touchMove', x - k * 15, y);
+    await at('touchEnd');
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('.tl-marquee')].every(m => m.hidden)), true);
   } finally {
     await page.close();
     await app.close?.();
+    await rm(dir, { recursive: true, force: true });
   }
 });

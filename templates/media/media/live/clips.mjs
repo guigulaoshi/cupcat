@@ -1,11 +1,11 @@
 // 直播记录页的「提取口播」：照 templates/live/skills/live-clips 的做法，一场直播一键跑完。
 // 1. 准备材料：后台跑 live-clips/scripts/prepare.py（转写、读上屏话题），产物在主目录 .local/live-clips/<编号>/。
-// 2. 判断：把 topics.md 和判断标准交给设置里选的对话 Agent，要回一份 JSON 候选清单；清单存本机 contexts/creator/research/直播口播候选/<日期>.md。
+// 2. 判断：把 topics.md 和判断标准交给设置里选的对话 Agent，要回一份 JSON 候选清单；清单存本机 contexts/creator/research/直播口播候选/<日期> <开播时分>.md（一天播两场各一份）。
 // 3. 「剪这条」：从录像里截这一段原片放进 videos/<项目>/sources/，在剪辑页新开这个项目，本片要求写进这条视频的 AGENTS.md，再把提示词送给剪辑页的 Agent。
 // 直播录像本身给页面放：只认这一场记录里列着的录像文件名，支持拖进度（Range）。
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeAgents } from '../common/chat-agents.mjs';
 
@@ -26,7 +26,8 @@ const RULES = `逐个话题读下面的 topics.md，相邻、同一主题的话�
 export function parseCandidates(text) {
   const s = String(text || ''), a = s.indexOf('['), b = s.lastIndexOf(']');
   if (a < 0 || b <= a) throw new Error('Agent 没回候选清单');
-  const raw = JSON.parse(s.slice(a, b + 1));
+  let raw;
+  try { raw = JSON.parse(s.slice(a, b + 1)); } catch { throw new Error('Agent 返回的候选清单格式不对'); }
   if (!Array.isArray(raw)) throw new Error('Agent 没回候选清单');
   return raw.map(c => ({
     title: String(c?.title || '').trim().slice(0, 60),
@@ -73,8 +74,8 @@ const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
   let err = '';
   p.stderr.on('data', d => { err = (err + d).slice(-2000); });
   const kill = opts.timeout ? setTimeout(() => p.kill('SIGTERM'), opts.timeout) : null;
-  p.on('error', reject);
-  p.on('close', code => { if (kill) clearTimeout(kill); code === 0 ? resolve() : reject(new Error(err.trim().split('\n').at(-1) || `退出码 ${code}`)); });
+  p.on('error', e => { if (kill) clearTimeout(kill); reject(new Error(e.code === 'ENOENT' ? `没找到 ${path.basename(cmd)}，先装上` : '录像没处理成，稍后再试')); });
+  p.on('close', code => { if (kill) clearTimeout(kill); if (code === 0) return resolve(); const why = err.trim().split('\n').at(-1) || ''; console.error(`${path.basename(cmd)} 没跑成（${code}）：${why}`); reject(new Error(/[\u3400-\u9fff]/.test(why) ? why : '录像没处理成，稍后再试')); });
 });
 
 export function createClips({ mainRoot, skillsDir, getLive, ask, createProject, say, ffmpeg = 'ffmpeg', python = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3', now = () => Date.now(), prepare, nameOk = () => true }) {
@@ -99,52 +100,71 @@ export function createClips({ mainRoot, skillsDir, getLive, ask, createProject, 
       if (live.live) throw new Error('这一场还在播');
       await runPrepare(id);
       j.state = 'judging';
-      const topics = await readFile(path.join(workDir(id), 'topics.md'), 'utf8');
+      const topics = await readFile(path.join(workDir(id), 'topics.md'), 'utf8').catch(() => { throw new Error('没找到准备好的话题对照，重新提取试一下'); });
       const list = parseCandidates(await ask(`${RULES}\n\n--- topics.md ---\n${topics}`));
       await mkdir(workDir(id), { recursive: true });
       await writeFile(saved(id), JSON.stringify({ at: now(), candidates: list, picked: {} }, null, 1));
       const notes = path.join(mainRoot, 'contexts/creator/research/直播口播候选');
       await mkdir(notes, { recursive: true });
-      await writeFile(path.join(notes, `${day(live.start)}.md`), candidatesMd(live, list));
+      await writeFile(path.join(notes, `${day(live.start)} ${local(live.start).replace(':', '-')}.md`), candidatesMd(live, list));
       j.state = 'done';
-    })().catch(e => { j.state = 'error'; j.error = e.message; });
+    })().catch(e => {
+      const msg = String(e?.message || '');
+      const safe = /[\u3400-\u9fff]/.test(msg) && !/[/\\]\S+[/\\]/.test(msg);
+      if (!safe) console.error('提取口播失败：', msg);
+      j.state = 'error';
+      j.error = safe ? msg : '提取口播失败，稍后再试';
+    });
   }
 
-  async function pick(id, n) {
+  // 一条一条来：连点两下、几个窗口同时点，后来的等前面的做完，看得到它已经挑过
+  let picking = Promise.resolve();
+  const pick = (id, n) => { const next = picking.then(() => pickOne(id, n)); picking = next.catch(() => {}); return next; };
+  async function pickOne(id, n) {
     const d = JSON.parse(await readFile(saved(id), 'utf8')), c = d.candidates?.[n];
     if (!c) throw Object.assign(new Error('没有这一条'), { status: 404 });
     if (d.picked?.[n]) return { project: d.picked[n] };
     const live = await getLive(id);
     const plan = live && cutPlan(live, c.from, c.to);
     if (!plan) throw Object.assign(new Error('这一段没有录像'), { status: 409 });
-    let name = c.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/^\.+/, '').trim().slice(0, 40) || `直播口播-${day(live.start)}`;
-    for (let k = 2; !nameOk(name) || (await stat(path.join(mainRoot, 'videos', name)).then(() => true, () => false)); k++) name = `${name.replace(/-\d+$/, '')}-${k}`;
-    const { id: project } = await createProject(name);
-    const sources = path.join(mainRoot, 'videos', name, 'sources');
-    await mkdir(sources, { recursive: true });
-    const ext = path.extname(plan.parts[0].file) || '.mp4', out = path.join(sources, `直播原片-${day(live.start)}${ext}`);
-    if (plan.parts.length === 1) {
-      const [p] = plan.parts;
-      await run(ffmpeg, ['-v', 'error', '-y', '-ss', String(p.ss), '-i', path.join(live.recordDir, p.file), '-t', String(p.t), '-c', 'copy', out], { timeout: 10 * 60e3 });
-    } else {
-      // 好几个文件：用 concat 清单接起来，每个文件写明从哪到哪
-      const list = path.join(workDir(id), `cut-${n}.txt`), q = f => `'${f.replace(/'/g, "'\\''")}'`;
-      await mkdir(workDir(id), { recursive: true });
-      await writeFile(list, plan.parts.map(p => `file ${q(path.join(live.recordDir, p.file))}\ninpoint ${p.ss}\noutpoint ${+(p.ss + p.t).toFixed(2)}\n`).join(''));
-      await run(ffmpeg, ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', out], { timeout: 10 * 60e3 });
-    }
-    // 本片要求写进这支视频自己的 AGENTS.md（规范 / 现状 / 资料三段，common/chat-agents.mjs）
-    const brief = [`# ${name} 上下文`, '', '## 规范', '', '- 只用这一段里主播真说的话；读题、闲聊、调软件的部分不要；画面上的上屏问题条按剪辑规范处理。', '', '## 现状', '',
-      `- 从直播挑出来的一条口播，待剪：核心观点：${c.point}`, `- 等级：${c.level}${plan.whole ? '' : '；录像没覆盖全这一段'}`];
-    if (c.missing) brief.push(`- 缺：${c.missing}`);
-    if (c.risk) brief.push(`- 风险：${c.risk}`);
-    brief.push('', '## 资料', '', `- 直播原片 — \`sources/${path.basename(out)}\` — ${day(live.start)} 直播（编号 ${live.id}）开播后 ${clock(c.from)}–${clock(c.to)}，截自录像 ${plan.parts.map(p => p.file).join('、')}，前后各多留约 3 秒。`, '');
-    const briefAt = await writeAgents(path.join(mainRoot, 'videos', name), brief.join('\n'));
-    const latest = await readFile(saved(id), 'utf8').then(JSON.parse).catch(() => d);
-    latest.picked = { ...(latest.picked || {}), [n]: project };
-    await writeFile(saved(id), JSON.stringify(latest, null, 1));
-    await say(project, `这是从直播里挑出来的一条口播，原片在 sources/ 里。先读 ${path.relative(mainRoot, briefAt)} 和剪辑规范 templates/vibecut/SKILL.md，照着剪成一条独立口播，剪好告诉我。`).catch(() => {});
-    return { project };
+    const base = c.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, '').replace(/^\.+/, '').trim().slice(0, 40) || `直播口播-${day(live.start)}`;
+    let name = base;
+    for (let k = 2; !nameOk(name) || (await stat(path.join(mainRoot, 'videos', name)).then(() => true, () => false)); k++) name = `${base}-${k}`;
+    await mkdir(workDir(id), { recursive: true });
+    const ext = path.extname(plan.parts[0].file) || '.mp4';
+    const tmpOut = path.join(workDir(id), `cut-${n}-${now()}${ext}`);
+    try {
+      if (plan.parts.length === 1) {
+        const [p] = plan.parts;
+        await run(ffmpeg, ['-v', 'error', '-y', '-ss', String(p.ss), '-i', path.join(live.recordDir, p.file), '-t', String(p.t), '-c', 'copy', tmpOut], { timeout: 10 * 60e3 });
+      } else {
+        // 好几个文件：用 concat 清单接起来，每个文件写明从哪到哪
+        const list = path.join(workDir(id), `cut-${n}.txt`), q = f => `'${f.replace(/'/g, "'\\''")}'`;
+        await writeFile(list, plan.parts.map(p => `file ${q(path.join(live.recordDir, p.file))}\ninpoint ${p.ss}\noutpoint ${+(p.ss + p.t).toFixed(2)}\n`).join(''));
+        await run(ffmpeg, ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', list, '-c', 'copy', tmpOut], { timeout: 10 * 60e3 });
+      }
+      const { id: project } = await createProject(name);
+      const sources = path.join(mainRoot, 'videos', name, 'sources');
+      await mkdir(sources, { recursive: true });
+      const out = path.join(sources, `直播原片-${day(live.start)}${ext}`);
+      if (existsSync(tmpOut)) {
+        try { await rename(tmpOut, out); } catch { await copyFile(tmpOut, out); await rm(tmpOut, { force: true }); }
+      }
+      // 本片要求写进这支视频自己的 AGENTS.md（规范 / 现状 / 资料三段，common/chat-agents.mjs）
+      const brief = [`# ${name} 上下文`, '', '## 规范', '', '- 只用这一段里主播真说的话；读题、闲聊、调软件的部分不要；画面上的上屏问题条按剪辑规范处理。', '', '## 现状', '',
+        `- 从直播挑出来的一条口播，待剪：核心观点：${c.point}`, `- 等级：${c.level}${plan.whole ? '' : '；录像没覆盖全这一段'}`];
+      if (c.missing) brief.push(`- 缺：${c.missing}`);
+      if (c.risk) brief.push(`- 风险：${c.risk}`);
+      brief.push('', '## 资料', '', `- 直播原片 — \`sources/${path.basename(out)}\` — ${day(live.start)} 直播（编号 ${live.id}）开播后 ${clock(c.from)}–${clock(c.to)}，截自录像 ${plan.parts.map(p => p.file).join('、')}，前后各多留约 3 秒。`, '');
+      const briefAt = await writeAgents(path.join(mainRoot, 'videos', name), brief.join('\n'));
+      const latest = await readFile(saved(id), 'utf8').then(JSON.parse).catch(() => d);
+      if (latest.at === d.at && latest.candidates?.[n]?.title === c.title) {
+        latest.picked = { ...(latest.picked || {}), [n]: project };
+        await writeFile(saved(id), JSON.stringify(latest, null, 1));
+      }
+      await say(project, `这是从直播里挑出来的一条口播，原片在 sources/ 里。先读 ${path.relative(mainRoot, briefAt)} 和剪辑规范 templates/vibecut/SKILL.md，照着剪成一条独立口播，剪好告诉我。`).catch(() => {});
+      return { project };
+    } finally { await rm(tmpOut, { force: true }).catch(() => {}); }
   }
 
   // 放录像：只放这一场列着的文件，带 Range

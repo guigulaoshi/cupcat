@@ -18,7 +18,10 @@ const I18N = {
     uploading: '正在上传…',
     saved: '已保存',
     uploadFailed: '上传失败',
-    uploadRetry: '没传上去，请再试一次',
+    uploadCancelled: '已取消上传',
+    uploadAgain: '重新上传',
+    cancel: '取消',
+    uploadStalled: '一直没有进度，停下了',
     uploadStatus: code => `上传失败（${code}）`,
     offlineUpload: '连不上电脑，没传上去',
     micDenied: '麦克风权限被拒绝，请在手机系统或浏览器里允许麦克风，或点「选音频文件」。',
@@ -42,6 +45,11 @@ const I18N = {
     scriptSaveFail: '没存上，改一下会再试',
     scriptLocked: '录音时不能改',
     scriptPartial: '稿子太长，只能看',
+    scriptFail: '没连上',
+    scriptRetry: '重试',
+    scriptClash: '这份稿子刚在别处改过',
+    scriptTheirs: '用改过的',
+    scriptMine: '留我写的',
     takesHeading: '已录音频',
     listLoadFail: '暂时读不到音频列表',
     noTakes: '还没有录音',
@@ -57,7 +65,10 @@ const I18N = {
     uploading: 'Uploading…',
     saved: 'Saved',
     uploadFailed: 'Upload failed',
-    uploadRetry: 'Upload failed. Please try again.',
+    uploadCancelled: 'Upload cancelled',
+    uploadAgain: 'Upload again',
+    cancel: 'Cancel',
+    uploadStalled: 'No progress, so the upload stopped.',
     uploadStatus: code => `Upload failed (${code})`,
     offlineUpload: 'Cannot reach computer. Upload failed.',
     micDenied: 'Microphone permission denied. Allow microphone access in system or browser settings, or tap "Choose audio file".',
@@ -81,6 +92,11 @@ const I18N = {
     scriptSaveFail: 'Not saved; edit again to retry',
     scriptLocked: 'Locked while recording',
     scriptPartial: 'Too long to edit; read only',
+    scriptFail: 'Not connected',
+    scriptRetry: 'Retry',
+    scriptClash: 'This script was just changed elsewhere',
+    scriptTheirs: 'Use that version',
+    scriptMine: 'Keep mine',
     takesHeading: 'Recordings',
     listLoadFail: 'Unable to load recordings',
     noTakes: 'No recordings yet',
@@ -150,10 +166,12 @@ function applyLang() {
   $('toggle').textContent = toggleLabel;
   $('pause').textContent = rec?.state === 'paused' ? t('resume') : t('pause');
   $('pick').textContent = t('pickFile');
+  $('up-retry').textContent = t('uploadAgain');
+  $('up-cancel').textContent = t('cancel');
   $('float').textContent = t('floatBtn');
   $('script-body')?.setAttribute('placeholder', t('scriptPlaceholder'));
   $('script-body')?.setAttribute('aria-label', t('scriptLabel'));
-  if ($('script-note')) $('script-note').textContent = scriptNoteKey ? t(scriptNoteKey) : '';
+  if ($('script-note')) noteScript(scriptNoteKey);
   if ($('font-label')) $('font-label').textContent = t('fontLabel');
   $('font')?.setAttribute('aria-label', t('fontAria'));
   $('tab-script').textContent = t('scriptLabel');
@@ -212,7 +230,10 @@ function stopAudioGraph() {
   clearInterval(timer); timer = 0;
 }
 
-function uploadAudio(blob, filename) {
+// 录好的一段传上去：能取消，没动静自己停；没存上的这一段留着，点「重新上传」接着传，直到开始录下一段
+let kept = null, sending = null;
+const keep = one => { kept = one; $('up-retry').hidden = !one; };
+async function uploadAudio(blob, filename) {
   // 存不了（没打开哪个视频、没录到东西）也要把按钮和状态放回来，不卡在「正在录音」
   if (!id || !blob?.size) {
     uploading = false;
@@ -221,51 +242,40 @@ function uploadAudio(blob, filename) {
     return;
   }
   uploading = true;
-  $('toggle').disabled = true; $('pick').disabled = true; $('pause').hidden = true;
+  keep(null);
+  $('toggle').disabled = true; $('pick').hidden = true; $('pause').hidden = true; $('up-cancel').hidden = false;
   $('progress').hidden = false; $('progress').value = 0;
   setStatus('uploading', false); setError('');
-  const x = new XMLHttpRequest();
-  const qs = new URLSearchParams({ id, name: filename, audio: '1' });
-  x.open('POST', withBase(`/api/edit/upload?${qs}`));
-  x.setRequestHeader('X-Cupcat', '1');
-  x.setRequestHeader('Content-Type', 'application/octet-stream');
-  x.upload.onprogress = e => {
-    if (e.lengthComputable) $('progress').value = e.loaded / e.total;
-  };
-  const done = (ok, msg) => {
-    uploading = false;
-    $('toggle').disabled = false; $('pick').disabled = false;
-    $('progress').hidden = true;
-    if (ok) {
-      setStatus('saved', false);
-      $('time').textContent = '00:00'; elapsed = 0; activeAt = 0;
-      void loadFiles();
-    } else {
-      setStatus('uploadFailed', false);
-      setError(msg || t('uploadRetry'));
-    }
-  };
-  x.onload = () => {
-    if (x.status === 200) return done(true);
-    let msg = t('uploadStatus', x.status);
-    try {
-      const serverErr = JSON.parse(x.responseText).error;
-      if (serverErr && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(serverErr))) msg = serverErr;
-    } catch {}
-    done(false, msg);
-  };
-  x.onerror = () => done(false, t('offlineUpload'));
-  x.send(blob);
+  sending = window.sendFile({ id, file: blob, name: filename, audio: true, base: BASE, onProgress: p => { $('progress').value = p; } });
+  const got = await sending.done;
+  sending = null; uploading = false;
+  $('toggle').disabled = false; $('pick').hidden = false; $('up-cancel').hidden = true; $('progress').hidden = true;
+  if (got.ok) {
+    setStatus('saved', false);
+    $('time').textContent = '00:00'; elapsed = 0; activeAt = 0;
+    void loadFiles();
+    return;
+  }
+  keep({ blob, filename });
+  if (got.why === 'cancel') { setStatus('uploadCancelled', false); return; }
+  setStatus('uploadFailed', false);
+  // 电脑回的原因是中文的，英文界面只报状态码
+  if (got.why === 'status') setError(got.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(got.error)) ? got.error : t('uploadStatus', got.status));
+  else setError(t(got.why === 'stall' ? 'uploadStalled' : 'offlineUpload'));
 }
+$('up-cancel').onclick = () => sending?.cancel();
+$('up-retry').onclick = () => { if (kept && !uploading && !rec) void uploadAudio(kept.blob, kept.filename); };
 
+let opening = false;   // 正在问麦克风：再点不再开一路
 async function startRecording() {
-  if (uploading || rec) return;
+  if (uploading || rec || opening) return;
   if (!id) { setError(t('noProject')); return; }   // 录了也存不下，不让开始
   setError('');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     $('file').click();
     return;
   }
+  opening = true;
   try {
     // 只申请麦克风，绝不请求摄像头
     stream = await navigator.mediaDevices.getUserMedia({
@@ -274,7 +284,7 @@ async function startRecording() {
   } catch (e) {
     setError(e?.name === 'NotAllowedError' ? t('micDenied') : t('micOpenFail'));
     return;
-  }
+  } finally { opening = false; }
   const kinds = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   const mime = kinds.find(k => MediaRecorder.isTypeSupported(k)) || '';
   chunks = []; elapsed = 0; activeAt = performance.now();
@@ -301,6 +311,7 @@ async function startRecording() {
     const ext = /mp4|m4a/i.test(type) ? 'm4a' : /ogg/i.test(type) ? 'ogg' : 'webm';
     uploadAudio(blob, `配音-${stamp()}.${ext}`);
   };
+  keep(null);
   rec.start(1000);
   timer = setInterval(tickClock, 250); tickClock();
   setStatus('recording', true);
@@ -344,47 +355,67 @@ const setFont = px => {
 fontInput.addEventListener('input', e => setFont(e.target.value));
 setFont((() => { try { return localStorage.getItem('mobile-audio-font') || '26'; } catch { return '26'; } })());
 
-function noteScript(key) { scriptNoteKey = key; $('script-note').textContent = key ? t(key) : ''; }
+// 稿子没读到之前不让写（一写就把原稿盖掉）；clash 是在别处改过的那份，等用户选
+let scriptReady = false, clash = null, scriptBase = '';
+const scriptBy = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+function noteScript(key) {
+  scriptNoteKey = key; $('script-note').textContent = key ? t(key) : '';
+  const acts = key === 'scriptFail' ? [['scriptRetry', () => { noteScript(''); $('script-loading').hidden = false; $('script-body').hidden = true; void loadScript(); }]]
+    : key === 'scriptClash' ? [
+      ['scriptTheirs', () => { const got = clash; clash = null; scriptDirty = false; $('script-body').value = got.text; scriptBase = got.rev; scriptFrom = got.from; noteScript(''); }],
+      ['scriptMine', () => { scriptBase = clash.rev; clash = null; scriptDirty = true; void saveScript(); }],
+    ] : [];
+  for (const [i, id] of ['script-a', 'script-b'].entries()) { const b = $(id), act = acts[i]; b.hidden = !act; b.textContent = act ? t(act[0]) : ''; b.onclick = act ? act[1] : null; }
+}
 function lockScript() {
   const box = $('script-body'); if (!box) return;
-  box.readOnly = !!rec || scriptPartial;
+  box.readOnly = !!rec || scriptPartial || !scriptReady;
   if (rec) box.blur();
-  if (scriptPartial) noteScript('scriptPartial'); else if (rec) noteScript('scriptLocked'); else if (scriptNoteKey === 'scriptLocked') noteScript('');
+  if (scriptPartial) noteScript('scriptPartial');
+  else if (rec) noteScript('scriptLocked');
+  else if (clash) noteScript('scriptClash');
+  else if (scriptNoteKey === 'scriptLocked') noteScript('');
 }
 
 async function loadScript() {
-  if (!id || scriptDirty) return;
+  if (!id || scriptDirty || clash) return;
+  let ok = false;
   try {
     const r = await fetch(withBase(`/edit/cut/script?id=${encodeURIComponent(id)}`));
     if (r.ok) {
       const j = await r.json();
+      ok = scriptReady = true;
+      if (scriptNoteKey === 'scriptFail') noteScript('');
       // 读的时候又改了：不拿读到的盖掉
       if (!scriptDirty && document.activeElement !== $('script-body')) {
         $('script-body').value = String(j.text || '');
-        scriptFrom = String(j.from || ''); scriptPartial = !!j.partial;
+        scriptFrom = String(j.from || ''); scriptBase = String(j.rev || ''); scriptPartial = !!j.partial;
       }
     }
-  } catch { /* 读不到就当没有稿子，照样能写 */ }
+  } catch { /* 下面一起说 */ }
   $('script-loading').hidden = true; $('script-body').hidden = false;
   lockScript();
+  if (!ok && !scriptReady) noteScript('scriptFail');
 }
 
 async function saveScript(keepalive = false) {
   clearTimeout(scriptTimer);
-  if (!scriptDirty || scriptPartial || !id) return;
+  if (!scriptDirty || scriptPartial || !scriptReady || clash || !id) return;
   scriptDirty = false;
-  scriptSeq = Math.max(Date.now(), scriptSeq + 1);
+  scriptSeq++;
   noteScript('scriptSaving');
   try {
-    const r = await fetch(withBase('/edit/cut/script'), { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, text: $('script-body').value, from: scriptFrom, seq: scriptSeq }) });
+    const r = await fetch(withBase('/edit/cut/script'), { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, text: $('script-body').value, from: scriptFrom, base: scriptBase, by: scriptBy, seq: scriptSeq }) });
     const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.conflict) { clash = j; scriptDirty = true; noteScript('scriptClash'); return; }
     if (!r.ok) throw new Error(j.error || String(r.status));
     if (j.from) scriptFrom = j.from;
+    scriptBase = j.rev || '';
     if (!scriptDirty) noteScript('scriptSaved');
   } catch { scriptDirty = true; noteScript('scriptSaveFail'); }
 }
 $('script-body').addEventListener('input', () => {
-  scriptDirty = true; noteScript('');
+  scriptDirty = true; if (!clash) noteScript('');
   clearTimeout(scriptTimer); scriptTimer = setTimeout(saveScript, 600);
 });
 $('script-body').addEventListener('blur', () => { void saveScript(); });
@@ -472,7 +503,7 @@ window.cupcatPause = () => {
   for (const a of document.querySelectorAll('audio')) a.pause();
 };
 window.addEventListener('beforeunload', e => {
-  if (rec || uploading) { e.preventDefault(); e.returnValue = ''; }
+  if (rec || uploading || kept) { e.preventDefault(); e.returnValue = ''; }
 });
 
 void loadScript();

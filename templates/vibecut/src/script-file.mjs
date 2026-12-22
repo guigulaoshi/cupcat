@@ -1,0 +1,34 @@
+// 提词稿存回文件（录像页 voice-recorder.mjs、手机录音页 media/edit/edit-cut.mjs 共用）：读的时候带上版本，存的时候核对。
+// 稿子在别处改过（Agent、另一台设备）就不盖，把现在的内容和版本交回去让人选；同一页接连发的几次按序号只认最新的。
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+// 稿子的版本；没有文件、只有空白都是 ''
+export const scriptRev = text => (String(text || '').trim() ? createHash('sha1').update(text).digest('hex').slice(0, 16) : '');
+
+export function createScriptFiles() {
+  const line = new Map(), last = new Map();   // 每个文件：排队写；上一次是谁写的、写成哪一版、第几次
+  // base 是这一页读到（或上次存完）的版本，by 是这一页的编号，seq 越来越大。
+  // 回 { ok, rev } / { ok, stale, rev }（这一页更新的已经存过）/ { conflict, text, rev }（没写）
+  function save(file, { text, base = '', by = '', seq = 0 }) {
+    const run = (line.get(file) || Promise.resolve()).then(async () => {
+      const now = await readFile(file, 'utf8').catch(e => { if (e.code === 'ENOENT') return ''; throw e; });
+      const rev = scriptRev(now), had = last.get(file), mine = !!by && had?.by === by && had.rev === rev;
+      if (mine && seq < had.seq) return { ok: true, stale: true, rev };
+      if (!mine && base !== rev && now !== text) return { conflict: true, text: now, rev };
+      if (now !== text) {
+        await mkdir(path.dirname(file), { recursive: true });
+        const temp = `${file}.${randomUUID()}.tmp`;
+        try { await writeFile(temp, text); await rename(temp, file); } finally { await rm(temp, { force: true }); }
+      }
+      last.set(file, { by, rev: scriptRev(text), seq });
+      return { ok: true, rev: scriptRev(text) };
+    });
+    const tail = run.catch(() => {});
+    line.set(file, tail);
+    void tail.then(() => { if (line.get(file) === tail) line.delete(file); });
+    return run;
+  }
+  return { save };
+}

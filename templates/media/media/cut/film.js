@@ -10,6 +10,8 @@ const BASE = (/^\/svc\/\d+/.exec(location.pathname) || [''])[0];
 const here = new URLSearchParams(location.search);
 const id = here.get('id') || '';
 let variant = here.get('variant') || '';
+// turn：换一次版本加一；回话晚到、已经换了版本的不要
+let turn = 0, exportState = null;
 let key = '', timer = 0, fallbackLoaded = false, lastMp4 = '', preferMp4 = false;
 // want：用户按了播放、还想看（暂停或切走就不想了）；stalled：播放器在等数据；rewind：刚换上新视频，开播前回到开头；making：电脑正在生成时的进度那句
 let want = false, stalled = false, rewind = false, making = '';
@@ -86,8 +88,10 @@ async function loadVariants() {
       b.type = 'button'; b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(x.id === variant));
       b.textContent = x.label || x.id || '默认';
+      if (x.label || x.id) b.setAttribute('translate', 'no');
       b.onclick = () => {
         if (x.id === variant) return;
+        turn++; exportState = null; exportBtn.hidden = true;
         variant = x.id; key = ''; fallbackLoaded = false;
         away(); v.removeAttribute('src'); v.load();
         for (const btn of vtabs.querySelectorAll('button')) btn.setAttribute('aria-selected', String(btn === b));
@@ -102,13 +106,15 @@ async function loadVariants() {
 }
 
 async function tryDeliverFallback() {
-  if (fallbackLoaded || !id) return false;
+  if (fallbackLoaded) return true;
+  if (!id) return false;
+  const at = turn;
   try {
     const r = await fetch(withBase(`/edit/cut/deliver?id=${encodeURIComponent(id)}`));
     if (!r.ok) return false;
     const j = await r.json();
     const first = (j.videos || [])[0];
-    if (!first?.url) return false;
+    if (!first?.url || at !== turn) return false;
     fallbackLoaded = true;
     v.hidden = false; document.body.classList.remove('empty');
     setSrc(withBase(first.url));
@@ -121,27 +127,31 @@ reload.onclick = () => { key = ''; reload.hidden = true; tick(true); };
 
 async function tick(retry) {
   clearTimeout(timer);
-  const ask = new URLSearchParams({ id, variant });
+  const ask = new URLSearchParams({ id, variant }), at = turn;
   let s;
   try {
     const r = await fetch(withBase(`/edit/cut/stream?${ask}${retry ? '&retry=1' : ''}`), { headers: { 'X-Cupcat': '1' } });
+    if (!r.ok) throw new Error(String(r.status));
     s = await r.json();
   } catch {
+    if (at !== turn) return;
     note.textContent = '连不上电脑，稍后重试…';
     note.classList.remove('click'); note.onclick = null;
     schedule(4000);
     return;
   }
+  if (at !== turn) return;
   note.classList.remove('click'); note.onclick = null; reload.hidden = true;
   if (s.status === 'none') {
     if (await tryDeliverFallback()) { schedule(10000); return; }
+    if (at !== turn) return;
     note.textContent = '还没有视频，视频还没有生成';
     document.body.classList.add('empty');
     schedule(6000);
     return;
   }
   if (s.status === 'failed') {
-    note.textContent = `预览没出来：${s.message || '请重试'}`;
+    note.textContent = s.why === 'doc' ? '剪辑工程读不懂，预览出不来' : '预览没出来，点这里再试一次';
     note.classList.add('click');
     note.onclick = () => tick(true);
     reload.hidden = false;
@@ -190,17 +200,30 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 async function loadAssets() {
   if (!id) return;
   if (!aList.childElementCount) aList.replaceChildren(spinner());
-  let list = null;
-  try { const r = await fetch(withBase(`/edit/cut/assets?${new URLSearchParams({ id, variant })}`)); if (r.ok) list = (await r.json()).media; } catch { /* 连不上 */ }
+  const at = turn;
+  let list = null, gone = false;
+  try { const r = await fetch(withBase(`/edit/cut/assets?${new URLSearchParams({ id, variant })}`)); gone = r.status === 404; if (r.ok) list = (await r.json()).media; } catch { /* 连不上 */ }
+  if (at !== turn) return;
+  if (!list && !gone) {
+    const again = el('button', 'a-act', '重试'), box = el('div', 'a-empty', '没连上');
+    again.type = 'button'; again.onclick = () => { aList.replaceChildren(spinner()); void loadAssets(); };
+    box.append(again); aList.replaceChildren(box); aSum.textContent = '素材';
+    return;
+  }
   if (!list) { aList.replaceChildren(el('div', 'a-empty', '这条视频还没有剪辑工程，导入的素材会先放进素材文件夹')); aSum.textContent = '素材'; return; }
   const used = list.filter(m => m.used).length;
   aSum.textContent = list.length ? `${list.length} 个素材 · 时间轴上用了 ${used} 个` : '素材';
   if (!list.length) { aList.replaceChildren(el('div', 'a-empty', '还没有素材，点「从手机导入」加进来')); return; }
   aList.replaceChildren(...list.map(m => {
     const row = el('div', 'a-row');
-    let ico;
-    if (m.kind === 'image' && m.url) { ico = el('img', 'a-ico'); ico.src = withBase(m.url); ico.alt = ''; ico.loading = 'lazy'; }
-    else ico = el('div', 'a-ico', KIND[m.kind] || '文件');
+    const ico = el('div', 'a-ico', KIND[m.kind] || '文件');
+    ico.setAttribute('aria-hidden', 'true');
+    if (m.url && (m.kind === 'image' || m.kind === 'video')) {
+      const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      img.onerror = () => img.remove();
+      img.src = withBase(m.kind === 'video' ? `${m.url}?thumb=1` : m.url);
+      ico.append(img);
+    }
     const text = el('div', 'a-text'), name = el('div', 'a-name', m.name);
     name.setAttribute('translate', 'no');
     text.append(name, el('div', 'a-meta', [KIND[m.kind] || '文件', m.duration ? fmtDur(m.duration) : ''].filter(Boolean).join(' · ')));
@@ -209,49 +232,84 @@ async function loadAssets() {
     return row;
   }));
 }
+// 从手机导入：一个文件一行，排队一个一个传，传好一个就加进素材表。每行都能取消；没传上的说明原因、留着能重试
+const WHY = { stall: '一直没有进度，停下了', offline: '跟电脑断开了，没传上' };
+const queue = [];
+let running = false;
+function addJob(file) {
+  const row = el('div', 'a-row'), text = el('div', 'a-text'), name = el('div', 'a-name', file.name), meta = el('div', 'a-meta', '等着上传'), bar = el('div', 'a-bar'), fill = el('i');
+  const retry = el('button', 'a-act', '重试'), cancel = el('button', 'a-act', '取消');
+  retry.type = cancel.type = 'button'; retry.hidden = true;
+  meta.setAttribute('role', 'status');
+  name.setAttribute('translate', 'no'); bar.append(fill); text.append(name, meta, bar); row.append(el('div', 'a-ico', '上传'), text, retry, cancel); aUp.append(row);
+  const job = { file, row, meta, fill, retry, cancel, saved: '', sending: null };
+  retry.onclick = () => { retry.hidden = true; meta.textContent = '等着上传'; queue.push(job); void runQueue(); };
+  cancel.onclick = () => {
+    const at = queue.indexOf(job);
+    if (at >= 0) queue.splice(at, 1);
+    job.sending?.cancel();
+    row.remove();
+  };
+  queue.push(job);
+}
+function failJob(job, why) { job.meta.textContent = why; job.fill.style.width = '0'; job.retry.hidden = false; job.cancel.hidden = false; }
+async function runJob(job) {
+  if (!job.saved) {
+    job.meta.textContent = '正在上传 0%';
+    job.sending = window.sendFile({ id, file: job.file, name: job.file.name, base: BASE, onProgress: p => { const k = Math.round(p * 100); job.meta.textContent = `正在上传 ${k}%`; job.fill.style.width = `${k}%`; } });
+    const got = await job.sending.done;
+    job.sending = null;
+    if (got.why === 'cancel') return;
+    if (!got.ok) return failJob(job, WHY[got.why] || got.error || '没传上');
+    job.saved = got.name;
+  }
+  // 已经在电脑上了，只差加进素材表：这一步很快，不给取消；还没有剪辑工程的（404）文件先放在素材文件夹里
+  job.cancel.hidden = true; job.fill.style.width = '100%'; job.meta.textContent = '正在加进素材';
+  const r = await fetch(withBase('/edit/cut/assets'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names: [job.saved] }), signal: AbortSignal.timeout(120000) }).catch(() => null);
+  if (!r || (!r.ok && r.status !== 404)) return failJob(job, '传好了，没加进素材');
+  job.row.remove();
+  await loadAssets();
+}
+async function runQueue() {
+  if (running) return;
+  running = true;
+  try { while (queue.length) await runJob(queue.shift()); } finally { running = false; }
+}
 importBtn.onclick = () => pickInput.click();
-pickInput.onchange = async () => {
+pickInput.onchange = () => {
   const files = [...pickInput.files];
   pickInput.value = '';
-  if (!files.length || !id) return;
-  importBtn.disabled = true;
-  const done = [];
-  for (const f of files) {
-    const row = el('div', 'a-row'), text = el('div', 'a-text'), name = el('div', 'a-name', f.name), meta = el('div', 'a-meta', '正在上传 0%'), bar = el('div', 'a-bar'), fill = el('i');
-    name.setAttribute('translate', 'no'); bar.append(fill); text.append(name, meta, bar); row.append(el('div', 'a-ico', '上传'), text); aUp.append(row);
-    const got = await new Promise(resolve => {
-      const x = new XMLHttpRequest();
-      x.open('POST', withBase(`/api/edit/upload?${new URLSearchParams({ id, name: f.name })}`));
-      x.upload.onprogress = e => { if (e.lengthComputable) { const k = Math.round(e.loaded / e.total * 100); meta.textContent = `正在上传 ${k}%`; fill.style.width = `${k}%`; } };
-      x.onload = () => { try { resolve(x.status === 200 ? JSON.parse(x.responseText) : null); } catch { resolve(null); } };
-      x.onerror = () => resolve(null);
-      x.send(f);
-    });
-    if (got?.name) { done.push(got.name); row.remove(); }
-    else { meta.textContent = '没传上，再试一次'; fill.style.width = '0'; setTimeout(() => row.remove(), 6000); }
-  }
-  if (done.length) {
-    aSum.replaceChildren(spinner());
-    try { await fetch(withBase('/edit/cut/assets'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names: done }) }); } catch { /* 下面重读时看得出 */ }
-    await loadAssets();
-  }
-  importBtn.disabled = false;
+  if (!id) return;
+  for (const f of files) addJob(f);
+  void runQueue();
 };
 
 // —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器下载） ——
 const exportBtn = document.getElementById('export');
-let exportTimer = 0, exportState = null;
+let exportTimer = 0;
+// 导出没成的原因（cut-tools.mjs 给的编号）写在底下那行
+const EXPORT_WHY = {
+  loudness: '还没做响度，先让 Agent 在工程里做好响度再导', loud: '响度没达到目标，让 Agent 调好再导',
+  changed: '导出的时候工程改了，重新导一次', interrupted: '上次导到一半断了，重新导一次', failed: '导出没成，再试一次；还不行就让 Agent 看看', offline: '没连上电脑',
+};
+const exportNote = document.getElementById('export-why');
+function sayExport(why) { exportNote.textContent = why ? EXPORT_WHY[why] || EXPORT_WHY.failed : ''; exportNote.hidden = !why; }
 function paintExport(s) {
   exportState = s;
   exportBtn.hidden = !s || s.status === 'none';
   exportBtn.disabled = s?.status === 'running';
   exportBtn.textContent = s?.status === 'running' ? `导出中 ${s.progress || 0}%` : s?.status === 'done' ? '存到手机' : s?.status === 'failed' ? '导出没成，重试' : s?.status === 'stale' ? '重新导出高清版' : '导出高清版';
-  exportBtn.title = s?.status === 'failed' ? s.error || '' : '';
+  sayExport(s?.status === 'failed' ? s.why || 'failed' : '');
 }
 async function exportCheck() {
   clearTimeout(exportTimer);
   if (!id) return;
-  try { const r = await fetch(withBase(`/edit/cut/export?${new URLSearchParams({ id, variant })}`)); if (r.ok) paintExport(await r.json()); } catch { /* 下次再看 */ }
+  const at = turn;
+  let got = null;
+  try { const r = await fetch(withBase(`/edit/cut/export?${new URLSearchParams({ id, variant })}`)); if (r.ok) got = await r.json(); } catch { /* 下次再看 */ }
+  if (at !== turn) return;
+  clearTimeout(exportTimer);
+  if (got) paintExport(got);
   if (exportState?.status === 'running') exportTimer = setTimeout(exportCheck, 2000);
 }
 exportBtn.onclick = async () => {
@@ -260,7 +318,13 @@ exportBtn.onclick = async () => {
     return;
   }
   exportBtn.disabled = true;
-  try { const r = await fetch(withBase('/edit/cut/export'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, variant }) }); if (r.ok) paintExport(await r.json()); } catch { /* 下面重查 */ }
+  clearTimeout(exportTimer);
+  const at = turn;
+  let got = null;
+  try { const r = await fetch(withBase('/edit/cut/export'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, variant }) }); if (r.ok) got = await r.json(); } catch { /* 下面说 */ }
+  if (at !== turn) return;
+  if (!got) { exportBtn.disabled = false; sayExport('offline'); return; }
+  paintExport(got);
   exportTimer = setTimeout(exportCheck, 1500);
 };
 

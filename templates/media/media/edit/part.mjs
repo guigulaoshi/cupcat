@@ -35,7 +35,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // 剪辑页（edit-projects.mjs）：项目清单、小图，和去终端服务、剪辑后台审片页的跳转；清单里已发布的那几条问管理部分要
   // 每一条对话带的上下文（platform/agent/context.mjs）：一支视频自己的约定是它的 AGENTS.md（common/chat-agents.mjs），再加按需叠上去的
   const contexts = createContexts({ store: db ? setting('agent-contexts', { db }) : memorySetting({}), root: mainRoot || findMainRoot(),
-    own: async id => { const item = await edit.find(id).catch(() => null); return item?.project ? agentsCandidates(path.join('videos', item.project)) : []; } });
+    own: async id => { const item = await edit.find(id).catch(() => null); return item?.project ? agentsCandidates(path.join('videos', item.rel || item.project)) : []; } });
   const edit = createEditProjects({ mainRoot, cacheDir: path.join(localDir, 'edit-thumbs'), termFile: secret('term.json'), ownFile: path.join(localDir, 'edit-sessions.json'), db, sendFile,
     agentShell: (want, own) => agents.shell(want, own), published: () => bus.call('manage.published'), contexts });
   // 手机剪辑（phone.mjs）：单独一把钥匙，从局域网入口进来；终端在同一个入口的 /term/ 下面转给本机的终端服务
@@ -45,9 +45,11 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // 「工具」里的「文件」（edit-files.mjs）：列项目目录、出文件小图
   const files = createEditFiles({ dirFor: id => edit.dirFor(id), cacheDir: path.join(localDir, 'edit-thumbs', 'files'), sendFile });
   // 每条视频的「资料」页（资料清单、文档、图片）
-  const materials = createEditMaterials({ dirFor: id => edit.dirFor(id) });
-  const cut = createEditCut({ vibecutFor: id => edit.vibecutFor(id), dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), sendFile, streams: cutStreams,
-    tools: createCutTools({ dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), log: text => console.log(text) }) });
+  const materials = createEditMaterials({ dirFor: id => edit.dirFor(id), idForDir: edit.idForDir });
+  const cutTools = createCutTools({ dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), log: text => console.log(text) });
+  bus.provide('edit.exporting', () => cutTools.exporting());
+  const cut = createEditCut({ vibecutFor: id => edit.vibecutFor(id), dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), sendFile, fileThumb: files.thumb, streams: cutStreams,
+    tools: cutTools });
   // 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（phone-shoot.mjs）
   const shoot = createPhoneShoot({ dirFor: id => edit.dirFor(id), videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
   // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的
@@ -57,11 +59,24 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const handoff = createAgentHandoff({ agents, chat, edit, dir: path.join(localDir, 'agent-handoff') });
   bus.provide('edit.create', name => edit.create(name));
   bus.provide('edit.plans', at => edit.plans(at));
-  bus.provide('edit.say', (id, text) => new Promise(resolve => chat.handle({ req: { method: 'POST', headers: {} }, url: new URL('http://127.0.0.1/api/edit/say'), send: (status, b) => resolve({ status, ...b }), body: async () => ({ id, text }) })));
+  bus.provide('edit.say', (id, text) => new Promise((resolve, reject) => {
+    let settled = false;
+    const done = v => { if (!settled) { settled = true; resolve(v); } };
+    Promise.resolve(chat.handle({ req: { method: 'POST', headers: {} }, url: new URL('http://127.0.0.1/api/edit/say'), send: (status, b) => done({ status, ...b }), body: async () => ({ id, text }) }))
+      .then(handled => { if (!settled) done({ status: handled ? 200 : 404 }); }, err => { if (!settled) { settled = true; reject(err); } });
+  }));
 
   // siteUp：局域网入口开着没有（服务那边开的）
   const pluginsList = createPluginsList();
   async function handle({ req, res, url, send, body, remote, siteUp }) {
+    if (req.method === 'GET' && url.pathname === '/edit/cut/recorder' && url.searchParams.has('dir')) {
+      const id = edit.idForDir(url.searchParams.get('dir'));
+      url.searchParams.delete('dir');
+      url.searchParams.set('id', id);
+      res.writeHead(302, { Location: url.search, 'Cache-Control': 'no-store' });
+      res.end();
+      return true;
+    }
     // 手机剪辑和 iPad 页的地址（带钥匙，只在本机入口给；应用菜单「手机剪辑地址…」「iPad 地址…」来取）
     if (req.method === 'GET' && url.pathname === '/api/phone/links' && !remote) { send(200, { links: phone && siteUp() ? phone.links() : [], pin: phone?.pin || '' }); return true; }
     if (await pluginsList.handle({ req, url, send })) return true;
@@ -79,5 +94,5 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // start：几个部分都建好以后再开后台的活（要问别的部分）
   // 电脑上的客户端也只认主入口：/term/ 下面转给对话服务
   const term = createTermProxy({ termInfo: () => edit.termInfo() });
-  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => { edit.warm(); shoot.start(); }, close: async () => { cutStreams.close(); shoot.close(); } };
+  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => { edit.warm(); shoot.start(); }, close: async () => { shoot.close(); await cutStreams.close(); } };
 }

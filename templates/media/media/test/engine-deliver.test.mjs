@@ -3,14 +3,16 @@
 // deliver 没有响度目标不导，导到 final/ 逐项检查全过才换上，同一版本跳过，检查不过原有 final 不动；成片名照版本名。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { solid } from '../../../vibecut/engine/tools/media.mjs';
-import { exportArgs, STAMP_KEY } from '../../../vibecut/engine/tools/export.mjs';
-import { checkDelivery, finalPath, readStamp } from '../../../vibecut/engine/tools/deliver.mjs';
+import { picture, solid } from '../../../vibecut/engine/tools/media.mjs';
+import { readDoc } from '../../../vibecut/engine/store.mjs';
+import { encodeArgs, exportProject, STAMP_KEY } from '../../../vibecut/engine/tools/export.mjs';
+import { checkDelivery, finalPath, measure, readStamp } from '../../../vibecut/engine/tools/deliver.mjs';
 import { createProject } from '../../../vibecut/engine/core/model.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), CLI = path.resolve(here, '..', '..', '..', 'vibecut', 'engine', 'tools', 'cli.mjs');
@@ -65,8 +67,8 @@ test('导出记工程版本：verify 对得上零退出；工程改过、旧成�
     const p = createProject({ name: 'x', width: 240, height: 320 });
     p.media.m1 = { name: 'v', url: '/tmp/v.mp4', duration: 30, video: true, audio: true, width: 240, height: 320 };
     p.tracks[0].items.push({ id: 'c1', kind: 'video', name: '', start: 0, duration: 30, media: 'm1', in: 0, speed: 1, enabled: true, props: {}, markers: [], extra: {} });
-    assert.ok(!exportArgs(p, '/tmp/x/index.m3u8', undefined, [], { preview: true, rev: 'abc' }).some(x => String(x).includes(STAMP_KEY)));
-    assert.ok(exportArgs(p, '/tmp/x.mp4', undefined, [], { rev: 'abc' }).includes(`${STAMP_KEY}=abc`));
+    assert.ok(!encodeArgs(p, '/tmp/x/index.m3u8', { preview: true, rev: 'abc' }).some(x => String(x).includes(STAMP_KEY)));
+    assert.ok(encodeArgs(p, '/tmp/x.mp4', { rev: 'abc' }).includes(`${STAMP_KEY}=abc`));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -102,6 +104,60 @@ test('交付：没有响度目标不导；做了响度导到 final/、检查全�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('导到一半被杀、取消：原来的成片一个字节不动，不留半截；标记对但帧数不够的不认；同时交付两次都成', { skip }, async () => {
+  const { root, home, doc, clip } = await project();
+  const dir = path.join(home, 'final'), final = path.join(dir, '样片.mp4');
+  try {
+    // 加长到一分钟，好在半路打断
+    await ok('do', doc, JSON.stringify({ type: 'add', item: { kind: 'text', duration: 1800, props: { text: '长' } }, newTrack: { type: 'text' }, at: 0 }));
+    await writeFile(path.join(home, 'project', 'deliverables.json'), JSON.stringify({ loudness: { lufs: -20, tp: 5, tolerance: 60 } }));
+    await writeFile(final, '旧片');
+    for (const sig of ['SIGTERM', 'SIGKILL']) {
+      const child = spawn(process.execPath, [CLI, 'export', doc, final], { stdio: ['ignore', 'ignore', 'pipe'] });
+      const over = once(child, 'close');
+      for await (const d of child.stderr) if (/[1-9]\d%/.test(String(d))) { child.kill(sig); break; }
+      await over;
+      assert.equal(await readFile(final, 'utf8'), '旧片', sig);
+      assert.equal((await cli('verify', doc, final)).code, 1);
+      if (sig === 'SIGTERM' && process.platform !== 'win32') assert.deepEqual(await readdir(dir), ['样片.mp4'], '被打断的收干净');
+    }
+    // 看进度的那头先走了：照样导完
+    const alone = path.join(root, '没人看.mp4'), quiet = spawn(process.execPath, [CLI, 'export', doc, alone], { stdio: ['ignore', 'ignore', 'pipe'] });
+    quiet.stderr.once('data', () => quiet.stderr.destroy());
+    assert.equal((await once(quiet, 'exit'))[0], 0);
+    assert.equal((await cli('verify', doc, alone)).code, 0);
+    const { project: p, rev } = await readDoc(doc), stop = new AbortController();
+    await assert.rejects(exportProject(p, final, { rev, signal: stop.signal, progress: f => { if (f > 0.2) stop.abort(); } }));
+    assert.equal(await readFile(final, 'utf8'), '旧片', '取消');
+    // 标记对、帧数不够
+    await exportProject({ ...p, tracks: p.tracks.filter(t => t.type !== 'text') }, final, { rev });
+    const r = await cli('verify', doc, final);
+    assert.equal(r.code, 1); assert.match(r.err, /成片不完整/);
+    const both = await Promise.all([cli('deliver', doc), cli('deliver', doc)]);
+    assert.deepEqual(both.map(x => x.code), [0, 0], both.map(x => x.err).join('\n'));
+    assert.equal((await cli('verify', doc, final)).code, 0);
+    assert.ok(clip);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('没有声音的工程能交付；画幅是奇数的按偶数出', { skip }, async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'engine-silent-')));
+  const home = path.join(root, 'videos', '静片'), doc = path.join(home, 'project', '剪辑.otio');
+  try {
+    for (const d of ['sources', 'project']) await mkdir(path.join(home, d), { recursive: true });
+    const png = await picture({ dir: path.join(home, 'sources'), width: 241, height: 159 });
+    await ok('new', doc);
+    const { media: [m] } = JSON.parse(await ok('media', doc, png));
+    await ok('do', doc, JSON.stringify({ type: 'add', item: { kind: 'image', media: m, duration: 15 }, at: 0 }));
+    const fit = (await readDoc(doc)).project;
+    assert.equal(fit.width % 2 + fit.height % 2, 0, '自动画幅取偶数');
+    assert.match(await ok('deliver', doc), /没有声音，不查/);
+    const odd = path.join(root, 'odd.mp4');
+    await exportProject({ ...fit, width: 241, height: 159 }, odd);
+    assert.equal((await measure(odd)).width % 2, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('交付规则：成片名照版本名（剪辑版本.json，没起名用版本编号）；不在视频项目 project/ 里的工程不认；逐项检查哪项不对报哪项', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'engine-deliver-name-')));
   try {
@@ -111,8 +167,13 @@ test('交付规则：成片名照版本名（剪辑版本.json，没起名用版
     assert.equal(await finalPath(path.join(dir, '剪辑.otio')), path.join(root, 'videos', '样片', 'final', '样片.mp4'));
     assert.equal(await finalPath(path.join(dir, '剪辑.en.otio')), path.join(root, 'videos', '样片', 'final', '样片-英文版.mp4'));
     assert.equal(await finalPath(path.join(dir, '剪辑.landscape.otio')), path.join(root, 'videos', '样片', 'final', '样片-landscape.mp4'));
+    // 两个版本起了一样的名（清掉不能用的字后才一样的也算）：带上编号，不互相盖掉
+    for (const f of ['剪辑.otio', '剪辑.a.otio', '剪辑.b.otio']) await writeFile(path.join(dir, f), '{}');
+    await writeFile(path.join(dir, '剪辑版本.json'), JSON.stringify([{ file: '剪辑.a.otio', label: '横/屏' }, { file: '剪辑.b.otio', label: '横:屏' }]));
+    assert.deepEqual((await Promise.all(['a', 'b'].map(v => finalPath(path.join(dir, `剪辑.${v}.otio`))))).map(f => path.basename(f)), ['样片-横-屏-a.mp4', '样片-横-屏-b.mp4']);
     await assert.rejects(finalPath(path.join(root, '剪辑.otio')), /不是视频项目的工程/);
     const p = createProject({ name: 'x', width: 240, height: 320, fps: 30 });
+    p.media.m1 = { name: 'v', url: '/tmp/v.mp4', duration: 60, video: true, audio: true, width: 240, height: 320 };
     p.tracks[0].items.push({ id: 'c1', kind: 'video', start: 0, duration: 60, media: 'm1', in: 0, speed: 1, enabled: true, props: {}, markers: [] });
     const good = { video: true, audio: true, width: 240, height: 320, fps: 30, frames: 60, videoSeconds: 2, audioSeconds: 2.01, lufs: -14.3, tp: -1.2, decodeError: '' };
     const target = { lufs: -14, tp: -1, tolerance: 1, from: '交付清单' };

@@ -127,7 +127,9 @@ const oldPick = (() => { try { return JSON.parse(localStorage.getItem('cupcat-ed
 // 一分钟后重新问（Agent 可能加了版本、预览页）
 async function contextOf(id) {
   if (ctxCache.has(id)) return ctxCache.get(id);
-  const q = `id=${encodeURIComponent(id)}`, get = u => fetch(u).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  // 没连上的不记着：下次再问
+  let failed = false;
+  const q = `id=${encodeURIComponent(id)}`, get = u => fetch(u).then(r => { if (r.status >= 500) failed = true; return r.ok ? r.json() : null; }).catch(() => { failed = true; return null; });
   const local = !!items.find(s => s.id === id)?.local;
   const b = local ? await get(`/api/edit/engine?${q}`) : null;
   const v = b ? null : await get(`/edit/cut/api/variants?${q}`);
@@ -139,7 +141,7 @@ async function contextOf(id) {
     if (v.default) def = `v:${v.default}`;
   }
   const ctx = { q, local, versions, def: def || versions[0]?.key || '' };
-  ctxCache.set(id, ctx); setTimeout(() => ctxCache.delete(id), 60000);
+  if (!failed) { ctxCache.set(id, ctx); setTimeout(() => ctxCache.delete(id), 60000); }
   return ctx;
 }
 // 这一条看哪个标签、哪个版本：第一次看「剪辑」
@@ -240,7 +242,7 @@ window.addEventListener('message', e => {
   shellShown = e.data.on;
   for (const [, x] of views) {
     if (x.el.hasAttribute('data-off')) continue;
-    if (shellShown) wakeFrame(x.el);
+    if (shellShown) { wakeFrame(x.el); if (x.loaded) paneLoading(false); }
     else pauseFrame(x.el);
   }
 });
@@ -268,8 +270,8 @@ function showFrame(key, url, label, reopen) {
     const frame = el('iframe', 'view'); frame.setAttribute('aria-label', label); frame.src = `${src}&embed=1&parent=${encodeURIComponent(location.origin)}`;
     frame.allow = "microphone 'src' http://127.0.0.1:64979; camera 'src' http://127.0.0.1:64979";
     const it = { el: frame, tone: tone(), loaded: false };
-    // 加载完时已经切走了的（睡下时页面还没起来）再叫一次睡下
-    frame.addEventListener('load', () => { it.loaded = true; if (frame.hasAttribute('data-off') || !shellShown) pauseFrame(frame); else paneLoading(false); }, { once: true });
+    // 加载完时已经切走了的（睡下时页面还没起来）再叫一次睡下；仍是当前框时清掉加载转圈
+    frame.addEventListener('load', () => { it.loaded = true; if (!frame.hasAttribute('data-off')) paneLoading(false); if (frame.hasAttribute('data-off') || !shellShown) pauseFrame(frame); }, { once: true });
     $('vstage').append(frame);
     f = it; views.set(key, f);
   }
@@ -320,7 +322,7 @@ function open() {
   if (s && !s.local) blankView(); else void drawPane(pick);
 }
 const focusTerm = () => panes.get(pick)?.term?.focus();
-const choose = id => { look(pick); pick = id; look(id); try { localStorage.setItem(KEY, pick); } catch { /* 存不了就只管这一次 */ } draw(); open(); focusTerm(); warm(); };
+const choose = id => { look(pick); if (pick !== id) tuneNow = null; pick = id; look(id); try { localStorage.setItem(KEY, pick); } catch { /* 存不了就只管这一次 */ } draw(); open(); focusTerm(); warm(); };
 const note = (what, data) => notes.push({ at: new Date().toISOString().slice(11, 23), what, ...data });
 
 // 最上面一条「新开」：点了变成一个输入框，写上项目名回车就建
@@ -337,12 +339,17 @@ function fresh() {
   const stop = () => { naming = false; draw(); };
   input.onkeydown = e => { if (e.key === 'Escape' && !(e.isComposing || e.keyCode === 229)) stop(); };
   input.onblur = () => { if (!input.value.trim()) stop(); };
+  let creating = false;
   form.onsubmit = async e => {
     e.preventDefault();
+    if (creating) return;
     const name = input.value.trim(); if (!name) return;
-    const r = await fetch('/api/edit/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ name }) }).then(x => x.json()).catch(() => ({}));
-    if (!r.id) { input.setAttribute('aria-invalid', 'true'); return; }
-    naming = false; await refresh(); choose(r.id);
+    creating = true; input.disabled = true;
+    try {
+      const r = await fetch('/api/edit/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ name }) }).then(x => x.json()).catch(() => ({}));
+      if (!r.id) { input.setAttribute('aria-invalid', 'true'); return; }
+      naming = false; await refresh(); choose(r.id);
+    } finally { creating = false; input.disabled = false; }
   };
   return form;
 }
@@ -352,7 +359,9 @@ function row(s) {
   const src = s.thumb ? `/api/edit/thumb?id=${encodeURIComponent(s.id)}` : s.cover ? `/api/accounts/cover?u=${encodeURIComponent(s.cover)}` : '';
   const pic = src ? el('img', 'thumb') : el('span', 'thumb letter', [...s.title][0] || '');
   if (src) { pic.alt = ''; pic.loading = 'lazy'; pic.src = src; }
-  b.append(pic, el('span', 'name', s.title));
+  const name = el('span', 'name', s.title); name.setAttribute('translate', 'no');
+  if (!src) pic.setAttribute('translate', 'no');
+  b.append(pic, name);
   const st = phases[s.id], phase = shown(s.id);
   if (phase) b.dataset.phase = phase;
   if (st?.why) b.title = st.why;
@@ -374,7 +383,8 @@ function rowMenu(s, x, y) {
     if (r.error) return;
     const at = items.findIndex(x => x.id === s.id);
     items = items.filter(x => x.id !== s.id);
-    if (pick === s.id) { const n = items[Math.min(at, items.length - 1)]; if (n) choose(n.id); else { pick = ''; draw(); } } else draw();
+    dropPane(s.id);
+    if (pick === s.id) { const n = items[Math.min(at, items.length - 1)]; if (n) choose(n.id); else { pick = ''; tuneNow = null; hidePanes(''); revivePane.hidden = true; blankView(); draw(); } } else draw();
     await refresh();
   };
   rowMenuEl.replaceChildren(del);
@@ -392,15 +402,23 @@ function section(text, fold) {
   if (fold) { b.type = 'button'; b.setAttribute('aria-expanded', String(showPub)); b.append(el('span', 'chev', '›')); b.onclick = () => { showPub = !showPub; draw(); fill(); }; }
   return b;
 }
+function replaceList(nodes) {
+  if (naming && list.firstElementChild?.classList.contains('editnew')) {
+    while (list.children.length > 1) list.lastElementChild.remove();
+    list.append(...nodes);
+  } else {
+    list.replaceChildren(fresh(), ...nodes);
+  }
+}
 function draw() {
   const at = list.scrollTop;
   if (items.find(x => x.id === pick)?.pub) showPub = true;
-  const doing = items.filter(x => !x.pub && !x.scheduled), ahead = items.filter(x => !x.pub && x.scheduled), done = items.filter(x => x.pub);
-  if (!listed) { list.replaceChildren(fresh(), listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner()); return; }
-  list.replaceChildren(fresh(), ...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : []));
+  const doing = items.filter(x => !x.pub && !x.scheduled && !x.publishing), publishing = items.filter(x => x.publishing), ahead = items.filter(x => !x.pub && x.scheduled), done = items.filter(x => x.pub);
+  if (!listed) { replaceList([listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner()]); return; }
+  replaceList([...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(publishing.length ? [section('发布中'), ...publishing.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : [])]);
   list.scrollTop = at;
   const name = items.find(x => x.id === pick)?.title || '';
-  if (midTitle.textContent !== name) { midTitle.textContent = name; midTitle.title = name; if (!midInfo.hidden) void fillInfo(); }
+  if (midTitle.textContent !== name) { midTitle.setAttribute('translate', 'no'); midTitle.textContent = name; midTitle.title = name; if (!midInfo.hidden) void fillInfo(); }
 }
 const get = async (offset, limit) => { try { const r = await fetch(`/api/edit/sessions?offset=${offset}&limit=${limit}`); return r.ok ? await r.json() : null; } catch { return null; } };
 // 滑到底再取下一页；这一页取完还没铺满就接着取
@@ -420,7 +438,7 @@ let sig = '', phases = {};
 // 这一条左边画成哪样：干完了的看你看没看过，没看过的也是在等你
 const shown = id => { const st = phases[id]; return st?.phase === 'done' ? (id !== pick && st.out > (seen[id] || 0) ? 'ask' : '') : st?.phase || ''; };
 // 清单要不要重画：只看画出来的样子变没变（终端每出一个字时间都变，不能拿它比，不然一直重画、流光一直从头扫）
-const drawn = () => JSON.stringify([items.map(x => [x.id, x.title, x.thumb, x.cover, x.pub, x.scheduled]), pick, naming, Object.keys(phases).sort().map(id => [id, shown(id), phases[id].why])]);
+const drawn = () => JSON.stringify([items.map(x => [x.id, x.title, x.thumb, x.cover, x.pub, x.scheduled, x.publishing]), pick, naming, Object.keys(phases).sort().map(id => [id, shown(id), phases[id].why])]);
 // 各条在干嘛问得勤一些（只问开着终端的那几条，服务那边记录没变就不重读）
 async function poll() {
   const j = await fetch('/api/edit/phases').then(r => (r.ok ? r.json() : null)).catch(() => null);

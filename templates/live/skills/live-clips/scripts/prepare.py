@@ -13,7 +13,7 @@
 
 产物在自媒体对话目录 .local/live-clips/<编号>/（不进 Git）：topics.json、topics.md；中间文件可以重跑时复用。
 """
-import array, datetime, difflib, json, os, re, subprocess, sys, urllib.request, wave
+import array, datetime, difflib, json, os, re, shutil, subprocess, sys, urllib.request, wave
 
 # Windows 控制台默认不是 UTF-8：输出统一用 UTF-8，打中文不报错
 for _stream in (sys.stdout, sys.stderr):
@@ -99,7 +99,10 @@ def load_live(want):
               "const s = createLiveStore({ db: storeDb(), account: normalizeProfile(loadProfile()).account }), want = process.argv[1];"
               "const all = s.lives().filter(m => m.end).sort((a, b) => a.start - b.start), m = want ? all.find(x => x.id === want) : all.at(-1);"
               "console.log(JSON.stringify(m ? { ...s.read(m.id), ...m } : null));")
-        live = json.loads(sh('node', '--input-type=module', '-e', js, want or '', text=True, encoding='utf-8', errors='replace').stdout or 'null')
+        res = sh('node', '--input-type=module', '-e', js, want or '', text=True, encoding='utf-8', errors='replace')
+        if res.returncode != 0:
+            sys.exit(f'读数据库失败：{(res.stderr or res.stdout).strip()}')
+        live = json.loads(res.stdout or 'null')
         if not live:
             sys.exit(f'数据库里没有这场直播：{want or "最近一场"}')
         rd = os.path.join(main_root(), 'videos/直播录像')
@@ -124,27 +127,44 @@ def duration(path):
 
 
 def build_audio(live, out):
-    """按真实时间拼音轨，返回每段录像覆盖的 (开始秒, 结束秒, 文件)。"""
+    """按真实时间拼音轨，返回每段录像覆盖的 (开始秒, 结束秒, 文件) 和声音没读出来的文件。"""
     total = int((live['end'] - live['start']) / 1000 + 30) * SR
     buf = array.array('h', bytes(total * 2))
-    spans = []
+    spans, bad = [], []
     for r in live['recordings']:
         path = os.path.join(live['recordDir'], r['name'])
         off = (r['start'] - live['start']) / 1000
-        raw = sh('ffmpeg', '-v', 'error', '-i', path, '-vn', '-ac', '1', '-ar', str(SR), '-f', 's16le', '-').stdout
+        got = sh('ffmpeg', '-v', 'error', '-i', path, '-vn', '-ac', '1', '-ar', str(SR), '-f', 's16le', '-')
+        raw = got.stdout
+        # 一点声音都没读出来的（文件坏了、挪走了）不算录到了
+        if got.returncode and not raw:
+            bad.append(r['name'])
+            continue
         a = array.array('h'); a.frombytes(raw[:len(raw) // 2 * 2])
-        i = max(0, int(off * SR)); n = max(0, min(len(a), total - i))
-        buf[i:i + n] = a[:n]
+        start_i = int(off * SR)
+        skip = max(0, -start_i)
+        i = max(0, start_i)
+        n = max(0, min(len(a) - skip, total - i))
+        if n > 0:
+            buf[i:i + n] = a[skip:skip + n]
         spans.append((round(off, 2), round(off + duration(path), 2), r['name']))
+    if bad and not spans:
+        sys.exit('录像的声音一段都没读出来，看看录像文件还在不在、能不能放')
     w = wave.open(out, 'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(SR); w.writeframes(buf.tobytes()); w.close()
-    return spans
+    return spans, bad
 
 
 def transcribe(wav, base):
     if not os.path.exists(base + '.json'):
         model = os.environ.get('CUPCAT_WHISPER_MODEL') or whisper_model()
         # -mc 0：不带上文，碎段之间的静音里少编、少复读
-        sh('whisper-cli', '-m', model, '-l', 'zh', '-t', '8', '-mc', '0', '--prompt', WHISPER_PROMPT, '-oj', '-of', base, '-f', wav)
+        if not os.path.exists(model):
+            sys.exit('没找到转写用的 Whisper 模型，先装上')
+        # 先写到旁边、成了才换上：半路断了的不会被下次当成转写好的
+        part = base + '.part'
+        if sh('whisper-cli', '-m', model, '-l', 'zh', '-t', '8', '-mc', '0', '--prompt', WHISPER_PROMPT, '-oj', '-of', part, '-f', wav).returncode or not os.path.exists(part + '.json'):
+            sys.exit('录像的声音没转写成，稍后再试')
+        os.replace(part + '.json', base + '.json')
     segs = []
     for s in json.load(open(base + '.json', encoding='utf-8'))['transcription']:
         t = s['offsets']
@@ -183,8 +203,10 @@ def ocr(shots, cache):
     done = json.load(open(cache, encoding='utf-8')) if os.path.exists(cache) else {}
     todo = [p for _, p in shots if p not in done]
     for i in range(0, len(todo), 200):
-        out = sh('swift', os.path.join(HERE, 'ocr.swift'), *todo[i:i + 200], text=True, encoding='utf-8', errors='replace').stdout
-        for line in out.splitlines():
+        res = sh('swift', os.path.join(HERE, 'ocr.swift'), *todo[i:i + 200], text=True, encoding='utf-8', errors='replace')
+        if res.returncode != 0:
+            sys.exit(f'画面文字识别失败：{(res.stderr or res.stdout).strip()}')
+        for line in res.stdout.splitlines():
             p, _, s = line.partition('\t')
             done[p] = s
     json.dump(done, open(cache, 'w', encoding='utf-8'), ensure_ascii=False)
@@ -211,6 +233,10 @@ def group(reads, end):
             topics[-1]['to'] = t + STEP / 2
         else:
             topics.append({'from': t - STEP / 2, 'to': t + STEP / 2, 'texts': [s]})
+    if not topics:
+        return [{'from': 0.0, 'to': end, 'topic': ''}] if end > 0 else []
+    if topics[0]['from'] > 0:
+        topics.insert(0, {'from': 0.0, 'to': topics[0]['from'], 'texts': ['']})
     out = []
     for i, tp in enumerate(topics):
         tp['to'] = topics[i + 1]['from'] if i + 1 < len(topics) else end
@@ -271,18 +297,51 @@ def write_md(live, topics, spans, path):
     open(path, 'w', encoding='utf-8').write('\n'.join(lines))
 
 
+def fingerprint(live):
+    """中间文件是照哪些录像做的：录像多了、少了、变了，就都重做。"""
+    def one(r):
+        try:
+            st = os.stat(os.path.join(live['recordDir'], r['name']))
+            return [r['name'], r['start'], st.st_size, int(st.st_mtime)]
+        except OSError:
+            return [r['name'], r['start'], 0, 0]
+    return json.dumps([live['start'], live['end'], list(BAND), STEP, [one(r) for r in live['recordings']]], ensure_ascii=False)
+
+
+def fresh_cache(out, mark):
+    """中间文件不是照现在这些录像做的，就清掉。"""
+    try:
+        with open(os.path.join(out, 'made-from.json'), encoding='utf-8') as f:
+            if f.read() == mark:
+                return
+    except OSError:
+        pass
+    for n in ('made-from.json', 'audio.wav', 'spans.json', 'transcript.json', 'ocr.json'):
+        if os.path.exists(os.path.join(out, n)):
+            os.remove(os.path.join(out, n))
+    shutil.rmtree(os.path.join(out, 'strips'), ignore_errors=True)
+
+
 def main():
     live = load_live(sys.argv[1] if len(sys.argv) > 1 else None)
     out = os.path.join(main_root(), '.local/live-clips', live['id'])
     os.makedirs(out, exist_ok=True)
     print(f"直播 {live['id']}，录像 {len(live['recordings'])} 段 → {out}", flush=True)
+    mark = fingerprint(live)
+    fresh_cache(out, mark)
     wav = os.path.join(out, 'audio.wav')
     spans_f = os.path.join(out, 'spans.json')
     if os.path.exists(wav) and os.path.exists(spans_f):
         spans = [tuple(s) for s in json.load(open(spans_f, encoding='utf-8'))]
     else:
-        spans = build_audio(live, wav)
+        spans, bad = build_audio(live, wav)
+        if bad:
+            print('这几段录像没读出来，先跳过：' + '、'.join(bad), flush=True)
         json.dump(spans, open(spans_f, 'w', encoding='utf-8'), ensure_ascii=False)
+        # 有没读出来的就不记指纹：下次重做
+        if not bad:
+            with open(os.path.join(out, 'made-from.json'), 'w', encoding='utf-8') as f:
+                f.write(mark)
     print('转写…', flush=True)
     segs = transcribe(wav, os.path.join(out, 'transcript'))
     print('读上屏话题…', flush=True)
@@ -296,4 +355,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except FileNotFoundError as e:
+        tool = os.path.basename(str(e.filename or ''))
+        sys.exit(f'没找到 {tool}，先装上' if tool in ('ffmpeg', 'ffprobe', 'whisper-cli', 'swift', 'node') else f'少了文件：{tool}')

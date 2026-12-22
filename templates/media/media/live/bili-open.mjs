@@ -120,25 +120,28 @@ export function createBiliOpen({
   appHeartbeatMs = 20000,
 } = {}) {
   let cfg = { accessKeyId: '', accessKeySecret: '', appId: 0, code: '' };
-  let loaded = false;
+  let loadPromise = null;
   let state = 'idle';   // idle | connecting | connected | error
   let error = '', gameId = '', roomId = '', anchor = '', connectedAt = 0;
   let ws = null, wsTimer = null, appTimer = null, seq = 1, stopping = false;
+  let run = 0;   // 每次开始、停止换一个号：等 B站回话时又停了、又重开了，回来的那一次作废
 
-  async function load() {
-    if (loaded) return cfg;
-    loaded = true;
-    if (!file) return cfg;
-    try {
-      const j = JSON.parse(await readFile(file, 'utf8'));
-      cfg = {
-        accessKeyId: String(j?.accessKeyId || '').trim(),
-        accessKeySecret: String(j?.accessKeySecret || '').trim(),
-        appId: Number.isFinite(Number(j?.appId)) && Number(j?.appId) > 0 ? Math.round(Number(j.appId)) : 0,
-        code: String(j?.code || '').trim(),
-      };
-    } catch { /* 还没建文件 */ }
-    return cfg;
+  function load() {
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      if (!file) return cfg;
+      try {
+        const j = JSON.parse(await readFile(file, 'utf8'));
+        cfg = {
+          accessKeyId: String(j?.accessKeyId || '').trim(),
+          accessKeySecret: String(j?.accessKeySecret || '').trim(),
+          appId: Number.isFinite(Number(j?.appId)) && Number(j?.appId) > 0 ? Math.round(Number(j.appId)) : 0,
+          code: String(j?.code || '').trim(),
+        };
+      } catch { /* 还没建文件 */ }
+      return cfg;
+    })();
+    return loadPromise;
   }
 
   async function save(patch = {}) {
@@ -154,7 +157,7 @@ export function createBiliOpen({
     cfg = next;
     if (file) {
       await mkdir(path.dirname(file), { recursive: true });
-      const tmp = `${file}.tmp`;
+      const tmp = `${file}.${randomUUID()}.tmp`;
       await writeFile(tmp, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
       await rename(tmp, file);
     }
@@ -179,7 +182,12 @@ export function createBiliOpen({
   async function post(endpoint, bodyObj) {
     const body = JSON.stringify(bodyObj);
     const headers = signHeaders({ accessKeyId: cfg.accessKeyId, accessKeySecret: cfg.accessKeySecret, body });
-    const r = await fetchImpl(`${API_HOST}${endpoint}`, { method: 'POST', headers, body, signal: AbortSignal.timeout(15000) });
+    let r;
+    try {
+      r = await fetchImpl(`${API_HOST}${endpoint}`, { method: 'POST', headers, body, signal: AbortSignal.timeout(15000) });
+    } catch (e) {
+      throw new Error(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? '连接 B站开放平台超时，请检查网络' : '连不上 B站开放平台，请检查网络');
+    }
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j.code !== 0) throw new Error(j.message || `B站开放平台返回 ${j.code ?? r.status}`);
     return j.data || {};
@@ -195,14 +203,20 @@ export function createBiliOpen({
     try { await post('/v2/app/end', { app_id: appId, game_id: id }); } catch { /* 结束失败忽略 */ }
   }
 
-  async function stop() {
-    stopping = true;
+  async function teardown() {
     clearTimers();
     const oldWs = ws, oldGame = gameId, oldApp = cfg.appId;
     ws = null; gameId = ''; connectedAt = 0;
     if (oldWs) { try { oldWs.close(); } catch { /* 忽略 */ } }
     await endGame(oldGame, oldApp);
-    state = 'idle'; error = '';
+  }
+
+  async function stop(reason = '') {
+    const my = ++run;
+    stopping = true;
+    await teardown();
+    if (my !== run) return status();   // 收尾的工夫又开始了，别把新的标成停了
+    state = 'idle'; error = reason;
     onStatus(status());
     return status();
   }
@@ -214,21 +228,26 @@ export function createBiliOpen({
     if (!cfg.code) throw new Error('请先填 B站主播身份码');
     if (!WebSocketImpl) throw new Error('当前环境不支持 WebSocket');
 
-    await stop();
+    const my = ++run, appId = cfg.appId;
+    stopping = true;
+    await teardown();
+    if (my !== run) return status();
     stopping = false;
     state = 'connecting'; error = '';
     onStatus(status());
 
     let data;
     try {
-      data = await post('/v2/app/start', { code: cfg.code, app_id: cfg.appId });
+      data = await post('/v2/app/start', { code: cfg.code, app_id: appId });
     } catch (e) {
+      if (my !== run) return status();
       state = 'error'; error = e.message;
       onStatus(status());
       throw e;
     }
 
     const gid = String(data.game_info?.game_id || '');
+    if (my !== run) { await endGame(gid, appId); return status(); }
     const wssLinks = data.websocket_info?.wss_link || [];
     const authBody = String(data.websocket_info?.auth_body || '');
     const anchorInfo = data.anchor_info || {};
@@ -272,7 +291,10 @@ export function createBiliOpen({
             }, wsHeartbeatMs);
             appTimer = setInterval(() => {
               if (ws !== sock || !gameId) return;
-              void post('/v2/app/heartbeat', { game_id: gameId }).catch(e => {
+              void post('/v2/app/heartbeat', { game_id: gameId }).then(() => {
+                if (ws === sock && error.startsWith('心跳失败')) { error = ''; onStatus(status()); }
+              }, e => {
+                if (ws !== sock) return;
                 error = `心跳失败：${e.message}`;
                 onStatus(status());
               });
@@ -288,8 +310,7 @@ export function createBiliOpen({
           let payload;
           try { payload = JSON.parse(pkt.body.toString('utf8')); } catch { continue; }
           if (payload.cmd === 'LIVE_OPEN_PLATFORM_INTERACTION_END') {
-            error = 'B站已结束本次开放平台推送';
-            void stop();
+            void stop('B站已结束本次开放平台推送');
             return;
           }
           const messages = parseEvent(payload);

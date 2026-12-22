@@ -2,7 +2,7 @@
 // 重做不成（改的那段已经没了）才以文件为准退回。用平台的无头浏览器，没有就跳过
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createStandaloneServer } from '../server.mjs';
@@ -71,6 +71,7 @@ test('剪辑页：文件在界面不知道时被改过，拖动这一步在新�
   } finally {
     await page.close();
     await app.close?.();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -122,5 +123,120 @@ test('剪辑页：拖到一半 Agent 占了工程，这一下照样拖完不缩�
   } finally {
     await page.close();
     await app.close?.();
+    await rm(dir, { recursive: true, force: true });
   }
+});
+
+// 一条字幕轨两段字的工程，开好剪辑页
+async function open(t, lines = ['甲', '乙']) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-keep-')), app = await createStandaloneServer({ dir, port: 0 }), base = `http://127.0.0.1:${app.port}`;
+  const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+  t.after(async () => { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true }); });
+  const doc = (await fetch(`${base}/api/health`).then(r => r.json())).doc, p = createProject({ name: '示例' });
+  const items = lines.map((text, i) => makeItem(p, { kind: 'text', start: i * 60, duration: 30, props: { text } }));
+  p.tracks.unshift({ id: 't9', type: 'text', name: '', role: 'captions', locked: false, hidden: false, muted: false, items, extra: {} });
+  await writeFile(doc, toOtioString(p));
+  const url = `${base}/vibecut/doc?path=${encodeURIComponent(doc)}`;
+  const outside = async op => {
+    const res = await fetch(url, { cache: 'no-store' }), next = apply(fromOtio(JSON.parse(await res.text())), op).project;
+    assert.equal((await fetch(url, { method: 'PUT', headers: { 'If-Match': res.headers.get('ETag') }, body: toOtioString(next) })).status, 200);
+  };
+  const texts = async () => fromOtio(JSON.parse(await readFile(doc, 'utf8'))).tracks.find(x => x.id === 't9').items.map(x => x.props.text);
+  await page.goto(`${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=zh`);
+  await page.waitForFunction(() => document.body.dataset.ready === '1');
+  return { dir, app, base, page, doc, ids: items.map(x => x.id), outside, texts };
+}
+const edit = (page, id, value) => page.evaluate(([i, v]) => { vibecut.act({ type: 'text', id: i, value: v }); }, [id, value]);
+
+test('剪辑页：存的路上又做了一步，撞上别人改过，两步都在新版本上重做，一步不丢', { skip }, async t => {
+  const { page, ids, outside, texts } = await open(t, ['甲', '乙', '丙']);
+  await page.evaluate(() => window.cupcatSleep());
+  await outside({ type: 'text', id: ids[2], value: '外改' });
+  let release, reached;
+  const held = new Promise(r => { release = r; }), sent = new Promise(r => { reached = r; });
+  await page.route('**/vibecut/doc**', async route => { if (route.request().method() !== 'PUT') return route.continue(); reached(); await held; await route.continue(); });
+  await edit(page, ids[0], '第一步');
+  await sent;
+  await edit(page, ids[1], '第二步');
+  release();
+  await page.evaluate(() => vibecut.saved());
+  await page.evaluate(() => vibecut.saved());
+  assert.deepEqual(await texts(), ['第一步', '第二步', '外改']);
+});
+
+test('剪辑页：断网时做的一步留着，连上后跟后面的一起在新版本上存上', { skip }, async t => {
+  const { page, ids, outside, texts } = await open(t, ['甲', '乙', '丙']);
+  await page.evaluate(() => window.cupcatSleep());
+  let down = true;
+  await page.route('**/vibecut/doc**', route => (down && route.request().method() === 'PUT' ? route.abort() : route.continue()));
+  await edit(page, ids[0], '断网时');
+  await page.evaluate(() => vibecut.saved());
+  await outside({ type: 'text', id: ids[2], value: '外改' });
+  down = false;
+  await edit(page, ids[1], '连上后');
+  await page.evaluate(() => vibecut.saved());
+  await page.evaluate(() => vibecut.saved());
+  assert.deepEqual(await texts(), ['断网时', '连上后', '外改']);
+});
+
+test('剪辑页：正在字幕框里打字时 Agent 占了工程，写的字留着，解锁后存上', { skip }, async t => {
+  const { hold } = await import('../engine/store.mjs');
+  const { page, doc, ids, texts } = await open(t);
+  await page.click('#side-tabs [data-tab="subs"]');
+  const box = page.locator(`.sub-text[data-id="${ids[0]}"]`);
+  await box.click();
+  await box.fill('写到一半');
+  const lease = await hold(doc, 'agent', { lease: 600, renew: 150, grace: 50, what: '换配图' });
+  await page.waitForFunction(() => vibecut.locked);
+  assert.equal(await page.evaluate(() => document.activeElement?.matches('textarea') || false), false, '锁着时不能接着打');
+  assert.equal(await box.inputValue(), '写到一半');
+  assert.deepEqual(await texts(), ['甲', '乙'], '锁着时不写');
+  const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.status() === 200);
+  await lease.release();
+  await saved;
+  assert.deepEqual(await texts(), ['写到一半', '乙']);
+});
+
+test('剪辑页：发布页改完标题马上切走再切回，标题不退回旧的；再动标签也不带旧标题', { skip }, async t => {
+  const { page, dir } = await open(t);
+  await mkdir(path.join(dir, 'project'), { recursive: true });
+  const list = path.join(dir, 'project', 'deliverables.json');
+  await writeFile(list, JSON.stringify({ copy: [{ name: '标题', text: '旧标题' }], tags: ['一', '二'] }));
+  await page.click('#side-tabs [data-tab="publish"]');
+  await page.waitForSelector('.pub-title');
+  let release;
+  const held = new Promise(r => { release = r; });
+  const bodies = [];
+  await page.route('**/vibecut/deliver**', async route => { if (route.request().method() === 'PUT') { bodies.push(JSON.parse(route.request().postData())); await held; } await route.continue(); });
+  await page.fill('.pub-title', '新标题');
+  await page.press('.pub-title', 'Enter');
+  await page.click('#side-tabs [data-tab="media"]');
+  await page.click('#side-tabs [data-tab="publish"]');
+  release();
+  await page.waitForFunction(() => document.querySelector('#publish .pub-title')?.value === '新标题');
+  assert.deepEqual(bodies, [{ title: '新标题' }]);
+});
+
+test('剪辑页：拖素材时工程被改，松手后拖影收掉；工程文件读不懂时说一声、给重试，不一直转圈', { skip }, async t => {
+  const { page, base, doc, ids, outside, dir } = await open(t);
+  const p = fromOtio(JSON.parse(await readFile(doc, 'utf8')));
+  p.media.m1 = { name: '图', url: `file://${path.join(dir, 'a.png')}`, duration: 0, video: true, width: 100, height: 100 };
+  await writeFile(doc, toOtioString(p));
+  await page.reload();
+  await page.waitForFunction(() => document.body.dataset.ready === '1');
+  await page.click('#side-tabs [data-tab="media"]');
+  const tile = await page.locator('#media-list .tile, #media-list [class*="tile"]').first().boundingBox();
+  await page.mouse.move(tile.x + 20, tile.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(tile.x + 60, tile.y + 60);
+  await page.waitForSelector('.ghost');
+  await outside({ type: 'text', id: ids[0], value: '外改' });
+  await page.waitForFunction(id => vibecut.project.tracks.flatMap(t => t.items).find(x => x.id === id).props.text === '外改', ids[0]);
+  await page.mouse.up();
+  assert.equal(await page.locator('.ghost').count(), 0);
+  await writeFile(doc, '{写坏了');
+  await page.goto(`${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=zh`);
+  await page.waitForFunction(() => /工程文件读不懂/.test(document.body.textContent));
+  assert.equal(await page.locator('.cb-loading:visible').count(), 0);
+  assert.equal(await page.locator('.boot-retry').count(), 1);
 });

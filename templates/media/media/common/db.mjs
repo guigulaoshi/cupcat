@@ -76,17 +76,22 @@ export function ingest(records, { db = storeDb(), python = 'python3', script = S
 // 不等的话当场报「database is locked」，读成默认值，之后对它的改动也不让存
 function open(db) {
   const d = new DatabaseSync(db, { readOnly: true });
-  d.exec('PRAGMA busy_timeout = 5000');
-  const v = d.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()?.value;
-  if (Number(v) !== SCHEMA_VERSION) { d.close(); throw new Error(`自媒体数据库的 schema 版本是 ${v}，这里只认 ${SCHEMA_VERSION}`); }
-  return d;
+  try {
+    d.exec('PRAGMA busy_timeout = 5000');
+    const v = d.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()?.value;
+    if (Number(v) !== SCHEMA_VERSION) throw new Error(`自媒体数据库的 schema 版本是 ${v}，这里只认 ${SCHEMA_VERSION}`);
+    return d;
+  } catch (e) {
+    try { d.close(); } catch {}
+    throw e;
+  }
 }
 const sources = Object.values(SOURCE);
 const inSources = `(${sources.map(() => '?').join(',')})`;
 
 // 读出这里存过的全部视频和每个指标的最新值，给页面和认视频用：{ 平台: { 编号: 视频 } }
 export function readVideos({ db = storeDb() } = {}) {
-  let d; try { d = open(db); } catch (e) { if (/no such table|unable to open|SQLITE_CANTOPEN/.test(e.message)) return {}; throw e; }
+  let d; try { d = open(db); } catch (e) { if (absent(db, e)) return {}; throw e; }
   try {
     const out = {}, byKey = new Map();
     for (const row of d.prepare(`SELECT a.platform AS source, p.external_id, p.title, p.body, p.published_at, p.metadata_json, p.last_seen_at FROM posts p JOIN accounts a ON a.id = p.account_id WHERE p.kind = 'video' AND a.platform IN ${inSources} AND p.metadata_json LIKE '%"cupcat_id"%'`).all(...sources)) {
@@ -127,9 +132,9 @@ export function readState({ db = storeDb(), namespace, key, fallback = null }) {
 export const stateRecord = (namespace, key, value) => ({ record_type: 'state', namespace, key, value });
 
 // 发布、备份、清理记录（库里 work_log，挂在作品 works 下）和发版、搬家记录（app_records），一件事一行：按项目、种类读，从旧到新；没给项目就是全部
-export function readVideoRecords({ db = storeDb(), project = null, projects = null, kind = null } = {}) {
+export function readVideoRecords({ db = storeDb(), project = null, projects = null, kind = null, strict = false } = {}) {
   if (projects?.length === 0) return [];
-  let d; try { d = open(db); } catch { return []; }
+  let d; try { d = open(db); } catch (error) { if (strict) throw error; return []; }
   try {
     const where = [], args = [];
     if (projects) { where.push(`project IN (${projects.map(() => '?').join(', ')})`); args.push(...projects); }
@@ -137,14 +142,15 @@ export function readVideoRecords({ db = storeDb(), project = null, projects = nu
     if (kind) { where.push('kind = ?'); args.push(kind); }
     const rows = d.prepare(`SELECT * FROM (SELECT l.id, w.name AS project, l.kind, l.target, l.status, l.title, l.url, l.scheduled_at, l.message, l.data_json, l.recorded_at FROM work_log l JOIN works w ON w.id = l.work_id UNION ALL SELECT id, name, kind, target, status, title, url, NULL, message, data_json, recorded_at FROM app_records)${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY recorded_at, id`).all(...args);
     return rows.map(({ data_json, ...r }) => ({ ...r, data: data_json ? JSON.parse(data_json) : null }));
-  } catch { return []; } finally { d.close(); }
+  } catch (error) { if (strict) throw error; return []; } finally { d.close(); }
 }
 // 每个平台 / 目的地最新的那一行（状态是 note 的只是一段说明，不算状态）
 export const latestByTarget = rows => [...rows.filter(r => r.status !== 'note').reduce((m, r) => m.set(`${r.kind}|${r.target}`, r), new Map()).values()];
 
 // 同一个视频在各平台的对照：一组是一支作品（works.group_key 是组号，就是组里第一条的编号），组里是挂在它下面的帖子；库里还没有就是 null
-export function readGroupsDb({ db = storeDb() } = {}) {
-  let d; try { d = open(db); } catch { return null; }
+// strict：库在、但这会儿读不出来就抛错（要拿它改写对照表的用这个，免得当成空的写回去）
+export function readGroupsDb({ db = storeDb(), strict = false } = {}) {
+  let d; try { d = open(db); } catch (error) { if (strict && !absent(db, error)) throw error; return null; }
   try {
     const rows = d.prepare(`SELECT w.id, w.group_key, a.platform, p.external_id, p.metadata_json FROM works w JOIN posts p ON p.work_id = w.id JOIN accounts a ON a.id = p.account_id WHERE w.group_key IS NOT NULL AND a.platform IN ${inSources} ORDER BY w.id, p.id`).all(...sources);
     if (!rows.length) return null;
@@ -155,7 +161,7 @@ export function readGroupsDb({ db = storeDb() } = {}) {
       byGroup.get(r.id).ids.push(id);
     }
     return [...byGroup.values()].map(g => [...g.ids.filter(id => id === g.key), ...g.ids.filter(id => id !== g.key)]);
-  } catch { return null; } finally { d.close(); }
+  } catch (error) { if (strict && !absent(db, error)) throw error; return null; } finally { d.close(); }
 }
 
 // 读平台后台的每一次结果（库里 platform_reads）：{ 平台: [读数…] }，每个平台最近 keep 次，从旧到新

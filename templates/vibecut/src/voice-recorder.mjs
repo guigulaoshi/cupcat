@@ -1,11 +1,12 @@
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readFile, mkdir, open, rename, readdir, stat, lstat, access, writeFile } from 'node:fs/promises';
+import { readFile, mkdir, open, rename, readdir, stat, lstat, access, writeFile, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { createScriptFiles, scriptRev } from './script-file.mjs';
 
 const web = fileURLToPath(new URL('../web/recorder/', import.meta.url));
 const mimeExt = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'video/webm': 'webm', 'video/mp4': 'mp4' };
@@ -34,7 +35,7 @@ function run(binary, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', err = '';
     child.stdout.on('data', chunk => { out += chunk; }); child.stderr.on('data', chunk => { err = (err + chunk).slice(-4000); });
-    child.on('error', reject); child.on('close', code => code === 0 ? resolve(out) : reject(new Error(`音频处理失败：${err.trim()}`)));
+    child.on('error', reject); child.on('close', code => { if (code === 0) resolve(out); else { console.error(`录音处理出错：${err.trim()}`); reject(fault('这段录音处理不了', 422)); } });
   });
 }
 export async function analyseAudio(file) {
@@ -50,7 +51,11 @@ export async function analyseAudio(file) {
       }
       tail = Buffer.from(data.subarray(usable));
     });
-    child.on('error', reject); child.on('close', code => code === 0 && samples ? resolve() : reject(fault(`没有可解码的音频，录音草稿已保留。${err}`, 422)));
+    child.on('error', reject); child.on('close', code => {
+      if (code === 0 && samples) return resolve();
+      if (err.trim()) console.error(`录音解不开：${err.trim()}`);
+      reject(fault('没有录到能放的声音，录音草稿已保留', 422));
+    });
   });
   if (inBin) peaks.push(Number(peak.toFixed(5)));
   const probe = JSON.parse(await run(process.env.FFPROBE || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'json', file]));
@@ -63,7 +68,7 @@ async function remux(input, output, ext, video = false) {
   await run(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-nostdin', '-y', '-i', input, ...maps, ...flags, output]);
 }
 function timestamp() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date()).replaceAll(':', '-').replace(' ', '-');
+  return new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(new Date()).replaceAll(':', '-').replace(' ', '-');
 }
 // 谁能把录音室嵌进来：正在跑的剪辑工作台，加上 CatBox 本身（右栏「录像」页直接嵌它；普通浏览器里打开 CatBox 也要能嵌）。只认本机 http
 export function recorderEmbedOrigins({ workbench = '', catboxPort, catboxApi } = {}) {
@@ -87,7 +92,7 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
   let root = path.resolve(projectDir), listing;
   const jobs = new Map();
   const layouts = () => ({ sources: path.join(root, 'sources'), meta: path.join(root, 'project/recordings'), cache: path.join(root, 'project/.cache/recording'), trash: path.join(root, 'project/recordings/.trash') });
-  const scriptSeq = new Map();
+  const scripts = createScriptFiles();
   const serial = (key, task) => {
     const result = (jobs.get(key) || Promise.resolve()).catch(() => {}).then(task); jobs.set(key, result);
     result.finally(() => { if (jobs.get(key) === result) jobs.delete(key); }).catch(() => {}); return result;
@@ -104,7 +109,12 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
   const publicSession = s => ({ id: s.id, name: s.name, created: s.created, nextIndex: s.nextIndex });
   const draftList = async () => {
     const dir = path.join(layouts().cache, 'sessions'); if (!await exists(dir)) return []; const list = [];
-    for (const id of await readdir(dir)) { if (!/^[a-z0-9-]{16,64}$/i.test(id)) continue; const s = await session(id); if (!s.finished) list.push(publicSession(s)); }
+    for (const id of await readdir(dir)) {
+      if (!/^[a-z0-9-]{16,64}$/i.test(id)) continue;
+      let s;
+      try { s = await session(id); } catch { continue; }
+      if (!s.finished) list.push(publicSession(s));
+    }
     return list;
   };
   const readRecord = async id => {
@@ -126,10 +136,17 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
         if (!info) {
           // Repair older containers once; retain their original bytes in project cache.
           const id = digest(name).slice(0, 24), ext = path.extname(name).slice(1), fixed = path.join(l.cache, `${id}-fixed.${ext}`);
-          await remux(source, fixed, ext, isVideo(name)); const waveform = await analyseAudio(fixed), original = path.join(l.cache, 'originals', name);
-          await mkdir(path.dirname(original), { recursive: true }); if (!await exists(original)) await rename(source, original); await rename(fixed, source);
-          const details = await stat(source); info = { id, name, created: details.mtime.toISOString(), bytes: details.size, video: isVideo(name), ...waveform };
-          await atomicJson(path.join(l.meta, `${id}.json`), info);
+          try {
+            const origStat = await stat(source);
+            await remux(source, fixed, ext, isVideo(name)); const waveform = await analyseAudio(fixed), original = path.join(l.cache, 'originals', name);
+            await mkdir(path.dirname(original), { recursive: true }); if (!await exists(original)) await rename(source, original); await rename(fixed, source);
+            const details = await stat(source); info = { id, name, created: origStat.mtime.toISOString(), bytes: details.size, video: isVideo(name), ...waveform };
+            await atomicJson(path.join(l.meta, `${id}.json`), info);
+          } catch (e) {
+            await unlink(fixed).catch(() => {});
+            console.error(`跳过无法读取的录音 ${name}：${e.message}`);
+            continue;
+          }
         }
         list.push(info);
       }
@@ -162,25 +179,24 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
       if (req.method === 'GET' && url.pathname === '/api/context') return reply(200, { project: path.basename(root), projectDir: root, version: 3 });
       if (req.method === 'POST' && url.pathname === '/api/context') {
         const data = JSON.parse((await body(req, 16384)).toString()); if (jobs.size || (await draftList()).length) throw fault('还有未保存的录音，请先保存或删除草稿再切换作品', 409);
-        if (!path.isAbsolute(data.projectDir)) throw fault('作品目录无效'); root = path.resolve(data.projectDir); await prepare(); return reply(200, { project: path.basename(root) });
+        if (!path.isAbsolute(data.projectDir)) throw fault('作品目录无效');
+        const prevRoot = root;
+        root = path.resolve(data.projectDir);
+        try { await prepare(); } catch (e) { root = prevRoot; throw e; }
+        return reply(200, { project: path.basename(root) });
       }
       if (req.method === 'GET' && url.pathname === '/api/script') {
         // 原样给（不修剪），提词器改完整份写回去；太长的只给前面一段，标 partial，提词器就不让改，免得写回去把后面截掉
-        for (const rel of SCRIPTS) { const text = await readFile(path.join(root, rel), 'utf8').catch(() => ''); if (text.trim()) return reply(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel }); }
-        return reply(200, { text: '', from: '' });
+        for (const rel of SCRIPTS) { const text = await readFile(path.join(root, rel), 'utf8').catch(() => ''); if (text.trim()) return reply(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) }); }
+        return reply(200, { text: '', from: '', rev: '' });
       }
-      // 提词器里改了稿子：存回读出来的那个文件（不是这几个之一就存 project/文案.txt）；按 seq 只认更新的，旧的晚到不盖新的
+      // 提词器里改了稿子：存回读出来的那个文件（不是这几个之一就存 project/文案.txt）；稿子在别处改过的不盖，回 409 让人选（script-file.mjs）
       if (req.method === 'POST' && url.pathname === '/api/script') {
-        const { text, from, seq } = JSON.parse((await body(req, 4 * SCRIPT_MAX + 4096)).toString());
+        const { text, from, seq, base, by } = JSON.parse((await body(req, 4 * SCRIPT_MAX + 4096)).toString());
         if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) throw fault('稿子无效');
         const rel = SCRIPTS.includes(from) ? from : SCRIPTS[0], file = path.join(root, rel);
-        return reply(200, await serial('script', async () => {
-          if (seq < (scriptSeq.get(file) || 0)) return { ok: true, from: rel, stale: true, seq: scriptSeq.get(file) };
-          scriptSeq.set(file, seq);
-          await mkdir(path.dirname(file), { recursive: true });
-          const temp = `${file}.${randomUUID()}.tmp`; await writeFile(temp, text); await rename(temp, file);
-          return { ok: true, from: rel };
-        }));
+        const got = await serial('script', () => scripts.save(file, { text, base: String(base || ''), by: String(by || ''), seq }));
+        return reply(got.conflict ? 409 : 200, { ...got, from: rel });
       }
       if (req.method === 'GET' && url.pathname === '/api/recordings') return reply(200, { recordings: await listRecords() });
       if (req.method === 'GET' && url.pathname === '/api/sessions') return reply(200, { sessions: await draftList() });
@@ -249,7 +265,11 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
       const asset = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/loading.svg': 'loading.svg' }[url.pathname]; if (req.method !== 'GET' || !asset) throw fault('找不到页面', 404);
       const type = asset.endsWith('.html') ? 'text/html' : asset.endsWith('.js') ? 'text/javascript' : asset.endsWith('.svg') ? 'image/svg+xml' : 'text/css';
       res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'Permissions-Policy': 'microphone=(self), camera=(self)', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors ${frameAncestors}` }); res.end(await readFile(path.join(webDir, asset)));
-    } catch (error) { if (!res.headersSent) reply(error.status || 500, { error: error.message }); else res.destroy(); }
+    } catch (error) {
+      // 自己抛的带 status，话是写给人看的；别的只进日志
+      if (!error.status) console.error('录音室出错：', error);
+      if (!res.headersSent) reply(error.status || 500, { error: error.status ? error.message : '没做成，稍后再试' }); else res.destroy();
+    }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); }); return server;
 }

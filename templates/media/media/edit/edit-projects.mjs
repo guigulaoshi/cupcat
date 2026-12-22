@@ -1,17 +1,17 @@
 // 剪辑页左栏的那张清单，和每一条对应的目录、对话、小图、审片页。终端服务（term/term-server.mjs）来这里问“这一条在哪个目录、开起来打什么命令”。
 // 清单列什么：构思阶段在别的 Agent 里做，开始剪了才上这张清单，所以只列正在剪的和已经发布的；
 // 已经发布的列全部历史，但不一次都读进来，滑到底再读下一页。
-// - 正在剪的（编号 p:项目名）：仓库主目录 videos/ 下有音视频素材的目录、CatBox 新建的项目（有 .catbox/ 和 project/），和在这里「新开」的。只有文稿、草图的目录还在想法阶段，不列。
+// - 本地项目（编号 p:相对于 videos/ 的路径）：有音视频素材、从 CatBox 新建或在剪辑页新开的项目。
 // - 已经发布的（编号 v:…）：发布记录那一页用的同一份数据（accounts.mjs 的 calendar，一个视频一条，各平台合在一起，定时的也在）。
 //   发布完本地删掉了也在这里，只剩这条索引。标题对得上一个正在剪的项目的，并到那个项目上，不重复列。
 // 先是正在剪的（最近动过的在上），再是已经发布的（新的在上），一页一页给。
 // 每一条接哪段对话：在 Claude 应用的会话里找做这个视频的那一段（会话清单在 ~/Library/Application Support/Claude/claude-code-sessions/，只读；
 // 不是公开接口，应用升级后字段可能变），找到就在终端里接着它聊；找不到，正在剪的就在项目目录里用设置里选的 Agent 开。
-import { ingest, latestByTarget, readState, readVideoRecords, stateRecord } from '../common/db.mjs';
+import { ingest, readState, readVideoRecords, stateRecord } from '../common/db.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, copyFile, mkdir, readdir, readFile, realpath, rename, stat, symlink, unlink } from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
+import { access, copyFile, link, mkdir, readdir, readFile, realpath, rename, stat, symlink, unlink } from 'node:fs/promises';
+import { constants, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -19,8 +19,9 @@ import path from 'node:path';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
 import { sizeOf } from '../common/disk.mjs';
-import { findMainRoot, idOk, nameOk, nestedVideoDirs } from '../common/paths.mjs';
+import { findMainRoot, idOk, nameOk, nestedVideoDirs, projectKeyFromDir, projectKeyOk } from '../common/paths.mjs';
 import { cleanPlan } from '../../../vibecut/engine/serve.mjs';
+import { publicationIndex, publicationManifest, publicationState } from '../common/video-publication.mjs';
 import { LOADING_CSS, loading } from '../common/loading.mjs';
 import { handoffPrompt } from '../platform/agent/handoff.mjs';
 
@@ -45,7 +46,7 @@ export function matchProject(title, names) {
 const IMAGE = /\.(jpe?g|png|webp)$/i, VIDEO = /\.(mp4|mov|m4v)$/i, MEDIA = /\.(mp4|mov|m4v|wav|m4a|mp3|aac|webm)$/i;
 const mtime = async p => { try { return (await stat(p)).mtimeMs; } catch { return 0; } };
 const names = async dir => { try { return (await readdir(dir)).filter(n => !n.startsWith('.')).sort(); } catch { return []; } };
-// 这个目录里有没有音视频素材（原片、待审、成片三个目录里看，连同它们下一层的子文件夹，如 sources/回转寿司/）：有才算开剪了
+// 这个目录里有没有音视频素材（原片、待审、成片三个目录里看，连同它们下一层的子文件夹，如 sources/示例/）：有才算开剪了
 async function hasMedia(dir) {
   for (const sub of ['sources', 'drafts', 'final']) {
     const top = path.join(dir, sub), list = await names(top);
@@ -84,18 +85,34 @@ const BUSY_MS = 120000;
 export const PAGE = 30, PAGE_MAX = 200;
 // 手机上传一个文件最大多少（录屏、原片都可能很大）
 const UPLOAD_MAX = 8 * 1024 ** 3;
+// 半截文件的名字；断电、服务被重启留下的，过了这么久没动过就清掉
+const PART = '.上传中-', PART_OLD = 600000;
 const stamp = () => new Date().toLocaleString('sv-SE', { hour12: false }).replace(/[-: ]/g, '').replace(/^(\d{8})(\d{6}).*/, '$1-$2');
-// 目录里没有重名的那个文件名：重名就在扩展名前面加 -2、-3……
-async function freeName(dir, name) {
+// 原子占一个目录里没有重名的文件名并把 src 移进去：重名就在扩展名前面加 -2、-3……
+async function moveFree(src, dir, name) {
   const ext = path.extname(name), base = name.slice(0, name.length - ext.length);
-  for (let i = 1; ; i++) { const file = path.join(dir, i === 1 ? name : `${base}-${i}${ext}`); try { await access(file); } catch { return file; } }
+  for (let i = 1; ; i++) {
+    const file = path.join(dir, i === 1 ? name : `${base}-${i}${ext}`);
+    try {
+      try { await link(src, file); }
+      catch (e) {
+        if (!['EXDEV', 'ENOTSUP', 'EPERM'].includes(e.code)) throw e;
+        await copyFile(src, file, constants.COPYFILE_EXCL);
+      }
+      await unlink(src).catch(() => {});
+      return file;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+  }
 }
 
 export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFile, ownFile, db = null, fetchImpl = fetch, sendFile, ffmpeg = 'ffmpeg',
   catboxUrl = process.env.CATBOX_URL || 'http://127.0.0.1:4500',
   desktopDir = process.env.CUPCAT_DESKTOP_DIR || path.join(homedir(), 'Library/Application Support/Claude/claude-code-sessions'),
-  transcriptRoot = path.join(homedir(), '.claude/projects'), trashDir = path.join(homedir(), '.Trash'), agentShell = async () => ({ start: '', resume: '' }), published = async () => [], now = () => Date.now(), contexts = null } = {}) {
+  transcriptRoot = path.join(homedir(), '.claude/projects'), trashDir = path.join(homedir(), '.Trash'), agentShell = async () => ({ start: '', resume: '' }), published = async () => [], now = () => Date.now(), contexts = null, uploadIdle = 120000 } = {}) {
   const videos = path.join(mainRoot, 'videos');
+  const uploads = new Map();   // 手机给每次上传编的号 → { stop } 正在传；{ file } 刚传完（十分钟内还能说不要）
   const isDir = d => stat(d).then(i => i.isDirectory(), () => false);
   // 项目目录：第一层的就是 videos/<名字>，下级视频对话记着相对 videos/ 的路径（rel）
   const homeOf = x => path.join(videos, x.rel || x.project);
@@ -111,6 +128,9 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     else if (ownFile) await writeJson(ownFile, { own: list });
   }
 
+  let ownQueue = Promise.resolve();
+  const changeOwn = change => (ownQueue = ownQueue.catch(() => {}).then(async () => { const list = await readOwn(), next = change(list); if (next !== list) await saveOwn(next); }));
+
   // —— 清单 ——
   // 正在剪的：videos/ 下有音视频素材的目录、CatBox 新建的项目（带 .catbox/ 和 project/），加上在这里新开的（刚建、还没素材的也算）
   async function editing() {
@@ -120,124 +140,99 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       const dir = path.join(videos, name);
       const fromBox = (await isDir(path.join(dir, '.catbox'))) && (await isDir(path.join(dir, 'project')));
       if (!own.has(name) && !fromBox && !(await hasMedia(dir))) continue;
-      const chatName = fromBox ? String((await readJson(path.join(dir, '.catbox', 'chat.json'), {}))?.name || '').trim() : '';
+      const chat = fromBox ? await readJson(path.join(dir, '.catbox', 'chat.json'), {}).catch(() => ({})) : {}, chatName = String(chat?.name || '').trim();
       const at = Math.max(own.get(name) || 0, ...await Promise.all([dir, ...['sources', 'drafts', 'project', 'final'].map(s => path.join(dir, s))].map(mtime)));
-      out.push({ id: `p:${name}`, title: name, project: name, ...(chatName && chatName !== name ? { chatName } : {}), at: Math.round(at), local: true });
+      out.push({ id: `p:${name}`, title: name, project: name, ...(chatName && chatName !== name ? { chatName } : {}), chatId: String(chat?.id || ''), at: Math.round(at), local: true });
     }
-    // 视频对话下面再挂的下级视频对话：编号还是 p:<目录名>，跟上面重名的让给上面那条
+    // 下级视频按完整项目路径区分，同名作品各自保留。
     for (const n of await nestedVideoDirs(videos)) {
-      if (out.some(x => x.id === `p:${n.name}`)) continue;
       const at = Math.max(...await Promise.all([n.dir, ...['sources', 'drafts', 'project', 'final'].map(s => path.join(n.dir, s))].map(mtime)));
-      out.push({ id: `p:${n.name}`, title: n.name, project: n.name, rel: n.rel, ...(n.chatName && n.chatName !== n.name ? { chatName: n.chatName } : {}), at: Math.round(at), local: true });
+      const key = projectKeyFromDir(videos, n.dir);
+      out.push({ id: `p:${key}`, title: n.name, project: n.name, rel: n.rel, ...(n.chatName && n.chatName !== n.name ? { chatName: n.chatName } : {}), chatId: n.chatId, at: Math.round(at), local: true });
     }
     return out.sort((a, b) => b.at - a.at);
   }
-  // 本地还在的项目发没发布过：库里有它的发布记录（work_log，kind = publish）就是发了。
-  // 顺手把记录里写的各平台标题收上来（title 一栏，和 data 里凡是名字带 title 的字符串），拿去和发布数据里的标题对，对上的那条就是它。
   const records = () => (db ? readVideoRecords({ db, kind: 'publish' }) : []);
-  // 这个平台不用再管了：已定时、已发出去、交上去了，或者不发、撤了、删了（Agent 记的状态常带后缀，按开头和关键词认）
-  const SETTLED = /schedul|publish|public|submitted|live_verified|^done$|not_requested|cancel|delet|discard/;
-  // 卡着、等用户点的不算（form_ready_schedule_blocked_… 这种字里带 schedul 也不算）
-  const OPEN = /block|form_ready|awaiting|needs_user/;
-  // 排好的发布（管理的日历要）：本地项目交付清单里 plan 定了时刻、还没过去一小时，计划的平台里还有没定时也没发的那几个。
-  // 计划的平台都定时或发了，日历上就是各平台读回来的那几条，不再列计划。只看剪辑清单里列着的项目（点日历那条要打得开）
+  const withManifests = items => Promise.all(items.map(async x => ({
+    ...x, key: x.id.slice(2), name: x.project, manifest: await publicationManifest(homeOf(x)),
+  })));
   async function plans(at = now()) {
-    const out = [], rows = records();
-    for (const x of await editing()) {
-      const name = x.project;
-      let m;
-      try { m = JSON.parse(await readFile(path.join(homeOf(x), 'project', 'deliverables.json'), 'utf8')) || {}; } catch { continue; }
-      const plan = cleanPlan(m.plan), when = Date.parse(plan.at);
-      if (!m.plan || !Number.isFinite(when) || when < at - 3600e3) continue;
-      const done = new Set(latestByTarget(rows.filter(r => r.project === name)).filter(r => !OPEN.test(r.status || '') && SETTLED.test(r.status || '')).map(r => r.target));
-      const left = plan.platforms.filter(p => !done.has(p));
-      if (!left.length) continue;
-      const title = (Array.isArray(m.copy) ? m.copy : []).find(c => c?.name === '标题')?.text?.trim() || name;
-      out.push({ id: `p:${name}`, project: name, at: when, title, platforms: left });
+    const projects = await withManifests(await editing());
+    const { rows } = publicationIndex(projects, records());
+    const out = [];
+    for (const x of projects) {
+      const plan = cleanPlan(x.manifest.plan), when = Date.parse(plan.at);
+      if (!Number.isFinite(when) || when < at - 3600e3) continue;
+      const state = publicationState(rows.get(x.key), x.manifest, at);
+      const platforms = plan.platforms.filter(p => !state.settled.has(p));
+      if (platforms.length) out.push({ id: x.id, project: x.key, at: when, title: state.titles[0] || x.project, platforms });
     }
     return out;
-  }
-  function record(rows) {
-    if (!rows?.length) return null;
-    const titles = new Set(), times = [];
-    // 定时发布：scheduled_at、data 里 schedule 下面写的绝对时间（带 Z 或时区偏移的 ISO）；各平台最新一行是 scheduled 就算已预定
-    const walk = (v, depth, under, only) => { if (!v || typeof v !== 'object' || depth > 3) return; for (const [k, x] of Object.entries(v)) { if (typeof x === 'string') { if (/title/i.test(k) && x.trim()) titles.add(x.trim().slice(0, 120)); if (!only && (under || /schedul/i.test(k)) && /^\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)$/.test(x.trim())) times.push(Date.parse(x.trim())); } else walk(x, depth + 1, under || /schedul/i.test(k), only); } };
-    // 标题全收；定的时间、状态看各平台最新的那一行（改过期的以后写的为准）
-    const latest = latestByTarget(rows);
-    for (const r of rows) { if (r.title) titles.add(r.title.slice(0, 120)); if (!latest.includes(r)) walk(r.data, 0, false, true); }
-    for (const r of latest) { if (r.scheduled_at) times.push(Date.parse(r.scheduled_at)); walk(r.data, 0, false); }
-    // 定时稿到点了：平台按时发出去，这个平台就算发出去了（发出时刻取定的时间）
-    const dueAt = r => (/^scheduled/.test(r.status || '') && Date.parse(r.scheduled_at || '') <= now() ? Date.parse(r.scheduled_at) : 0);
-    const shown = r => (SHOWN.test(r.status || '') && !OPEN.test(r.status || '')) || !!dueAt(r);
-    const scheduled = latest.some(r => r.status === 'scheduled' && !dueAt(r));
-    const when = times.filter(Number.isFinite).sort((x, y) => x - y).at(-1) || 0;
-    // 各平台最新一行都已经公开了（不发、撤了的不算数，但至少有一个真发出去的），哪个平台发出去了、最后一个在几时
-    const gone = latest.filter(shown);
-    const out = gone.length && latest.every(r => !OPEN.test(r.status || '') && (shown(r) || DROPPED.test(r.status || ''))) ? { out: new Set(gone.map(r => r.target)), outAt: Math.max(...gone.map(r => dueAt(r) || Date.parse(r.recorded_at) || 0)) } : {};
-    return { titles: [...titles], scheduled, when, ...out };
-  }
-  // 发出去了：公开、发布（定时的不算）；不发、撤了、删了：这个平台不用再管
-  const SHOWN = /^(?!.*schedul).*(publish|public|live_verified|^done$)/;
-  const DROPPED = /not_requested|cancel|delet|discard/;
-  // 本地项目全发完了：发布记录里各平台都公开了，交付清单 plan 里排了平台的，这几个平台也都在里面
-  async function allOut(x) {
-    const r = x.record;
-    if (!r?.out || x.scheduled) return false;
-    let plan = [];
-    try { plan = cleanPlan((JSON.parse(await readFile(path.join(homeOf(x), 'project', 'deliverables.json'), 'utf8')) || {}).plan).platforms; } catch { plan = []; }
-    return plan.every(p => r.out.has(p));
   }
   // 整张清单（半分钟里不重算）：正在剪的在前，已经发布的在后。
   // 本地还留着的项目：发布记录里该发的平台都公开了就算已经发布（本地目录照旧能打开），不然算正在做；本地内容按规矩删掉以后，它只剩发布数据里那一条。
   // 发布数据里和本地项目对得上的那一条（按项目名、或者发布记录里写的标题对）不再单列。
-  let whole = { at: 0, list: [] };
+  let whole = { at: 0, list: [] }, wholeGen = 0;
+  const invalidateWhole = () => { wholeGen++; whole = { at: 0, list: [] }; };
   async function all() {
-    if (now() - whole.at < 30000 && whole.list.length) return whole.list;
-    const local = await editing(), byProject = new Map();
-    for (const r of records()) { if (!byProject.has(r.project)) byProject.set(r.project, []); byProject.get(r.project).push(r); }
-    for (const x of local) x.record = record(byProject.get(x.project));
-    // 本地已经按备份规矩清掉、但发布记录里定的时间还没到的：也算已预定（平台数据里读不到还没发出去的定时稿）
-    for (const [name, rows] of byProject) {
-      if (!nameOk(name) || local.some(x => x.project === name)) continue;
-      const r = record(rows);
-      if (r?.when > now()) local.push({ id: `v:${createHash('sha1').update(`record\n${name}`).digest('hex').slice(0, 12)}`, title: name, project: name, at: Math.round(r.when), local: false, record: r });
+    const clock = now();
+    const dbStamp = db ? (await Promise.all([mtime(db), mtime(db + '-wal')])).join(':') : '';
+    if (clock < whole.until && whole.dbStamp === dbStamp && whole.list.length) return whole.list;
+    const gen = wholeGen;
+    const local = await withManifests(await editing());
+    const { rows, unmatched } = publicationIndex(local, records());
+    for (const x of local) x.state = publicationState(rows.get(x.key), x.manifest, clock);
+    // 只有发布记录的定时稿留在剪辑清单里，CatBox 对话树只挂实际目录。
+    for (const [key, entries] of unmatched) {
+      if (!projectKeyOk(key) || local.some(x => x.key === key || x.project === key)) continue;
+      const state = publicationState(entries, {}, clock);
+      if (state.status === 'scheduled') local.push({
+        id: `v:${createHash('sha1').update(`record\n${key}`).digest('hex').slice(0, 12)}`,
+        title: path.posix.basename(key), project: key, key, at: state.when, local: false, state,
+      });
     }
     let pub = []; try { pub = await published(); } catch { pub = []; }
     const done = [];
     for (const v of [...pub].sort((a, b) => b.at - a.at)) {
       const title = String(v.title || '').trim();
       if (!title) continue;
-      // 对上了本地的某个项目：不再单列
-      const mine = local.find(x => !x.merged && (matchProject(title, [x.project]) || (x.record?.titles || []).some(t => t === title || matchProject(title, [t]))));
-      if (mine) { mine.merged = true; if (v.scheduled || v.at > now()) mine.ahead = Math.max(mine.ahead || 0, Math.round(v.at)); continue; }
-      // 预定发布、还没到点的不算已经发布，跟正在做的排在一起
-      const ahead = !!v.scheduled || v.at > now();
-      done.push({ id: `v:${createHash('sha1').update(`${v.at}\n${title}`).digest('hex').slice(0, 12)}`, title: title.slice(0, 80), project: '', at: Math.round(v.at), cover: /^https:\/\//.test(v.cover || '') ? v.cover : '', local: false, pub: !ahead, ...(ahead ? { scheduled: true } : {}) });
+      const exact = local.filter(x => x.state.titles.includes(title));
+      if (exact.length === 1 || (!exact.length && local.some(x => matchProject(title, [x.project])))) continue;
+      const ahead = !!v.scheduled || v.at > clock;
+      done.push({ id: `v:${createHash('sha1').update(`${v.at}\n${title}`).digest('hex').slice(0, 12)}`, title: title.slice(0, 80), project: '', at: Math.round(v.at), cover: /^https:\/\//.test(v.cover || '') ? v.cover : '', local: false, pub: !ahead, ...(ahead ? { scheduled: true, when: v.at } : {}) });
     }
-    // 本地项目已预定：发布记录里定的时间还没到（没写时间就看有没有平台是 scheduled），或者平台上对上的那条还没到点
-    for (const x of local) {
-      const r = x.record, when = r?.when || 0;
-      if ((when > now()) || (!when && r?.scheduled) || x.ahead) { x.scheduled = true; x.when = Math.max(when > now() ? when : 0, x.ahead || 0) || 0; }
-    }
-    // 本地项目全发完了：落到已经发布，按最后发出去的时刻和别的已发布排在一起
-    for (const x of local) if (x.local && await allOut(x)) { x.pub = true; x.at = x.record.outAt || x.at; }
-    const ahead = [...local.filter(x => x.scheduled), ...done.filter(x => !x.pub).map(x => ({ ...x, when: x.at }))].sort((a, b) => (a.when || Infinity) - (b.when || Infinity));
-    const out = [...local.filter(x => !x.scheduled && !x.pub), ...ahead, ...[...local.filter(x => x.pub), ...done.filter(x => x.pub)].sort((a, b) => b.at - a.at)].map(({ record: _, merged: __, ahead: ___, ...x }) => ({ pub: false, ...x }));
-    whole = { at: now(), list: out };
-    // 作品表（库里 works）：本地的项目、库里有发布记录的项目各一行，记现状
-    const iso = t => (t ? new Date(t).toISOString() : null), first = n => byProject.get(n)?.[0]?.recorded_at || null;
-    const rows = local.map(x => ({ name: x.project, title: x.record?.titles?.[0] || null, status: x.pub ? 'published' : x.scheduled ? 'scheduled' : 'editing', local: !!x.local, scheduled_at: x.scheduled ? iso(x.when) : null, created_at: first(x.project) }));
-    for (const [name, list] of byProject) if (nameOk(name) && !local.some(x => x.project === name)) rows.push({ name, title: record(list)?.titles?.[0] || null, status: 'published', local: false, scheduled_at: null, created_at: first(name) });
-    void syncProjects(rows);
+    const items = local.map(({ manifest, state, key, name, chatId, ...x }) => ({
+      ...x, pub: state.status === 'published', scheduled: state.status === 'scheduled', publishing: state.status === 'publishing',
+      ...(state.status === 'published' && state.when ? { at: state.when } : {}),
+      ...(state.status === 'scheduled' ? { when: state.when } : {}),
+    }));
+    const allItems = [...items, ...done];
+    const ahead = allItems.filter(x => x.scheduled).sort((a, b) => (a.when || Infinity) - (b.when || Infinity));
+    const out = [...allItems.filter(x => !x.scheduled && !x.pub), ...ahead, ...allItems.filter(x => x.pub).sort((a, b) => b.at - a.at)];
+    const nextDue = ahead.map(x => x.when).filter(when => when > clock);
+    if (gen === wholeGen) whole = { until: Math.min(clock + 30000, ...nextDue), dbStamp, list: out };
+    const iso = t => (t ? new Date(t).toISOString() : null);
+    const summaries = local.map(x => {
+      const { status, when, titles } = x.state;
+      return { name: x.key, title: titles[0] || null, status: status === 'draft' ? 'editing' : status, local: !!x.local,
+        scheduled_at: status === 'scheduled' ? iso(when) : null, created_at: (rows.get(x.key) || unmatched.get(x.key))?.[0]?.recorded_at || null };
+    });
+    void syncProjects(summaries);
     return out;
   }
   // 只写有变化的行；写不进去下次再写
-  let synced = new Map();
-  async function syncProjects(rows) {
+  const synced = new Map();
+  let syncLine = Promise.resolve();
+  function syncProjects(rows) {
     if (!db) return;
-    const changed = rows.filter(r => synced.get(r.name) !== JSON.stringify(r));
-    if (!changed.length) return;
-    try { await ingest(changed.map(r => ({ record_type: 'project', ...r })), { db }); for (const r of changed) synced.set(r.name, JSON.stringify(r)); } catch { /* 下次再写 */ }
+    syncLine = syncLine.then(async () => {
+      const changed = rows.filter(r => synced.get(r.name) !== JSON.stringify(r));
+      if (!changed.length) return;
+      try {
+        await ingest(changed.map(r => ({ record_type: 'project', ...r })), { db });
+        for (const r of changed) synced.set(r.name, JSON.stringify(r));
+      } catch { /* 下次再写 */ }
+    });
   }
   // 左栏的一页：从第 offset 条起给 limit 条，next 是下一页从哪儿起，没有了是 null。有没有本地小图只给这一页的看。
   async function page(offset = 0, limit = PAGE) {
@@ -246,18 +241,23 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     const out = [];
     const back = await revived(), mine = await ownNames(), main = (await agentShell()).id || 'claude';
     // 「复活」只对 Claude 有意义（找的是 Claude 的对话记录）；这一段用的是别的 Agent，直接开
-    for (const s of list.slice(from, from + want)) out.push({ ...s, thumb: !!(s.local && await pickThumb(homeOf(s))) || (!!s.project && await hasKept(s.project)), live: (back[s.id]?.agent || main) !== 'claude' || !!(back[s.id] || mine.has(s.project) || await sessionFor(s)) });
+    for (const s of list.slice(from, from + want)) out.push({ ...s, thumb: !!(s.local && await pickThumb(homeOf(s))) || await hasKept(s), live: (back[s.id]?.agent || main) !== 'claude' || !!(back[s.id] || (!s.rel && mine.has(s.project)) || await sessionFor(s)) });
     return { sessions: out, next: from + want < list.length ? from + want : null };
   }
   async function find(id) {
     if (!idOk(id)) return null;
-    const match = x => x.id === id || (x.chatName && `p:${x.chatName}` === id);
-    const hit = (await all()).find(match);
+    const locate = items => {
+      const exact = items.find(x => x.id === id);
+      if (exact) return exact;
+      const aliases = items.filter(x => x.local && (id === `p:${x.project}` || id === `p:${x.chatName}`));
+      return aliases.length === 1 ? aliases[0] : null;
+    };
+    const hit = locate(await all());
     if (hit) return hit;
     // 刚在 CatBox 里新建或改名的项目，30 秒清单缓存里还没刷到：重扫一次对齐目录名与 chat.json 的 name
     if (id.startsWith('p:')) {
-      whole = { at: 0, list: [] };
-      return (await all()).find(match) || null;
+      invalidateWhole();
+      return locate(await all());
     }
     return null;
   }
@@ -272,21 +272,20 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
         await mkdir(path.join(videos, name, sub), { recursive: true });
       }
     } catch { throw new Error('建不了这个目录'); }
-    const saved = await readOwn();
-    if (!saved.some(o => o.name === name)) await saveOwn([...saved, { name, at: now() }]);
+    await changeOwn(list => (list.some(o => o.name === name) ? list : [...list, { name, at: now() }]));
     // 新开的项目没有旧对话可找：不显示「复活」，记一笔，直接用设置里选的 Agent 在项目目录里开一段新的；以后再点开接着这一段聊
-    const back = await revived();
-    if (revivedStore && !back[`p:${name}`]) await revivedStore.write({ ...back, [`p:${name}`]: { fresh: true, at: now() } });
-    whole = { at: 0, list: [] };
+    await changeSession(`p:${name}`, had => had || { fresh: true, at: now() });
+    invalidateWhole();
     return { id: `p:${name}` };
   }
 
   // 删掉一个本地项目（清单里右键「删除」）：videos/<名字> 整个挪进废纸篓（重名加时刻），还找得回来；
   // 这一条开着的终端先关掉，在这里新开的记录、接的对话记录也拿掉。只认本地项目（p:），已经发布的那几条不在本地，不删。
   async function remove(id) {
-    const name = /^p:(.+)$/.exec(String(id || ''))?.[1] || '';
-    if (!nameOk(name)) throw new Error('只能删本地的项目');
-    const dir = path.join(videos, name);
+    const item = await find(id);
+    if (!item?.local) throw new Error('只能删本地的项目');
+    id = item.id;
+    const dir = homeOf(item), name = path.basename(dir);
     if (!(await stat(dir).then(s => s.isDirectory(), () => false))) throw new Error('本地没有这个项目');
     const t = await termInfo();
     if (t) await fetchImpl(`http://127.0.0.1:${t.port}/api/close?id=${encodeURIComponent(id)}`, { method: 'POST', headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(3000) }).catch(() => {});
@@ -294,10 +293,9 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     let to = path.join(trashDir, name);
     if (await stat(to).then(() => true, () => false)) to = path.join(trashDir, `${name} ${stamp()}`);
     try { await rename(dir, to); } catch { throw new Error('挪不进废纸篓'); }
-    await saveOwn((await readOwn()).filter(o => o.name !== name));
-    const back = await revived();
-    if (revivedStore && back[id]) { const { [id]: _, ...rest } = back; await revivedStore.write(rest); }
-    whole = { at: 0, list: [] };
+    if (!item.rel) await changeOwn(list => list.filter(o => o.name !== name));
+    await changeSession(id, () => null);
+    invalidateWhole();
     return { trashed: to };
   }
 
@@ -351,22 +349,29 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       logs.at = 0;
     } catch {}
   }
-  // 一段对话主要在动哪个视频项目：数对话记录里 videos/某项目/ 这样的路径各出现多少次。结果按“哪个文件、多大、什么时候改的”记在运行目录里，文件没变不重数。
+  // 一段对话主要在动哪个视频项目（videos/ 下的相对路径，下级视频认到它自己那一层）：数对话记录里 videos/某项目/ 这样的路径各出现多少次。结果按“哪个文件、多大、什么时候改的”记在运行目录里，文件没变不重数。
+  const FOCUS = 2;   // 记法变了就加一，旧结果重数
   let seen = null;
   const seenFile = cacheDir ? path.join(cacheDir, 'focus.json') : '';
-  async function focus(file) {
+  async function focus(file, keys) {
     seen ||= seenFile ? await readJson(seenFile, {}) : {};
     let info; try { info = await stat(file); } catch { return ''; }
     const stamp = `${info.size}:${Math.round(info.mtimeMs)}`, had = seen[file];
     // 文件没变不重数；变了也不马上重数——在聊的对话记录几秒就变一次、有的四五百兆，一段对话在做哪个项目半天内不会变
-    if (had && (had.stamp === stamp || now() - (had.at || 0) < 6 * 3600e3)) return had.project;
-    const out = await new Promise(done => execFile('/usr/bin/grep', ['-aoE', 'videos/[^/"\\\\ ]{1,160}/', file], { maxBuffer: 256 << 20, env: { LC_ALL: 'C' }, timeout: 60000 }, (_, text) => done(String(text || ''))));
+    if (had?.v === FOCUS && (had.stamp === stamp || now() - (had.at || 0) < 6 * 3600e3)) return had.project;
+    const out = await new Promise(done => execFile('/usr/bin/grep', ['-aoE', 'videos/[^"\\\\ ]+/', file], { maxBuffer: 256 << 20, env: { LC_ALL: 'C' }, timeout: 60000 }, (_, text) => done(String(text || ''))));
     const counts = new Map(); let total = 0;
-    for (const line of out.split('\n')) { const name = line.slice(7, -1); if (!nameOk(name)) continue; counts.set(name, (counts.get(name) || 0) + 1); total++; }
+    for (const hit of out.split(/\n|(?=videos\/)/)) {
+      const parts = hit.startsWith('videos/') ? hit.slice(7).split('/').slice(0, -1) : [];
+      if (!parts.length || !nameOk(parts[0])) continue;
+      let name = parts[0];
+      for (let n = Math.min(4, parts.length); n > 1; n--) { const key = parts.slice(0, n).join('/'); if (keys.has(key)) { name = key; break; } }
+      counts.set(name, (counts.get(name) || 0) + 1); total++;
+    }
     const top = [...counts].sort((a, b) => b[1] - a[1])[0] || ['', 0];
     // 提到最多的那个项目至少 8 次、占一半以上才算（东看一眼西看一眼的不算）
     const project = top[1] >= 8 && top[1] * 2 >= total ? top[0] : '';
-    seen[file] = { stamp, project, at: now() };
+    seen[file] = { v: FOCUS, stamp, project, at: now() };
     if (seenFile) { await mkdir(cacheDir, { recursive: true }); await writeJson(seenFile, seen).catch(() => {}); }
     return project;
   }
@@ -377,7 +382,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (now() - scan.at < 10000) return scan.list;
     let files = [];
     try { files = (await readdir(desktopDir, { recursive: true })).filter(f => f.endsWith('.json')); } catch { return []; }
-    const out = [];
+    const out = [], keys = new Set((await nestedVideoDirs(videos)).map(n => projectKeyFromDir(videos, n.dir)));
     for (const f of files) {
       let j; try { j = JSON.parse(await readFile(path.join(desktopDir, f), 'utf8')); } catch { continue; }
       if (!j || typeof j.cliSessionId !== 'string' || !/^[\w-]{8,80}$/.test(j.cliSessionId) || typeof j.cwd !== 'string' || !path.isAbsolute(j.cwd) || !(await inRoot(j.cwd))) continue;
@@ -385,15 +390,19 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       if (!log) continue;
       // at：最近有动静的时间（应用里的、命令行里的都算，排先后用）；deskAt：Claude 应用里最后一次有动静（判断应用是不是正在跑它用）
       const deskAt = Math.round(Number(j.lastActivityAt) || 0);
-      out.push({ title: String(j.title || '').trim(), cwd: j.cwd, cli: j.cliSessionId, at: Math.round(Math.max(deskAt, await mtime(log))), deskAt, project: await focus(log) });
+      out.push({ title: String(j.title || '').trim(), cwd: j.cwd, cli: j.cliSessionId, at: Math.round(Math.max(deskAt, await mtime(log))), deskAt, project: await focus(log, keys) });
     }
     scan = { at: now(), list: out.sort((a, b) => b.at - a.at) };
     return scan.list;
   }
-  // 做这个视频的那段对话：对话记录里主要在动这个项目的，或者会话名对得上这个视频（或这个项目）名字的；有几段就取最近的
+  // 同名的视频不止一条：按名字对不出是哪一条
+  const sameName = async item => !!item.project && (await all()).filter(x => x.local && x.project === item.project).length > 1;
+  // 做这个视频的那段对话：对话记录里主要在动这个项目的，或者会话名对得上这个视频（或这个项目）名字的；有几段就取最近的。
+  // 明明在做另一条视频的、名字有歧义的，不按会话名认
   async function sessionFor(item) {
     const keys = [item.project, item.title].filter(Boolean);
-    return (await sessions()).find(s => (item.project && s.project === item.project) || (s.title && keys.some(k => matchProject(s.title, [k]) || matchProject(k, [s.title])))) || null;
+    const key = item.local ? item.id.slice(2) : item.project, byTitle = !(await sameName(item));
+    return (await sessions()).find(s => (key && s.project === key) || (byTitle && !(key && s.project) && s.title && keys.some(k => matchProject(s.title, [k]) || matchProject(k, [s.title])))) || null;
   }
   // 终端服务问：这一条在哪个目录、开起来打什么命令。目录和命令都在这里定，不收网页送来的。
   // 找到了那段对话：回它原来的目录里接（目录没了就在项目目录或仓库主目录里接，按编号找得到）；两分钟内还有动静的不自动接。
@@ -401,6 +410,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   async function resolve(id) {
     const item = await find(id);
     if (!item) return null;
+    id = item.id;
     const home = item.local ? homeOf(item) : mainRoot;
     const had = (await revived())[id], agent = await agentShell(had?.agent, had?.tunes);
     // spec：对话方式（platform/agent/host.mjs）用的同一件事——哪个 Agent、接哪段、模型强度；command 是终端里打的那条
@@ -444,7 +454,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     }
     // 没有可接的会话：剪辑页不开终端，显示「复活」（见 revive）；点过「复活」又没找到的，用设置里选的 Agent 在这里新开
     // 在这里「新开」的项目（以前开的没记那一笔的也算）没有旧对话可找，直接新开
-    if (!back && !(await ownNames()).has(item.project)) return { cwd: home, command: '', revive: true };
+    if (!back && (item.rel || !(await ownNames()).has(item.project))) return { cwd: home, command: '', revive: true };
     const { start, resume } = agent;
     return { cwd: home, command: start ? (resume ? `${resume} || ${start}` : start) : '', spec: spec({ last: true }) };
   }
@@ -457,6 +467,15 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 每一条接的哪段对话记在自媒体数据库 settings/edit-sessions：{ 编号: { cli: 会话 ID, cwd, at } }，接上过一次就记，以后应用里找不到了也续得上
   const revivedStore = ownFile ? (db ? setting('edit-sessions', { db }) : memorySetting()) : null;
   const revived = async () => (revivedStore ? (await revivedStore.read({})) || {} : {});
+  // 改一条：change 拿到现在的那条，回新的；回原样的不写，回 null 是删掉
+  async function changeSession(id, change) {
+    await revivedStore?.update(async saved => {
+      const all = saved || {}, next = await change(all[id]);
+      if (next === all[id] || (next === null && !all[id])) return undefined;
+      const { [id]: _, ...rest } = all;
+      return next === null ? rest : { ...rest, [id]: next };
+    }, {});
+  }
   // 重写这一条时留住用户给这一段选的 Agent、模型、强度
   const mineOf = r => ({ ...(r?.agent ? { agent: r.agent } : {}), ...(r?.tunes ? { tunes: r.tunes } : {}) });
   // 换接哪段时留着停放的会话（见 doneHandoff）
@@ -464,58 +483,48 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 老的记法只有编号：时间按那次换的时间
   const normParked = had => Object.fromEntries(Object.entries(had?.parked || {}).map(([k, v]) => [k, typeof v === 'string' ? { id: v, at: had.since || 0 } : v]));
   async function bind(id, cli, cwd) {
-    if (!revivedStore || !cli) return;
-    const all = await revived();
-    if (all[id]?.cli === cli && all[id]?.cwd === cwd) return;
-    all[id] = { ...parkOf(all[id]), cli, cwd, at: now(), ...mineOf(all[id]) };
-    await revivedStore.write(all);
+    if (!cli) return;
+    await changeSession(id, had => (had?.cli === cli && had.cwd === cwd ? had : { ...parkOf(had), cli, cwd, at: now(), ...mineOf(had) }));
   }
   // 对话方式里 Claude 新开了一段（接不上原来那段、或者头一次开）：记下它，以后按它接
   async function setNative(id, agent, native, cwd) {
     if (!revivedStore || agent !== 'claude' || !/^[\w-]{8,80}$/.test(String(native || ''))) return false;
-    if (!(await find(id))) return false;
-    const all = await revived(), old = all[id] || {};
-    if (old.cli === native) return true;
-    all[id] = { ...old, cli: native, ...(cwd && (await stat(cwd).then(i => i.isDirectory(), () => false)) ? { cwd } : {}), mine: true, at: now() };
-    await revivedStore.write(all);
+    const item = await find(id);
+    if (!item) return false;
+    id = item.id;
+    const there = cwd && (await isDir(cwd)) ? { cwd } : {};
+    await changeSession(id, had => (had?.cli === native ? had : { ...had, cli: native, ...there, mine: true, at: now() }));
     return true;
   }
   // 换 Agent 的交接：开会话前记下要用的命令，开起来以后收掉（交给 Claude 的记下它的会话编号，以后按它接）
   async function setHandoff(id, handoff) {
-    if (!revivedStore) return;
-    const all = await revived();
-    all[id] = { ...(all[id] || {}), handoff, at: now() };
-    await revivedStore.write(all);
+    await changeSession(id, had => ({ ...had, handoff, at: now() }));
   }
   // 开起来以后：交给 Claude 的记下它的会话编号（以后按它接）；换走的那个 Agent 的会话停放（parked：Agent → 会话编号），since 是这次换的时间
   async function doneHandoff(id) {
-    if (!revivedStore) return;
-    const all = await revived(), old = all[id] || {}, h = old.handoff;
-    if (!h) return;
     const item = await find(id), home = item?.local ? homeOf(item) : mainRoot;
-    const cli = h.to === 'claude' ? h.resume || h.cli : h.cli;
-    // 停放：Agent → { id: 会话编号, at: 换走的时间 }；trail：写过的交接稿（换回时把它不在时的几份都给它）
-    const t = now();
-    const parked = { ...normParked(old), ...(h.park?.agent && h.park.native ? { [h.park.agent]: { id: h.park.native, at: t } } : {}) };
-    const trail = [...(old.trail || []), ...(h.file ? [{ at: t, file: h.file }] : [])].slice(-20);
-    all[id] = { ...(cli ? { cli, cwd: home, mine: true } : { fresh: true }), at: t, parked, trail, since: t, ...mineOf(old) };
-    await revivedStore.write(all);
+    if (item) id = item.id;
+    await changeSession(id, old => {
+      const h = old?.handoff;
+      if (!h) return old;
+      const cli = h.to === 'claude' ? h.resume || h.cli : h.cli;
+      // 停放：Agent → { id: 会话编号, at: 换走的时间 }；trail：写过的交接稿（换回时把它不在时的几份都给它）
+      const t = now();
+      const parked = { ...normParked(old), ...(h.park?.agent && h.park.native ? { [h.park.agent]: { id: h.park.native, at: t } } : {}) };
+      const trail = [...(old.trail || []), ...(h.file ? [{ at: t, file: h.file }] : [])].slice(-20);
+      return { ...(cli ? { cli, cwd: home, mine: true } : { fresh: true }), at: t, parked, trail, since: t, ...mineOf(old) };
+    });
   }
   // 这一段对话自己选的 Agent（没选过是空的，跟设置里的走）；改了记进库，开终端时照它（见 resolve）
   const ownAgent = async id => (await revived())[id]?.agent || '';
   // 这一段自己选的模型、强度：{ Agent 编号: { model, effort } }（换 Agent 再换回来还是原来选的）
   const ownTunes = async id => (await revived())[id]?.tunes || {};
   async function setTune(id, agent, tune) {
-    if (!revivedStore) return;
-    const all = await revived(), tunes = { ...(all[id]?.tunes || {}), [agent]: { model: String(tune.model || ''), effort: String(tune.effort || '') } };
-    all[id] = { ...(all[id] || {}), tunes, at: now() };
-    await revivedStore.write(all);
+    const picked = { model: String(tune.model || ''), effort: String(tune.effort || '') };
+    await changeSession(id, had => ({ ...had, tunes: { ...had?.tunes, [agent]: picked }, at: now() }));
   }
   async function setAgent(id, agent) {
-    if (!revivedStore) return;
-    const all = await revived();
-    all[id] = { ...(all[id] || {}), agent, at: now() };
-    await revivedStore.write(all);
+    await changeSession(id, had => ({ ...had, agent, at: now() }));
   }
   async function parkedOf(id) {
     const had = (await revived())[id] || {};
@@ -533,6 +542,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   async function info(id) {
     const item = await find(id);
     if (!item) return null;
+    id = item.id;
     const dir = item.local ? homeOf(item) : '';
     const own = (await revived())[id], agent = await agentShell(own?.agent, own?.tunes), claude = (agent.id || 'claude') === 'claude';
     let cli = '', cwd = '';
@@ -549,6 +559,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   async function revive(id) {
     const item = await find(id);
     if (!item) return null;
+    id = item.id;
     if (await sessionFor(item)) return { found: true };
     const dirs = item.project ? [item.rel || item.project] : [];
     const also = matchProject(item.title, await videoNames());
@@ -563,25 +574,29 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
         if (n >= 3 && (!best || n > best.n || (n === best.n && at > best.at))) best = { file, n, at };
       }
     }
-    const all = await revived();
+    let took = { fresh: true };
     if (best) {
       const cwd = ((await grep(['-m1', '-oE', '"cwd":"[^"]+"', best.file])).match(/"cwd":"([^"]+)"/) || [])[1] || '';
-      all[id] = { ...parkOf(all[id]), cli: path.basename(best.file, '.jsonl'), cwd, at: now(), ...mineOf(all[id]) };
-    } else all[id] = { ...parkOf(all[id]), fresh: true, at: now(), ...mineOf(all[id]) };
-    if (revivedStore) await revivedStore.write(all);
+      took = { cli: path.basename(best.file, '.jsonl'), cwd };
+    }
+    await changeSession(id, had => ({ ...parkOf(had), ...took, at: now(), ...mineOf(had) }));
     return { found: !!best };
   }
 
   // 正在剪的那些的小图：按“哪张图、什么时候改的”存在运行目录里，原图换了才重做。图片用系统自带的 sips 缩到 160 像素，视频用 ffmpeg 取第一秒附近的一帧。
   // 已经发布的用平台上的封面（页面经 /api/accounts/cover 取），不走这里。
-  // 每个项目另留一张按项目名存的（projects/<项目>.jpg）：本地素材清掉以后（已备份、已预定或已发布）左栏照样有图
-  const kept = name => (cacheDir && nameOk(name) ? path.join(cacheDir, 'projects', `${name}.jpg`) : '');
-  const hasKept = name => (kept(name) ? access(kept(name)).then(() => true, () => false) : Promise.resolve(false));
+  // 每个项目另留一张按项目编号存的（projects/<项目>.jpg，下级视频用编号的哈希）：本地素材清掉以后（已备份、已预定或已发布）左栏照样有图
+  const kept = item => {
+    const key = item?.local ? item.id.slice(2) : item?.project;
+    if (!cacheDir || !projectKeyOk(key)) return '';
+    return path.join(cacheDir, 'projects', `${key.includes('/') ? createHash('sha1').update(key).digest('hex') : key}.jpg`);
+  };
+  const hasKept = item => (kept(item) ? access(kept(item)).then(() => true, () => false) : Promise.resolve(false));
   // big：手机预览页的封面（720 宽），平时清单里的小图 160 宽
   async function thumb(id, big = false) {
     const item = await find(id), source = item?.local ? await pickThumb(homeOf(item)) : '';
     if (!cacheDir) return null;
-    if (!source) return item?.project && await hasKept(item.project) ? kept(item.project) : null;
+    if (!source) return await hasKept(item) ? kept(item) : null;
     const px = big ? 720 : 160;
     const out = path.join(cacheDir, `${createHash('sha1').update(`${source}\n${await mtime(source)}${big ? '\nbig' : ''}`).digest('hex')}.jpg`);
     let made = true;
@@ -591,7 +606,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       const [bin, args] = VIDEO.test(source) ? [ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', source, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]] : ['/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', source, '--out', out]];
       await new Promise((done, fail) => execFile(bin, args, { timeout: 30000 }, error => (error ? fail(error) : done())));
     }
-    if (!big && kept(item.project)) { await mkdir(path.dirname(kept(item.project)), { recursive: true }); await copyFile(out, kept(item.project)).catch(() => {}); }
+    if (!big && kept(item)) { await mkdir(path.dirname(kept(item)), { recursive: true }); await copyFile(out, kept(item)).catch(() => {}); }
     return out;
   }
 
@@ -601,7 +616,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 这一条对应剪辑后台里哪个项目：{ origin, token, project }；剪辑后台没在跑、或没有对应的项目就是 null
   async function vibecutFor(id) {
     const item = await find(id);
-    if (!item) return null;
+    if (!item || (item.rel && await sameName(item))) return null;
     let base = '';
     try { base = JSON.parse(await readFile(path.join(mainRoot, '.local/ai-cut/runtime.json'), 'utf8')).url || ''; } catch { return null; }
     if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(base)) return null;
@@ -633,11 +648,13 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 正在干活的视频项目（id → 最近活跃时间戳）：汇总 CatBox 对话宿主（phase === 'run'）与旧终端服务会话，左栏标「在干活」用（视频对话下面的下级视频对话也算）
   async function running() {
     const out = new Map();
+    let up = false;
     const videosReal = await realpath(videos).catch(() => path.resolve(videos));
     if (catboxUrl) {
       try {
         const r = await fetchImpl(`${catboxUrl.replace(/\/$/, '')}/api/chat/list`, { signal: AbortSignal.timeout(800) });
         if (r.ok) {
+          up = true;
           const body = await r.json();
           const list = Array.isArray(body) ? body : (body?.chats || body?.list || []);
           const ts = now();
@@ -646,7 +663,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
             const cdir = await realpath(c.dir).catch(() => path.resolve(c.dir));
             const rel = path.relative(videosReal, cdir), parts = rel.split(path.sep);
             if (rel && !path.isAbsolute(rel) && parts.length <= 4 && parts.every(nameOk)) {
-              out.set(`p:${path.basename(cdir)}`, ts);
+              out.set(`p:${parts.join('/')}`, ts);
             }
           }
         }
@@ -657,13 +674,14 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       try {
         const r = await fetchImpl(`http://127.0.0.1:${t.port}/api/sessions`, { headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(1500) });
         if (r.ok) {
+          up = true;
           for (const x of (await r.json()).sessions || []) {
             if (x?.id) out.set(x.id, Math.max(out.get(x.id) || 0, x.outAt || 0));
           }
         }
       } catch { /* 终端服务未运行 */ }
     }
-    return out;
+    return up ? out : null;
   }
 
   // 自媒体服务这边的接口（只在本机入口给）：清单（一页一页）、新开、小图、终端服务来问的“在哪个目录、打什么命令”，
@@ -673,6 +691,15 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     const p = url.pathname, id = url.searchParams.get('id') ?? '', tone = url.searchParams.get('tone') === 'dark' ? 'dark' : 'light';
     // 手机上传素材、录音（见 phone.mjs）：原样写进这个项目的 sources/；
     // 手机网页录的音（webm）在这边转成 m4a（剪辑后台和命令行工具都认）。重名的加序号，不覆盖。
+    // 每次上传带一个编号（up）：手机取消、没动静停下时用 ?drop=<编号> 说这一份不要，半截的、刚传完的都删；手机断了没法说的，uploadIdle 毫秒没有新数据就自己停、自己删。
+    if (req.method === 'POST' && p === '/api/edit/upload' && url.searchParams.has('drop')) {
+      const one = uploads.get(url.searchParams.get('drop'));
+      if (one) one.dropped = true;
+      one?.stop?.();
+      if (one?.file) { await unlink(one.file).catch(() => {}); invalidateWhole(); }
+      send(200, { dropped: !!one });
+      return true;
+    }
     if (req.method === 'POST' && p === '/api/edit/upload') {
       const where = idOk(id) ? await dirFor(id) : null;
       if (!where) { send(404, { error: '这一条在这台电脑上没有项目目录' }); return true; }
@@ -680,18 +707,31 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       if (!nameOk(name)) name = `上传-${stamp()}`;
       const dir = path.join(where.dir, 'sources');
       await mkdir(dir, { recursive: true });
-      const tmp = path.join(dir, `.上传中-${randomBytes(4).toString('hex')}`);
+      for (const n of await readdir(dir)) if (n.startsWith(PART)) { const f = path.join(dir, n), i = await stat(f).catch(() => null); if (i && Date.now() - i.mtimeMs > Math.max(PART_OLD, uploadIdle * 2)) await unlink(f).catch(() => {}); }
+      const tmp = path.join(dir, `${PART}${randomBytes(4).toString('hex')}`);
+      const up = /^[0-9a-f]{32}$/.test(url.searchParams.get('up') || '') ? url.searchParams.get('up') : '';
+      const one = { stop: () => req.destroy(new Error('不要了')), file: '', dropped: false };
+      if (up) uploads.set(up, one);
+      const forget = () => { if (up) uploads.delete(up); };
+      const idle = setTimeout(() => req.destroy(new Error('没动静')), uploadIdle);
       let size = 0;
-      req.on('data', d => { size += d.length; if (size > UPLOAD_MAX) req.destroy(new Error('太大了')); });
-      try { await pipeline(req, createWriteStream(tmp, { mode: 0o644 })); } catch (e) { await unlink(tmp).catch(() => {}); send(400, { error: e.message === '太大了' ? '文件太大了' : '没传完' }); return true; }
-      let out = await freeName(dir, name);
-      await rename(tmp, out);
+      req.on('data', d => { idle.refresh(); size += d.length; if (size > UPLOAD_MAX) req.destroy(new Error('太大了')); });
+      try { await pipeline(req, createWriteStream(tmp, { mode: 0o644 })); if (one.dropped) throw new Error('不要了'); }
+      catch (e) { forget(); await unlink(tmp).catch(() => {}); send(400, { error: e.message === '太大了' ? '文件太大了' : '没传完' }); return true; }
+      finally { clearTimeout(idle); }
+      one.stop = null;
+      let out = await moveFree(tmp, dir, name);
       if (url.searchParams.get('audio') === '1' && /\.(webm|ogg|oga)$/i.test(out)) {
-        const m4a = await freeName(dir, path.basename(out).replace(/\.\w+$/, '.m4a'));
-        const ok = await new Promise(r => execFile(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', out, '-vn', '-c:a', 'aac', '-b:a', '192k', m4a], { timeout: 600000 }, e => r(!e)));
-        if (ok) { await unlink(out).catch(() => {}); out = m4a; }
+        const tmpM4a = `${tmp}.m4a`;
+        const ok = await new Promise(r => execFile(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-i', out, '-vn', '-c:a', 'aac', '-b:a', '192k', tmpM4a], { timeout: 600000 }, e => r(!e)));
+        if (ok) { const m4a = await moveFree(tmpM4a, dir, path.basename(out).replace(/\.\w+$/, '.m4a')); await unlink(out).catch(() => {}); out = m4a; }
+        else await unlink(tmpM4a).catch(() => {});
       }
-      whole = { at: 0, list: [] };
+      invalidateWhole();
+      // 存文件、转格式的工夫里手机说不要了
+      if (one.dropped) { forget(); await unlink(out).catch(() => {}); send(400, { error: '没传完' }); return true; }
+      one.file = out;
+      setTimeout(forget, 600000).unref();
       send(200, { name: path.basename(out), size });
       return true;
     }
@@ -719,7 +759,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (req.method !== 'GET') return false;
     if (p === '/api/edit/sessions') {
       const [got, on] = await Promise.all([page(url.searchParams.get('offset'), url.searchParams.get('limit')), running()]);
-      send(200, { sessions: got.sessions.map(s => ({ id: s.id, title: s.title, at: s.at, local: s.local, pub: s.pub, scheduled: !!s.scheduled, when: s.when || 0, thumb: s.thumb, cover: s.cover || '', on: !!on?.has(s.id), out: on?.get(s.id) || 0, busy: !!on?.has(s.id) && now() - (on.get(s.id) || 0) < 8000, live: s.live })), next: got.next, term: !!on });
+      send(200, { sessions: got.sessions.map(s => ({ id: s.id, title: s.title, at: s.at, local: s.local, ...(s.rel ? { rel: s.rel } : {}), pub: s.pub, scheduled: !!s.scheduled, publishing: !!s.publishing, when: s.when || 0, thumb: s.thumb, cover: s.cover || '', on: !!on?.has(s.id), out: on?.get(s.id) || 0, busy: !!on?.has(s.id) && now() - (on.get(s.id) || 0) < 8000, live: s.live })), next: got.next, term: !!on });
       return true;
     }
     // 这个项目里有哪些文件（手机上看、下载用）：原片 sources/、待审 drafts/（只看第一层）、成品 final/
@@ -758,7 +798,18 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   const warm = () => { void sessions().catch(() => {}); };
 
   // 这一条在本机的项目目录（已经发布、本地删了的没有），和它在库里的发布记录
-  const dirFor = async id => { const item = await find(id); return item?.local ? { dir: homeOf(item), records: () => (db ? readVideoRecords({ db, project: item.project, kind: 'publish' }) : []) } : null; };
+  const dirFor = async id => {
+    const item = await find(id);
+    if (!item?.local) return null;
+    return { dir: homeOf(item), records: async () => {
+      const projects = await withManifests(await editing());
+      return publicationIndex(projects, records()).rows.get(item.id.slice(2)) || [];
+    } };
+  };
 
-  return { mainRoot, page, find, resolve, revive, info, dirFor, create, remove, plans, thumb, reviewUrl, vibecutFor, running, handle, warm, sessions, termInfo, transcript, setHandoff, setNative, ownAgent, setAgent, ownTunes, setTune, doneHandoff, parkedOf };
+  const idForDir = dir => {
+    const key = path.isAbsolute(dir) ? projectKeyFromDir(videos, dir) : '';
+    return key ? `p:${key}` : '';
+  };
+  return { mainRoot, page, find, resolve, revive, info, dirFor, idForDir, create, remove, plans, thumb, reviewUrl, vibecutFor, running, handle, warm, sessions, termInfo, transcript, setHandoff, setNative, ownAgent, setAgent, ownTunes, setTune, doneHandoff, parkedOf };
 }

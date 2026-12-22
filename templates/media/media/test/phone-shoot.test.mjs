@@ -123,3 +123,21 @@ test('手机钥匙从局域网进来能存提词稿、报拍摄时段', () => {
   assert.equal(ok('tablet', 'POST', '/edit/cut/shoot'), false);
   assert.ok(REMOTE.phone);
 });
+
+test('整段拷过来却读不出时长的：只拉一次，不每 20 秒重拉；无线调试的编号带冒号也能当文件名', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'shoot-bad-')), dir = path.join(root, 'videos', '甲'), now = 100 * 86400e3;
+  try {
+    await mkdir(dir, { recursive: true });
+    await markShow(dir, now - 30 * M);
+    const pulls = [];
+    const exec = async (file, args) => {
+      if (args[0] === 'devices') return 'List of devices attached\n192.0.2.1:5555\tdevice\n';
+      if (args[2] === 'shell') return `${(now - 10 * M) / 1000} 5 /sdcard/DCIM/Camera/VID_x.mp4`;
+      if (args[2] === 'pull') { pulls.push(path.basename(args[5])); await writeFile(args[5], 'xxxxx'); return ''; }
+      throw new Error('Invalid data');
+    };
+    const shoot = createPhoneShoot({ dirFor: async () => null, videosDir: path.join(root, 'videos'), inboxDir: path.join(root, 'inbox'), exec, log: () => {}, now: () => now });
+    for (let i = 0; i < 5; i++) await shoot.poll();
+    assert.deepEqual(pulls, ['192.0.2.1_5555-VID_x.mp4']);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

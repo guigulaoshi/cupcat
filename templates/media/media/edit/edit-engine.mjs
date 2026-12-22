@@ -6,7 +6,7 @@
 // create: false 时不建新的工程文件（测试里打开的是真项目清单）。
 // 工程锁只在剪辑命令行（vibecut/engine/tools/cli.mjs）真正改工程时占着（store.mjs 的 hold），对话在忙不锁：剪辑页平时都能改。
 // 只放行 videos/ 下各层视频对话的 project/剪辑*.otio（视频对话下面再挂的下级视频对话也算），素材只放行这些工程里引用的文件；手机、平板入口不给（由调用的人挡）。
-import { readFile, writeFile, readdir, stat, mkdir, realpath, access } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, lstat, mkdir, realpath, access } from 'node:fs/promises';
 import path from 'node:path';
 import { handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from '../../../vibecut/engine/serve.mjs';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
@@ -14,7 +14,7 @@ import { createProject } from '../../../vibecut/engine/core/model.mjs';
 import { check } from '../../../vibecut/engine/core/invariants.mjs';
 import { writeDoc } from '../../../vibecut/engine/store.mjs';
 import { readFableCut, versionsOf } from '../../../vibecut/engine/tools/fablecut.mjs';
-import { nameOk, nestedVideoDirs } from '../common/paths.mjs';
+import { nameOk, nestedVideoDirs, projectKeyFromDir } from '../common/paths.mjs';
 import { isMobileReq } from './edit-cut.mjs';
 
 export const DOC_NAME = '剪辑.otio', LABELS = '剪辑版本.json';
@@ -23,6 +23,10 @@ const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/;
 export function createEditEngine({ mainRoot, dirFor, create: creating = true, fablecutDb = path.join(mainRoot, '.local', 'ai-cut', 'workspace.sqlite'), log = () => {} }) {
   let videosReal = '';
   const videos = async () => (videosReal ||= await realpath(path.join(mainRoot, 'videos')).catch(() => path.join(mainRoot, 'videos')));
+  const realOrAbsent = async p => {
+    try { return (await realpath(p)) === p; }
+    catch (e) { return e?.code === 'ENOENT' && !(await lstat(p).then(() => true, () => false)); }
+  };
   // 是不是某个项目的工程文件：videos/<项目>[/<下级视频>…]/project/剪辑.otio，路径里不许绕（.. 和软链出去的都不认），最多四层
   async function docOk(file) {
     if (!path.isAbsolute(file) || path.resolve(file) !== file || !DOC.test(path.basename(file))) return false;
@@ -32,7 +36,8 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     const rel = path.relative(await videos(), home), parts = rel.split(path.sep);
     if (!rel || path.isAbsolute(rel) || parts.length > 4 || !parts.every(nameOk)) return false;
     const real = await realpath(home).catch(() => null);
-    return real === home;
+    if (real !== home) return false;
+    return (await realOrAbsent(proj)) && (await realOrAbsent(file));
   }
   // 工程里引用的素材：按工程文件的修改时间缓存
   const seen = new Map();
@@ -132,8 +137,12 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
       await mkdir(dir, { recursive: true });
       await first(dir, path.basename(home));
     }
-    const versions = (await versionsIn(dir)).map(v => ({ ...v, url: `/vibecut/?file=${encodeURIComponent(v.file)}` }));
-    for (const v of versions) await mediaOf(v.file);
+    const versions = [];
+    for (const v of await versionsIn(dir)) {
+      if (!(await docOk(v.file))) continue;
+      await mediaOf(v.file);
+      versions.push({ ...v, url: `/vibecut/?file=${encodeURIComponent(v.file)}` });
+    }
     return { file, url: `/vibecut/?file=${encodeURIComponent(file)}`, versions };
   }
   // 只读：这一条现有的几个版本（不建工程），id 是文件名中间那段（剪辑.otio 是空的，剪辑.en.otio 是 en）；手机「成片」、录音室用
@@ -155,9 +164,9 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     if (req.method === 'GET' && url.pathname === '/vibecut/' && isMobileReq(req, url)) {
       const file = url.searchParams.get('file') || '';
       if (await docOk(file)) {
-        const name = path.basename(path.dirname(path.dirname(file)));
+        const key = projectKeyFromDir(await videos(), path.dirname(path.dirname(await realpath(file).catch(() => file))));
         const base = path.basename(file), variant = base === DOC_NAME ? '' : base.slice(3, -5).replace(/^\./, '');
-        const q = new URLSearchParams({ id: `p:${name}`, ...(variant ? { variant } : {}), phone: '1' });
+        const q = new URLSearchParams({ id: `p:${key}`, ...(variant ? { variant } : {}), phone: '1' });
         const tone = url.searchParams.get('tone');
         if (tone === 'dark' || tone === 'light') q.set('tone', tone);
         res.writeHead(302, { Location: `/edit/cut/film?${q}`, 'Cache-Control': 'no-store' });

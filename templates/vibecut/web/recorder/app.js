@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const players = new Set();
 let recorder, stream, context, analyser, timer, animation, activeAt = 0, elapsed = 0;
-let activeSession = null, nextIndex = 0, writes = Promise.resolve(), pendingFinish = false;
+let activeSession = null, nextIndex = 0, writes = Promise.resolve(), writeFailed = null, pendingFinish = false;
 const pumping = new Map();
 let projectIdentity = '';
 const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
@@ -71,6 +71,12 @@ const I18N = {
     errOpenCamMic: '打不开摄像头和麦克风，换个浏览器或检查设备再试。',
     errOpenMic: '打不开麦克风，换个浏览器或检查设备再试。',
     errScriptSave: '稿子没存上',
+    scriptFail: '没连上',
+    scriptRetry: '重试',
+    scriptClash: '这份稿子刚在别处改过',
+    scriptTheirs: '用改过的',
+    scriptMine: '留我写的',
+    errCamLost: '摄像头断开了，声音还在录。',
     del: '删除',
     delAria: n => `删除 ${n}`,
     deleting: '删除中…',
@@ -150,6 +156,12 @@ const I18N = {
     errOpenCamMic: 'Could not open camera and microphone. Check your device or try another browser.',
     errOpenMic: 'Could not open microphone. Check your device or try another browser.',
     errScriptSave: 'Failed to save script',
+    scriptFail: 'Not connected',
+    scriptRetry: 'Retry',
+    scriptClash: 'This script was just changed elsewhere',
+    scriptTheirs: 'Use that version',
+    scriptMine: 'Keep mine',
+    errCamLost: 'The camera disconnected. Sound is still recording.',
     del: 'Delete',
     delAria: n => `Delete ${n}`,
     deleting: 'Deleting…',
@@ -176,6 +188,8 @@ const I18N = {
   },
 };
 
+// 稿子：读到了没有、读没读成、在别处改过的那份（等用户选）
+let scriptReady = false, scriptFailed = false, clash = null;
 let lang = (() => {
   const q = embedQuery.get('lang');
   if (q === 'en' || q === 'zh') { store(LANG_KEY, q); return q; }
@@ -225,6 +239,7 @@ function applyLangText() {
   $('stop').textContent = t('stop');
   $('pause').textContent = recorder?.state === 'paused' ? t('resume') : t('pause');
   $('prompt-text').setAttribute('aria-label', t('scriptAria'));
+  scriptBar();
   $('prompt-text').placeholder = t('scriptPlaceholder');
   $('retry').textContent = t('retry');
   if ($('drafts-heading')) $('drafts-heading').textContent = t('draftsHeading');
@@ -273,8 +288,8 @@ window.addEventListener('message', event => {
   if (!embedParent || event.origin !== embedParent || event.source !== window.parent) return;
   if (event.data?.type === 'vibecut-recorder-pause-playback') for (const p of players) p.audio.pause();
   if (event.data?.type === 'vibecut-recorder-visible') notifyStudio();
-  if (event.data?.type === 'vibecut-recorder-sleep') { window.__cupcatAsleep = true; void window.cupcatSleep(); }
-  if (event.data?.type === 'vibecut-recorder-wake') { window.__cupcatAsleep = false; window.cupcatWake(); }
+  if (event.data?.type === 'vibecut-recorder-sleep') { window.__cupcatAsleep = true; void window.cupcatSleep?.(); }
+  if (event.data?.type === 'vibecut-recorder-wake') { window.__cupcatAsleep = false; window.cupcatWake?.(); }
 });
 // 自媒体剪辑页右栏的「录像机」标签（app/review.mjs）：切走时睡下（cupcatSleep：先存稿子，没在录就关摄像头和麦克风），切回来醒（cupcatWake：开摄像头，没在改稿就重读提词稿）；
 // 关标签、挤掉旧框、退出前问在不在录（cupcatBusy），在录的不关；浏览器里套在剪辑页框里时睡下叫醒走消息（vibecut-recorder-sleep / wake）。窗口回到前面、没在录又没在改稿也重读提词稿（Agent 可能刚改过）
@@ -307,7 +322,10 @@ async function firstChunk(id) {
 async function api(route, options = {}) {
   // 连不上、超时、回来的不是 JSON（反代的错误页）：都只说一句看得懂的，不露原始报错
   const response = await fetch(route, { ...options, headers: { ...(projectIdentity ? { 'X-Recorder-Project': projectIdentity } : {}), ...options.headers }, signal: AbortSignal.timeout(options.timeout || 30000) }).catch(() => { throw new Error(t('errLoad')); });
-  const data = await response.json().catch(() => ({})); if (!response.ok) throw new Error(data.error || t('actionFail')); return data;
+  const data = await response.json().catch(() => ({}));
+  // 服务端的话是中文，英文界面换成通用的一句；status、data 给调用的人看是哪种错
+  if (!response.ok) throw Object.assign(new Error(data.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(data.error)) ? data.error : t('actionFail')), { status: response.status, data });
+  return data;
 }
 function error(message) { $('error').textContent = message; $('error').hidden = !message; }
 function format(seconds) {
@@ -370,10 +388,19 @@ async function openMedia() {
         loadFrame(vt?.label || vt?.getSettings().deviceId || 'default');
       }
     } catch (e) {
-      media = null; camFailed = camOn;
+      if (media) { media.getTracks().forEach(tr => tr.stop()); media = null; }
+      $('preview').srcObject = null;
+      camFailed = camOn;
+      let notFoundMsg = camOn ? t('errNoCam') : t('errNoMic');
+      if (e.name === 'NotFoundError' && camOn) {
+        const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+        const hasMic = devs.some(d => d.kind === 'audioinput');
+        const hasCam = devs.some(d => d.kind === 'videoinput' && !VIRTUAL.test(d.label));
+        if (!hasMic && hasCam) notFoundMsg = t('errNoMic');
+      }
       error(
         e.name === 'NotAllowedError' ? t('errPerm')
-          : e.name === 'NotFoundError' ? (camOn ? t('errNoCam') : t('errNoMic'))
+          : e.name === 'NotFoundError' ? notFoundMsg
           : e.name === 'NotReadableError' ? t('errInUse')
           : (lang === 'zh' && /[\u4e00-\u9fff]/.test(e.message || '')) ? e.message
           : (camOn ? t('errOpenCamMic') : t('errOpenMic'))
@@ -435,15 +462,21 @@ function paint() {
   $('start').disabled = b || !media;
   applyFrame();
 }
+// 正在开着的时候又换了设备、开关：等这次开完，照新选的再开一次
+const reopenMedia = () => (opening || Promise.resolve()).then(openMedia);
 $('shape-wide').onclick = () => { if (busy()) return; shape = 'wide'; store('recorder-shape', shape); paint(); };
 $('shape-tall').onclick = () => { if (busy()) return; shape = 'tall'; store('recorder-shape', shape); paint(); };
-$('cam').onclick = () => { if (busy()) return; camOn = !camOn; store('recorder-cam', camOn ? 'on' : 'off'); void openMedia(); };
-$('camera').onchange = () => { if (busy()) return; store('recorder-camera', $('camera').value); void openMedia(); };
-$('mic').onchange = () => { if (busy()) return; store('recorder-mic', $('mic').value); void openMedia(); };
-// 转 90° 画面横竖对调，取景框（也就是录出来的画幅）跟着横竖对调，整个画面都在框里，不被裁掉一大半
-$('rotate').onclick = () => { if (busy() || !camOn) return; frame.rot = (frame.rot + 90) % 360; frame.panX = 0; frame.panY = 0; saveFrame(); shape = shape === 'tall' ? 'wide' : 'tall'; store('recorder-shape', shape); paint(); };
+$('cam').onclick = () => { if (busy()) return; camOn = !camOn; store('recorder-cam', camOn ? 'on' : 'off'); void reopenMedia(); };
+$('camera').onchange = () => { if (busy()) return; store('recorder-camera', $('camera').value); void reopenMedia(); };
+$('mic').onchange = () => { if (busy()) return; store('recorder-mic', $('mic').value); void reopenMedia(); };
+// 转完的画面是横是竖，取景框（也就是录出来的画幅）就是横是竖，整个画面都在框里，不被裁掉一大半
+function fitShape() {
+  const v = $('preview'), turned = frame.rot % 180 !== 0;
+  if (v.videoWidth && v.videoHeight) { shape = (v.videoWidth >= v.videoHeight) !== turned ? 'wide' : 'tall'; store('recorder-shape', shape); }
+}
+$('rotate').onclick = () => { if (busy() || !camOn) return; frame.rot = (frame.rot + 90) % 360; frame.panX = 0; frame.panY = 0; saveFrame(); fitShape(); paint(); };
 $('cam-zoom').addEventListener('input', e => { if (busy() || !camOn) return; frame.zoom = clamp(Number(e.target.value) || 1, 1, 3); saveFrame(); applyFrame(); });
-$('frame-reset').onclick = () => { if (busy() || !camOn) return; frame = { rot: 0, zoom: 1, panX: 0, panY: 0 }; saveFrame(); applyFrame(); };
+$('frame-reset').onclick = () => { if (busy() || !camOn) return; const turned = frame.rot % 180 !== 0; frame = { rot: 0, zoom: 1, panX: 0, panY: 0 }; saveFrame(); if (turned) fitShape(); paint(); };
 let drag = null;
 finder.addEventListener('pointerdown', e => {
   if (busy() || !camOn || !media || e.button !== 0 || e.target.closest('button, input, select, a, .shutter')) return;
@@ -529,38 +562,56 @@ window.addEventListener('keydown', e => {
 // 文本框跟着字长高，滚的是外面那一层
 function fitPrompt() { const ta = $('prompt-text'), box = $('prompter'), top = box.scrollTop; ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; box.scrollTop = top; }
 let scriptPartial = false;
-function lockPrompt(on) { $('prompt-text').readOnly = on || scriptPartial; if (on) $('prompt-text').blur(); }
-let scriptFrom = '', scriptSaved = '', scriptEdits = 0, scriptTimer = 0, scriptSeq = 0, scriptSends = 0, scriptSaving = Promise.resolve();
+function lockPrompt(on) { $('prompt-text').readOnly = on || scriptPartial || !scriptReady; if (on) $('prompt-text').blur(); }
+let scriptFrom = '', scriptSaved = '', scriptEdits = 0, scriptTimer = 0, scriptSeq = 0, scriptSends = 0, scriptBase = '', scriptSaving = Promise.resolve();
+const scriptBy = crypto.randomUUID();
 const scriptDirty = () => $('prompt-text').value !== scriptSaved;
+// 稿子框上面那一条：没读到（给重试，读到之前不让写，免得一写就把原稿盖掉）、在别处改过（选用哪份）
+function scriptBar() {
+  const bar = $('script-bar'), button = (key, on) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'text-button'; b.textContent = t(key); b.onclick = on; return b; };
+  bar.hidden = !scriptFailed && !clash;
+  if (bar.hidden) return bar.replaceChildren();
+  const say = document.createElement('span'); say.textContent = t(clash ? 'scriptClash' : 'scriptFail');
+  bar.replaceChildren(say, ...(clash ? [
+    button('scriptTheirs', () => { const got = clash; clash = null; takeScript(got.text, got.rev, got.from); scriptBar(); }),
+    button('scriptMine', () => { scriptBase = clash.rev; clash = null; scriptBar(); void saveScript(); }),
+  ] : [button('scriptRetry', () => { scriptFailed = false; scriptBar(); $('prompter').classList.add('loading'); void loadScript(); })]));
+}
+function takeScript(text, rev, from) { scriptSaved = text; scriptBase = rev; scriptFrom = from; $('prompt-text').value = text; fitPrompt(); }
 async function loadScript() {
   const edits = scriptEdits, sends = scriptSends, got = await api('/api/script').catch(() => null);
   $('prompter').classList.remove('loading');
   // 读的时候有人在改、在存，读回来的可能是旧的，不要
-  if (!got || edits !== scriptEdits || sends !== scriptSends || scriptDirty()) return;
-  scriptFrom = got.from || ''; scriptSaved = got.text || '';
-  $('prompt-text').value = scriptSaved; scriptPartial = !!got.partial; lockPrompt(!!activeSession); fitPrompt(); $('prompter').scrollTop = 0;
+  scriptFailed = !got && !scriptReady;
+  if (!got) { scriptBar(); lockPrompt(!!activeSession); return; }
+  if (clash || edits !== scriptEdits || sends !== scriptSends || scriptDirty()) return;
+  scriptReady = true; scriptBar();
+  takeScript(got.text || '', got.rev || '', got.from || ''); scriptPartial = !!got.partial; lockPrompt(!!activeSession); fitPrompt(); $('prompter').scrollTop = 0;
 }
-// 发一次：旧序号被拒（别处存过更新的）就接着服务那边的序号再发一次
+// 发一次；稿子在别处改过的服务不收，留着自己写的让用户选
 async function sendScript(text, keepalive = false) {
   scriptSends++;
-  const post = seq => api('/api/script', { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, from: scriptFrom, seq }) });
-  let got = await post(scriptSeq = Math.max(Date.now(), scriptSeq + 1));
-  if (got?.stale) got = await post(scriptSeq = Math.max(Date.now(), got.seq + 1));
-  return got?.ok && !got.stale ? got : null;
+  try {
+    return await api('/api/script', { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, from: scriptFrom, base: scriptBase, by: scriptBy, seq: ++scriptSeq }) });
+  } catch (e) {
+    if (e.status !== 409 || !e.data?.conflict) throw e;
+    clash = e.data; scriptBar();
+    return null;
+  }
 }
 // 排着存：轮到时跟上次存的一样就不发
 function saveScript(keepalive = false) {
   clearTimeout(scriptTimer);
   scriptSaving = scriptSaving.then(async () => {
-    const text = $('prompt-text').value; if (text === scriptSaved) return;
+    const text = $('prompt-text').value; if (text === scriptSaved || !scriptReady || clash) return;
     const got = await sendScript(text, keepalive).catch(() => null);
-    if (got) { scriptSaved = text; scriptFrom = got.from; error(''); } else error(t('errScriptSave'));
+    if (got) { scriptSaved = text; scriptBase = got.rev; scriptFrom = got.from; error(''); } else if (!clash) error(t('errScriptSave'));
   });
   return scriptSaving;
 }
 $('prompt-text').addEventListener('input', () => { scriptEdits++; fitPrompt(); clearTimeout(scriptTimer); scriptTimer = setTimeout(saveScript, 600); });
 // 页面要关了：不排队，直接发（带 keepalive，浏览器只许 64KB 以内；更长的靠停手就存和关窗口前的存）
-window.addEventListener('pagehide', () => { const text = $('prompt-text').value; if (scriptDirty() && new Blob([text]).size < 60000) void sendScript(text, true).catch(() => {}); });
+window.addEventListener('pagehide', () => { const text = $('prompt-text').value; if (scriptReady && !clash && scriptDirty() && new Blob([text]).size < 60000) void sendScript(text, true).catch(() => {}); });
 // 回 false＝稿子没存上，自媒体就不关这个标签（红字留在上面）
 window.cupcatSleep = () => { closeMedia(); return saveScript().then(() => { closeMedia(); return !scriptDirty(); }); };
 window.cupcatWake = () => { void openMedia(); if (!activeSession && !pendingFinish && document.activeElement !== $('prompt-text')) loadScript(); };
@@ -690,10 +741,20 @@ async function loadDrafts() {
 async function finish() {
   $('retry').hidden = true; setStatus('statusSaving');
   try {
-    await writes; await pump(activeSession.id); await api('/api/sessions/' + activeSession.id + '/finish', { method: 'POST', timeout: 300000 });
+    await writes;
+    if (writeFailed) throw Object.assign(new Error(t('errChunkSave', writeFailed.message)), { status: 422 });
+    await pump(activeSession.id); await api('/api/sessions/' + activeSession.id + '/finish', { method: 'POST', timeout: 300000 });
     activeSession = null; pendingFinish = false; $('start').disabled = false; setStatus('statusSaved'); setStorage(''); error(''); paint();
     try { await loadLibrary(); await loadDrafts(); } catch (e) { error(t('errSavedListFail', e.message)); }
-  } catch (e) { error(t('errSaveIncomplete', e.message)); setStatus('statusWaitingSave'); $('retry').hidden = false; }
+  } catch (e) {
+    // 这一条本身存不了（没录到能放的声音这类），重试也没用：放回「没存完的」里能删能再存，接着能录下一条
+    if (e.status === 422) {
+      activeSession = null; pendingFinish = false; setStatus('statusReady'); setStorage(''); error(e.message); paint();
+      await loadDrafts().catch(() => {});
+      return;
+    }
+    error(t('errSaveIncomplete', e.message)); setStatus('statusWaitingSave'); $('retry').hidden = false;
+  }
 }
 $('start').onclick = async () => {
   if (busy() || !media) return;
@@ -709,20 +770,25 @@ $('start').onclick = async () => {
     if (!mime) throw new Error(t('errNoMime'));
     activeSession = await api('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mime }) });
     recorder = new MediaRecorder(stream, video ? { mimeType: mime, audioBitsPerSecond: 192000, videoBitsPerSecond: 8000000 } : { mimeType: mime, audioBitsPerSecond: 192000 });
-    nextIndex = 0; writes = Promise.resolve(); elapsed = 0;
+    nextIndex = 0; writes = Promise.resolve(); writeFailed = null; elapsed = 0;
     for (const p of players) p.audio.pause();
     recorder.ondataavailable = event => {
       if (!event.data.size) return;
       const id = activeSession.id;
       for (let offset = 0; offset < event.data.size; offset += 8 * 1024 * 1024) {
         const blob = event.data.slice(offset, offset + 8 * 1024 * 1024), index = nextIndex++;
-        writes = writes.then(() => stored('readwrite', storeObj => storeObj.put({ key: id + ':' + String(index).padStart(10, '0'), session: id, index, blob })));
+        writes = writes.catch(() => {}).then(() => stored('readwrite', storeObj => storeObj.put({ key: id + ':' + String(index).padStart(10, '0'), session: id, index, blob }))).catch(e => {
+          writeFailed = writeFailed || e;
+          setStorage('storageCached');
+          error(t('errChunkSave', e.message));
+        });
       }
       writes.then(() => pump(id)).catch(e => { setStorage('storageCached'); error(t('errChunkSave', e.message)); });
     };
     recorder.onstop = async () => { if (activeAt) { elapsed += performance.now() - activeAt; activeAt = 0; } clock(); release(); $('pause').disabled = true; $('stop').disabled = true; pendingFinish = true; await finish(); paint(); if (document.hidden) closeMedia(); };
     recorder.onerror = () => { error(t('errRecInterrupted')); };
     media.getAudioTracks()[0].onended = () => { if (recorder.state !== 'inactive') recorder.stop(); };
+    if (video) media.getVideoTracks()[0].onended = () => { if (recorder.state !== 'inactive') error(t('errCamLost')); };
     recorder.start(1000); activeAt = performance.now();
     timer = setInterval(() => { clock(); if (activeSession) pump(activeSession.id).catch(() => {}); }, 500);
     paint(); lockPrompt(true);
@@ -745,6 +811,7 @@ try { const projectContext = await api('/api/context'); projectIdentity = encode
 catch {
   // 读失败不画成「0 条」：收掉转圈，说一句没连上
   error(t('errLoad')); $('prompter').classList.remove('loading');
+  if (!scriptReady) { scriptFailed = true; scriptBar(); lockPrompt(false); }
   if (!libraryLoaded) $('list').replaceChildren();
 }
 history.replaceState(null, '', location.pathname);

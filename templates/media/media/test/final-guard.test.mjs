@@ -64,6 +64,16 @@ test('上传钩子：当前版本放行；工程导出后改过、拷进来没�
     r = await guard(`${HUMAN} paste ${q(plain)}`, root);
     assert.equal(r.code, 2);
     assert.match(r.err, /没有版本标记/);
+    // 路径写在变量里、用通配符：照样认；展不开的要求写全路径
+    for (const cmd of [`F=${q(plain)}; ${HUMAN} paste "$F"`, `D=${q(home)} && ${HUMAN} paste "$D/final/样 片-横屏.mp4"`, `${HUMAN} paste ${home.replaceAll(' ', '\\ ')}/final/*.mp4`]) {
+      r = await guard(cmd, root);
+      assert.equal(r.code, 2, cmd);
+      assert.match(r.err, /没有版本标记/);
+    }
+    assert.equal((await guard(`F=${q(zh)}; ${HUMAN} paste "\${F}"`, root)).code, 0);
+    r = await guard(`${HUMAN} paste "$WHERE/final/x.mp4"`, root);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /完整路径/);
     // 不相干的：没调 human、不是 Bash、封面图、没有剪辑工程的项目、路径不在
     assert.equal((await guard(`ls ${q(enOut)}`, root)).code, 0);
     assert.equal((await guard(`${HUMAN} paste ${q(enOut)}`, root, 'Read')).code, 0);

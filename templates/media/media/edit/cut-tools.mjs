@@ -2,15 +2,16 @@
 //   素材清单：这一版工程素材表里的素材（派生出来的不单列），标出时间轴上用没用、在不在项目目录里（在的给地址能看）；
 //   加素材：手机传进 sources/ 的文件（/api/edit/upload）加进这条视频每一版工程的素材表，不放进时间轴（剪辑命令行的 addMedia，只在写工程那一下占锁）；
 //   导出：跟 Agent 交付同一条剪辑命令（cli.mjs deliver）：从这一版导到 final/<项目名>[-<版本名>].mp4，逐项检查全过才换上，进度从命令行读。
-// 成片里记的工程版本等于工程现在的版本才算导好了，手机直接下载；工程又改过、或成片没有版本标记（拷进来的、另外处理过的）都算过期，要重新导。
+//   失败时给原因编号 why（loudness 没定响度、loud 响度没达到、changed 导的时候工程改了、interrupted 导到一半服务停了、failed 别的），页面照编号说话，原文只进日志。
+// 成片里记的工程版本等于工程现在的版本、帧数也对得上才算导好了，手机直接下载；工程又改过、或成片没有版本标记（拷进来的、另外处理过的）都算过期，要重新导。
 import { spawn } from 'node:child_process';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { allItems } from '../../../vibecut/engine/core/model.mjs';
 import { revOf } from '../../../vibecut/engine/store.mjs';
-import { finalPath, readStamp } from '../../../vibecut/engine/tools/deliver.mjs';
+import { finalPath, readFinal, whole } from '../../../vibecut/engine/tools/deliver.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const CUT_CLI = path.resolve(here, '..', '..', '..', 'vibecut', 'engine', 'tools', 'cli.mjs');
@@ -73,30 +74,36 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     return { v, out, rel: path.relative(path.dirname(path.dirname(v.file)), out).split(path.sep).join('/') };
   }
   // 成片里记的工程版本：按文件的修改时间和大小缓存（状态问得勤，不每次起 ffprobe）
-  const stamps = new Map();
-  async function stampOf(file, info) {
-    const key = `${info.mtimeMs}:${info.size}`, have = stamps.get(file);
-    if (have?.key === key) return have.stamp;
-    const stamp = await readStamp(file).catch(() => '');
-    stamps.set(file, { key, stamp });
-    return stamp;
+  const finals = new Map();
+  async function finalOf(file, info) {
+    const key = `${info.mtimeMs}:${info.size}`, have = finals.get(file);
+    if (have?.key === key) return have.info;
+    const got = await readFinal(file).catch(() => ({ stamp: '', frames: 0 }));
+    finals.set(file, { key, info: got });
+    return got;
   }
+  // 正在导的在项目的缓存目录里留个记号，导完拿掉；服务停了再起来，看记号还在就知道上次导到一半断了
+  const markOf = t => path.join(path.dirname(t.v.file), '.cache', `导出-${path.basename(t.v.file, '.otio')}.json`);
+  const parse = text => { try { return fromOtio(JSON.parse(text)); } catch { return null; } };
   async function exportStatus(id, variant = '') {
     const t = await target(id, variant);
     if (!t) return { status: 'none' };
     const job = jobs.get(t.v.file);
     if (job?.status === 'running') return { status: 'running', progress: job.progress };
     const [text, out] = await Promise.all([readFile(t.v.file, 'utf8').catch(() => null), stat(t.out).catch(() => null)]);
-    if (out && text != null && await stampOf(t.out, out) === revOf(text)) return { status: 'done', name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) };
-    if (job?.status === 'failed') return { status: 'failed', error: job.error };
+    const made = out && text != null ? await finalOf(t.out, out) : null, p = made?.stamp && made.stamp === revOf(text) ? parse(text) : null;
+    if (p && whole(p, made.frames)) return { status: 'done', name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) };
+    if (job?.status === 'failed') return { status: 'failed', why: job.why };
+    if (!job && await stat(markOf(t)).then(() => true, () => false)) return { status: 'failed', why: 'interrupted' };
     return { status: out ? 'stale' : 'idle', ...(out ? { name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) } : {}) };
   }
   async function startExport(id, variant = '') {
     const t = await target(id, variant);
     if (!t) return { status: 'none' };
     if (jobs.get(t.v.file)?.status === 'running') return exportStatus(id, variant);
-    const job = { status: 'running', progress: 0, error: '' };
+    const job = { status: 'running', progress: 0, why: '' }, mark = markOf(t);
     jobs.set(t.v.file, job);
+    await mkdir(path.dirname(mark), { recursive: true }).then(() => writeFile(mark, JSON.stringify({ at: Date.now() }))).catch(() => {});
     log(`剪辑：手机要导出 ${t.rel}`);
     const child = spawn(node, [cli, 'deliver', t.v.file], { stdio: ['ignore', 'ignore', 'pipe'] });
     let tail = '';
@@ -105,14 +112,18 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
       const m = [...s.matchAll(/(\d{1,3})%/g)].pop();
       if (m) job.progress = Math.min(99, Number(m[1]));
     });
+    const over = () => rm(mark, { force: true }).catch(() => {});
     child.on('close', code => {
+      void over();
       if (code === 0) { job.status = 'done'; job.progress = 100; log(`剪辑：导好了 ${t.rel}`); return; }
+      const said = tail.replace(/\r?\d{1,3}%/g, '').trim();
+      job.why = /没做响度|旧做法|统一成一个|loudness 要写成/.test(said) ? 'loudness' : /导出期间没改工程/.test(said) ? 'changed' : /没换：.*响度|真峰值（/.test(said) ? 'loud' : 'failed';
       job.status = 'failed';
-      job.error = tail.replace(/\r?\d{1,3}%/g, '').trim().split('\n').filter(Boolean).pop() || '导出没成';
-      log(`剪辑：导出 ${t.rel} 没成：${job.error}`);
+      log(`剪辑：导出 ${t.rel} 没成：${said.split('\n').filter(Boolean).pop() || `退出码 ${code}`}`);
     });
-    child.on('error', e => { job.status = 'failed'; job.error = e.message; });
+    child.on('error', e => { void over(); job.status = 'failed'; job.why = 'failed'; log(`剪辑：导出 ${t.rel} 起不来：${e.message}`); });
     return { status: 'running', progress: 0 };
   }
-  return { media, add, exportStatus, startExport };
+  const exporting = () => [...jobs.values()].some(j => j.status === 'running');
+  return { media, add, exportStatus, startExport, exporting };
 }

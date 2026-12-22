@@ -22,6 +22,9 @@ import { until } from './until.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), BEE = path.resolve(here, '..', '..', '..', 'vibecut', 'engine'), CLI = path.join(BEE, 'tools', 'cli.mjs');
 // 命令结束后锁多留的那一会儿，测试里调短（VIBECUT_GRACE_MS）
 const cli = (...args) => new Promise((resolve, reject) => execFile(process.execPath, [CLI, ...args], { encoding: 'utf8', env: { ...process.env, VIBECUT_GRACE_MS: '200' } }, (e, stdout, stderr) => e ? reject(new Error(stderr || e.message)) : resolve(stdout.trim())));
+// 顶层 await 都放在第一条测试前面：夹在测试中间时，前面的跑完了后面的还没登记，收尾钩子会提前跑、把临时目录删掉
+const model = path.join(findMainRoot(), '.local', 'media', 'models', 'ggml-large-v3-turbo-q5_0.bin');
+const can = await Promise.all([access(model), new Promise((ok, no) => execFile('whisper-cli', ['--help'], e => e ? no(e) : ok())), new Promise((ok, no) => execFile('say', ['-v', '?'], (e, out) => e || !/^Tingting /m.test(out) ? no(e) : ok()))]).then(() => true, () => false);
 let dir;
 test.before(async () => { dir = await mkdtemp(path.join(tmpdir(), 'engine-agent-')); });
 test.after(async () => { if (dir) await rm(dir, { recursive: true, force: true }); });
@@ -200,8 +203,6 @@ test('SRT 导进来、导出去是同样的字和时间', async () => {
   assert.equal(await readFile(out, 'utf8'), '1\n00:00:01,000 --> 00:00:02,000\n大家好\n\n2\n00:00:02,500 --> 00:00:04,000\n我是王小明\n');
 });
 
-const model = path.join(findMainRoot(), '.local', 'media', 'models', 'ggml-large-v3-turbo-q5_0.bin');
-const can = await Promise.all([access(model), new Promise((ok, no) => execFile('whisper-cli', ['--help'], e => e ? no(e) : ok())), new Promise((ok, no) => execFile('say', ['-v', '?'], (e, out) => e || !/^Tingting /m.test(out) ? no(e) : ok()))]).then(() => true, () => false);
 // 系统语音合成偶尔卡住不回：限时 30 秒，没反应再试一次
 const speak = (aiff, text) => new Promise((ok, no) => execFile('say', ['-v', 'Tingting', '-o', aiff, text], { timeout: 30000, killSignal: 'SIGKILL' }, e => e ? no(e) : ok()));
 test('识别字幕：一段合成的中文语音放在音频轨上（从第 2 秒开始），命令识别出字幕落到新文字轨，时间对着那段声音', { skip: !can && '本机没有 whisper-cli、模型或者中文语音', timeout: 300000 }, async t => {

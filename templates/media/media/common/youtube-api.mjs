@@ -42,7 +42,7 @@ export function createYoutubeApi({ dir, redirect = 'http://127.0.0.1:4319/api/yo
   }
   async function saveToken(t) {
     await mkdir(dir, { recursive: true });
-    const tmp = `${tokenFile}.tmp`;
+    const tmp = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
     await writeFile(tmp, JSON.stringify(t, null, 2), { mode: 0o600 });
     await rename(tmp, tokenFile);
   }
@@ -66,9 +66,10 @@ export function createYoutubeApi({ dir, redirect = 'http://127.0.0.1:4319/api/yo
   }
   async function exchange(code, state) {
     const p = pending.get(state);
-    if (!p) throw new Error('这次授权已经过期，再打开一次授权地址');
     pending.delete(state);
+    if (!p || Date.now() - p.at > 600e3) throw new Error('这次授权已经过期，再打开一次授权地址');
     const c = await client();
+    if (!c) throw new Error('还没有授权用的应用凭据（youtube-client.json）');
     const r = await get(TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code, client_id: c.id, client_secret: c.secret, redirect_uri: redirect, grant_type: 'authorization_code', code_verifier: p.verifier }) });
     const j = await r.json();
     if (!r.ok || !j.refresh_token) throw new Error(j.error_description || j.error || '谷歌没给长期钥匙');
@@ -81,6 +82,7 @@ export function createYoutubeApi({ dir, redirect = 'http://127.0.0.1:4319/api/yo
     if (!t?.refresh_token) throw new Error('YouTube 还没授权');
     if (t.access_token && t.expires_at > Date.now()) return t.access_token;
     const c = await client();
+    if (!c) throw new Error('还没有授权用的应用凭据（youtube-client.json）');
     const r = await get(TOKEN, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: c.id, client_secret: c.secret, refresh_token: t.refresh_token, grant_type: 'refresh_token' }) });
     const j = await r.json();
     if (!r.ok || !j.access_token) { await saveToken({ ...t, error: j.error_description || j.error || '换钥匙没成' }); throw new Error(`YouTube 授权失效了：${j.error || r.status}`); }

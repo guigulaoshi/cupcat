@@ -6,14 +6,14 @@ CupCat is a set of [CatBox](https://github.com/guigulaoshi/catbox) templates:
 |---|---|---|---|
 | Creator | `templates/media/` | Stats, Past streams, Settings | The parent: shared database and local services, followers and views from every platform, posting calendar |
 | Live | `templates/live/` | Live, Settings | A chat under Creator: go live on several platforms at once (OBS), one feed for all comments and gifts, put them on screen |
-| Edit | `templates/vibecut/` | Edit, Record | A chat under Creator, one per video: agent-driven editing and teleprompter recording on an OpenTimelineIO timeline; also runs without CatBox |
+| Edit | `templates/vibecut/` | Edit, Record, Materials | A chat under Creator, one per video: agent-driven editing and teleprompter recording on an OpenTimelineIO timeline; also runs without CatBox |
 | Script review | `skills/video-writing/` | — | Reviews a script: is the opening strong, is it well structured and backed up |
 
 Everything runs on your computer. Platform logins and Google access live in CatBox under Settings › Connections.
 
 ## Requirements
 
-- macOS, Node.js 22.5+, Python 3, [CatBox](https://github.com/guigulaoshi/catbox). On Windows only the editor works, standalone (see `templates/vibecut/SKILL.md`).
+- macOS, Node.js 22.13+, Python 3, [CatBox](https://github.com/guigulaoshi/catbox). On Windows only the editor works, standalone (see `templates/vibecut/SKILL.md`).
 - Live streaming also needs OBS Studio (WebSocket server on, with a password), the obs-shaderfilter plugin, and `brew install mediamtx ffmpeg`.
 - The editor needs `ffmpeg`. The agent is whichever of Claude Code, Codex or Antigravity you are signed in to.
 

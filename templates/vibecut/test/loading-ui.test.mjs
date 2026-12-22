@@ -2,7 +2,7 @@
 // 用 CatBox 平台的无头浏览器（platform/test/_browser.mjs）；脱离平台单独跑或没装 Playwright 时跳过
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createStandaloneServer } from '../server.mjs';
@@ -181,5 +181,89 @@ test('录像页：摄像头转 90° 时取景框横竖跟着对调，再转回�
     await new Promise(r => server.close(r));
     server.closeAllConnections?.();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+// 假摄像头：一块会动的画布当 1920×1080 的画面，加一路声音
+const fakeCamera = () => {
+  if (!navigator.mediaDevices) return;
+  window.__opens = 0;
+  AudioContext.prototype.resume = async () => {};   // 假麦克风没有授权，浏览器会一直等用户手势
+  navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm1', label: 'Mic' }, { kind: 'videoinput', deviceId: 'c1', label: 'Cam' }];
+  navigator.mediaDevices.getUserMedia = async want => {
+    window.__opens++;
+    const a = new AudioContext(), d = a.createMediaStreamDestination(), tracks = [...d.stream.getTracks()];
+    if (want.video) {
+      const c = Object.assign(document.createElement('canvas'), { width: 1920, height: 1080 }), g = c.getContext('2d');
+      let n = 0; setInterval(() => { g.fillStyle = n++ % 2 ? '#123' : '#321'; g.fillRect(0, 0, 1920, 1080); }, 50);
+      tracks.push(...c.captureStream(20).getTracks());
+    }
+    return new MediaStream(tracks);
+  };
+};
+
+test('录像页的稿子：没读到之前不能写、能重试；在别处改过就不盖，让人选用哪份', { skip }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-rec-script-')), file = path.join(root, 'project', '文案.txt');
+  const server = await createRecorderServer({ projectDir: root, token: 'script-token', port: 0 });
+  const page = await browser.newPage();
+  try {
+    await writeFile(file, '原稿');
+    await page.addInitScript(() => { if (navigator.mediaDevices) navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); });
+    await page.route('**/api/script', route => route.fulfill({ status: 502, body: 'x' }));
+    await page.goto(`http://127.0.0.1:${server.address().port}/?key=script-token&lang=zh`);
+    await page.waitForSelector('#script-bar:not([hidden])');
+    assert.match(await page.textContent('#script-bar'), /没连上/);
+    assert.equal(await page.evaluate(() => document.getElementById('prompt-text').readOnly), true);
+    await page.unroute('**/api/script');
+    await page.click('#script-bar button');
+    await page.waitForFunction(() => document.getElementById('prompt-text').value === '原稿' && !document.getElementById('prompt-text').readOnly);
+    assert.equal(await page.isHidden('#script-bar'), true);
+    // Agent 改了文件，这边接着写
+    await writeFile(file, 'Agent 的新稿');
+    await page.fill('#prompt-text', '原稿加几个字');
+    await page.waitForSelector('#script-bar:not([hidden])');
+    assert.equal(await readFile(file, 'utf8'), 'Agent 的新稿', '没盖掉');
+    assert.equal(await page.inputValue('#prompt-text'), '原稿加几个字', '自己写的还在');
+    await page.click('#script-bar button:first-of-type');
+    assert.equal(await page.inputValue('#prompt-text'), 'Agent 的新稿');
+    // 再撞一次，这回留自己写的
+    await writeFile(file, '又改了');
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/script') && r.request().method() === 'POST' && r.status() === 200);
+    await page.fill('#prompt-text', '我的');
+    await page.waitForSelector('#script-bar:not([hidden])');
+    await page.click('#script-bar button:last-of-type');
+    await saved;
+    assert.equal(await readFile(file, 'utf8'), '我的');
+  } finally {
+    await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('录像页：怎么转、转完重置，画面都整个在框里；存不了的一条放回「没存完的」，能接着录', { skip }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-rec-rot-'));
+  const server = await createRecorderServer({ projectDir: root, token: 'rot-token', port: 0 });
+  const page = await browser.newPage();
+  try {
+    await page.addInitScript(fakeCamera);
+    await page.goto(`http://127.0.0.1:${server.address().port}/?key=rot-token&lang=zh`);
+    await page.waitForFunction(() => document.getElementById('preview').videoWidth === 1920 && !document.getElementById('start').disabled);
+    // 画面露出来的比例：框的面积比画面铺开的面积
+    const shown = () => page.evaluate(() => { const v = document.getElementById('preview'), b = v.parentElement.getBoundingClientRect(); return b.width * b.height / (v.offsetWidth * v.offsetHeight); });
+    const whole = what => page.waitForFunction(() => { const v = document.getElementById('preview'), b = v.parentElement.getBoundingClientRect(); return b.width * b.height / (v.offsetWidth * v.offsetHeight) > 0.97; }, null, { timeout: 8000 }).catch(async () => assert.fail(`${what}：只露出 ${await shown()}`));
+    await page.click('#rotate'); await whole('横版起转 90°');
+    await page.click('#frame-reset'); await whole('重置');
+    await page.click('#shape-tall'); await page.click('#rotate'); await whole('先选竖版再转');
+    // 存的时候说没录到声音：不卡在「重试」，放回没存完的
+    await page.route('**/finish', route => route.fulfill({ status: 422, json: { error: '没有录到能放的声音，录音草稿已保留' } }));
+    await page.click('#cam');
+    await page.waitForFunction(() => !document.getElementById('start').disabled && window.__opens > 1);
+    await page.click('#start');
+    await page.waitForFunction(() => document.body.classList.contains('recording'));
+    await page.click('#stop');
+    await page.waitForSelector('#drafts:not([hidden]) .draft-row');
+    assert.equal(await page.isHidden('#retry'), true);
+    await page.waitForFunction(() => !document.getElementById('start').disabled);
+  } finally {
+    await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true });
   }
 });

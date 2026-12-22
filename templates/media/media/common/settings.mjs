@@ -4,20 +4,31 @@
 // 密钥、口令、缓存不放这里，照旧是数据目录里的文件。
 import { ingest, readState, stateRecord, storeDb } from './db.mjs';
 
+// update(改法, 默认值)：读、改、写在同一个排队里做完，几处同时改各改各的不会丢；改法回 undefined 就不写。
 export function setting(key, { db = storeDb() } = {}) {
   let queue = Promise.resolve();
   return {
     read: async fallback => readState({ db, namespace: 'settings', key, fallback }),
     write: value => (queue = queue.catch(() => {}).then(() => ingest([stateRecord('settings', key, value)], { db }))),
+    update: (change, fallback) => (queue = queue.catch(() => {}).then(async () => {
+      const next = await change(readState({ db, namespace: 'settings', key, fallback }));
+      if (next !== undefined) await ingest([stateRecord('settings', key, next)], { db });
+      return next;
+    })),
   };
 }
 
 // 测试用：放在内存里
 export function memorySetting(initial) {
-  let value = initial === undefined ? undefined : structuredClone(initial);
+  let value = initial === undefined ? undefined : structuredClone(initial), queue = Promise.resolve();
   return {
     read: async fallback => (value === undefined ? fallback : structuredClone(value)),
-    write: async next => { value = structuredClone(next); },
+    write: next => (queue = queue.catch(() => {}).then(() => { value = structuredClone(next); })),
+    update: (change, fallback) => (queue = queue.catch(() => {}).then(async () => {
+      const next = await change(value === undefined ? structuredClone(fallback) : structuredClone(value));
+      if (next !== undefined) value = structuredClone(next);
+      return next;
+    })),
     get value() { return value; },
   };
 }

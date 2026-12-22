@@ -213,12 +213,14 @@ function tidy(p, filled) {
   for (const t of p.tracks) sortItems(t);
 }
 
+// 视频编码只收偶数的宽高
+const even = n => Math.max(2, 2 * Math.round(n / 2));
 // 没人定过画幅的工程，第一段画面（视频、图片）放进空时间轴时画幅改成素材的大小，之后不再跟
 function fitCanvas(p, c) {
   if (!p.settings.autoSize || !['video', 'image'].includes(c.kind)) return;
   const m = p.media[c.media];
   if (!m?.width || !m?.height) return;
-  if (!p.tracks.some(t => t.items.some(x => ['video', 'image'].includes(x.kind)))) { p.width = m.width; p.height = m.height; }
+  if (!p.tracks.some(t => t.items.some(x => ['video', 'image'].includes(x.kind)))) { p.width = even(m.width); p.height = even(m.height); }
   delete p.settings.autoSize;
 }
 
@@ -366,7 +368,7 @@ export const OPS = {
     if (!list.length) fail(`当前位置无法向${side === 'left' ? '左' : '右'}裁剪`);
     const gone = new Set();
     let done = 0;
-    for (const { track, item: c } of list) {
+    for (const { track, item: c } of list.sort((a, b) => isMain(a.track) - isMain(b.track))) {
       const k = at - c.start;
       if (track.locked || k <= 0 || k >= c.duration) continue;
       done++;
@@ -566,7 +568,7 @@ export const OPS = {
     const m = p.media[media] || fail(`素材 ${media} 不在素材表里`);
     if (c.kind === 'video' ? !m.video : !m.audio) fail('素材类型不对，无法替换');
     if (!Number.isInteger(from) || from < 0) fail('入点不对');
-    if (from + Math.round(c.duration * (c.freeze ? 0 : c.speed)) > m.duration) fail('素材过短，无法替换');
+    if (from + (c.freeze ? 1 : Math.round(c.duration * c.speed)) > m.duration) fail('素材过短，无法替换');
     c.media = media; c.in = from; c.name = m.name || c.name;
     // 换了素材：原来的声音、节拍不算了
     delete c.props.audioOff; delete c.props.sound; delete c.props.beats;
@@ -694,7 +696,7 @@ export const OPS = {
     }
     if (c.kind === 'video' ? !m.video : !m.audio) fail('素材类型不对，无法替换');
     const shift = offsetOf(p, c.media) - offsetOf(p, media), from = c.in + shift;
-    if (from < 0 || from + Math.ceil(c.duration * (c.freeze ? 0 : c.speed)) > m.duration) fail('这个版本不够长');
+    if (from < 0 || from + (c.freeze ? 1 : Math.ceil(c.duration * c.speed)) > m.duration) fail('这个版本不够长');
     c.media = media; c.in = from;
     if (c.props.sound && offsetOf(p, c.props.sound) !== offsetOf(p, media)) delete c.props.sound;
     if (Array.isArray(c.props.beats)) c.props.beats = c.props.beats.map(b => b + shift).filter(b => b >= 0);
@@ -716,7 +718,7 @@ export const OPS = {
 
   // 去掉片段里的几截（ranges：[[起, 止], …]，片段里第几帧，从前往后、不重叠），后面的往前合上：去停顿用。
   // 主轨磁吸开着时整条主轨跟着合；别的轨道只合这一段切出来的几截，轨道上别的片段不动。
-  // 跟着去掉那一截的副轨片段（联动的字幕这些）：整个落在里面的删掉，跨过去的剪掉重叠的部分、跟到下一截
+  // 联动开着时跟着去掉那一截的副轨片段（字幕这些）：整个落在里面的删掉，跨过去的剪掉重叠的部分、跟到下一截；联动关着时副轨不动
   drop(p, { id, ranges }) {
     const { track, item: c } = get(p, id);
     if (track.locked) fail('轨道锁定了');
@@ -732,8 +734,8 @@ export const OPS = {
     const start = c.start, after = [];
     for (const [a, b] of [...ranges].reverse()) {
       // 先在整段上剪跟着的副轨片段（从 a 前面跨进来的也剪到），这时的偏移已经是合上以后的；落在 a 以后的改跟右半（后面没有右半就还跟左半）
-      const gone = cutFollowers(p, c, a, b);
-      const moved = followersOf(p, c.id).filter(x => !gone.has(x.id) && (a === 0 || x.link.offset >= a)).map(x => [x, x.link.offset - a]);
+      const gone = p.settings.link ? cutFollowers(p, c, a, b) : new Set();
+      const moved = !p.settings.link ? [] : followersOf(p, c.id).filter(x => !gone.has(x.id) && (a === 0 || x.link.offset >= a)).map(x => [x, x.link.offset - a]);
       const right = splitItem(p, track, c, start + b), mid = a > 0 ? splitItem(p, track, c, start + a) : c;
       for (const [x, offset] of moved) x.link = right ? { to: right.id, offset } : { to: c.id, offset: offset + a };
       gone.add(mid.id);

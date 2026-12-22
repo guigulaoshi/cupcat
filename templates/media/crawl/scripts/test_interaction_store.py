@@ -446,11 +446,16 @@ class DefaultPathTests(unittest.TestCase):
         (repo / "chats" / "other" / ".catbox" / "chat.json").write_text(json.dumps({"id": "y", "template": "life"}), encoding="utf-8")
         template = repo / "templates" / "media"
         template.mkdir(parents=True)
-        os.chdir(repo)
+        (repo / ".local" / "media").mkdir(parents=True)
+        child = chat / "videos" / "sample"
+        (child / ".local" / "media").mkdir(parents=True)
         saved = store.TEMPLATE_DIR
         store.TEMPLATE_DIR = template
         try:
-            self.assertEqual(store.default_db_path(), chat / ".local" / "media" / "media.sqlite3")
+            for cwd in (repo, child):
+                with self.subTest(cwd=cwd):
+                    os.chdir(cwd)
+                    self.assertEqual(store.default_db_path(), chat / ".local" / "media" / "media.sqlite3")
         finally:
             store.TEMPLATE_DIR = saved
 

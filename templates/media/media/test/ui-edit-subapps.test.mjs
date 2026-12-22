@@ -34,9 +34,9 @@ test('剪辑页右栏：剪辑、录像、文件三个定死的标签，Agent �
     assert.deepEqual(await tabs(), [['剪辑', '中文版', true], ['录像', '', false], ['文件', '', false]]);
     assert.deepEqual(await b.run(`[!!document.querySelector('.vclose, .toolgrid, .vtab[data-key=tools]'), [...document.querySelectorAll('.vtab')].some(t => t.draggable)]`), [false, false]);
     assert.equal(await shown(), 'p:樱花|bee:剪辑.otio /vibecut/?f=zh&tone=light');
-    // 点版本：出菜单（框先收下去），点双语版就换
+    // 点版本：出菜单（框先收下去），点双语版就换。右栏大小一变就异步发 rect，可能排在 lift 后面，所以只看最后一条 lift
     await b.run(`document.querySelector('.vver').click()`);
-    assert.deepEqual(await b.run(`[[...document.querySelectorAll('.vmenu button')].map(x => x.textContent), document.querySelector('.vmenu').hidden, window.__pane.at(-1)]`).then(([a, h, m]) => [a, h, m.op, m.on]), [['中文版', '双语版'], false, 'lift', false]);
+    assert.deepEqual(await b.run(`[[...document.querySelectorAll('.vmenu button')].map(x => x.textContent), document.querySelector('.vmenu').hidden, window.__pane.filter(m => m.op === 'lift').at(-1)]`).then(([a, h, m]) => [a, h, m.op, m.on]), [['中文版', '双语版'], false, 'lift', false]);
     await b.run(`[...document.querySelectorAll('.vmenu button')].find(x => x.textContent === '双语版').click()`);
     await until(async () => await shown() === 'p:樱花|bee:剪辑.en.otio /vibecut/?f=en&tone=light', '点了双语版，右栏换成双语版');
     assert.equal(await shown(), 'p:樱花|bee:剪辑.en.otio /vibecut/?f=en&tone=light');

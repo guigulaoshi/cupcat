@@ -47,10 +47,10 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
   const textWas = new WeakMap(), attrWas = new WeakMap();
   const setText = n => { const t = tr(n.data); if (t != null && t !== n.data) { textWas.set(n, [n.data, t]); n.data = t; } };
   // 输入框里正在写的、可编辑区域里的不动
-  const skip = node => { const p = node.nodeType === 1 ? node : node.parentElement; return !p || !!p.closest('textarea, [contenteditable=""], [contenteditable="true"], script, style, [data-notr]'); };
+  const skip = node => { const p = node.nodeType === 1 ? node : node.parentElement; return !p || !!p.closest('textarea, [contenteditable=""], [contenteditable="true"], script, style, [data-notr], [translate="no"]'); };
   // 提示（title、placeholder 这些）就算在输入框、可编辑区域上也换
   function fixAttrs(elm) {
-    if (elm.closest('[data-notr]')) return;
+    if (elm.closest('[data-notr], [translate="no"]:not(textarea, input)')) return;
     for (const a of ATTRS) { const v = elm.getAttribute(a); const t = v && tr(v); if (t != null && t !== v) { const was = attrWas.get(elm) || {}; was[a] = [v, t]; attrWas.set(elm, was); elm.setAttribute(a, t); } }
   }
   function walk(root) {
@@ -107,14 +107,20 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
 // 外壳发 { catbox: 'back' } 来就关掉最上面那个；不在外壳里（单独打开）不报
 (() => {
   if (window.top === window) return;
-  const topOne = () => [...document.querySelectorAll('dialog[open], :popover-open')].pop();
+  const SEL = 'dialog[open], :popover-open';
+  const stack = [];
+  const syncStack = () => {
+    for (let i = stack.length - 1; i >= 0; i--) if (!stack[i].isConnected || !stack[i].matches(SEL)) stack.splice(i, 1);
+    for (const el of document.querySelectorAll(SEL)) if (!stack.includes(el)) stack.push(el);
+    return stack.at(-1) || null;
+  };
   let was = false;
-  const report = () => { const now = !!topOne(); if (now !== was) { was = now; window.top.postMessage({ catbox: 'overlay', open: now }, '*'); } };
+  const report = () => { const now = !!syncStack(); if (now !== was) { was = now; window.top.postMessage({ catbox: 'overlay', open: now }, '*'); } };
   new MutationObserver(report).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'popover'] });
   document.addEventListener('toggle', report, true);
   addEventListener('message', e => {
     if (e.source !== window.top || e.data?.catbox !== 'back') return;
-    const t = topOne();
+    const t = syncStack();
     if (t?.matches('dialog[open]')) t.close(); else t?.hidePopover?.();
     was = false; report();
   });

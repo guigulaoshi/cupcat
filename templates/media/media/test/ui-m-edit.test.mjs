@@ -3,14 +3,18 @@ import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { CHROME, sleep, browser } from './browser.mjs';
 import { phoneProject, NAME, TITLE } from './phone-project.mjs';
 
 test('手机剪辑网页：钥匙进得来，项目在清单里；预览两个版本的成片都出完、真能放，「发布」有标题，素材有原片', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试', timeout: 300000 }, async () => {
   const { port, key, close } = await phoneProject();
   // 测试证书是自签名的
-  const b = await browser({ args: ['--ignore-certificate-errors'] });
+  let b;
   try {
+    b = await browser({ args: ['--ignore-certificate-errors'] });
     await b.send('Emulation.setDeviceMetricsOverride', { width: 412, height: 915, deviceScaleFactor: 2, mobile: true });
     await b.send('Page.navigate', { url: `https://127.0.0.1:${port}/e/${key}` });
     // 等到页面里这个表达式成立；等不到报出页面上的字
@@ -39,10 +43,33 @@ test('手机剪辑网页：钥匙进得来，项目在清单里；预览两个�
     };
     await film('中文版');
     await film('中英双语版');
+    await b.run(`(${frame}).querySelector('[data-card=assets]').click()`);
+    await until(`(() => {
+      const imgs = [...(${frame}).querySelectorAll('#a-list img')];
+      return imgs.length === 3 && imgs.every(img => img.complete && img.naturalWidth > 0);
+    })()`, '剪辑素材里的三张视频缩略图', 5000);
+    assert.deepEqual(await b.run(`Promise.all([...(${frame}).querySelectorAll('#a-list img')].map(async img => (await fetch(img.src)).headers.get('content-type')))`), ['image/jpeg', 'image/jpeg', 'image/jpeg']);
     await click('发布');
     await until(`(${frame})?.body?.innerText.includes(${JSON.stringify(TITLE)})`, '「发布」页的标题');
     await b.run(`document.querySelector('[data-tab=files]').click()`);
     await until(`document.getElementById('files')?.innerText.includes('原片')`, '素材页');
+    await until(`(() => {
+      const imgs = [...document.querySelectorAll('#filelist img')];
+      return imgs.length === 3 && imgs.every(img => img.complete && img.naturalWidth > 0);
+    })()`, '手机素材列表里的三张视频缩略图', 5000);
+    await b.run(`document.querySelector('#filelist img').closest('button').click()`);
+    assert.equal(await b.run(`new URL(document.querySelector('#viewer video').poster).searchParams.get('thumb')`), '1');
+    assert.equal(await b.run(`document.querySelector('#viewer video').paused`), true);
+    // 从手机传一个文件：真服务收下，这一行收起，清单里多一条
+    const dir = await mkdtemp(path.join(tmpdir(), 'm-edit-up-')), file = path.join(dir, '手机传的.png');
+    try {
+      await writeFile(file, 'png');
+      await b.run(`document.querySelector('#viewer .close').click()`);
+      const { root } = (await b.send('DOM.getDocument')).result;
+      const { nodeId } = (await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#pick' })).result;
+      await b.send('DOM.setFileInputFiles', { nodeId, files: [file] });
+      await until(`document.getElementById('jobs').childElementCount === 0 && document.getElementById('filelist').innerText.includes('手机传的')`, '传上去的文件进了清单', 10000);
+    } finally { await rm(dir, { recursive: true, force: true }); }
     assert.deepEqual(b.errors, [], '页面里有脚本出错');
-  } finally { await b.close(); await close(); }
+  } finally { await b?.close(); await close(); }
 });

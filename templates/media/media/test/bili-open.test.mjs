@@ -219,3 +219,27 @@ test('/api/bili-open 接口可读写状态且不泄露密钥', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('开放平台：等 B站回话时点了停：回来的那一场当场结束，不再连上去', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-bili-stop-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const asked = Promise.withResolvers(), reply = Promise.withResolvers(), ended = [];
+  let sockets = 0;
+  const client = createBiliOpen({
+    file: path.join(dir, 'k.json'), WebSocketImpl: class { constructor() { sockets++; } addEventListener() {} close() {} },
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/v2/app/start')) { asked.resolve(); await reply.promise; return { ok: true, json: async () => ({ code: 0, data: { game_info: { game_id: 'g1' }, websocket_info: { wss_link: ['wss://fake.test/sub'], auth_body: '{}' }, anchor_info: {} } }) }; }
+      if (url.endsWith('/v2/app/end')) ended.push(JSON.parse(init.body).game_id);
+      return { ok: true, json: async () => ({ code: 0, data: {} }) };
+    },
+  });
+  await client.save({ accessKeyId: 'a', accessKeySecret: 'b', appId: 1, code: 'c' });
+  const going = client.start();
+  await asked.promise;
+  await client.stop();
+  reply.resolve();
+  await going;
+  assert.equal(sockets, 0);
+  assert.deepEqual(ended, ['g1']);
+  assert.equal(client.status().state, 'idle');
+});

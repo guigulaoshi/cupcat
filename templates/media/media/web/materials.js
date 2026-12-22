@@ -1,14 +1,16 @@
 // 每条视频的「资料」页：上面资料清单（网址点了在浏览器里开，项目里的文档、图片在页里开），中间文档（点开在页里读，Markdown 排好版），
 // 下面图片按目录分组出小图（点了看大图，←／→ 换上一张下一张，Esc 或点一下关）。窗口回到前面就重读一遍（Agent 可能刚收了新资料）。
 (() => {
-  const q = new URLSearchParams(location.search), id = q.get('id') || '';
+  const q = new URLSearchParams(location.search);
+  const project = q.has('dir') ? { dir: q.get('dir') } : { id: q.get('id') || '' };
+  let id = project.id || '';
   const tone = t => { document.documentElement.dataset.mode = t === 'dark' ? 'dark' : 'light'; };
   tone(q.get('tone') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
   addEventListener('message', e => { if (e.data?.catbox === 'tone') tone(e.data.tone); });
   const $ = s => document.getElementById(s);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const files = (what, rel, extra = {}) => `/edit/files/${what}?${new URLSearchParams({ id, path: rel, ...extra })}`;
-  const docUrl = rel => `/edit/materials/doc?${new URLSearchParams({ id, path: rel })}`;
+  const docUrl = rel => `/edit/materials/doc?${new URLSearchParams({ ...project, path: rel })}`;
 
   // —— Markdown：先整段转义，再认标题、列表、表格、代码块、引用和行内的粗体、代码、链接 ——
   const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -20,12 +22,18 @@
     const rel = under(src.replace(/&amp;/g, '&'));
     return rel ? `<img class="mat-img" src="${esc(files('raw', rel))}" alt="${alt}" data-path="${esc(rel)}" loading="lazy">` : alt;
   };
-  const inline = s => esc(s)
-    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => img(alt, src))
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-    .replace(/(^|[\s(（])(https?:\/\/[^\s<)）]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  // 每一样认出来就先收起来换成记号，后面几样不会再到它里面去替换；最后把记号换回来
+  function inline(s) {
+    const held = [], hold = html => `\u0000${held.push(html) - 1}\u0000`;
+    let out = esc(s.replaceAll('\u0000', ''))
+    .replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`))
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => hold(img(alt, src)))
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, href) => hold(`<a href="${href}" target="_blank" rel="noopener">${text}</a>`))
+    .replace(/(^|[\s(（])(https?:\/\/[^\s<)），。、；：！？》】」』“”‘’]+)/g, (_, lead, href) => lead + hold(`<a href="${href}" target="_blank" rel="noopener">${href}</a>`))
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+    while (/\u0000\d+\u0000/.test(out)) out = out.replace(/\u0000(\d+)\u0000/g, (_, n) => held[n]);
+    return out;
+  }
   function markdown(text) {
     const lines = text.replace(/\r/g, '').split('\n'), out = [];
     let i = 0;
@@ -59,14 +67,16 @@
   }
 
   // —— 读文档 ——
+  let docSeq = 0;
   async function openDoc(rel, name) {
+    const seq = ++docSeq;
     // 先翻到阅读区转着圈，读到了再换成文档
     $('doc-name').textContent = name || rel;
     $('doc').replaceChildren(spinner());
     $('list').hidden = true; $('reader').hidden = false; scrollTo(0, 0); $('reader').scrollTop = 0;
     const r = await fetch(docUrl(rel), { cache: 'no-store' }).catch(() => null);
-    const text = r?.ok ? await r.text() : null;
-    if ($('doc-name').textContent !== (name || rel)) return;   // 等的时候换了一篇
+    const text = r?.ok ? await r.text().catch(() => null) : null;
+    if (seq !== docSeq) return;   // 等的时候换了一篇或点了返回
     base = rel.split('/').slice(0, -1).join('/');
     $('doc').innerHTML = text == null ? '' : DOC_TXT.test(rel) ? `<pre class="mat-plain">${esc(text)}</pre>` : markdown(text);
     if (text == null) $('doc').append(el('p', 'mat-none', '这篇文档打不开了'));
@@ -78,7 +88,7 @@
     const list = [...$('doc').querySelectorAll('img.mat-img')];
     zoom(list.map(n => ({ path: n.dataset.path, name: n.dataset.path.split('/').pop() })), list.indexOf(t));
   };
-  $('back').onclick = () => { $('reader').hidden = true; $('list').hidden = false; };
+  $('back').onclick = () => { docSeq++; $('reader').hidden = true; $('list').hidden = false; };
 
   // —— 看大图 ——
   let shown = [], at = -1;
@@ -86,14 +96,14 @@
     shown = list; at = i;
     const f = list[i];
     $('zoom-img').src = files('raw', f.path); $('zoom-img').alt = f.name; $('zoom-name').textContent = f.path;
-    $('zoom').hidden = false;
+    if (!$('zoom').open) $('zoom').showModal();
   }
-  const unzoom = () => { $('zoom').hidden = true; $('zoom-img').removeAttribute('src'); };
+  const unzoom = () => $('zoom').close();
+  $('zoom').addEventListener('close', () => $('zoom-img').removeAttribute('src'));
   $('zoom').onclick = unzoom;
   addEventListener('keydown', e => {
-    if (!$('zoom').hidden) {
-      if (e.key === 'Escape') unzoom();
-      else if (e.key === 'ArrowRight' && at < shown.length - 1) zoom(shown, at + 1);
+    if ($('zoom').open) {
+      if (e.key === 'ArrowRight' && at < shown.length - 1) zoom(shown, at + 1);
       else if (e.key === 'ArrowLeft' && at > 0) zoom(shown, at - 1);
       return;
     }
@@ -107,7 +117,7 @@
   // —— 列表 ——
   const section = (title, count) => { const s = el('section', 'mat-sec'), h = el('h2', null, title); if (count != null) h.append(el('span', 'mat-count', String(count))); s.append(h); return s; };
   async function draw() {
-    const r = await fetch(`/edit/materials/data?${new URLSearchParams({ id })}`, { cache: 'no-store' }).catch(() => null);
+    const r = await fetch(`/edit/materials/data?${new URLSearchParams(project)}`, { cache: 'no-store' }).catch(() => null);
     // 没有这条视频（404）是空的；只有连不上、服务出错才算读失败
     const d = r?.ok ? await r.json().catch(() => null) : r?.status === 404 ? { links: [], docs: [], images: [] } : null;
     const list = $('list'), out = [];
@@ -115,6 +125,7 @@
       if (!listed) { const f = el('div', 'cb-fail'), b = el('button', null, '重试'); b.type = 'button'; b.onclick = () => { list.replaceChildren(spinner()); draw(); }; f.append(el('span', null, '没连上'), b); list.replaceChildren(f); }
       return;
     }
+    id = d.id || id;
     listed = true;
     if (!d.links.length && !d.docs.length && !d.images.length) {
       const empty = el('div', 'mat-empty');

@@ -1,5 +1,6 @@
 // 剪辑页「发布」读哪里的封面（规范：templates/vibecut/SKILL.md「项目和目录」）
 import test from 'node:test';
+import { scriptRev } from '../../../vibecut/src/script-file.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -169,17 +170,19 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.match(page.html, /<section id="takes-box"[^>]*hidden/);
     assert.ok(page.html.indexOf('id="deck"') > page.html.indexOf('id="takes-box"'), '录音栏在最下面');
     // 没有稿子：存到 project/文案.txt
-    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: '' });
-    assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '第一版', from: '', seq: 10 }), { code: 200, ok: true, from: 'project/文案.txt' });
+    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: '', rev: '' });
+    assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '第一版', from: '', seq: 10 }), { code: 200, ok: true, rev: scriptRev('第一版'), from: 'project/文案.txt' });
     assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '第一版');
     // 读到的是口播稿.txt：存回口播稿.txt
     await rm(path.join(dir, 'project'), { recursive: true });
     await writeFile(path.join(dir, '口播稿.txt'), '原稿\n第二行\n');
     const got = await call('GET', '/edit/cut/script?id=p1');
     assert.deepEqual([got.text, got.from], ['原稿\n第二行\n', '口播稿.txt']);
-    await call('POST', '/edit/cut/script', { id: 'p1', text: '改过的稿', from: got.from, seq: 20 });
+    await call('POST', '/edit/cut/script', { id: 'p1', text: '改过的稿', from: got.from, base: got.rev, by: '甲', seq: 2 });
     // 旧的晚到：不盖
-    assert.equal((await call('POST', '/edit/cut/script', { id: 'p1', text: '旧的', from: got.from, seq: 15 })).stale, true);
+    assert.equal((await call('POST', '/edit/cut/script', { id: 'p1', text: '旧的', from: got.from, base: got.rev, by: '甲', seq: 1 })).stale, true);
+    // 另一台设备手里是旧版本：不盖，交回现在的内容
+    assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '盖掉', from: got.from, base: got.rev, by: '乙', seq: 9e15 }), { code: 409, conflict: true, text: '改过的稿', rev: scriptRev('改过的稿'), from: '口播稿.txt' });
     assert.equal(await readFile(path.join(dir, '口播稿.txt'), 'utf8'), '改过的稿');
     // 不认识的 from 不写到别处：只落 project/文案.txt
     assert.equal((await call('POST', '/edit/cut/script', { id: 'p1', text: 'x', from: '../外面.txt', seq: 30 })).from, 'project/文案.txt');

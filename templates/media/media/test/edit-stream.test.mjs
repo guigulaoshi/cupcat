@@ -1,12 +1,13 @@
 // 手机「成片」：剪辑工程出 720p 串流（edit/edit-stream.mjs）、剪辑接口里的版本、串流、稿子（edit/edit-cut.mjs）。素材是 ffmpeg 现做的纯色，不用真素材。
 import test from 'node:test';
+import { scriptRev } from '../../../vibecut/src/script-file.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { toOtioString } from '../../../vibecut/engine/core/otio.mjs';
-import { exportArgs, previewSize } from '../../../vibecut/engine/tools/export.mjs';
+import { previewSize } from '../../../vibecut/engine/tools/export.mjs';
 import { probe } from '../../../vibecut/engine/tools/media.mjs';
 import { createEditStream } from '../edit/edit-stream.mjs';
 import { createEditCut } from '../edit/edit-cut.mjs';
@@ -98,7 +99,7 @@ test('剪辑接口：版本照剪辑的几个工程，串流按版本出，稿�
     const longScript = await call('/edit/cut/script?id=p1');
     assert.deepEqual([longScript.text.length, longScript.partial], [200000, true]);
     await writeFile(path.join(dir, 'project', '文案.txt'), '我写的稿子\n');
-    assert.deepEqual(await call('/edit/cut/script?id=p1'), { code: 200, text: '我写的稿子\n', from: 'project/文案.txt' });
+    assert.deepEqual(await call('/edit/cut/script?id=p1'), { code: 200, text: '我写的稿子\n', from: 'project/文案.txt', rev: scriptRev('我写的稿子\n') });
     // 成片网页：地址里的参数不进页面（换成脚本自己读），带上只许本站脚本的 CSP
     const headers = {};
     let html = '';

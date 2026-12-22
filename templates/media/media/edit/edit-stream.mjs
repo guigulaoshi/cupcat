@@ -61,7 +61,7 @@ export function createEditStream({ run = render } = {}) {
     try { ({ p, key } = await keyOf(file)); } catch (e) {
       // 刚改过（十秒内）多半是正存到一半，当还在排着；放了一阵还读不了就是坏了
       const fresh = Date.now() - ((await stat(file).catch(() => null))?.mtimeMs || 0) < 10000;
-      return fresh ? { status: 'queued', message: '工程正在存', available: false, segments: 0 } : { status: 'failed', message: `工程读不了：${e.message}` };
+      return fresh ? { status: 'queued', message: '工程正在存', available: false, segments: 0 } : { status: 'failed', why: 'doc', message: '工程读不懂' };
     }
     if (!totalFrames(p)) return { status: 'none', message: '工程是空的' };
     const dir = path.join(cacheOf(file), key), was = latest.get(file);
@@ -97,7 +97,8 @@ export function createEditStream({ run = render } = {}) {
         job.status = 'complete'; job.message = '出好了';
         await prune(cacheOf(file));
       } catch (e) {
-        job.status = 'failed'; job.message = job.ctl.signal.aborted ? '有新的一版了' : e.message;
+        job.status = 'failed'; job.message = job.ctl.signal.aborted ? '有新的一版了' : '没出来';
+        if (!job.ctl.signal.aborted && !abort.signal.aborted) console.error('剪辑：手机预览没出来：', e.message);
         await rm(dir, { recursive: true, force: true });
       }
     });

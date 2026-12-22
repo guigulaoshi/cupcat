@@ -26,7 +26,7 @@ export function versionNote(agent, have) {
 }
 
 // onNative(条, Agent, 新会话编号, 目录)：底下新开了一段时报出来，由自媒体服务记下（以后按它接）
-// version(Agent)：查装的版本（每个 Agent 这次只查一次）
+// version(Agent)：查装的版本（内置驱动默认查版本，每个 Agent 只查一次）
 // 对话页能显示的本机图片：图片后缀、在给的几个目录里面（按真实路径算，软链绕不出去）
 export const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
 const HOME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -38,14 +38,17 @@ export async function imageIn(want, roots) {
   for (const r of roots.filter(Boolean)) { const top = await realpath(r).catch(() => ''); if (top && (real === top || real.startsWith(top + path.sep))) return real; }
   return '';
 }
-export function createAgentHost({ runtimeDir, drivers = DRIVERS, tune = {}, onNative = () => {}, version = cliVersion }) {
+export function createAgentHost({ runtimeDir, drivers = DRIVERS, tune = {}, onNative = () => {}, version = agent => drivers[agent] === DRIVERS[agent] ? cliVersion(agent) : '' }) {
   const versions = new Map();
   const file = path.join(runtimeDir, 'agent-modes.json');
   // farewells：一段自己收掉时留的话（停不下来、重开），下次开这一条时放在最后
   const cwds = new Map();
   const sessions = new Map(), starting = new Map(), farewells = new Map();
-  let modes = null;
-  const load = async () => (modes ||= await readJson(file, {}));
+  let modesPromise = null;
+  const load = () => {
+    if (!modesPromise) modesPromise = readJson(file, {}, { strict: true }).catch(e => { modesPromise = null; throw e; });
+    return modesPromise;
+  };
 
   // 这一条用对话还是终端：记过的照记的；没记过的，终端里正开着就是终端，不然对话
   async function modeOf(id, ptyOpen = false) {
@@ -115,8 +118,11 @@ export function createAgentHost({ runtimeDir, drivers = DRIVERS, tune = {}, onNa
     if (req.method === 'GET' && p === '/api/agent/image') {
       const file = await imageIn(String(url.searchParams.get('path') || ''), [cwds.get(id), HOME_DIR]);
       if (!file) { send(404, { error: '没有这张图' }); return true; }
+      const stream = createReadStream(file);
+      stream.on('error', () => { if (!res.headersSent) send(404, { error: '没有这张图' }); else res.destroy(); });
+      res.on('close', () => stream.destroy());
       res.writeHead(200, { 'Content-Type': IMAGE_TYPES[path.extname(file).toLowerCase()], 'Cache-Control': 'no-cache' });
-      createReadStream(file).pipe(res);
+      stream.pipe(res);
       return true;
     }
     if (req.method !== 'POST') return false;
@@ -130,9 +136,11 @@ export function createAgentHost({ runtimeDir, drivers = DRIVERS, tune = {}, onNa
     if (p === '/api/agent/stop') { if (j.hard) s.restart(); else s.interrupt(); send(200, {}); return true; }
     return false;
   }
-  // 没人看着、这么久没动静、也不在干活或等你的，收掉（再点开从对话记录接上）
+  // 没人看着、这么久没动静、也不在干活或等你的，收掉（再点开从对话记录接上）；只收 sessions 里这一条，不碰同 id 正在启动的新会话
   function sweep(idleMs) {
-    for (const s of [...sessions.values()]) if (s.phase === 'gone' || (!s.watchers() && !['run', 'ask'].includes(s.phase) && Date.now() - s.outAt > idleMs)) close(s.id);
+    for (const s of [...sessions.values()]) if (s.phase === 'gone' || (!s.watchers() && !['run', 'ask'].includes(s.phase) && Date.now() - s.outAt > idleMs)) {
+      if (sessions.get(s.id) === s) { sessions.delete(s.id); s.close(); }
+    }
   }
-  return { modeOf, setMode, sweep, canChat, open, close, list, get, handle, closeAll: () => { for (const id of [...sessions.keys()]) close(id); } };
+  return { modeOf, setMode, sweep, canChat, open, close, list, get, handle, closeAll: () => { for (const id of new Set([...sessions.keys(), ...starting.keys()])) close(id); } };
 }

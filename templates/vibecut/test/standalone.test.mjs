@@ -129,3 +129,48 @@ test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个
     await rm(top, { recursive: true, force: true });
   }
 });
+
+test('多项目模式：看片、录音各认各的项目；开别的项目不断掉正在录的；一个请求出错服务照常', async t => {
+  const { mkdir: mk, writeFile: wf } = await import('node:fs/promises');
+  const say = console.error; console.error = () => {}; t.after(() => { console.error = say; });
+  const top = await mkdtemp(path.join(os.tmpdir(), 'vibecut-two-')), dirs = ['a', 'b'].map(n => path.join(top, n));
+  const phone = { redirect: 'manual', headers: { 'User-Agent': 'iPhone Mobile' } };
+  for (const d of dirs) {
+    await mk(path.join(d, '.catbox'), { recursive: true }); await mk(path.join(d, 'final'), { recursive: true });
+    await wf(path.join(d, '.catbox', 'chat.json'), '{}'); await wf(path.join(d, 'final', '成片.mp4'), `片 ${path.basename(d)}`);
+  }
+  const app = await createStandaloneServer({ dir: top, port: 0, multi: true }), base = `http://127.0.0.1:${app.port}`;
+  try {
+    const films = [];
+    for (const d of dirs) films.push((await fetch(`${base}/open?dir=${encodeURIComponent(d)}`, phone)).headers.get('location'));
+    for (const [i, f] of films.entries()) {
+      const src = /src="([^"]+)"/.exec(await (await fetch(base + f)).text())[1];
+      assert.equal(await (await fetch(base + src)).text(), `片 ${'ab'[i]}`);
+    }
+    const rec = async d => (await fetch(`${base}/recorder?dir=${encodeURIComponent(d)}`, { redirect: 'manual' })).headers.get('location');
+    const first = await rec(dirs[0]);
+    const other = await rec(dirs[1]);
+    await fetch(`${base}/open?dir=${encodeURIComponent(dirs[1])}`, phone);
+    assert.notEqual(new URL(first).port, new URL(other).port);
+    assert.equal((await fetch(first)).status, 200, '开了别的项目，a 的录音页还在');
+    assert.equal(await rec(dirs[0]), first);
+    // 交付清单里有空的一条照样读得出别的
+    const doc = path.join(dirs[0], 'project', '剪辑.otio');
+    await wf(path.join(dirs[0], 'project', 'deliverables.json'), JSON.stringify({ covers: [null, { name: '封面', path: 'final/a.png' }], copy: [null, { name: '标题', text: '甲' }] }));
+    const got = await (await fetch(`${base}/vibecut/deliver?path=${encodeURIComponent(doc)}`)).json();
+    assert.deepEqual([got.covers.length, got.copy.map(c => c.text)], [1, ['甲']]);
+    // 打开时建不了工程（project 是个文件）：这个请求报错，服务还在
+    const bad = path.join(top, 'c');
+    await mk(path.join(bad, '.catbox'), { recursive: true }); await wf(path.join(bad, '.catbox', 'chat.json'), '{}'); await wf(path.join(bad, 'project'), '');
+    const r = await fetch(`${base}/open?dir=${encodeURIComponent(bad)}`, phone);
+    assert.equal(r.status, 500);
+    assert.match(await r.text(), /没做成/);
+    assert.equal((await fetch(`${base}/api/health`)).status, 200);
+  } finally { await app.close(); await rm(top, { recursive: true, force: true }); }
+});
+
+test('素材地址写坏的一条跳过，别的照认', async () => {
+  const { mediaPaths } = await import('../engine/serve.mjs');
+  const good = path.resolve('/tmp/a.mp4');
+  assert.deepEqual([...mediaPaths({ media: { m1: { url: 'file://%zz/%' }, m2: null, m3: { url: good } } })], [good]);
+});

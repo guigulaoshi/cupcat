@@ -113,7 +113,7 @@ details { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 12px
 summary { cursor: pointer; }
 .deleted-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .deleted-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 520px) { main { padding: 12px 12px 24px; } .stage.tall { grid-template-columns: 1fr; } .tall .finder { height: auto; width: 100%; } }
+@media (max-width: 520px) { main { padding: 12px 12px 24px; } .stage.tall { grid-template-columns: 1fr; } .tall:not(.cam-off) .finder { height: auto; width: 100%; } }
 
 /* 等数据的蜂蜜色转圈：要填数据的地方先放 <div class="cb-loading"></div>（行内小的加 inline），数据来了换掉 */
 .cb-loading { display: flex; align-items: center; justify-content: center; min-height: 96px; }
@@ -122,3 +122,6 @@ summary { cursor: pointer; }
 .cb-loading.inline::before { width: 16px; height: 16px; }
 /* 稿子读到之前：稿子框换成转圈，不先露出空框和提示字 */
 #prompter:not(.loading) #script-loading, #prompter.loading textarea { display: none; }
+#script-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 0 0 8px; color: var(--rec); font-size: 13px; }
+#script-bar[hidden] { display: none; }
+#script-bar button { white-space: nowrap; }

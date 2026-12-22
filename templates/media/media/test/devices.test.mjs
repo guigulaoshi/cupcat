@@ -3,7 +3,7 @@ import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDevices, deviceName, reachHosts } from '../platform/devices.mjs';
@@ -77,4 +77,24 @@ test('局域网入口：配对地址换凭据，带凭据的设备和本机一�
     assert.deepEqual(await post(`${local}/api/devices/remove`, { id: devices[0].id }), { removed: true });
     assert.equal((await get(`${base}/edit`, { headers: cookie })).status, 403);
   } finally { await app.close(); }
+});
+
+test('配对记录：这会儿读不了就不写、好了照样认；内容坏了先另存一份再重新记', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && '这里改权限拦不住读写' }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'dev-')), file = path.join(dir, 'devices.json');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const say = console.error; console.error = () => {}; t.after(() => { console.error = say; });
+  const first = createDevices({ file }), token = await first.pair(first.newCode(), '手机'), before = await readFile(file, 'utf8');
+  const d = createDevices({ file }), code = d.newCode();
+  await chmod(file, 0);
+  assert.equal(await d.check(token), null);
+  await assert.rejects(d.pair(code, '平板'), /暂时读不了/);
+  await chmod(file, 0o600);
+  assert.equal(await readFile(file, 'utf8'), before);
+  assert.ok(await d.check(token), '能读了就认');
+  assert.ok(await d.pair(code, '平板'), '刚才没配成的码还能用');
+  assert.equal(await d.pair(code, '平板'), '', '用过就作废');
+  await writeFile(file, '{"devices":[{"id"');
+  const c = createDevices({ file });
+  assert.ok(await c.pair(c.newCode(), '新的'));
+  assert.equal(await readFile(`${file}.bad`, 'utf8'), '{"devices":[{"id"');
 });

@@ -33,7 +33,7 @@ description: 多平台视频发布流程：含发布前核对、标题与标签�
 ### 成片
 
 - 锁定当前成片版本，不凭文件编号猜版本。发的成片只用剪辑命令行 `deliver` 交付到 `final/` 的那份（[vibecut](../../../vibecut/SKILL.md)「导出与交付」），不手工处理 `final/`，不拿 `export` 的导出或 `drafts/` 里的待审稿顶替。
-- 每个要传的成片上传前跑 `node templates/vibecut/engine/tools/cli.mjs verify videos/<项目>/project/剪辑[.<版本>].otio videos/<项目>/final/<成片>.mp4`：零退出才传；不过（工程导出后改过，包括用户在剪辑页自己改的；没有版本标记；读不出）就用 `deliver` 重新交付、给用户看过再发。前台用 human 往文件选择框填 `final/` 路径时有上传钩子（`templates/media/media/bin/final-guard.mjs`）兜底照样核对，没过直接拦下。
+- 每个要传的成片上传前跑 `node templates/vibecut/engine/tools/cli.mjs verify videos/<项目>/project/剪辑[.<版本>].otio videos/<项目>/final/<成片>.mp4`：零退出才传；不过（工程导出后改过，包括用户在剪辑页自己改的；没有版本标记；读不出）就用 `deliver` 重新交付、给用户看过再发。`verify` 每次都自己跑，不靠钩子：上传钩子（`templates/media/media/bin/final-guard.mjs`）只在登记了它的 Claude Code 对话里、用 `human` 操作时才拦。
 - 需要多语言版本时，对应语言版本须经用户认可后才上传填表、建定时稿，不拿未认可版本顶替，也不为赶时间擅自改成即时发布。
 - 成片锁定后，备份（见 [backup](../backup/SKILL.md)）和各平台上传可并行，一路卡住不挡其余；同一目标只由一个执行者做。
 
@@ -89,7 +89,7 @@ python3 templates/media/skills/publish/scripts/convert_schedule.py "YYYY-MM-DD H
 
 ### 上传成片
 
-- 在前台点页面的上传按钮，在弹出的系统选择框里按 [mac-computer-use](../../../../skills/mac-computer-use/SKILL.md#系统文件选择框填路径) 填 `final/` 里成片的完整路径，和人选文件一样。
+- 在前台点页面的上传按钮，弹出系统选择框后照 [mac-computer-use](../../../../skills/mac-computer-use/SKILL.md#系统文件选择框填路径) 做：先跳到 `final/` 目录，再选中成片，核对文件名后确认。
 - 不起本机文件服务、不在页面里取文件、不给隐藏的文件框赋值、不派发拖放事件，也不分块拼文件。
 
 ### 抖音
@@ -171,7 +171,7 @@ python3 templates/media/skills/publish/scripts/convert_schedule.py "YYYY-MM-DD H
   - `add <项目> publish <平台> <状态> --title 标题 --url 作品链接 --at 定时(UTC ISO) --note 一句话 --data '{"version":…,"text":"配文"}'`；平台用 `douyin`、`wechat`、`xiaohongshu`、`bilibili`、`weibo`、`youtube`、`x`、`tiktok`。
   - 状态：定时提交 `scheduled`，实际公开并核实后 `published`，没要求的 `not_requested`，受阻 `blocked`；只是补一段说明用 `note`（不改状态）。
   - 核验了什么写进 `--note` 和 `--data`（版本、显示的时间和时区、内容 ID、配文）；不截图当证据，查看时截的图用完就删。
-  - `show <项目>` 看各平台现在的状态和全部记录。
-- 项目名就是 `videos/` 下的目录名；本地清掉以后记录还在库里，剪辑页靠它把还没到点的定时稿列在「已预定」里，「发布」也从这里拿标题和配文。
+  - `show <项目>` 回读各平台状态和时间，核对剪辑清单显示的定时状态。
+- 项目编号用 `videos/` 下的相对路径，写错或不存在的命令会拒绝；补记本地已经没有目录的加 `--no-dir`；`scheduled` 必须带 `--at`；同名子项目用完整路径区分。发布记录随作品保留，剪辑清单和 CatBox 左栏用同一套规则读状态。
 - 汇报按平台列出已定时、待用户操作、受阻项；请求项全部核验通过才说完成。
 - 发布后的本地清理按 [backup](../backup/SKILL.md)，不为清理去查看或等待各平台发布状态。

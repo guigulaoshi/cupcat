@@ -2,10 +2,11 @@
 // 发布上传前的兜底：Claude Code 的 PreToolUse 钩子（Bash）。命令里调了前台操控脚本 human、参数路径指向某个视频项目的 final/（目录或其中的 mp4），
 // 就对要传的成片跑剪辑命令行的核对（vibecut/engine/tools/deliver.mjs 的 verifyExport）：成片里记的工程版本要等于工程现在的版本。
 // 给的是 final/ 目录就查里面每个 mp4；成片按交付规则（finalPath）对上是哪一版工程就跟那一版比，对不上名字的跟项目里任一版工程比。
+// 命令里先赋的变量（F=…）、通配符会展开；final/ 路径里还有展不开的变量、命令替换，拦下要求写全路径。
 // 没过以退出码 2 拦下，原因写到标准错误回给 Agent；项目没有剪辑工程、命令不相干的一律放行。
 // 用法：在 Claude Code 设置的 hooks.PreToolUse 里登记 { matcher: "Bash", hooks: [{ type: "command", command: "node <本文件>" }] }；
 //   自己试：echo '{"tool_name":"Bash","tool_input":{"command":"human paste <路径>"},"cwd":"<目录>"}' | node <本文件>
-import { readdir, stat, realpath } from 'node:fs/promises';
+import { glob, readdir, stat, realpath } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -39,17 +40,26 @@ function toPath(word, cwd) {
 export async function targets(cmd, cwd) {
   const list = words(cmd);
   if (!list.some(w => path.basename(w) === 'human')) return [];
-  const out = new Map();
+  const out = new Map(), vars = new Map();
+  const fill = w => w.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => vars.get(a || b) ?? all);
   for (let i = 0; i < list.length; i++) {
-    const w = list[i];
+    const set = /^(\w+)=(.*)$/s.exec(list[i]);
+    if (set) { vars.set(set[1], fill(set[2])); continue; }
+    const w = fill(list[i]);
     // 命令里先 cd 了的，后面的相对路径按 cd 到的目录算
-    if (w === 'cd' && list[i + 1]) { cwd = toPath(list[++i], cwd); continue; }
-    if (!/(^|[\\/])final([\\/]|$)/.test(w)) continue;
-    const p = toPath(w, cwd), parts = p.split(path.sep), at = parts.lastIndexOf('final');
+    if (w === 'cd' && list[i + 1]) { cwd = toPath(fill(list[++i]), cwd); continue; }
+    const p = toPath(w, cwd);
+    if (!/(^|[\\/])final([\\/]|$)/.test(p)) continue;
+    if (/[*?[]/.test(w) && !(await stat(p).catch(() => null))) {
+      let hit = false;
+      for await (const f of glob(p)) { hit = true; list.push(f); }
+      if (hit) continue;
+    }
+    const parts = p.split(path.sep), at = parts.lastIndexOf('final');
     if (at < 1) continue;
     const finalDir = parts.slice(0, at + 1).join(path.sep) || path.sep, projectHome = path.dirname(finalDir);
     const info = await stat(p).catch(() => null);
-    if (!info) continue;
+    if (!info) { if (/[$`]/.test(p)) out.set(w, { file: w, unclear: true }); continue; }
     const files = info.isDirectory() && p.replace(/[\\/]+$/, '') === finalDir
       ? (await readdir(p)).filter(f => /\.mp4$/i.test(f) && !f.startsWith('.')).map(f => path.join(p, f))
       : info.isFile() && /\.mp4$/i.test(p) ? [p] : [];
@@ -59,7 +69,8 @@ export async function targets(cmd, cwd) {
 }
 
 // 查一份成片：回 ''（过了或不归剪辑工程管）或没过的原因
-export async function check({ file, home: projectHome }) {
+export async function check({ file, home: projectHome, unclear }) {
+  if (unclear) return `${file}\n  看不出要传的是哪个文件：把成片的完整路径直接写进命令。`;
   const { versionsOf, finalPath, verifyExport } = await import('../../../vibecut/engine/tools/deliver.mjs');
   const docs = (await versionsOf(path.join(projectHome, 'project'))).map(v => v.file);
   if (!docs.length) return '';
@@ -84,7 +95,7 @@ async function main() {
   try { input = JSON.parse(text || '{}'); } catch { return 0; }
   const cmd = String(input?.tool_input?.command || '');
   if (input?.tool_name && input.tool_name !== 'Bash') return 0;
-  if (!cmd.includes('human') || !cmd.includes('final')) return 0;
+  if (!cmd.includes('human') || (!cmd.includes('final') && !/(^|[\\/])final([\\/]|$)/.test(input.cwd || ''))) return 0;
   const list = await targets(cmd, input.cwd || process.cwd()).catch(() => []);
   const bad = [];
   for (const t of list) {

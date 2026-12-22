@@ -31,7 +31,7 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     if (url.pathname === '/edit/cut/film') {
       return cut.handle({ req, res, url, send: (c, b) => { res.writeHead(c); res.end(JSON.stringify(b)); }, body: async () => ({}) });
     }
-    if (url.pathname === '/edit/cut/web/film.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', 'film.js'))); }
+    if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/api/variants') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ variants: [{ id: '', label: '横屏' }, { id: 'portrait', label: '竖屏' }] }));
@@ -53,9 +53,10 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     res.writeHead(404); res.end();
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const ed = await browser();
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
+  let ed;
   try {
+    ed = await browser();
+    const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
     const page = `http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}`;
     await ed.open(page, 390, 700, `!!document.getElementById('v') && !document.body.classList.contains('empty')`);
     assert.equal(await ed.run(`document.getElementById('buf').hidden`), true, '没按播放不压遮罩');
@@ -105,7 +106,7 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     assert.ok(portrait.h < portrait.w * 320 / 180 && actions.bottom <= 520, '短屏手机上视频缩到操作栏上方');
     assert.deepEqual(ed.errors, []);
   } finally {
-    await ed.close(); server.close();
+    await ed?.close(); server.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -123,9 +124,11 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
     const body = async () => { let t = ''; for await (const d of req) t += d; return t; };
     hits.push(`${req.method} ${url.pathname}${url.searchParams.get('download') ? '?download=1' : ''}`);
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
-    if (url.pathname === '/edit/cut/web/film.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', 'film.js'))); }
+    if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/stream') return json({ key: 'k1', status: 'complete', available: true, mp4: false, url: '/none.m3u8', segments: 1, duration: 6 });
     if (url.pathname === '/edit/cut/assets' && req.method === 'GET') return json({ media });
+    // 和真服务一样：改东西的请求没带标记就不收
+    if (req.method === 'POST' && req.headers['x-cupcat'] !== '1') return json({ error: '缺少本机请求标记' }, 403);
     if (url.pathname === '/api/edit/upload') { await body(); media.push({ id: 'm3', name: '外拍', kind: 'image', duration: 0, used: false, missing: false }); return json({ name: url.searchParams.get('name'), size: 3 }); }
     if (url.pathname === '/edit/cut/assets' && req.method === 'POST') { const j = JSON.parse(await body()); return json({ added: j.names.length }); }
     if (url.pathname === '/edit/cut/export' && req.method === 'POST') { exp = { status: 'running', progress: 40 }; return json(exp); }
@@ -134,9 +137,10 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
     res.writeHead(404); res.end();
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const ed = await browser();
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
+  let ed;
   try {
+    ed = await browser();
+    const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}`, 390, 700, `!!document.getElementById('v') && !document.body.classList.contains('empty')`);
     await ed.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
     // 导出：按下开始，导出中显示进度，导好了变「存到手机」
@@ -162,7 +166,72 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
     assert.equal(await ed.run(`document.getElementById('import').disabled`), false);
     assert.deepEqual(ed.errors, []);
   } finally {
-    await ed.close(); server.close();
+    await ed?.close(); server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('从手机导入：卡住时能取消，取消后接着传下一个；一直没进度自己报出来、能重试；电脑拒收显示原因', { skip }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'film-ui3-'));
+  const files = ['卡住.mp4', '第二个.mp4'].map(n => path.join(dir, n));
+  await writeFile(files[0], Buffer.alloc(30 * 1024 * 1024)); await writeFile(files[1], 'ok');
+  const dropped = [], added = [], ups = new Map();
+  let mode = 'hang';
+  const cut = createEditCut({ vibecutFor: async () => null, sendFile: () => {} });
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
+    const body = async () => { let t = ''; for await (const d of req) t += d; return t; };
+    if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
+    if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
+    if (url.pathname === '/edit/cut/assets' && req.method === 'GET') return json({ media: [] });
+    if (url.pathname === '/edit/cut/assets') { added.push(...JSON.parse(await body()).names); return json({ added: 1 }); }
+    if (url.pathname === '/api/edit/upload') {
+      const drop = url.searchParams.get('drop'), name = url.searchParams.get('name');
+      if (drop) { dropped.push(ups.get(drop)); return json({ dropped: true }); }
+      ups.set(url.searchParams.get('up'), name);
+      if (mode === 'hang' && name === '卡住.mp4') return;   // 一个字节也不读、也不回话
+      await body();
+      return mode === 'refuse' ? json({ error: '文件太大了' }, 400) : json({ name });
+    }
+    json({}, 404);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  let ed;
+  try {
+    ed = await browser();
+    const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run(`document.getElementById('a-up').innerText`)}`); };
+    const choose = async list => {
+      const { root } = (await ed.send('DOM.getDocument')).result;
+      const { nodeId } = (await ed.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#pick' })).result;
+      await ed.send('DOM.setFileInputFiles', { nodeId, files: list });
+    };
+    const rows = `[...document.querySelectorAll('#a-up .a-row')]`;
+    const press = text => ed.run(`${rows}[0].querySelectorAll('button').forEach(b => { if (!b.hidden && b.textContent === '${text}') b.click(); })`);
+    await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}`, 390, 700, `typeof window.sendFile === 'function' && document.readyState === 'complete'`);
+    await ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
+    // 两个一起选：每行都有取消，都在屏幕里、不挤出去
+    await choose(files);
+    await until(`${rows}.length === 2 && ${rows}[0].innerText.includes('正在上传')`, '两行，第一个在传');
+    assert.equal(await ed.run(`${rows}.every(r => { const b = [...r.querySelectorAll('button')].find(x => !x.hidden && x.textContent === '取消').getBoundingClientRect(); return b.width > 0 && b.right <= innerWidth; })`), true);
+    await press('取消');
+    await until(`${rows}.length === 0`, '取消了卡住的，第二个传完');
+    assert.deepEqual(dropped, ['卡住.mp4']); assert.deepEqual(added, ['第二个.mp4']);
+    // 没有进度：自己报出来，点重试传上
+    await ed.run(`window.sendFile.limits.stall = 1000`);
+    await choose([files[0]]);
+    await until(`${rows}[0]?.innerText.includes('一直没有进度')`, '自己报没有进度');
+    assert.equal(dropped.length, 2, '停下的也告诉电脑别留');
+    mode = 'ok';
+    await press('重试');
+    await until(`${rows}.length === 0`, '重试传上了');
+    assert.deepEqual(added, ['第二个.mp4', '卡住.mp4']);
+    mode = 'refuse';
+    await choose([files[1]]);
+    await until(`${rows}[0]?.innerText.includes('文件太大了')`, '拒收的原因');
+    await press('取消');
+    assert.equal(await ed.run(`${rows}.length`), 0);
+  } finally {
+    await ed?.close(); server.closeAllConnections(); server.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

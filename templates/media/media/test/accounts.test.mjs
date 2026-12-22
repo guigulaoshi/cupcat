@@ -210,3 +210,17 @@ test('读数一个平台一个交：同一轮记同一个时刻，问题照样�
   await off.saveStats({ douyin: { fans: 1 } }, round);
   assert.deepEqual((await off.problems('', later)).map(x => x.id), [], '定时读数没开不报');
 });
+
+test('认视频：库这会儿读不出来就不认、不写，认好的分组一条不少；全部重认也一样', async () => {
+  const { root, accounts, settle, asked } = await setup();
+  await accounts.saveStats({ douyin: { fans: 1, videos: [video('douyin', 1), video('douyin', 2)] } }, T0);
+  await settle();
+  const db = path.join(root, 'store.sqlite3'), count = async () => { const { DatabaseSync } = await import('node:sqlite'); const d = new DatabaseSync(db); try { return d.prepare('SELECT count(*) n FROM works WHERE group_key IS NOT NULL').get().n; } finally { d.close(); } };
+  const version = async v => { const { DatabaseSync } = await import('node:sqlite'); const d = new DatabaseSync(db); try { const old = d.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get().value; d.prepare("UPDATE schema_meta SET value = ? WHERE key = 'schema_version'").run(v); return old; } finally { d.close(); } };
+  assert.equal(await count(), 2);
+  const n = asked.length, old = await version('999');
+  for (const force of [false, true]) await assert.rejects(accounts.matchVideos(force), /暂时读不了/);
+  assert.equal(asked.length, n, '没去问 Agent');
+  await version(old);
+  assert.equal(await count(), 2);
+});

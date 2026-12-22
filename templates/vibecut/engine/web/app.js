@@ -57,12 +57,19 @@ async function save(tries = 0) {
   unsaved = false;
   const ops = pending;
   pending = [];
+  // 没存成：发出去的这几步接回等着存的前面，存的时候又做的步排在后面，一步都不丢（有一样没法重做，整串就没法重做）
+  const back = () => { pending = ops && pending ? [...ops, ...pending] : null; };
   const res = await fetch(docUrl(), { method: 'PUT', headers: { 'If-Match': rev || '' }, body: toOtioString(history.present) }).catch(() => null);
   if (res?.ok) { rev = (await res.json()).rev; return; }
+  back();
   // 文件在这之前被别人改过（界面手里的版本旧了）：读最新的，把这几步在新版本上重做一遍再存，不把用户刚做的退回去
-  if (res?.status === 409 && ops?.length && tries < 3 && await rebase(ops)) return save(tries + 1);
+  if (res?.status === 409 && pending?.length && tries < 3) {
+    const r = await rebase();
+    if (r === 'ok') return save(tries + 1);
+    if (r === 'locked') return;
+  }
   // Agent 正占着工程（锁是在这一步做完以后才到的）：这几步先留着，等解锁后在它改完的版本上重做再存
-  if (res?.status === 423 && ops?.length) { pending = ops; unsaved = true; setLocked(true); return; }
+  if (res?.status === 423 && pending?.length) { unsaved = true; setLocked(true); return; }
   // 没存进去：这几步在新版本上做不成，或者没法重做（撤销这类）——先同步锁状态再以文件为准重新读，不双重写入
   if (res && [409, 423].includes(res.status)) {
     if (res.status === 423) setLocked(true);
@@ -77,13 +84,18 @@ async function save(tries = 0) {
   toast('没存进去');
   setTimeout(() => { if (unsaved) queue(save); }, 2000);
 }
-// 读最新的文件，在它上面重做 ops；都做成了换上去、记下新版本、标成待存，回 true；锁着或做不成回 false（界面不动）
-async function rebase(ops) {
+// 读最新的文件，在它上面重做等着存的那几步（读的时候又做的也算上）；都做成了换上去、记下新版本、标成待存，回 'ok'；锁着留到解锁后重做回 'locked'；做不成回 'fail'（界面不动）
+async function rebase() {
   const res = await fetch(docUrl(), { cache: 'no-store' }).catch(() => null);
-  if (!res?.ok || res.headers.get('X-Vibecut-Lock')) return false;
+  if (!res?.ok) return 'fail';
+  if (res.headers.get('X-Vibecut-Lock')) {
+    unsaved = true;
+    setLocked(true, decodeURIComponent(res.headers.get('X-Vibecut-Doing') || ''));
+    return 'locked';
+  }
   let base;
-  try { base = fromOtio(JSON.parse(await res.text())); } catch { return false; }
-  return replay(base, res.headers.get('ETag'), ops);
+  try { base = fromOtio(JSON.parse(await res.text())); } catch { return 'fail'; }
+  return !!pending?.length && replay(base, res.headers.get('ETag'), pending) ? 'ok' : 'fail';
 }
 function replay(base, etag, ops) {
   let h = { past: [...history.past, base].slice(-LIMIT), present: base, future: [] };
@@ -98,6 +110,7 @@ function replay(base, etag, ops) {
 }
 // 重新读文件。别人改的记成一步（能撤销）；keep 是 false 时界面现在这份不留（它没存进去）
 async function reload(keep = true) {
+  if (!keep) { pending = []; unsaved = false; }
   const res = await fetch(docUrl(), { cache: 'no-store' }).catch(() => null);
   if (!res?.ok) return;
   let p;
@@ -106,9 +119,8 @@ async function reload(keep = true) {
   setLocked(!!res.headers.get('X-Vibecut-Lock'), decodeURIComponent(res.headers.get('X-Vibecut-Doing') || ''));
   if (now === rev && keep) return;
   // 界面还有没存的步：不盖掉，在这份新文件上重做（等着解锁再存的那几步也一样，Agent 改的照样看得见）；重做不了就留给存的时候处理
-  if (keep && unsaved) { if (pending?.length) replay(p, now, pending); return; }
+  if (unsaved) { if (pending?.length) replay(p, now, pending); return; }
   rev = now;
-  if (!keep) pending = [];
   if (JSON.stringify(p) === JSON.stringify(history.present)) return;
   tl.cancel();
   history = { past: keep ? [...history.past, history.present].slice(-LIMIT) : history.past, present: p, future: [] };
@@ -117,10 +129,13 @@ async function reload(keep = true) {
 }
 // 锁着的时候整页压暗铺斜纹、正中一块牌子：Agent 正在做什么（锁里记的那句，命令行写的；没写的是「干活」）
 let lockLater = null;
+// 正拖着素材或画面上的字（时间轴自己的拖动看 tl.dragging）
+let holding = 0;
+const dragging = () => !!tl?.dragging || holding > 0;
 function setLocked(now, doing = '') {
   // 正拖着的时候锁来了：让这一下拖完（不缩回去），松手以后再压上；拖完那一步存的时候撞上锁，就留着等解锁再存
-  if (now && !locked && tl?.dragging) {
-    if (!lockLater) requestAnimationFrame(function wait() { if (tl.dragging) return requestAnimationFrame(wait); const [n, d] = lockLater; lockLater = null; setLocked(n, d); });
+  if (now && !locked && dragging()) {
+    if (!lockLater) requestAnimationFrame(function wait() { if (dragging()) return requestAnimationFrame(wait); const [n, d] = lockLater; lockLater = null; setLocked(n, d); });
     lockLater = [now, doing];
     return;
   }
@@ -137,6 +152,9 @@ function setLocked(now, doing = '') {
   if (now === locked) return;
   locked = now;
   document.body.toggleAttribute('data-locked', locked);
+  // 正在框里写着：写了的先提交，跟拖到一半一样留着，等解锁再存
+  const box = locked && document.activeElement?.matches?.('textarea, input') ? document.activeElement : null;
+  if (box) { finishing = true; try { box.blur(); } finally { finishing = false; } }
   clearInterval(setLocked.check);
   // 锁着时自己隔一会儿问一下文件还锁不锁：推送是轮询的，锁来去太快（或者是存的时候被挡才知道锁着）就收不到「解锁了」
   if (locked) { tl?.cancel(); closeMenus(); setLocked.check = setInterval(() => { if (!window.__cupcatAsleep) queue(() => reload()); }, 1500); }
@@ -182,8 +200,10 @@ function watch() {
 }
 
 // ——— 改工程：一步一步记进撤销历史；做不成的提示一下 ———
+// finishing：锁来的时候手上正做着的那一步（框里写的、弹窗里选好的），锁着也收下，留着等解锁再存
+let finishing = false;
 function act(op) {
-  if (busy()) { render(); return null; }
+  if (!finishing && busy()) { render(); return null; }
   const before = history.present;
   try { history = perform(history, op); } catch (error) {
     if (error instanceof EditError) { toast(error.message); render(); return null; }
@@ -359,6 +379,7 @@ function mountTextDrag() {
     screen.setPointerCapture(e.pointerId);
     const from = onScreen(e), t0 = { x: 0, y: 0, scale: 1, ...c.props.transform };
     textDrag = { id: c.id, op: null };
+    holding++;
     const move = ev => {
       const at = onScreen(ev), op = { type: 'props', ids: [c.id], props: { transform: { ...t0, x: Math.round(t0.x + at.x - from.x), y: Math.round(t0.y + at.y - from.y) } } };
       textDrag.op = op;
@@ -368,6 +389,7 @@ function mountTextDrag() {
     const up = () => {
       screen.removeEventListener('pointermove', move); screen.removeEventListener('pointerup', up); screen.removeEventListener('lostpointercapture', up);
       const op = textDrag?.op;
+      holding--;
       textDrag = null; peek = null;
       if (op && (op.props.transform.x !== t0.x || op.props.transform.y !== t0.y)) act(op); else drawPlayer();
     };
@@ -381,7 +403,7 @@ function reselect() {
   const f = ui.sel.size === 1 ? findItem(ui.project, selected()[0]) : null;
   if (!canReselect(f)) return toast('选中一段视频或音频才能重选时段');
   if (ui.state.rate) play(0);
-  openReselect(ui.project, f.item, tc, at => act({ type: 'slip', id: f.item.id, in: at }));
+  openReselect(ui.project, f.item, tc, at => { finishing = true; try { act({ type: 'slip', id: f.item.id, in: at }); } finally { finishing = false; } });
 }
 function clipMenu(e) {
   const el = e.target.closest('.tl-clip');
@@ -478,23 +500,24 @@ const localStamp = iso => { const d = new Date(iso), p = n => String(n).padStart
 // 发布：这支视频的标题、标签、排期和封面（交付清单，跟自媒体「发布」那一页同一份）。上面一行标题框（选了 TikTok 时下面再一行英文标题框），下面标签（× 删、+ 加），
 // 再下面排期：定在什么时候（日期时间框，清空是还没定）、发到哪几个平台（点一下选上、再点取消）；最下面三版封面：
 // 竖的在左，两张横的在右边上下叠着；点封面放大看。改了就写回清单（排好的在管理的日历上看得到）。每次翻到这一页重新读
+// 一次存完再存下一次，按点的先后到服务那边；重画这一页也等存完再读，不把刚改的读成旧的
+let delivering = Promise.resolve();
 async function drawDeliver() {
   const url = `/vibecut/deliver?path=${encodeURIComponent(docFile)}`;
   if (docFile) $('publish').replaceChildren(h('div', 'cb-loading'));
+  await delivering;
   const m = docFile ? await fetch(url, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null) : null;
   // 读失败不画成空的清单（照着空的改会把清单里的标题、标签盖掉）
   if (docFile && !m) return $('publish').replaceChildren(Object.assign(h('p', 'side-none'), { textContent: '没连接' }));
   const covers = m?.covers || [], tags = [...(m?.tags || [])];
   let title = m?.copy?.find(c => c.name === '标题')?.text || '', titleEn = m?.copy?.find(c => c.name === '英文标题')?.text || '';
   const plan = { at: m?.plan?.at || '', platforms: [...(m?.plan?.platforms || PLAN_NAMES.map(([p]) => p).filter(p => p !== 'tiktok' && p !== 'x'))] };
-  // 一次存完再存下一次，按点的先后到服务那边
-  let saving = Promise.resolve();
-  const put = what => (saving = saving.then(() => fetch(url, { method: 'PUT', body: JSON.stringify(what) }).then(r => { if (!r.ok) throw new Error(); }).catch(() => toast('没存上'))));
-  const save = () => put({ title, tags });
+  const put = what => (delivering = delivering.then(() => fetch(url, { method: 'PUT', body: JSON.stringify(what) }).then(r => { if (!r.ok) throw new Error(); }).catch(() => toast('没存上'))));
+  const save = () => put({ tags });
   const savePlan = () => put({ plan });
   const titleBox = h('input', 'pub-title', { type: 'text', placeholder: '标题', 'aria-label': '标题' });
   titleBox.value = title;
-  titleBox.addEventListener('change', () => { const v = titleBox.value.replace(/\s+/g, ' ').trim(); titleBox.value = v; if (v !== title) { title = v; save(); } });
+  titleBox.addEventListener('change', () => { const v = titleBox.value.replace(/\s+/g, ' ').trim(); titleBox.value = v; if (v !== title) { title = v; put({ title }); } });
   titleBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); titleBox.blur(); } });
   // TikTok 用的英文标题：只在选了 TikTok 时露出来
   const enBox = h('input', 'pub-title pub-title-en', { type: 'text', placeholder: 'English title', 'aria-label': '英文标题', lang: 'en' });
@@ -576,7 +599,11 @@ async function drawPlanStatus(box) {
   const [sr, cr] = await Promise.all([get('/api/edit/sessions?offset=0&limit=200'), get('/api/calendar')]);
   const s = (sr?.sessions || []).find(x => x.scheduled && (x.id === `p:${name}` || x.title === name));
   if (!s) return;
-  const cal = cr?.videos || [], hit = cal.filter(v => v.at === s.when), got = hit.length ? hit : cal.filter(v => v.scheduled && (v.title || '').includes(s.title));
+  const cal = cr?.videos || [];
+  const sameTitle = v => !!(v.title && s.title && (v.title === s.title || v.title.includes(s.title) || s.title.includes(v.title)));
+  const byTime = cal.filter(v => v.at === s.when);
+  const hit = byTime.filter(sameTitle);
+  const got = hit.length ? hit : byTime.length === 1 ? byTime : cal.filter(v => v.scheduled && sameTitle(v));
   const seen = new Map();
   for (const v of got) for (const p of v.platforms || []) if (!seen.has(p.p) || p.at > seen.get(p.p).at) seen.set(p.p, { p: p.p, at: p.at || 0, on: !!p.scheduled });
   const at = Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
@@ -902,7 +929,10 @@ function addAtPlayhead(what) {
 function dragMedia(e, tile, what) {
   const x0 = e.clientX, y0 = e.clientY;
   let ghost = null, drop = null;
-  tile.setPointerCapture(e.pointerId);
+  // 抓在页面根上：拖着的时候素材栏重画、格子换了，松手也收得到
+  const root = document.documentElement;
+  root.setPointerCapture(e.pointerId);
+  holding++;
   const move = ev => {
     if (!ghost) {
       if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 3) return;
@@ -913,12 +943,13 @@ function dragMedia(e, tile, what) {
     drop.over(ev);
   };
   const up = ev => {
-    tile.removeEventListener('pointermove', move); tile.removeEventListener('pointerup', up); tile.removeEventListener('pointercancel', up);
+    root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); root.removeEventListener('lostpointercapture', up);
+    holding--;
     if (!ghost) { const m = ui.project.media[what.media]; if (ev.type === 'pointerup' && m) showViewer({ kind: what.kind, src: mediaSrc(m), name: m.name || what.media }); return; }
     ghost.remove();
     if (ev.type === 'pointerup') drop.drop(ev); else drop.cancel();
   };
-  tile.addEventListener('pointermove', move); tile.addEventListener('pointerup', up); tile.addEventListener('pointercancel', up);
+  root.addEventListener('pointermove', move); root.addEventListener('pointerup', up); root.addEventListener('pointercancel', up); root.addEventListener('lostpointercapture', up);
   e.preventDefault();
 }
 
@@ -1072,10 +1103,12 @@ async function boot() {
   if (docFile) {
     const res = await fetch(docUrl(), { cache: 'no-store' });
     if (res.status === 404) return noVideo();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     rev = res.headers.get('ETag');
     initialLock = !!res.headers.get('X-Vibecut-Lock');
     initialDoing = decodeURIComponent(res.headers.get('X-Vibecut-Doing') || '');
-    p = fromOtio(JSON.parse(await res.text()));
+    const text = await res.text();
+    try { p = fromOtio(JSON.parse(text)); } catch (error) { throw Object.assign(error, { badDoc: true }); }
   }
   else if (doc) p = fromOtio(await (await fetch(doc)).json());
   if (docFile && !hasClips(p)) return noVideo();
@@ -1109,6 +1142,15 @@ async function boot() {
   $('boot-loading')?.remove();
   document.body.dataset.ready = '1';
 }
+// 打不开（连不上、工程文件读不懂）：说一声，给重试
+function bootFailed(error) {
+  console.error(error);
+  const again = Object.assign(h('button', 'boot-retry', { type: 'button' }), { textContent: '重试' });
+  again.addEventListener('click', () => location.reload());
+  const wrap = h('div', null, { id: 'no-video' });
+  wrap.append(Object.assign(h('p'), { textContent: error?.badDoc ? '工程文件读不懂' : '没连上' }), again);
+  document.body.replaceChildren(wrap);
+}
 self.vibecut = {
   get project() { return history.present; },
   get history() { return history; },
@@ -1134,4 +1176,4 @@ self.vibecut = {
   // 播放器画好第 f 帧以后回
   painted: f => preview.painted(f),
 };
-boot();
+boot().catch(bootFailed);

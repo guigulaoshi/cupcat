@@ -4,30 +4,33 @@ import { cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'nod
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { findMediaChat } from './media-chat.mjs';
+import { findMediaChat, isMediaChat } from './media-chat.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 模板目录（templates/media）
 export const skillsRoot = path.resolve(here, '..', '..');
 let found = '';
 const isProjectDir = dir => Boolean(dir && (existsSync(path.join(dir, '.catbox', 'chat.json')) || existsSync(path.join(dir, 'videos')) || existsSync(path.join(dir, '.local', 'media'))));
-// 对话数据主目录：CUPCAT_MAIN_ROOT 优先；其次当前工作目录若本身是挂载了本模板的对话目录则直接用它；
-// 否则问 Git 公共目录，在 CatBox 总仓库的 chats/ 下找用自媒体模板的对话；不在 Git 里则退回模板上层目录
+// 数据主目录：先认覆盖变量，再找当前目录所在的自媒体对话，最后从 Git 公共目录找到正式对话。
 export function findMainRoot() {
   if (process.env.CUPCAT_MAIN_ROOT) return process.env.CUPCAT_MAIN_ROOT;
   if (found) return found;
   const cwd = process.cwd();
-  if (cwd !== path.resolve(here, '..') && !cwd.startsWith(skillsRoot + path.sep) && cwd !== skillsRoot && cwd !== path.dirname(skillsRoot) && isProjectDir(cwd)) {
-    return (found = cwd);
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    if (isMediaChat(dir)) return (found = dir);
+    if (dir === path.dirname(dir)) break;
   }
+  let repo = '';
   try {
     const common = execFileSync('git', ['-C', here, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     if (path.basename(common) === '.git') {
-      const repo = path.dirname(common);
-      return (found = findMediaChat(path.join(repo, 'chats')) || repo);
+      repo = path.dirname(common);
+      const chat = findMediaChat(path.join(repo, 'chats'));
+      if (chat) return (found = chat);
     }
   } catch { /* 不在 Git 里 */ }
-  return (found = path.resolve(here, '../../..'));
+  if (cwd !== skillsRoot && !cwd.startsWith(skillsRoot + path.sep) && cwd !== path.dirname(skillsRoot) && isProjectDir(cwd)) return (found = cwd);
+  return (found = repo || path.resolve(here, '../../..'));
 }
 // 本机数据目录（钥匙、令牌、数据库、缓存）：仓库主目录的 .local/media
 export const localData = () => path.join(findMainRoot(), '.local', 'media');
@@ -70,10 +73,15 @@ export const secretsFor = (...rels) => { for (const r of rels) secret(r); return
 
 // 项目名就是 videos/ 下的目录名：不能空、不能带斜杠冒号、不能点开头（挡住 .. 和隐藏目录）
 export const nameOk = name => typeof name === 'string' && name.length > 0 && name.length <= 120 && !/[\/\\:\x00-\x1f]/.test(name) && !name.startsWith('.') && name === name.trim();
-// 剪辑清单里一条的编号：p:项目名（正在剪的），或 v:十二位十六进制（已经发布的）
-export const idOk = id => typeof id === 'string' && (/^v:[0-9a-f]{12}$/.test(id) || (id.startsWith('p:') && nameOk(id.slice(2))));
+// 本地项目以 videos/ 下的相对路径为编号，路径分隔符固定用 /。
+export const projectKeyOk = key => typeof key === 'string' && key.split('/').length <= 4 && key.split('/').every(nameOk);
+export const projectKeyFromDir = (videos, dir) => {
+  const key = path.relative(videos, dir).split(path.sep).join('/');
+  return projectKeyOk(key) ? key : '';
+};
+export const idOk = id => typeof id === 'string' && (/^v:[0-9a-f]{12}$/.test(id) || (id.startsWith('p:') && projectKeyOk(id.slice(2))));
 
-// 视频对话下面再挂的下级视频对话（videos/<项目>/<下级>[/<再下级>]，带 .catbox/chat.json 和 project/）：回 [{ name, dir, rel, chatName }]。
+// 视频对话下面再挂的下级视频对话（带 .catbox/chat.json 和 project/）：回目录和显示名。
 // 第一层由调用方自己列；只顺着视频对话往下找，不进素材目录，不跟软链，最多四层。
 export async function nestedVideoDirs(root, depth = 4) {
   const out = [];
@@ -86,7 +94,7 @@ export async function nestedVideoDirs(root, depth = 4) {
       let chat = null;
       try { chat = JSON.parse(await readFile(path.join(sub, '.catbox', 'chat.json'), 'utf8')); } catch { continue; }
       if (!(await isDir(path.join(sub, 'project')))) continue;
-      out.push({ name: e.name, dir: sub, rel: path.relative(root, sub), chatName: String(chat?.name || '').trim() });
+      out.push({ name: e.name, dir: sub, rel: path.relative(root, sub), chatName: String(chat?.name || '').trim(), chatId: String(chat?.id || '') });
       await walk(sub, level + 1);
     }
   }

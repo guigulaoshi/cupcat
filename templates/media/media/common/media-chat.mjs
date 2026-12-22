@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-const isMediaChat = dir => { try { return JSON.parse(readFileSync(path.join(dir, '.catbox', 'chat.json'), 'utf8'))?.template === 'media'; } catch { return false; } };
+export const isMediaChat = dir => { try { return JSON.parse(readFileSync(path.join(dir, '.catbox', 'chat.json'), 'utf8'))?.template === 'media'; } catch { return false; } };
 export function findMediaChat(chatsDir, depth = 3) {
   if (depth < 0 || !existsSync(chatsDir)) return '';
   let kids = [];
