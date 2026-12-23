@@ -177,7 +177,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
     }
     return false;
   };
-  // 两个入口（platform/server.mjs）：本机 4319（http，只听 127.0.0.1，不要钥匙）；外面 4322（https，自签名证书见 phone.mjs，默认关着，见上面 lan）：配过对的设备，平板、手机剪辑、手机上的终端、iPad 都从这里进
+  // 两个入口（platform/server.mjs）：本机 4319（http，只听 127.0.0.1，不要钥匙）；外面 4322（https，自签名证书见 phone.mjs，默认关着，见上面 lan）：配过对的设备，平板、手机剪辑、手机上的终端都从这里进
   const { server, site } = createPlatform({
     registries, devices, term: editPart.term, gates: [phoneGate, tabletGate], apps, files: [mobileRedirect, tabletPage, ctx => live.files({ ...ctx, ...more })], pages, root,
     landing: ua => (/iPhone|Android.*Mobile/.test(ua) ? '/m/edit' : '/edit'), tls: phone ? phoneCert : null, sitePort: phone?.sitePort, lanOpen: () => lan.set(true),

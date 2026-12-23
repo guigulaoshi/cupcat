@@ -1,6 +1,6 @@
 # VibeCut Video Editor
 
-A local video editing and teleprompter recording app built for CLI agents (Antigravity, Claude Code, Codex, and more). Powered by OpenTimelineIO (`.otio`) project files with zero third-party npm dependencies (requires Node.js 22.13+ and `ffmpeg`). Works both inside CatBox and standalone in any agent app.
+A local video editing and teleprompter recording app built for CLI agents (Antigravity, Claude Code, Codex, and more). Powered by OpenTimelineIO (`.otio`) project files with zero third-party npm dependencies (requires Node.js 22.13+, `ffmpeg`, and Chrome or Edge to draw subtitles on export). Works both inside CatBox and standalone in any agent app.
 
 ## Layout
 

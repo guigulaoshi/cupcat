@@ -668,3 +668,21 @@ test('do -：操作从标准输入读一个 JSON 数组', async () => {
   assert.equal(res.results.length, 2);
   assert.equal((await readDoc(file)).project.tracks[0].items.length, 3);
 });
+
+test('收拾：别的版本还在用的文件不移；有一个版本读不懂就都不移', async () => {
+  const { mkdtemp, mkdir, writeFile, utimes, copyFile, readdir } = await import('node:fs/promises');
+  const root = await mkdtemp(path.join(tmpdir(), 'tidy-ver-')), file = path.join(root, '剪辑.otio'), other = path.join(root, '剪辑.en.otio'), made = path.join(root, '剪辑.made');
+  await mkdir(made); process.env.VIBECUT_TRASH = path.join(root, 'trash');
+  const old = new Date(Date.now() - 3600e3);
+  for (const n of ['共用.wav', '没人用.wav']) { await writeFile(path.join(made, n), n); await utimes(path.join(made, n), old, old); }
+  const p = createProject({ name: '剪辑' });
+  p.media.m1 = { id: 'm1', name: '共用', kind: 'audio', url: pathToFileURL(path.join(made, '共用.wav')).href, duration: 30, made: { plugin: 'x' } };
+  await writeDoc(file, p, { rev: null }); await copyFile(file, other);
+  try {
+    await writeFile(path.join(root, '剪辑.坏.otio'), '不是工程');
+    assert.deepEqual(JSON.parse(await cli('tidy', file)).trashed, []);
+    await (await import('node:fs/promises')).rm(path.join(root, '剪辑.坏.otio'));
+    assert.equal(JSON.parse(await cli('tidy', file)).trashed.length, 1);
+    assert.deepEqual(await readdir(made), ['共用.wav']);
+  } finally { delete process.env.VIBECUT_TRASH; }
+});

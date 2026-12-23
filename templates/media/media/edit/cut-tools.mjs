@@ -39,7 +39,7 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
       out.push({
         id: k, name: m.name || (f ? path.basename(f) : k),
         kind: IMAGES.test(f || m.name || '') ? 'image' : m.video ? 'video' : m.audio ? 'audio' : 'other',
-        duration: Number(m.duration) || 0, used: used.has(k), missing: !there,
+        duration: (Number(m.duration) || 0) / p.fps, used: used.has(k), missing: !there,
         ...(inside && there ? { url: fileUrl(id, rel) } : {}),
       });
     }
@@ -92,7 +92,7 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     if (job?.status === 'running') return { status: 'running', progress: job.progress };
     const [text, out] = await Promise.all([readFile(t.v.file, 'utf8').catch(() => null), stat(t.out).catch(() => null)]);
     const made = out && text != null ? await finalOf(t.out, out) : null, p = made?.stamp && made.stamp === revOf(text) ? parse(text) : null;
-    if (p && whole(p, made.frames)) return { status: 'done', name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) };
+    if (p && whole(p, made.frames)) { await rm(markOf(t), { force: true }).catch(() => {}); return { status: 'done', name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) }; }   // 已经有对得上的成片：上次断没断都不用再说
     if (job?.status === 'failed') return { status: 'failed', why: job.why };
     if (!job && await stat(markOf(t)).then(() => true, () => false)) return { status: 'failed', why: 'interrupted' };
     return { status: out ? 'stale' : 'idle', ...(out ? { name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) } : {}) };

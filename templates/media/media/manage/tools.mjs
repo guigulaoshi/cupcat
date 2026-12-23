@@ -84,9 +84,9 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
   await add('缓存', '自媒体', '朗读', '朗读的语音', R('tts'));
   await add('缓存', '自媒体', '字形', '直播字幕雨的字', R('glyphs'));
   await add('缓存', '自媒体', '占用空间', '这一页数好的大小', R('tools-cache.json'));
-  // 应用里网页的数据（Partitions/cupcat）：登录只是 Cookie 和网页存的那点；大头是网页缓存，删了再打开网页会自己重下
+  // 应用里网页的数据（CatBox 应用的 Partitions/logins）：登录只是 Cookie 和网页存的那点；大头是网页缓存，删了再打开网页会自己重下
   {
-    const part = app('自媒体/Partitions/cupcat'), WEB_CACHE = ['Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache', 'Service Worker', 'Shared Dictionary'];
+    const part = app('CatBox/Partitions/logins'), WEB_CACHE = ['Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache', 'Service Worker', 'Shared Dictionary'];
     let cache = 0, login = 0, at = 0;
     for (const n of await list(part)) { const n2 = await sizeOf(path.join(part, n)); if (WEB_CACHE.includes(n)) cache += n2; else login += n2; at = Math.max(at, await mtime(path.join(part, n))); }
     if (cache) push('缓存', '自媒体', { name: '应用里的网页缓存', use: '平台网页的图片、脚本', path: part, size: cache, at });

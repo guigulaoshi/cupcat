@@ -11,10 +11,9 @@ const I18N = {
   zh: {
     pageTitle: '录音',
     floatBtn: '浮窗提词',
-    titleProject: n => `${n} · 录音`,
-    deckLabel: '纯录音',
+    deckLabel: '录制控件',
     meterLabel: '音量',
-    ready: '准备好了',
+    ready: '',
     uploading: '正在上传…',
     saved: '已保存',
     uploadFailed: '上传失败',
@@ -24,8 +23,9 @@ const I18N = {
     uploadStalled: '一直没有进度，停下了',
     uploadStatus: code => `上传失败（${code}）`,
     offlineUpload: '连不上电脑，没传上去',
-    micDenied: '麦克风权限被拒绝，请在手机系统或浏览器里允许麦克风，或点「选音频文件」。',
-    micOpenFail: '打不开麦克风，可点「选音频文件」上传。',
+    micUnsupported: '当前页面无法使用麦克风录音，请在猫窝应用或支持录音的浏览器里打开。',
+    micDenied: '麦克风权限被拒绝，请在手机系统或浏览器里允许麦克风。',
+    micOpenFail: '打不开麦克风，请确认麦克风可用后再试。',
     recInterrupted: '录音中断，正在保存已录部分',
     startRec: '开始录音',
     stopSave: '结束并保存',
@@ -33,17 +33,21 @@ const I18N = {
     pause: '暂停',
     resume: '继续',
     paused: '已暂停',
-    pickFile: '选音频文件',
     noAudio: '没录到声音',
     noProject: '没打开哪个视频，录了存不下，请从视频项目里进来',
-    scriptLabel: '提词稿',
+    chineseScript: '中文稿',
+    englishScript: '英文稿',
     fontLabel: '字号',
     fontAria: '提词字号',
-    scriptPlaceholder: '在这里写或贴上要念的稿子，自动存进这个视频的文案',
-    scriptSaving: '正在存…',
-    scriptSaved: '已存',
-    scriptSaveFail: '没存上，改一下会再试',
-    scriptLocked: '录音时不能改',
+    scriptPlaceholder: '输入或粘贴文案',
+    scriptSave: '保存',
+    scriptLoading: '正在读取…',
+    scriptSaving: '正在保存…',
+    scriptSaved: '已保存到电脑',
+    scriptDirty: '有未保存更改',
+    scriptDraft: '文案尚未保存',
+    scriptEmpty: '还没有文案',
+    scriptSaveFail: '保存失败，可再试',
     scriptPartial: '稿子太长，只能看',
     scriptFail: '没连上',
     scriptRetry: '重试',
@@ -58,10 +62,9 @@ const I18N = {
   en: {
     pageTitle: 'Record',
     floatBtn: 'Float prompter',
-    titleProject: n => `${n} · Record`,
-    deckLabel: 'Audio recording',
+    deckLabel: 'Recording controls',
     meterLabel: 'Volume',
-    ready: 'Ready',
+    ready: '',
     uploading: 'Uploading…',
     saved: 'Saved',
     uploadFailed: 'Upload failed',
@@ -71,8 +74,9 @@ const I18N = {
     uploadStalled: 'No progress, so the upload stopped.',
     uploadStatus: code => `Upload failed (${code})`,
     offlineUpload: 'Cannot reach computer. Upload failed.',
-    micDenied: 'Microphone permission denied. Allow microphone access in system or browser settings, or tap "Choose audio file".',
-    micOpenFail: 'Could not open microphone. Tap "Choose audio file" to upload.',
+    micUnsupported: 'Recording is unavailable on this page. Open it in CatBox or a browser that supports recording.',
+    micDenied: 'Microphone permission denied. Allow microphone access in system or browser settings.',
+    micOpenFail: 'Could not open the microphone. Check that it is available and try again.',
     recInterrupted: 'Recording interrupted; saving recorded part.',
     startRec: 'Start recording',
     stopSave: 'Stop & save',
@@ -80,17 +84,21 @@ const I18N = {
     pause: 'Pause',
     resume: 'Resume',
     paused: 'Paused',
-    pickFile: 'Choose audio file',
     noAudio: 'No audio recorded',
     noProject: 'No video is open, so a recording can’t be saved. Open this from a video project.',
-    scriptLabel: 'Script',
+    chineseScript: 'Chinese script',
+    englishScript: 'English script',
     fontLabel: 'Size',
     fontAria: 'Script font size',
-    scriptPlaceholder: 'Write or paste the script here; it saves to this video automatically',
+    scriptPlaceholder: 'Write or paste a script',
+    scriptSave: 'Save',
+    scriptLoading: 'Loading…',
     scriptSaving: 'Saving…',
-    scriptSaved: 'Saved',
-    scriptSaveFail: 'Not saved; edit again to retry',
-    scriptLocked: 'Locked while recording',
+    scriptSaved: 'Saved to computer',
+    scriptDirty: 'Unsaved changes',
+    scriptDraft: 'Script not saved',
+    scriptEmpty: 'No script yet',
+    scriptSaveFail: 'Save failed. Try again.',
     scriptPartial: 'Too long to edit; read only',
     scriptFail: 'Not connected',
     scriptRetry: 'Retry',
@@ -131,15 +139,13 @@ let rec = null, stream = null, ctx = null, analyser = null, raf = 0, timer = 0;
 let activeAt = 0, elapsed = 0, chunks = [], uploading = false;
 let statusKey = 'ready';
 let listStateKey = '';
-let takeCount = 0;   // 已录几条：写在「已录音频」页签上
-// 提词稿：读出来的是哪个文件（from，存回同一个）、太长只给了一段（partial，不让改）、改了没存（dirty）、第几次存（seq，旧的晚到不盖新的）
-let scriptFrom = '', scriptPartial = false, scriptDirty = false, scriptSeq = 0, scriptTimer = 0, scriptNoteKey = '';   // 还在读：列表位置是页面里先放好的转圈
+let takeCount = 0;
 
 function setStatus(key, isRec = false) {
   statusKey = key;
   $('status').textContent = t(key);
   document.body.classList.toggle('recording', isRec);
-  lockScript();
+  renderScript();
 }
 function setError(msg) {
   $('error').textContent = msg || '';
@@ -149,15 +155,8 @@ function applyLang() {
   document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
   document.title = t('pageTitle');
   const titleEl = $('title');
-  if (projectName) {
-    titleEl.textContent = '';
-    const nameSpan = document.createElement('span');
-    nameSpan.setAttribute('translate', 'no');
-    nameSpan.textContent = projectName;
-    titleEl.append(nameSpan, ` · ${t('pageTitle')}`);
-  } else {
-    titleEl.textContent = t('pageTitle');
-  }
+  titleEl.textContent = projectName || t('pageTitle');
+  if (projectName) titleEl.setAttribute('translate', 'no');
   $('deck')?.setAttribute('aria-label', t('deckLabel'));
   $('meter')?.setAttribute('aria-label', t('meterLabel'));
   $('status').textContent = t(statusKey);
@@ -165,25 +164,25 @@ function applyLang() {
   $('toggle').setAttribute('aria-label', toggleLabel);
   $('toggle').textContent = toggleLabel;
   $('pause').textContent = rec?.state === 'paused' ? t('resume') : t('pause');
-  $('pick').textContent = t('pickFile');
   $('up-retry').textContent = t('uploadAgain');
   $('up-cancel').textContent = t('cancel');
   $('float').textContent = t('floatBtn');
   $('script-body')?.setAttribute('placeholder', t('scriptPlaceholder'));
-  $('script-body')?.setAttribute('aria-label', t('scriptLabel'));
-  if ($('script-note')) noteScript(scriptNoteKey);
   if ($('font-label')) $('font-label').textContent = t('fontLabel');
   $('font')?.setAttribute('aria-label', t('fontAria'));
-  $('tab-script').textContent = t('scriptLabel');
+  $('tab-script').textContent = t('chineseScript');
+  $('tab-en').textContent = t('englishScript');
   $('tab-takes').textContent = takeCount ? `${t('takesHeading')} ${takeCount}` : t('takesHeading');
+  $('script-save').textContent = t('scriptSave');
+  renderScript();
   if (listStateKey) {
     const empty = $('list').querySelector('p.empty');
     if (empty) empty.textContent = t(listStateKey);
   }
 }
 const TONE_VARS = {
-  light: { '--bg': '#fff', '--ink': '#14151a', '--mute': '#7b7f8c', '--line': '#e7e8ec', '--wash': '#f4f5f7', '--honey': '#f5b92e', '--honey-ink': '#8a5600', '--rec': '#e5342b' },
-  dark: { '--bg': '#16171c', '--ink': '#eceef3', '--mute': '#9a9cab', '--line': '#2a2c35', '--wash': '#22242c', '--honey': '#f5b92e', '--honey-ink': '#f5b92e', '--rec': '#ef4444' },
+  light: { '--bg': '#fff', '--ink': '#14151a', '--mute': '#7b7f8c', '--line': '#e7e8ec', '--wash': '#f4f5f7', '--honey': '#f5b92e', '--honey-ink': '#8a5600', '--rec': '#e5342b', '--saved': '#24724e' },
+  dark: { '--bg': '#16171c', '--ink': '#eceef3', '--mute': '#9a9cab', '--line': '#2a2c35', '--wash': '#22242c', '--honey': '#f5b92e', '--honey-ink': '#f5b92e', '--rec': '#ef4444', '--saved': '#81c9a3' },
 };
 function applyTone(t) {
   const vars = TONE_VARS[t];
@@ -201,7 +200,6 @@ window.addEventListener('message', e => {
     applyLang();
   }
 });
-applyLang();
 
 function tickClock() {
   $('time').textContent = fmtClock((elapsed + (activeAt ? performance.now() - activeAt : 0)) / 1000);
@@ -237,19 +235,19 @@ async function uploadAudio(blob, filename) {
   // 存不了（没打开哪个视频、没录到东西）也要把按钮和状态放回来，不卡在「正在录音」
   if (!id || !blob?.size) {
     uploading = false;
-    $('toggle').disabled = false; $('pick').disabled = false; $('progress').hidden = true;
+    $('toggle').disabled = false; $('progress').hidden = true;
     setStatus('ready', false); setError(t(id ? 'noAudio' : 'noProject'));
     return;
   }
   uploading = true;
   keep(null);
-  $('toggle').disabled = true; $('pick').hidden = true; $('pause').hidden = true; $('up-cancel').hidden = false;
+  $('toggle').disabled = true; $('pause').hidden = true; $('up-cancel').hidden = false;
   $('progress').hidden = false; $('progress').value = 0;
   setStatus('uploading', false); setError('');
   sending = window.sendFile({ id, file: blob, name: filename, audio: true, base: BASE, onProgress: p => { $('progress').value = p; } });
   const got = await sending.done;
   sending = null; uploading = false;
-  $('toggle').disabled = false; $('pick').hidden = false; $('up-cancel').hidden = true; $('progress').hidden = true;
+  $('toggle').disabled = false; $('up-cancel').hidden = true; $('progress').hidden = true;
   if (got.ok) {
     setStatus('saved', false);
     $('time').textContent = '00:00'; elapsed = 0; activeAt = 0;
@@ -268,14 +266,15 @@ $('up-retry').onclick = () => { if (kept && !uploading && !rec) void uploadAudio
 
 let opening = false;   // 正在问麦克风：再点不再开一路
 async function startRecording() {
-  if (uploading || rec || opening) return;
+  if (uploading || rec || opening || floating) return;
   if (!id) { setError(t('noProject')); return; }   // 录了也存不下，不让开始
   setError('');
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-    $('file').click();
+    setError(t('micUnsupported'));
     return;
   }
   opening = true;
+  renderScript();
   try {
     // 只申请麦克风，绝不请求摄像头
     stream = await navigator.mediaDevices.getUserMedia({
@@ -284,7 +283,7 @@ async function startRecording() {
   } catch (e) {
     setError(e?.name === 'NotAllowedError' ? t('micDenied') : t('micOpenFail'));
     return;
-  } finally { opening = false; }
+  } finally { opening = false; renderScript(); }
   const kinds = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
   const mime = kinds.find(k => MediaRecorder.isTypeSupported(k)) || '';
   chunks = []; elapsed = 0; activeAt = performance.now();
@@ -306,7 +305,7 @@ async function startRecording() {
     stopAudioGraph();
     $('toggle').setAttribute('aria-label', t('startRec'));
     $('toggle').textContent = t('startRec');
-    $('pause').hidden = true; $('pick').hidden = false;
+    $('pause').hidden = true;
     if (!blob.size) { $('toggle').disabled = false; setStatus('ready', false); setError(t('noAudio')); return; }
     const ext = /mp4|m4a/i.test(type) ? 'm4a' : /ogg/i.test(type) ? 'ogg' : 'webm';
     uploadAudio(blob, `配音-${stamp()}.${ext}`);
@@ -317,7 +316,7 @@ async function startRecording() {
   setStatus('recording', true);
   $('toggle').setAttribute('aria-label', t('stopSave'));
   $('toggle').textContent = t('stopSave');
-  $('pause').textContent = t('pause'); $('pause').hidden = false; $('pick').hidden = true;
+  $('pause').textContent = t('pause'); $('pause').hidden = false;
 }
 
 $('toggle').onclick = () => {
@@ -335,14 +334,6 @@ $('pause').onclick = () => {
     $('pause').textContent = t('pause'); setStatus('recording', true);
   }
 };
-$('pick').onclick = () => { if (!uploading && !rec) $('file').click(); };
-$('file').onchange = e => {
-  const f = e.target.files?.[0];
-  e.target.value = '';
-  if (!f) return;
-  const ext = (f.name.match(/\.\w+$/) || ['.m4a'])[0];
-  uploadAudio(f, `配音-${stamp()}${ext}`);
-};
 
 // 提词稿字号记忆
 const fontInput = $('font');
@@ -355,73 +346,149 @@ const setFont = px => {
 fontInput.addEventListener('input', e => setFont(e.target.value));
 setFont((() => { try { return localStorage.getItem('mobile-audio-font') || '26'; } catch { return '26'; } })());
 
-// 稿子没读到之前不让写（一写就把原稿盖掉）；clash 是在别处改过的那份，等用户选
-let scriptReady = false, clash = null, scriptBase = '';
+// 两版文案各自保存。切换页签时，等待中的请求仍只更新发起请求的那一版。
+function newScript() {
+  return { text: '', savedText: '', from: '', rev: '', loaded: false, partial: false, loading: false,
+    loadFailed: false, saveFailed: false, saving: null, timer: 0, clash: null, scrollTop: 0 };
+}
+const scripts = { zh: newScript(), en: newScript() };
+const scriptTabs = { zh: 'tab-script', en: 'tab-en', takes: 'tab-takes' };
+let activeScript = 'zh', activeTab = 'zh', scriptSeq = 0;
 const scriptBy = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
-function noteScript(key) {
-  scriptNoteKey = key; $('script-note').textContent = key ? t(key) : '';
-  const acts = key === 'scriptFail' ? [['scriptRetry', () => { noteScript(''); $('script-loading').hidden = false; $('script-body').hidden = true; void loadScript(); }]]
-    : key === 'scriptClash' ? [
-      ['scriptTheirs', () => { const got = clash; clash = null; scriptDirty = false; $('script-body').value = got.text; scriptBase = got.rev; scriptFrom = got.from; noteScript(''); }],
-      ['scriptMine', () => { scriptBase = clash.rev; clash = null; scriptDirty = true; void saveScript(); }],
-    ] : [];
-  for (const [i, id] of ['script-a', 'script-b'].entries()) { const b = $(id), act = acts[i]; b.hidden = !act; b.textContent = act ? t(act[0]) : ''; b.onclick = act ? act[1] : null; }
-}
-function lockScript() {
-  const box = $('script-body'); if (!box) return;
-  box.readOnly = !!rec || scriptPartial || !scriptReady;
-  if (rec) box.blur();
-  if (scriptPartial) noteScript('scriptPartial');
-  else if (rec) noteScript('scriptLocked');
-  else if (clash) noteScript('scriptClash');
-  else if (scriptNoteKey === 'scriptLocked') noteScript('');
+const floatOk = (() => { try { return !!window.CatboxAndroid?.prompterReady?.(); } catch { return false; } })();
+let floating = false;
+const isDirty = s => s.text !== s.savedText;
+const canSave = s => s.loaded && !s.partial && !s.clash && (isDirty(s) || (!s.from && !!s.text.trim()));
+
+function scriptStatus(s) {
+  if (!s.loaded) return s.loadFailed ? 'scriptFail' : 'scriptLoading';
+  if (s.clash) return 'scriptClash';
+  if (s.partial) return 'scriptPartial';
+  if (s.saving) return 'scriptSaving';
+  if (s.saveFailed) return 'scriptSaveFail';
+  if (isDirty(s)) return 'scriptDirty';
+  if (s.from) return 'scriptSaved';
+  return s.text.trim() ? 'scriptDraft' : 'scriptEmpty';
 }
 
-async function loadScript() {
-  if (!id || scriptDirty || clash) return;
-  let ok = false;
+function renderScript() {
+  const s = scripts[activeScript], box = $('script-body');
+  box.hidden = !s.loaded;
+  box.readOnly = !!rec || s.partial || !s.loaded;
+  box.lang = activeScript;
+  box.setAttribute('aria-label', t(activeScript === 'en' ? 'englishScript' : 'chineseScript'));
+  if (box.value !== s.text) box.value = s.text;
+  if (rec && document.activeElement === box) box.blur();
+  $('script-loading').hidden = s.loaded || s.loadFailed;
+  const status = scriptStatus(s), note = $('script-note');
+  note.dataset.state = status;
+  const label = t(status);
+  if (note.textContent !== label) note.textContent = label;
+  $('script-save').disabled = !canSave(s) || !!s.saving;
+  const retryRead = !s.loaded && s.loadFailed, clash = !!s.clash;
+  $('script-actions').hidden = !retryRead && !clash;
+  $('script-a').hidden = !retryRead && !clash;
+  $('script-a').textContent = t(clash ? 'scriptTheirs' : 'scriptRetry');
+  $('script-b').hidden = !clash;
+  $('script-b').textContent = t('scriptMine');
+  $('tab-script').disabled = !!rec && activeScript !== 'zh';
+  $('tab-en').disabled = !!rec && activeScript !== 'en';
+  $('float').hidden = !floatOk || !!rec || uploading;
+  $('float').disabled = floating || opening || !s.loaded || s.partial || !!s.clash || !s.text.trim();
+}
+
+async function loadScript(language = activeScript) {
+  const s = scripts[language];
+  if (!id || s.loading || isDirty(s) || s.saving || s.clash || rec) return;
+  s.loading = true;
+  s.loadFailed = false;
+  renderScript();
   try {
-    const r = await fetch(withBase(`/edit/cut/script?id=${encodeURIComponent(id)}`));
-    if (r.ok) {
+    const query = new URLSearchParams({ id, scriptLang: language });
+    const r = await fetch(withBase('/edit/cut/script?' + query));
+    if (!r.ok) throw new Error();
+    const j = await r.json();
+    if (typeof j.text !== 'string' || typeof j.from !== 'string' || (!j.partial && typeof j.rev !== 'string')) throw new Error();
+    if (isDirty(s) || s.saving || (s.loaded && language === activeScript && document.activeElement === $('script-body'))) return;
+    Object.assign(s, { loaded: true, text: j.text, savedText: j.text, from: j.from, rev: j.rev || '', partial: !!j.partial, saveFailed: false });
+  } catch {
+    if (!s.loaded) s.loadFailed = true;
+  } finally {
+    s.loading = false;
+    renderScript();
+  }
+}
+
+async function writeScript(language, keepalive) {
+  const s = scripts[language];
+  try {
+    do {
+      const text = s.text;
+      const r = await fetch(withBase('/edit/cut/script'), {
+        method: 'POST', keepalive, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+        body: JSON.stringify({ id, scriptLang: language, text, from: s.from, base: s.rev, by: scriptBy, seq: ++scriptSeq }),
+      });
       const j = await r.json();
-      ok = scriptReady = true;
-      if (scriptNoteKey === 'scriptFail') noteScript('');
-      // 读的时候又改了：不拿读到的盖掉
-      if (!scriptDirty && document.activeElement !== $('script-body')) {
-        $('script-body').value = String(j.text || '');
-        scriptFrom = String(j.from || ''); scriptBase = String(j.rev || ''); scriptPartial = !!j.partial;
+      if (r.status === 409 && j.conflict) {
+        s.clash = j;
+        return false;
       }
-    }
-  } catch { /* 下面一起说 */ }
-  $('script-loading').hidden = true; $('script-body').hidden = false;
-  lockScript();
-  if (!ok && !scriptReady) noteScript('scriptFail');
+      if (!r.ok || j.ok !== true || j.stale || typeof j.rev !== 'string' || !j.from) throw new Error();
+      Object.assign(s, { savedText: text, from: j.from, rev: j.rev });
+    } while (isDirty(s));
+    return true;
+  } catch {
+    s.saveFailed = true;
+    return false;
+  }
 }
 
-async function saveScript(keepalive = false) {
-  clearTimeout(scriptTimer);
-  if (!scriptDirty || scriptPartial || !scriptReady || clash || !id) return;
-  scriptDirty = false;
-  scriptSeq++;
-  noteScript('scriptSaving');
-  try {
-    const r = await fetch(withBase('/edit/cut/script'), { method: 'POST', keepalive, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, text: $('script-body').value, from: scriptFrom, base: scriptBase, by: scriptBy, seq: scriptSeq }) });
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 409 && j.conflict) { clash = j; scriptDirty = true; noteScript('scriptClash'); return; }
-    if (!r.ok) throw new Error(j.error || String(r.status));
-    if (j.from) scriptFrom = j.from;
-    scriptBase = j.rev || '';
-    if (!scriptDirty) noteScript('scriptSaved');
-  } catch { scriptDirty = true; noteScript('scriptSaveFail'); }
+function saveScript(language = activeScript, keepalive = false) {
+  const s = scripts[language];
+  clearTimeout(s.timer);
+  if (s.saving) return s.saving;
+  if (!id || !canSave(s)) return Promise.resolve(s.loaded && !s.clash && !isDirty(s));
+  s.saveFailed = false;
+  s.saving = writeScript(language, keepalive).finally(() => {
+    s.saving = null;
+    renderScript();
+  });
+  renderScript();
+  return s.saving;
 }
-$('script-body').addEventListener('input', () => {
-  scriptDirty = true; if (!clash) noteScript('');
-  clearTimeout(scriptTimer); scriptTimer = setTimeout(saveScript, 600);
+
+function chooseScript(useMine) {
+  const s = scripts[activeScript];
+  if (!s.clash) { void loadScript(); return; }
+  const { text, rev, from } = s.clash;
+  Object.assign(s, { clash: null, savedText: text, rev, from });
+  if (useMine) void saveScript();
+  else {
+    s.text = text;
+    s.saveFailed = false;
+    renderScript();
+  }
+}
+
+$('script-a').onclick = () => chooseScript(false);
+$('script-b').onclick = () => chooseScript(true);
+$('script-save').onclick = () => { void saveScript(); };
+$('script-body').addEventListener('input', e => {
+  const language = activeScript, s = scripts[language];
+  s.text = e.target.value;
+  s.saveFailed = false;
+  clearTimeout(s.timer);
+  if (isDirty(s) && !s.clash) s.timer = setTimeout(() => { void saveScript(language); }, 600);
+  renderScript();
 });
-$('script-body').addEventListener('blur', () => { void saveScript(); });
-// 切走、锁屏、关页：没存的先存；切回来没在改就重读（电脑上可能刚改过）
-document.addEventListener('visibilitychange', () => { if (document.hidden) void saveScript(true); else void loadScript(); });
-window.addEventListener('pagehide', () => { void saveScript(true); });
+function flushScripts() {
+  for (const [language, s] of Object.entries(scripts)) if (isDirty(s)) void saveScript(language, true);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) flushScripts();
+  else if (activeTab !== 'takes') void loadScript();
+});
+window.addEventListener('pagehide', flushScripts);
 
 function showEmptyList(key) {
   listStateKey = key;
@@ -461,24 +528,42 @@ async function loadFiles() {
   }
 }
 
-// 两个页签：提词稿（默认）、已录音频；字号只管提词稿，切到录音列表就收起来
 function showTab(which) {
-  const script = which !== 'takes';
-  $('tab-script').setAttribute('aria-selected', String(script));
-  $('tab-takes').setAttribute('aria-selected', String(!script));
-  $('script-box').hidden = !script; $('takes-box').hidden = script; $('font-wrap').hidden = !script;
-  if (!script) void saveScript();
+  if (activeTab === which) return;
+  if (rec && which !== 'takes' && which !== activeScript) return;
+  const previous = activeScript, previousScript = scripts[previous], box = $('script-body');
+  if (activeTab !== 'takes') previousScript.scrollTop = box.scrollTop;
+  activeTab = which;
+  if (which !== 'takes') activeScript = which;
+  for (const [key, tab] of Object.entries(scriptTabs)) $(tab).setAttribute('aria-selected', String(key === which));
+  $('script-box').hidden = which === 'takes';
+  $('takes-box').hidden = which !== 'takes';
+  $('script-box').setAttribute('aria-labelledby', scriptTabs[activeScript]);
+  renderScript();
+  if (isDirty(previousScript) && (which === 'takes' || previous !== activeScript)) void saveScript(previous);
+  if (which !== 'takes') {
+    box.scrollTop = scripts[activeScript].scrollTop;
+    void loadScript();
+  }
 }
-$('tab-script').onclick = () => showTab('script');
-// 浮窗提词（只在猫窝安卓 App 里有）：先把稿子存好，交给外壳，App 把稿子浮在相机上、打开相机进前置录像；App 回到前台时浮窗自己收起
-const floatOk = (() => { try { return !!window.CatboxAndroid?.prompterReady?.(); } catch { return false; } })();
-$('float').hidden = !floatOk;
+
+for (const [key, tab] of Object.entries(scriptTabs)) $(tab).onclick = () => showTab(key);
+// 交给安卓浮窗的是当前语言的已确认文案。
 $('float').onclick = async () => {
-  markShoot();   // 马上要拍这一条：开拍前最后看的就是它
-  await saveScript();
-  try { window.top.postMessage({ catbox: 'prompter', text: $('script-body').value, title: projectName }, location.origin); } catch { /* 外壳不在同源就没有浮窗 */ }
+  if ($('float').disabled || rec || opening || uploading) return;
+  const language = activeScript;
+  if (activeTab === 'takes') showTab(language);
+  floating = true;
+  renderScript();
+  try {
+    if (!await saveScript(language) || activeScript !== language || rec || opening) return;
+    markShoot();
+    window.top.postMessage({ catbox: 'prompter', text: scripts[language].savedText, title: projectName }, location.origin);
+  } finally {
+    floating = false;
+    renderScript();
+  }
 };
-$('tab-takes').onclick = () => showTab('takes');
 
 // 记「看过」：这一页真显示到屏幕上时（切到这一页、从相机等别的 App 切回来）报给电脑一次，按「浮窗提词」去拍时也报；App 里切走但没关、藏在后面的不报。
 // 藏没藏：外壳会发 { catbox: 'shown', on }（切走的页面只是 visibility 藏起来，页面里自己看不出）；不在外壳里就看能不能看见、在不在屏幕上。
@@ -503,8 +588,9 @@ window.cupcatPause = () => {
   for (const a of document.querySelectorAll('audio')) a.pause();
 };
 window.addEventListener('beforeunload', e => {
-  if (rec || uploading || kept) { e.preventDefault(); e.returnValue = ''; }
+  if (rec || uploading || kept || Object.values(scripts).some(s => isDirty(s) || s.saving)) { e.preventDefault(); e.returnValue = ''; }
 });
 
+applyLang();
 void loadScript();
 void loadFiles();

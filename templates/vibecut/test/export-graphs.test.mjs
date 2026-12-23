@@ -207,6 +207,6 @@ else spawn('ffmpeg', args, { stdio: 'inherit' }).on('close', code => process.exi
 `);
   await chmod(fake, 0o755);
   process.env.VIBECUT_FFMPEG = fake;
-  try { await assert.rejects(exportProject(p, out, { stall: 500 }), /编码卡住不动/); } finally { if (before === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = before; }
+  try { await assert.rejects(exportProject(p, out, { stall: 2000 }), /编码卡住不动/); } finally { if (before === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = before; }
   assert.equal(await readFile(out, 'utf8'), '旧片');
 }));

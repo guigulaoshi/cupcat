@@ -240,3 +240,44 @@ test('剪辑页：拖素材时工程被改，松手后拖影收掉；工程文�
   assert.equal(await page.locator('.cb-loading:visible').count(), 0);
   assert.equal(await page.locator('.boot-retry').count(), 1);
 });
+
+test('剪辑页：写进去了但回话断在半路，不重做一遍；服务一时写不进（500），这一步留着过会儿再存', { skip }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-lost-'));
+  const app = await createStandaloneServer({ dir, port: 0 });
+  const base = `http://127.0.0.1:${app.port}`;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  try {
+    const doc = (await fetch(`${base}/api/health`).then(r => r.json())).doc;
+    const p = createProject({ name: '示例' });
+    p.tracks.unshift({ id: 't9', type: 'text', name: '', locked: false, hidden: false, muted: false, items: [makeItem(p, { kind: 'text', start: 0, duration: 90, props: { text: '甲' } })], extra: {} });
+    await writeFile(doc, toOtioString(p));
+    const items = async () => fromOtio(JSON.parse(await readFile(doc, 'utf8'))).tracks.find(t => t.id === 't9').items;
+    let mode = '', puts = 0;
+    await page.route('**/vibecut/doc?**', async route => {
+      if (route.request().method() !== 'PUT') return route.continue();
+      puts++;
+      if (mode === 'lost') { mode = ''; await route.fetch(); return route.abort(); }
+      if (mode === '500') { mode = ''; return route.fulfill({ status: 500, body: '写不进' }); }
+      return route.continue();
+    });
+    await page.goto(`${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=zh`);
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
+    const id = p.tracks[0].items[0].id;
+    // 分割：写进去了、回话断了，紧接着又改了一步字。最后只分割一次，后做的那步也存上
+    mode = 'lost';
+    await page.evaluate(id => { vibecut.act({ type: 'split', at: 30, ids: [id] }); }, id);
+    await page.waitForFunction(() => document.body.textContent.includes('没存进去'));
+    assert.equal((await items()).length, 2, '其实写进去了');
+    await page.evaluate(id => { vibecut.act({ type: 'text', id, value: '后做的' }); }, id);
+    for (const end = Date.now() + 10000; Date.now() < end && !(await items()).some(x => x.props.text === '后做的');) await new Promise(r => setTimeout(r, 50));
+    await page.evaluate(() => vibecut.saved());
+    assert.deepEqual((await items()).map(x => [x.start, x.duration]), [[0, 30], [30, 60]], '没多切一刀');
+    assert.equal(await page.evaluate(() => vibecut.project.tracks.find(t => t.id === 't9').items.length), 2);
+    // 500：改动还在界面上，过一会儿自己存上
+    mode = '500'; puts = 0;
+    await page.evaluate(id => { vibecut.act({ type: 'text', id, value: '不能丢' }); }, id);
+    for (const end = Date.now() + 10000; Date.now() < end && !(await items()).some(x => x.props.text === '不能丢');) await new Promise(r => setTimeout(r, 50));
+    assert.ok((await items()).some(x => x.props.text === '不能丢')); assert.equal(puts, 2);
+  } finally { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true }); }
+});

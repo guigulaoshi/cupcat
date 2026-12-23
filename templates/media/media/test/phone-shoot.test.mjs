@@ -95,12 +95,12 @@ test('两台手机同名同大小的不同视频分别保存，服务重启后�
   t.after(() => rm(root, { recursive: true, force: true }));
   const videosDir = path.join(root, 'videos'), inboxDir = path.join(root, 'inbox');
   const project = path.join(videosDir, '甲'), imported = path.join(project, 'sources', '手机');
-  const now = 100 * H, end = now - 5 * M;
+  const now = 100 * H, end = now - 5 * M; let pulls = 0;
   await markShow(project, now - 10 * M);
   const exec = async (program, a) => {
     if (a[0] === 'devices') return 'SER1\tdevice\nSER2\tdevice\n';
     if (a[2] === 'shell') return `${end / 1000} 3 /sdcard/DCIM/Camera/片段.mp4\n`;
-    if (a[2] === 'pull') { await writeFile(a[5], a[1] === 'SER1' ? 'aaa' : 'bbb'); return ''; }
+    if (a[2] === 'pull') { pulls++; await writeFile(a[5], a[1] === 'SER1' ? 'aaa' : 'bbb'); return ''; }
     if (program === 'ffprobe') return '10\n';
     throw new Error('没有这个命令');
   };
@@ -114,6 +114,12 @@ test('两台手机同名同大小的不同视频分别保存，服务重启后�
   await restarted.poll();
   await restarted.poll();
   assert.deepEqual((await readdir(imported)).sort(), ['片段-2.mp4', '片段.mp4']);
+  // 本地删掉（归档）以后，重启也不再拉回来
+  assert.equal(pulls, 2);
+  await rm(path.join(imported, '片段.mp4'));
+  const again = make();
+  await again.poll(); await again.poll();
+  assert.equal(pulls, 2); assert.deepEqual(await readdir(imported), ['片段-2.mp4']);
 });
 
 test('手机钥匙从局域网进来能存提词稿、报拍摄时段', () => {

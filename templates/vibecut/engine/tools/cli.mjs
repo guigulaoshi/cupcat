@@ -429,6 +429,15 @@ async function tidyProject(file) {
       return { project: gone.length ? apply(p, { type: 'removeMedia', ids: gone }).project : p, result: gone };
     }, { held: true });
     const dir = sidecarDir(file), keep = new Set(Object.values(project.media).map(m => localPath(m.url)).filter(Boolean).map(f => path.resolve(f)));
+    // 同一个项目的别的版本（剪辑.en.otio 这类）常从这份复制出来，素材指着同一个旁路文件夹：它们用着的也留；有一份读不懂就都不移
+    const other = (await readdir(path.dirname(file))).filter(n => n.endsWith('.otio') && !n.startsWith('.') && path.join(path.dirname(file), n) !== path.resolve(file));
+    const unread = [];
+    for (const n of other) {
+      const p = await readDoc(path.join(path.dirname(file), n)).then(r => r.project, () => null);
+      if (!p) { unread.push(n); continue; }
+      for (const m of Object.values(p.media)) { const f = localPath(m.url); if (f) keep.add(path.resolve(f)); }
+    }
+    if (unread.length) return { rev, removed: result, trashed: [], unread };
     const trashed = [];
     for (const n of await readdir(dir).catch(() => [])) {
       if (n.startsWith('.')) continue;

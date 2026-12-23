@@ -630,6 +630,24 @@ function pump(id) {
   pumping.set(id, work);
   work.finally(() => { if (pumping.get(id) === work) pumping.delete(id); }).catch(() => {}); return work;
 }
+// 一块写进浏览器缓存：写不进（配额满）就先把前面的传走腾地方、隔一会儿再写，这一块留在内存里不丢；
+// 一直不行就停下录音，后面的块也不再存——中间缺一块，前后都接不上、整条都存不了
+async function keepChunk(id, index, blob) {
+  if (writeFailed) return;
+  for (let n = 0; ; n++) {
+    try { await stored('readwrite', storeObj => storeObj.put({ key: id + ':' + String(index).padStart(10, '0'), session: id, index, blob })); return; } catch (e) {
+      setStorage('storageCached');
+      if (n >= (recorder?.state === 'inactive' ? 5 : 60)) {
+        writeFailed = e;
+        error(t('errChunkSave', e.message));
+        if (recorder && recorder.state !== 'inactive') recorder.stop();
+        return;
+      }
+      await pump(id).catch(() => {});
+      await new Promise(r => setTimeout(r, 500));
+    }
+  }
+}
 function drawMeter() {
   const canvas = $('meter'), c = canvas.getContext('2d'), values = new Uint8Array(analyser.fftSize);
   // 一根音量条：麦克风有多响就亮多长（录着的时候是红的），不录也亮，开录前能先试麦
@@ -777,11 +795,7 @@ $('start').onclick = async () => {
       const id = activeSession.id;
       for (let offset = 0; offset < event.data.size; offset += 8 * 1024 * 1024) {
         const blob = event.data.slice(offset, offset + 8 * 1024 * 1024), index = nextIndex++;
-        writes = writes.catch(() => {}).then(() => stored('readwrite', storeObj => storeObj.put({ key: id + ':' + String(index).padStart(10, '0'), session: id, index, blob }))).catch(e => {
-          writeFailed = writeFailed || e;
-          setStorage('storageCached');
-          error(t('errChunkSave', e.message));
-        });
+        writes = writes.then(() => keepChunk(id, index, blob));
       }
       writes.then(() => pump(id)).catch(e => { setStorage('storageCached'); error(t('errChunkSave', e.message)); });
     };

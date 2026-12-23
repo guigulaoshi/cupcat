@@ -142,11 +142,11 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
   // 上屏那一块（stack.mjs）；主播自己写的那几条跟着会话文件存盘
   const stack = createStack({ clean, hostTexts: [...(state.hostPin?.text ? [state.hostPin.text] : []), ...(Array.isArray(state.hostStack) ? state.hostStack : [])] });
   delete state.hostPin; delete state.hostStack;
-  // 这一场上过屏的人（平台|昵称）：直播台把他们的名字高亮，后面再说话好找。只在内存里，重来一场清掉。
+  // 这一场上过屏的人（平台|昵称）：直播台把他们的名字高亮，后面再说话好找。只在内存里，换直播间清掉。
   const aired = new Set();
   const markAired = x => { aired.add(`${x.platform || 'douyin'}|${x.author || ''}`); };
   // 推荐上屏（suggest.mjs）：Agent 在后台给观众发言打分，够分的页面上轻轻标一下。测试里不跑（CUPCAT_SUGGEST=off）。
-  const suggest = createSuggest({ ask: agentAsk, audience: () => state.audience, context: () => ({ topic: stack.texts().join('\n'), said: state.host.slice(-6).map(h => h.text) }), onChange: () => push(), enabled: process.env.CUPCAT_SUGGEST !== 'off' });
+  const suggest = createSuggest({ ask: agentAsk, audience: () => state.audience, session: () => state.session, context: () => ({ topic: stack.texts().join('\n'), said: state.host.slice(-6).map(h => h.text) }), onChange: () => push(), enabled: process.env.CUPCAT_SUGGEST !== 'off' });
   // 上屏的观众问题可以念出来，念的时候字上显示进度：
   // 念好了把“哪个音频、几点开始、念多久”挂在这条话题上（tts），背景层照这个时间放声音（只进直播，不从这台电脑放出来，免得麦克风收进去有回声），写话题的那一层照这个时间画进度。
   // 念的时候话题已经换了就不放。
@@ -325,19 +325,12 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
     state.cupcat.running = true; state.cupcat.status = 'listening'; notice = ''; halted = false;
     if (settings.listen !== 'off' && config.speech) void transcriber.warm();
   }
-  function reset(keepRoom = true) {
-    const room = keepRoom ? state.room : null, running = state.cupcat.running;
-    stack.clear();   // 重来：屏上空着
-    state = { ...freshState(), room, settings };
-    state.cupcat.running = running; state.cupcat.status = running ? 'listening' : 'paused';
-    speechQueue = []; notice = '';
-  }
-
   function switchRoom(room, now = Date.now()) {
     const running = state.cupcat.running;
     if (state.room) { rooms.set(state.room.id, state); if (rooms.size > 6) rooms.delete(rooms.keys().next().value); }
     state = rooms.get(room.id) || { ...freshState(), room: { ...room }, startedAt: now };
     rooms.delete(room.id);
+    aired.clear();
     state.settings = settings; state.cupcat.running = running; state.cupcat.status = running ? 'listening' : 'paused';
     speechQueue = []; notice = '';
   }
@@ -553,6 +546,7 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
     }
     // DJ 台：粘贴进来的图片（请求体就是图片本身，文件名放在 X-Name 里，转过码）、存在本机的图。只在本机入口给。
     if (url.pathname.startsWith('/api/dj/') || url.pathname.startsWith('/dj/')) {
+      if (remote) return send(403, { error: '只限本机访问' });
       if (!djLink) return send(404, { error: '这台电脑上没有开 DJ 台' });
       if (req.method === 'GET' && url.pathname === '/api/dj/thumb') { try { const body = await djLink.thumb(String(url.searchParams.get('v') || '')); res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400', 'X-Content-Type-Options': 'nosniff' }); return res.end(body); } catch (e) { return send(404, { error: e.message }); } }   // YouTube 封面，转一手
       if (req.method === 'POST' && url.pathname === '/api/dj/upload') { let name = ''; try { name = decodeURIComponent(String(req.headers['x-name'] || '')); } catch { /* 名字怪就不要了 */ } return send(200, { item: await djLink.put({ name, type: req.headers['content-type'], body: req }) }); }

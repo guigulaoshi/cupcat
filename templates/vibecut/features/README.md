@@ -13,7 +13,7 @@ node templates/vibecut/features/check.mjs <id> …          # 用前检查；不
 ## 新增或替换
 
 1. 已有同类功能就复用或在原功能上改，不装第二套。
-2. 新功能做成 `skills/` 下的共享脚本，带 `--setup`（加锁、下载后核验哈希）和 `--check`（只读、离线）；处理时不联网、不覆盖已有输出，写验收报告。
+2. 新功能的脚本放 `templates/vibecut/engine/tools/`，多个技能共用的放 `skills/`，带 `--setup`（加锁、下载后核验哈希）和 `--check`（只读、离线）；处理时不联网、不覆盖已有输出，写验收报告。
 3. 在 `registry.json` 登记（模型写哈希、大小、许可证和本地路径），`check.mjs <新 id>` 通过后和脚本、说明一起提交。
 4. 替换默认功能要有用户试听或试看认可，同步改旧条目的 `notWhen` / `status`，不留两个默认。
-5. 模型、环境、媒体、缓存放 `.local/`，不进 Git。`features/` 含本机路径，不进公开软件包。
+5. 通用模型和工具放 `~/CatBox/tools/<名>/`，本模板的环境、媒体、缓存放 `.local/`，都不进 Git。

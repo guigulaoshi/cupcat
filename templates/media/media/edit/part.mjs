@@ -77,7 +77,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
       res.end();
       return true;
     }
-    // 手机剪辑和 iPad 页的地址（带钥匙，只在本机入口给；应用菜单「手机剪辑地址…」「iPad 地址…」来取）
+    // 手机剪辑和平板面板的地址（带钥匙，只在本机入口给；给 `/api/edit/phone` 这类取地址的接口用）
     if (req.method === 'GET' && url.pathname === '/api/phone/links' && !remote) { send(200, { links: phone && siteUp() ? phone.links() : [], pin: phone?.pin || '' }); return true; }
     if (await pluginsList.handle({ req, url, send })) return true;
     if (await handoff.handle({ req, url, send, body })) return true;

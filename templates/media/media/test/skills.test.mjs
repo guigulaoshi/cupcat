@@ -54,7 +54,7 @@ test('规范页登记的每件事在仓库里都找得到那篇技能（技能�
   const skill = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const { skills, topics } = await createSkills({ repo: os.tmpdir(), ...skillRoots(skill) }).list();
   // 这些技能都在模板里或随导出清单带上，私有总仓库和导出的仓库里一篇都不能少
-  const want = { 写稿: 'video-writing', 剪辑: 'vibecut', 封面和配图: 'cover', 发布: 'publish', 备份和清理: 'backup', 抓取数据: 'crawl', 直播提取口播: 'live-clips', 自媒体开发: 'media-dev', 代码和游戏发布: 'code-publish' };
+  const want = { 写稿: 'video-writing', 剪辑: 'vibecut', 封面和配图: 'cover', 发布: 'publish', 备份和清理: 'backup', 收摊: 'wrap-up', 抓取数据: 'crawl', 直播提取口播: 'live-clips', 自媒体开发: 'media-dev', 代码和游戏发布: 'code-publish' };
   const expect = TASKS.map(([name]) => name);
   assert.deepEqual(skills.map(x => x.group), expect);
   // 读到的是哪一篇看它开头写的 name：同名的模板也有一篇 SKILL.md（自媒体模板叫 media），不能拿错

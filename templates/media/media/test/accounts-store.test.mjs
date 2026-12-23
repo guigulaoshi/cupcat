@@ -22,3 +22,12 @@ test('发布管理的数据：写进自媒体数据库、读回最新的数', as
   assert.equal(v.xiaohongshu['xiaohongshu:1766453580000'].rejected, true);   // 审核没通过的标记存得住
   assert.equal(v.douyin['douyin:7000000000000000001'].rejected, false);   // 小红书没号，用发布时间当编号，读回来还是原来的编号
 });
+
+test('截断把 emoji 切成两半的字也写得进，不连累同一批', async () => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'acc-half-')), 'a.sqlite3');
+  const s = snap(100, 1000); s.douyin.videos[0].title = '晨跑\ud83d';
+  await ingest(toRecords(s, at1), { db });
+  const v = readVideos({ db });
+  assert.equal(v.douyin['douyin:7000000000000000001'].play, 100);
+  assert.equal(v.xiaohongshu['xiaohongshu:1766453580000'].play, 50);
+});

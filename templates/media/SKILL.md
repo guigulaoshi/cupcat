@@ -1,6 +1,6 @@
 ---
 name: media
-description: 自媒体工作台模板：多平台粉丝与互动数据汇总、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑模板）和直播（直播模板）；内置 crawl、backup、publish、cover、code-publish、media-dev 私有技能。第一步永远是把「数据」页打开给用户看，在哪个 Agent App 里都一样。
+description: 自媒体工作台模板：多平台粉丝与互动数据汇总、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑模板）和直播（直播模板）；内置 crawl、backup、wrap-up、publish、cover、code-publish、media-dev 私有技能。第一步永远是把「数据」页打开给用户看，在哪个 Agent App 里都一样。
 ---
 
 # 自媒体工作台（`media`）
@@ -28,6 +28,7 @@ description: 自媒体工作台模板：多平台粉丝与互动数据汇总、�
 - **视频发布**：[skills/publish/SKILL.md](skills/publish/SKILL.md)
 - **封面与配图**：[skills/cover/SKILL.md](skills/cover/SKILL.md)
 - **备份与清理**：[skills/backup/SKILL.md](skills/backup/SKILL.md)
+- **收摊**：[skills/wrap-up/SKILL.md](skills/wrap-up/SKILL.md)
 - **代码与游戏发布**：[skills/code-publish/SKILL.md](skills/code-publish/SKILL.md)
 - **直播切口播**：在直播模板里（`templates/live/skills/live-clips/SKILL.md`）
 - **后台开发**：[skills/media-dev/SKILL.md](skills/media-dev/SKILL.md)

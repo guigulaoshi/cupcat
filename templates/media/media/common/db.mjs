@@ -68,9 +68,12 @@ export function ingest(records, { db = storeDb(), python = 'python3', script = S
       try { resolve(JSON.parse(out)); } catch { resolve({ raw: out.trim() }); }
     });
     job.stdin.on('error', () => { /* python 先退了：结果看退出码 */ });
-    job.stdin.end(records.map(r => JSON.stringify(r)).join('\n') + '\n');
+    job.stdin.end(records.map(r => JSON.stringify(r, whole)).join('\n') + '\n');
   });
 }
+
+// 按长度截断的字可能把一个 emoji 切成两半：半个字写不进库，还连累同一批的，这里统一换成 �
+const whole = (_, v) => (typeof v === 'string' ? v.toWellFormed() : v);
 
 // 读库：写库的进程正锁着（建库、换 WAL、写事务收尾那一下）时等它放开再读，最多 5 秒，和写库脚本一样（interaction_store.py busy_timeout）；
 // 不等的话当场报「database is locked」，读成默认值，之后对它的改动也不让存

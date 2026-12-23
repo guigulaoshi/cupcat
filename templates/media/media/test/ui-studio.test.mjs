@@ -1060,7 +1060,7 @@ test('设置里拿来看的几类：规范、数据库（只读）、文件、�
     const tree = () => b.run(`[...document.querySelectorAll('.skillnav .skillitem')].map(n => [n.textContent, n.classList.contains('topic') ? 0 : n.classList.contains('d1') ? 1 : 2, n.getAttribute('aria-expanded')])`);
     let nav = await tree();
     // 各件事的技能都在模板里或随导出清单带上，私有总仓库和导出的仓库列的一样
-    const tasks = ['写稿', '剪辑', '封面和配图', '发布', '备份和清理', '抓取数据', '直播提取口播', '自媒体开发', '代码和游戏发布'];
+    const tasks = ['写稿', '剪辑', '封面和配图', '发布', '备份和清理', '收摊', '抓取数据', '直播提取口播', '自媒体开发', '代码和游戏发布'];
     assert.deepEqual(nav.filter(x => x[1] === 0).map(x => x[0]), ['总纲', ...tasks, '资料'], '最上面一层是总纲、各件事、资料');
     assert.deepEqual(nav.filter(x => x[1] === 0 && x[2] != null).map(x => x[0]), ['资料'], '只有资料能展开，别的一行就是一篇');
     assert.equal(await b.run(`getComputedStyle(document.querySelector('.skillitem.topic[aria-expanded="false"]'), '::before').content`), '"＋"', '收着的前面是加号');

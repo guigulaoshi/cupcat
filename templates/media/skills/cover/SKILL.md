@@ -9,7 +9,7 @@ description: 视频封面、配图与动画分镜的通用制作流程与技术�
 
 ## 生图配置与视觉底线
 
-- **生图工具**：使用自媒体设置里选的生图 Agent（设置 → Agent →「生图」，默认跟对话用的同一家）。先查选的是谁：`curl -s "http://127.0.0.1:4319/api/agents?chat=$CUPCAT_AGENT"` 的 `image`，指令在 `imageCommands`，模型和强度在 `imageTune`，在提示词里写明用哪个模型、出图质量高还是中；服务没开查库：`sqlite3 .local/media/media.sqlite3 "SELECT json_extract(value_json,'$.image'), json_extract(value_json,'$.current') FROM app_state WHERE namespace='settings' AND key='agents'"`。
+- **生图工具**：使用自媒体设置里选的生图 Agent（设置 → Agent →「生图」，默认跟对话用的同一家）。先查选的是谁：`curl -s "http://127.0.0.1:4319/api/agents?chat=${CATBOX_AGENT:-$CUPCAT_AGENT}"` 的 `image`，指令在 `imageCommands`，模型和强度在 `imageTune`，在提示词里写明用哪个模型、出图质量高还是中；服务没开查库：`sqlite3 .local/media/media.sqlite3 "SELECT json_extract(value_json,'$.image'), json_extract(value_json,'$.current') FROM app_state WHERE namespace='settings' AND key='agents'"`。
 - **事实与隐私底线**：颜色和样式不改变证据含义（不因色板扭曲图表标度、增删数据）；真实证据截图和图表忠于原貌；涉及人物隐私和署名按对话文档规则处理，不凭空添加未经授权的口号、头衔或元素。
 - **多语言版本**：若需做双语/外语版，按对话文档偏好决定是否沿用已确认的主视觉；图内必要标题和标签层级分清，按 390px 手机宽核对换行和遮挡，不靠缩字号塞字。
 

@@ -90,9 +90,24 @@ async function saveClip(source, dir, name, size) {
   }
 }
 
-export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffprobe = 'ffprobe', exec = run, log = text => console.log(text), now = () => Date.now() }) {
+export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffprobe = 'ffprobe', stateFile = `${inboxDir}-done.json`, exec = run, log = text => console.log(text), now = () => Date.now() }) {
+  // 处理过的记在盘上：重启后不整段重拉，用户删掉（归档）的素材也不会再拷回来
   const done = new Set(), sizes = new Map();   // 处理过的（手机|路径|大小|时间）；上一次看到的大小（还在录的会变）
   let busy = false;
+  let loaded = false;
+  const load = async () => {
+    if (loaded) return;
+    try { for (const k of JSON.parse(await readFile(stateFile, 'utf8')).done) if (now() - Number(String(k).split('|').at(-1)) <= MAX_AGE) done.add(k); } catch { /* 没记过 */ }
+    loaded = true;
+  };
+  const finish = async key => {
+    done.add(key);
+    try {
+      await mkdir(path.dirname(stateFile), { recursive: true });
+      await writeFile(`${stateFile}.tmp`, JSON.stringify({ done: [...done].filter(k => now() - Number(k.split('|').at(-1)) <= MAX_AGE) }) + '\n');
+      await rename(`${stateFile}.tmp`, stateFile);
+    } catch (e) { log(`手机素材：处理记录没存上（${e.message}）`); }
+  };
   const projects = async () => {
     const out = [];
     const dirs = [...(await readdir(videosDir).catch(() => [])).map(name => path.join(videosDir, name)), ...(await nestedVideoDirs(videosDir)).map(x => x.dir)];
@@ -114,6 +129,7 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
   };
   // 从一台手机拷新录好的：回拷了哪些
   async function importFrom(serial) {
+    await load();
     const all = await projects();
     if (!all.length) return [];
     const listing = await exec(adb, ['-s', serial, 'shell', `for d in ${CAMERA_DIRS.join(' ')}; do stat -c '%Y %s %n' "$d"/* 2>/dev/null; done`]);
@@ -123,7 +139,7 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
       if (done.has(key) || now() - f.time > MAX_AGE) continue;
       const was = sizes.get(`${serial}|${f.path}`); sizes.set(`${serial}|${f.path}`, f.size);
       if (now() - f.time < SETTLE || was !== f.size) continue;   // 还在录、刚录完：下一次再看
-      if (!maybe(f.time, all)) { done.add(key); continue; }
+      if (!maybe(f.time, all)) { done.add(key); continue; }   // 只看时间就知道不是，重启再看一眼也不费事，不落盘
       const name = path.posix.basename(f.path);
       await mkdir(inboxDir, { recursive: true });
       const tmp = path.join(inboxDir, `${serial.replace(/[^\w.-]/g, '_')}-${name}`);
@@ -132,13 +148,13 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
         if ((await stat(tmp)).size !== f.size) continue;
         // 整段拷过来了、读不出时长（坏的、不是视频）：记住，不再一遍遍拉；ffprobe 缺失或超时会抛错走外层 catch，不记 done
         const long = await duration(tmp);
-        if (long === null) { done.add(key); log(`手机素材：${name} 读不出时长，跳过`); continue; }
+        if (long === null) { await finish(key); log(`手机素材：${name} 读不出时长，跳过`); continue; }
         const dir = claim(f.time - long, all);
         if (dir) {
           const file = await saveClip(tmp, path.join(dir, 'sources', '手机'), name, f.size);
           if (file) got.push({ project: path.basename(dir), file });
         }
-        done.add(key);
+        await finish(key);
       } catch (e) { log(`手机素材：${name} 没拷过来（${e.message.split('\n')[0]}）`); }
       finally { await rm(tmp, { force: true }); }
     }

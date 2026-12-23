@@ -887,7 +887,7 @@
           "path": "${workspace}/.local/video-fx/venv"
         }
       ],
-      "setup": "模型已下载；视频脚本环境：python3.12 -m venv .local/video-fx/venv 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图（2026-11-28 封面）：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前；2026-11-28 补装 transformers 4.57、kornia 0.9，去掉了 numpy）。运行用 ${tool:clearvoice}/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
+      "setup": "模型已下载；视频脚本环境：python3.12 -m venv .local/video-fx/venv 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前，装 transformers 4.57、kornia 0.9，不装 numpy）。运行用 ${tool:clearvoice}/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
       "check": null,
       "limits": [
         "不用于替换真人底图（封面真人保持原帧像素）",

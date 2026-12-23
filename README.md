@@ -9,7 +9,7 @@
 
 Edit videos by chatting on a real timeline, record voiceovers or talking heads with a built-in teleprompter, multistream to six platforms at once with a unified chat feed, and track all your analytics on one screen.
 
-MIT licensed · Works best inside [CatBox](https://github.com/guigulaoshi/catbox) (for dedicated pages and scheduled updates) · Supports Claude Code, Codex, and Antigravity · macOS (on Windows, the video editor works standalone)
+MIT licensed · Works best inside [CatBox](https://github.com/guigulaoshi/catbox) (for dedicated pages and one-click updates) · Supports Claude Code, Codex, and Antigravity · macOS (on Windows, the video editor works standalone)
 
 ## Quick start
 

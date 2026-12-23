@@ -41,13 +41,15 @@ test('录音室标签：桌面端跳录音室 64979，手机端只给纯录音�
   assert.equal(mobile.headers['Permissions-Policy'], 'microphone=(self)');
   assert.match(mobile.html, /\/edit\/cut\/web\/mobile-audio\.js/);
   assert.doesNotMatch(mobile.html, /camera|摄像头|video/i);
+  assert.doesNotMatch(mobile.html, /准备好了|选音频文件|type="file"/);
+  assert.match(mobile.html, /<section id="deck"[\s\S]*?<span id="status"[^>]*><\/span>/);
   // 手机端英文：html lang="en"，无残留中文
   const mobileEn = await go(async () => ({ dir: '/v/街角小吃' }), async () => { throw new Error('手机端不应调桌面录音室'); }, { headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile' }, query: 'id=p1&lang=en' });
   assert.equal(mobileEn.code, 200);
   assert.match(mobileEn.html, /<html lang="en">/);
   assert.match(mobileEn.html, /<title>Record<\/title>/);
   assert.match(mobileEn.html, /Start recording/);
-  assert.match(mobileEn.html, /Choose audio file/);
+  assert.doesNotMatch(mobileEn.html, /Ready|Choose audio file|type="file"/i);
   assert.doesNotMatch(mobileEn.html, /[\u4e00-\u9fff]/);
   assert.equal((await go(async () => null, async () => 'x')).code, 404);
   const missEn = await go(async () => null, async () => 'x', { query: 'id=p1&lang=en' });
@@ -84,6 +86,9 @@ test('封面：有交付清单照清单；没有清单只认 final/ 里三个固
     // 有清单：照清单
     await writeFile(path.join(dir, 'project/deliverables.json'), JSON.stringify({ covers: [{ name: '现在这一稿', path: 'drafts/封面/封面-3x4.png' }] }));
     assert.deepEqual(await sheetOf(dir), ['现在这一稿']);
+    // 清单是 Agent 写的，混进空项、写错类型也打得开
+    await writeFile(path.join(dir, 'project/deliverables.json'), JSON.stringify({ covers: [null, { name: '还是这一稿', path: 'drafts/封面/封面-3x4.png' }, 3], copy: [null, { name: '标题', text: '字' }], views: [null], tags: '甲' }));
+    assert.deepEqual(await sheetOf(dir), ['还是这一稿']);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -167,12 +172,22 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.match(page.html, /id="script-loading"/);
     // 提词稿占满中间（默认页签），录好的在另一个页签，录音的几样在最下面一条
     assert.match(page.html, /id="tab-script"[^>]*aria-selected="true"/);
+    assert.match(page.html, /id="tab-en"[^>]*aria-selected="false"/);
+    assert.match(page.html, /id="script-save"[^>]*>保存/);
     assert.match(page.html, /<section id="takes-box"[^>]*hidden/);
     assert.ok(page.html.indexOf('id="deck"') > page.html.indexOf('id="takes-box"'), '录音栏在最下面');
+    assert.ok(page.html.indexOf('id="float"') > page.html.indexOf('id="deck"'), '浮窗在录音栏内');
     // 没有稿子：存到 project/文案.txt
     assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: '', rev: '' });
     assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '第一版', from: '', seq: 10 }), { code: 200, ok: true, rev: scriptRev('第一版'), from: 'project/文案.txt' });
     assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '第一版');
+    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1&scriptLang=en'), { code: 200, text: '', from: '', rev: '' });
+    assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', scriptLang: 'en', from: 'project/文案.txt', text: 'English draft', seq: 11 }), { code: 200, ok: true, rev: scriptRev('English draft'), from: 'project/英文文案.txt' });
+    assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '第一版');
+    assert.equal((await call('GET', '/edit/cut/script?id=p1&scriptLang=en')).text, 'English draft');
+    await call('POST', '/edit/cut/script', { id: 'p1', scriptLang: 'en', text: '', base: scriptRev('English draft'), seq: 12 });
+    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1&scriptLang=en'), { code: 200, text: '', from: 'project/英文文案.txt', rev: '' });
+    assert.equal((await call('GET', '/edit/cut/script?id=p1&scriptLang=other')).code, 400);
     // 读到的是口播稿.txt：存回口播稿.txt
     await rm(path.join(dir, 'project'), { recursive: true });
     await writeFile(path.join(dir, '口播稿.txt'), '原稿\n第二行\n');

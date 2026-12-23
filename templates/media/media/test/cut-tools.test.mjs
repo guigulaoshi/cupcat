@@ -43,6 +43,7 @@ test('素材清单：用上的在前、标出用没用；在项目里的给地�
     const tools = createCutTools({ dirFor, versions });
     const list = await tools.media('p:样片');
     assert.deepEqual(list.map(m => [m.name, m.kind, m.used]), [['口播', 'video', true], ['配图', 'image', false]]);
+    assert.ok(Math.abs(list[0].duration - 1) < 0.2, `时长按秒给，不是帧数：${list[0].duration}`);
     assert.equal(list[1].url, `/edit/cut/file/${encodeURIComponent('p:样片')}/sources/${encodeURIComponent('配图.png')}`);
     assert.equal(await tools.media('p:没有'), null);
     // 手机传了一个新文件
@@ -83,9 +84,14 @@ test('导出：跟 Agent 一样交付（没有响度目标不导，检查全过�
     // 只动修改时间不算改了；工程真改了：要重导
     await utimes(doc, new Date(Date.now() + 9000), new Date(Date.now() + 9000));
     assert.equal((await tools.exportStatus('p:样片')).status, 'done');
+    // 手机导到一半服务停过（留着记号）、之后 Agent 导好了：看过一次导好的，再改工程只说过期，不说上次断了
+    await writeFile(path.join(path.dirname(doc), '.cache', `导出-${path.basename(doc, '.otio')}.json`), '{"at":1}');
+    const again = createCutTools({ dirFor, versions });
+    assert.equal((await again.exportStatus('p:样片')).status, 'done');
     const { project, rev } = await readDoc(doc);
     await writeDoc(doc, apply(project, { type: 'setting', key: 'snap', value: false }).project, { rev });
     assert.equal((await tools.exportStatus('p:样片')).status, 'stale');
+    assert.equal((await again.exportStatus('p:样片')).status, 'stale');
     assert.equal((await tools.exportStatus('p:样片', 'en')).status, 'idle', '英文版另算，文件名带版本名');
     // 经 edit-cut 的接口：看状态、取成片当附件
     const headers = {};

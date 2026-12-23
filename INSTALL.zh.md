@@ -26,7 +26,7 @@ node $HOME/CupCat/install.mjs      # 链进正在用的这套 CatBox（在它的
 
 在猫窝左栏打开「自媒体」对话：右栏的数据、直播记录、设置几页会自己把服务拉起来；直播、剪辑在它下面用「+ 新对话」建。先在「设置」里填主播资料和各平台直播间，再到猫窝「设置 › 连接」登录要用的平台。
 
-只用剪辑：`cd templates/vibecut && npm install && npm start`（见 [templates/vibecut/README.md](templates/vibecut/README.md)）。
+只用剪辑：`node templates/vibecut/server.mjs --dir <视频目录>`（见 [templates/vibecut/README.md](templates/vibecut/README.md)）。
 
 降噪（DeepFilterNet3）、人声分离、抠图、本地转写要用本机模型，默认没装：缺了 Agent 会跳过这一步并说明，剪口头禅、加字幕和导出照常。先看哪些就绪：
 

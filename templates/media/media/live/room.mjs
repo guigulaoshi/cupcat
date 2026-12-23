@@ -2,7 +2,9 @@
 // 不自动生成话题：话题只有主播自己写的、从信息流挑上屏的观众发言和礼物。这里不联网、不调模型，全部可单测。
 import { randomUUID } from 'node:crypto';
 
-export const clean = (value, max = 2000) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+// 截断时不把一个 emoji 切成两半
+const cut = (s, max) => s.slice(0, max).replace(/[\ud800-\udbff]$/, '');
+export const clean = (value, max = 2000) => typeof value === 'string' ? cut(value.trim(), max) : '';
 const KINDS = new Set(['chat', 'gift', 'like', 'enter', 'follow', 'other']);
 
 export const freshState = () => ({

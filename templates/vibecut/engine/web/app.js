@@ -52,6 +52,17 @@ function changed() {
   unsaved = true;
   queue(save);
 }
+// 发出去、没等到回话的几份（服务可能已经写进去了，只是回话丢了）：{ text, n }，n 是里面含着 pending 最前面几步。
+// 再读到文件正好是其中一份，就当那几步已经存上，不在它上面重做一遍（加片段、分割重做会多出来）
+let sent = [];
+function landed(text, p) {
+  const hit = sent.findLast(s => s.text === text || s.text === toOtioString(p));
+  if (!hit) return false;
+  if (pending) pending = pending.slice(hit.n);
+  sent = [];
+  unsaved = toOtioString(history.present) !== hit.text;
+  return true;
+}
 async function save(tries = 0) {
   if (!unsaved) return;
   unsaved = false;
@@ -59,11 +70,16 @@ async function save(tries = 0) {
   pending = [];
   // 没存成：发出去的这几步接回等着存的前面，存的时候又做的步排在后面，一步都不丢（有一样没法重做，整串就没法重做）
   const back = () => { pending = ops && pending ? [...ops, ...pending] : null; };
-  const res = await fetch(docUrl(), { method: 'PUT', headers: { 'If-Match': rev || '' }, body: toOtioString(history.present) }).catch(() => null);
-  if (res?.ok) { rev = (await res.json()).rev; return; }
+  const text = toOtioString(history.present);
+  const res = await fetch(docUrl(), { method: 'PUT', headers: { 'If-Match': rev || '' }, body: text }).catch(() => null);
+  const saved = res?.ok && await res.json().catch(() => null);
+  if (saved) { rev = saved.rev; sent = []; return; }
   back();
+  // 连不上、回话断在半路、服务这会儿写不进（5xx）：不知道写进去没有，记着，过一会儿再存，一步都不丢
+  const lost = !res || res.ok || res.status >= 500;
+  if (lost) sent = [...sent, { text, n: ops?.length || 0 }].slice(-5);
   // 文件在这之前被别人改过（界面手里的版本旧了）：读最新的，把这几步在新版本上重做一遍再存，不把用户刚做的退回去
-  if (res?.status === 409 && pending?.length && tries < 3) {
+  if (res?.status === 409 && (pending?.length || sent.length) && tries < 3) {
     const r = await rebase();
     if (r === 'ok') return save(tries + 1);
     if (r === 'locked') return;
@@ -78,8 +94,8 @@ async function save(tries = 0) {
     return;
   }
   // 服务说这份工程不对：以文件为准退回去
-  if (res) { await reload(false); toast('这一步存不进去，退回了'); return; }
-  // 服务连不上：过一会儿再存
+  if (!lost) { await reload(false); toast('这一步存不进去，退回了'); return; }
+  // 过一会儿再存
   unsaved = true;
   toast('没存进去');
   setTimeout(() => { if (unsaved) queue(save); }, 2000);
@@ -93,8 +109,9 @@ async function rebase() {
     setLocked(true, decodeURIComponent(res.headers.get('X-Vibecut-Doing') || ''));
     return 'locked';
   }
-  let base;
-  try { base = fromOtio(JSON.parse(await res.text())); } catch { return 'fail'; }
+  let base, text;
+  try { text = await res.text(); base = fromOtio(JSON.parse(text)); } catch { return 'fail'; }
+  if (landed(text, base)) { rev = res.headers.get('ETag'); return 'ok'; }
   return !!pending?.length && replay(base, res.headers.get('ETag'), pending) ? 'ok' : 'fail';
 }
 function replay(base, etag, ops) {
@@ -110,15 +127,16 @@ function replay(base, etag, ops) {
 }
 // 重新读文件。别人改的记成一步（能撤销）；keep 是 false 时界面现在这份不留（它没存进去）
 async function reload(keep = true) {
-  if (!keep) { pending = []; unsaved = false; }
+  if (!keep) { pending = []; unsaved = false; sent = []; }
   const res = await fetch(docUrl(), { cache: 'no-store' }).catch(() => null);
   if (!res?.ok) return;
-  let p;
-  try { p = fromOtio(JSON.parse(await res.text())); } catch { toast('工程文件读不懂'); return; }
+  let p, text;
+  try { text = await res.text(); p = fromOtio(JSON.parse(text)); } catch { toast('工程文件读不懂'); return; }
   const now = res.headers.get('ETag');
   setLocked(!!res.headers.get('X-Vibecut-Lock'), decodeURIComponent(res.headers.get('X-Vibecut-Doing') || ''));
   if (now === rev && keep) return;
   // 界面还有没存的步：不盖掉，在这份新文件上重做（等着解锁再存的那几步也一样，Agent 改的照样看得见）；重做不了就留给存的时候处理
+  if (unsaved && landed(text, p)) { rev = now; return; }
   if (unsaved) { if (pending?.length) replay(p, now, pending); return; }
   rev = now;
   if (JSON.stringify(p) === JSON.stringify(history.present)) return;
@@ -498,7 +516,7 @@ const PLAN_NAMES = [['douyin', '抖音'], ['wechat', '视频号'], ['xiaohongshu
 const localStamp = iso => { const d = new Date(iso), p = n => String(n).padStart(2, '0'); return iso && Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` : ''; };
 
 // 发布：这支视频的标题、标签、排期和封面（交付清单，跟自媒体「发布」那一页同一份）。上面一行标题框（选了 TikTok 时下面再一行英文标题框），下面标签（× 删、+ 加），
-// 再下面排期：定在什么时候（日期时间框，清空是还没定）、发到哪几个平台（点一下选上、再点取消）；最下面三版封面：
+// 再下面排期：定在什么时候（日期时间框，清空是还没定）、发到哪几个平台（点一下选上、再点取消）；然后一行「预览成片」（drawFinal）；最下面三版封面：
 // 竖的在左，两张横的在右边上下叠着；点封面放大看。改了就写回清单（排好的在管理的日历上看得到）。每次翻到这一页重新读
 // 一次存完再存下一次，按点的先后到服务那边；重画这一页也等存完再读，不把刚改的读成旧的
 let delivering = Promise.resolve();
@@ -579,6 +597,8 @@ async function drawDeliver() {
   planRow.append(when, picks);
   const status = h('div', 'pub-status', { hidden: '' });
   void drawPlanStatus(status);
+  const final = h('div', 'pub-final');
+  void drawFinal(final);
   const grid = h('div', 'pub-covers');
   grid.append(...covers.map(c => {
     const img = h('img', null, { src: c.url, alt: c.name, title: c.name });
@@ -586,7 +606,35 @@ async function drawDeliver() {
     img.addEventListener('error', () => img.remove());
     return img;
   }));
-  $('publish').replaceChildren(titleBox, enBox, tagRow, planRow, status, covers.length ? grid : Object.assign(h('p', 'side-none'), { textContent: '还没有封面' }));
+  $('publish').replaceChildren(titleBox, enBox, tagRow, planRow, status, final, covers.length ? grid : Object.assign(h('p', 'side-none'), { textContent: '还没有封面' }));
+}
+
+// 这一版导出的成片（final/ 里的那个文件）：导出过就有「预览成片」，点开弹窗直接放；旁边写跟现在的工程对不对得上。
+// 这一行露着时隔几秒问一次：Agent 刚导好、工程又改了，都自己跟上
+const FINAL_SAYS = { current: '跟当前工程一致', stale: '导出后工程又改过', partial: '成片不完整，要重新导出', unknown: '认不出是不是当前版本' };
+async function drawFinal(box) {
+  if (!docFile) return;
+  box.replaceChildren(h('span', 'cb-loading inline'));
+  let drawn = '';
+  for (let first = true; first || box.isConnected; first = false) {
+    if (first || (box.offsetParent && !document.hidden && !window.__cupcatAsleep)) {
+      const m = await fetch(`/vibecut/final?path=${encodeURIComponent(docFile)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null);
+      const key = JSON.stringify(m);
+      // 问不到时留着上次的，第一次就问不到才写
+      if ((m && key !== drawn) || !drawn) {
+        drawn = key;
+        const says = h('span', `pub-final-says ${m?.state || ''}`);
+        says.textContent = !m ? '没连接' : FINAL_SAYS[m.state] || '这一版还没有导出成片';
+        const open = m?.url && h('button', 'pub-final-open', { type: 'button' });
+        if (open) {
+          open.textContent = '预览成片';
+          open.addEventListener('click', () => { if (ui.state.rate) play(0); showViewer({ kind: 'video', src: m.url, name: m.name, note: says.textContent, begin: true }); });
+        }
+        box.replaceChildren(...(open ? [open, says] : [says]));
+      }
+    }
+    await new Promise(r => setTimeout(r, 4000));
+  }
 }
 
 // 排期下面各平台实际定好没有：向自媒体问这支视频（工程在 <视频>/project/ 下，按 <视频> 名找）的剪辑清单和发布日历，
@@ -625,14 +673,21 @@ async function drawPlanStatus(box) {
   box.hidden = false;
 }
 
-// 点素材、点封面弹出来看：视频、音频带播放条（不自己放），图片原样；点外面、点 ×、按 Esc 关
-function showViewer({ kind, src, name }) {
+// 点素材、点封面、点「预览成片」弹出来看：视频、音频带播放条（begin 才打开就放），图片原样；note 是名字后面的一句说明；读到之前转圈，放不了写一句话；点外面、点 ×、按 Esc 关
+function showViewer({ kind, src, name, note = '', begin = false }) {
   const dialog = h('dialog', kind, { id: 'viewer', 'aria-label': name || '预览' }), head = h('div', 'viewer-head'), close = h('button', 'viewer-close', { type: 'button', 'aria-label': '关掉' });
   close.textContent = '×';
-  head.append(Object.assign(h('h2'), { textContent: name || '' }), close);
+  head.append(Object.assign(h('h2', null, { translate: 'no' }), { textContent: name || '' }), ...(note ? [Object.assign(h('span', 'viewer-note'), { textContent: note })] : []), close);
   const el = kind === 'image' ? h('img', null, { src, alt: name || '' }) : h(kind, null, { src, controls: '', preload: 'metadata' });
   const body = h('div', 'viewer-body');
   body.append(el);
+  if (kind === 'video') {
+    const wait = h('div', 'cb-loading');
+    body.classList.add('waiting');
+    body.append(wait);
+    el.addEventListener('loadeddata', () => { wait.remove(); body.classList.remove('waiting'); });
+    el.addEventListener('error', () => { if (el.getAttribute('src')) body.replaceChildren(Object.assign(h('p', 'viewer-bad'), { textContent: '这个视频放不了' })); });
+  }
   dialog.append(head, body);
   const shut = () => dialog.close();
   close.addEventListener('click', shut);
@@ -642,6 +697,7 @@ function showViewer({ kind, src, name }) {
   document.body.append(dialog);
   dialog.showModal();
   close.blur();
+  if (begin) el.play().catch(() => {});
   return dialog;
 }
 

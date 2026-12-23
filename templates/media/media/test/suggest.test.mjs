@@ -86,3 +86,15 @@ test('推荐上屏：交给 Agent 的提示里发言压成一行、有长度上�
   assert.ok(line.startsWith('a1 | 名字 换行 | 说'));
   assert.ok(line.length < 160);
 });
+
+test('推荐上屏：换了一场，编号从头数也重新打分，不拿上一场的分', async () => {
+  let session = '一', audience = [{ ref: 'a1', author: '甲', text: '你怎么看 AI', at: 1000 }]; const asked = [];
+  const suggest = createSuggest({ session: () => session, audience: () => audience, context: () => ({ topic: '', said: [] }), now: () => 1000,
+    ask: async p => { asked.push(p); return JSON.stringify({ scores: [{ id: 'a1', s: asked.length === 1 ? 9 : 2, why: '' }] }); } });
+  await suggest.tick();
+  assert.deepEqual(suggest.view().ids, ['a1']);
+  session = '二'; audience = [{ ref: 'a1', author: '乙', text: '111', at: 1000 }];
+  assert.deepEqual(suggest.view().ids, []);
+  await suggest.tick();
+  assert.equal(asked.length, 2); assert.deepEqual(suggest.view().ids, []);
+});

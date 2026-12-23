@@ -12,6 +12,7 @@ export const TASKS = [
   ['封面和配图', 'cover'],
   ['发布', 'publish'],
   ['备份和清理', 'backup'],
+  ['收摊', 'wrap-up'],
   ['抓取数据', 'crawl'],
   ['直播提取口播', 'live-clips'],
   ['自媒体开发', 'media-dev'],

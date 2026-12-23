@@ -24,20 +24,22 @@ export function scorePrompt({ topic, said, comments }) {
 }
 
 // ask(prompt)：叫 Agent；audience()：现在的观众发言 [{ ref, author, text, at }]；context()：{ topic, said: [主播最近说的几句] }；
+// session()：现在是哪一场。短编号每场都从头数，分数按「场 + 编号」记，换了场不会认错；
 // onChange()：有新分数了（让页面刷新）；enabled：关掉就什么都不做（测试里默认关）；now：取时间（测试用）。
-export function createSuggest({ ask, audience, context, onChange = () => {}, enabled = true, now = () => Date.now(), limits = {} }) {
-  const L = { ...SUGGEST, ...limits }, scores = new Map();   // 发言编号 → { s: 分数, why }
+export function createSuggest({ ask, audience, session = () => '', context, onChange = () => {}, enabled = true, now = () => Date.now(), limits = {} }) {
+  const L = { ...SUGGEST, ...limits }, scores = new Map(), keyOf = ref => `${session()}|${ref}`;   // 场|发言编号 → { s: 分数, why }
   let running = false, retryAt = 0, wait = 0;
 
   async function tick() {
     if (!enabled || running || now() < retryAt) return;
-    const t = now(), todo = audience().filter(x => x.text && !scores.has(x.ref) && t - x.at < L.WINDOW).slice(-L.BATCH);
+    const t = now(), todo = audience().filter(x => x.text && !scores.has(keyOf(x.ref)) && t - x.at < L.WINDOW).slice(-L.BATCH);
     if (!todo.length) return;
     running = true;
+    const at = keyOf('');   // 问的这会儿是哪一场：等回答时换了场，分数也记回原来那场
     try {
       const answer = jsonFrom(await ask(scorePrompt({ ...context(), comments: todo }))), known = new Set(todo.map(c => c.ref));
-      for (const x of answer.scores || []) if (x && known.has(x.id) && Number.isFinite(Number(x.s))) scores.set(x.id, { s: Number(x.s), why: flat(x.why, 30) });
-      for (const c of todo) if (!scores.has(c.ref)) scores.set(c.ref, { s: 0, why: '' });
+      for (const x of answer.scores || []) if (x && known.has(x.id) && Number.isFinite(Number(x.s))) scores.set(at + x.id, { s: Number(x.s), why: flat(x.why, 30) });
+      for (const c of todo) if (!scores.has(at + c.ref)) scores.set(at + c.ref, { s: 0, why: '' });
       while (scores.size > L.KEEP) scores.delete(scores.keys().next().value);
       wait = 0;
       onChange();
@@ -50,7 +52,7 @@ export function createSuggest({ ask, audience, context, onChange = () => {}, ena
   function view(used = []) {
     const skip = new Set(used.filter(Boolean)), ids = [], why = {};
     for (const x of audience().slice(-600)) {
-      const v = scores.get(x.ref);
+      const v = scores.get(keyOf(x.ref));
       if (!v || v.s < L.MIN_SCORE || skip.has(x.ref)) continue;
       ids.push(x.ref);
       why[x.ref] = `${v.s} 分${v.why ? `，${v.why}` : ''}`;

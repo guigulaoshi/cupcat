@@ -15,7 +15,7 @@ Everything runs on your computer. Platform logins and Google access live in CatB
 
 - macOS, Node.js 22.13+, Python 3, [CatBox](https://github.com/guigulaoshi/catbox). On Windows only the editor works, standalone (see `templates/vibecut/SKILL.md`).
 - Live streaming also needs OBS Studio (WebSocket server on, with a password), the obs-shaderfilter plugin, and `brew install mediamtx ffmpeg`.
-- The editor needs `ffmpeg`. The agent is whichever of Claude Code, Codex or Antigravity you are signed in to.
+- The editor needs `ffmpeg` and Chrome or Edge (used in the background to draw subtitles on export). The agent is whichever of Claude Code, Codex or Antigravity you are signed in to.
 
 ## Install
 
@@ -26,7 +26,7 @@ node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run fro
 
 Open the Creator chat in the CatBox sidebar. Its pages (Stats, Past streams, Settings) start their services on their own; create Live and Edit chats under it with "+ New chat". Fill in your profile and live rooms in Settings, then sign in to the platforms you use in CatBox under Settings › Connections.
 
-Editor only: `cd templates/vibecut && npm install && npm start` (see [templates/vibecut/README.md](templates/vibecut/README.md)).
+Editor only: `node templates/vibecut/server.mjs --dir <video folder>` (see [templates/vibecut/README.md](templates/vibecut/README.md)).
 
 Noise removal (DeepFilterNet3), voice separation, background removal and local transcription use local models that are not installed by default. Without them the agent skips that step and tells you; trimming, subtitles and export still work. To see what is ready:
 

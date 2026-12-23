@@ -8,12 +8,12 @@
     "darwin"
   ],
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "start": "scripts/start.sh",
     "test": "node test/_run.mjs",
-    "test:phone": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-m-edit.test.mjs",
+    "test:phone": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-m-edit.test.mjs test/phone-shoot.test.mjs",
     "test:ui": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-*.test.mjs",
     "test:all": "node test/_run.mjs --all"
   }

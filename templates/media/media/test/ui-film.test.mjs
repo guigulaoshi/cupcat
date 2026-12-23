@@ -155,6 +155,12 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
     await ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
     await until(`document.querySelectorAll('#a-list .a-row').length === 2`, '素材列出来');
     assert.equal(await ed.run(`getComputedStyle(document.querySelector('.stage')).display`), 'none', '素材卡片不显示播放器');
+    // 外壳换深浅色，页面跟着换
+    const paper = () => ed.run(`getComputedStyle(document.body).backgroundColor`);
+    for (const [tone, want] of [['dark', 'rgb(22, 23, 28)'], ['light', 'rgb(255, 255, 255)']]) {
+      await ed.run(`window.postMessage({ catbox: 'tone', tone: '${tone}' }, '*')`);
+      await until(`getComputedStyle(document.body).backgroundColor === '${want}'`, `换成 ${tone}（现在是 ${await paper()}）`);
+    }
     assert.deepEqual(await ed.run(`[...document.querySelectorAll('#a-list .a-row')].map(r => [r.querySelector('.a-name').textContent, r.querySelector('.a-badge').textContent])`), [['口播', '已用上'], ['配图', '没用上']]);
     assert.match(await ed.run(`document.getElementById('a-sum').textContent`), /2 个素材 · 时间轴上用了 1 个/);
     // 从手机导入：选一个文件，传上去、加进素材表、清单刷新

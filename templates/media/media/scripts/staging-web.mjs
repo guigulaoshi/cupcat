@@ -1,5 +1,5 @@
 // 试用版（前端）：在工作树里改了自媒体的页面（web/），不碰正在用的服务就能看。
-// 开一个转发口（默认 4519）：页面、脚本、样式从这份工作树的 web/ 给，接口和别的照转给正在用的自媒体服务（4319）；拿掉不许被嵌的头，嵌进 CatBox 试用版也能看。
+// 开一个转发口（默认 4519）：页面、脚本、样式从这份工作树的 web/ 给，读数据的接口照转给正在用的自媒体服务（4319），改数据的请求（GET、HEAD 以外）一律拦下，不动正式数据；拿掉不许被嵌的头，嵌进 CatBox 试用版也能看。
 // 用法：node templates/media/media/scripts/staging-web.mjs [端口]（在工作树里跑），打开 http://127.0.0.1:4519/<页面>；改服务端代码的不在这里试。
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -19,6 +19,7 @@ async function local(p) {
 http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'), mine = req.method === 'GET' ? await local(u.pathname) : '';
   if (mine) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(mine)], 'Cache-Control': 'no-store' }); return res.end(await readFile(mine)); }
+  if (!['GET', 'HEAD'].includes(req.method)) { req.resume(); res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: '试用版只看不改' })); }
   const up = http.request({ host: '127.0.0.1', port: 4319, path: req.url, method: req.method, headers: { ...req.headers, host: '127.0.0.1:4319' } }, r => {
     const h = { ...r.headers }; delete h['x-frame-options'];
     if (h['content-security-policy']) h['content-security-policy'] = String(h['content-security-policy']).replace(/frame-ancestors[^;]*;?/g, '');

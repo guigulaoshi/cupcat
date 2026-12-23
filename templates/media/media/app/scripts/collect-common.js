@@ -28,7 +28,7 @@ const at = (L, re) => L.findIndex(x => re.test(x));
 // 读多久以前的：平时 31 天，一次性全部时 days 很大（days、pagesMax 由应用传进来；pagesMax 是翻页 / 滚动的上限，平时 4 次就够一个月，全部时 60 次）
 const WINDOW = Date.now() - (typeof days === 'number' ? days : 31) * 864e5;   // 读粉丝那一步不传 days
 const pollVideos = async grab => { let list = []; for (let t = 0; t < 30; t++) { try { list = await grab(); } catch { list = []; } if (list.length) return list.filter(v => v.at >= WINDOW).slice(0, 2000); await sleep(500); } return list; };
-const clean = t => String(t || '').replace(/https?:\/\/\S+/g, '').replace(/[​-‏﻿]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+const clean = t => String(t || '').replace(/https?:\/\/\S+/g, '').replace(/[​-‏﻿]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[\ud800-\udbff]$/, '');
 const deepLines = () => { let t = document.body?.innerText || ''; const walk = r => { for (const e of r.querySelectorAll('*')) if (e.shadowRoot) { const b = e.shadowRoot.querySelector('body'); t += '\n' + (b?.innerText || ''); walk(e.shadowRoot); } }; walk(document); return t.split('\n').map(x => x.trim()).filter(Boolean); };
 // 等数出来：页面常常先出一排 0、近期数据晚一步到，所以粉丝数大于 0、近期数据（有的话）也出来了才算读完；最多等 15 秒，到了就交现有的
 const poll = async grab => {

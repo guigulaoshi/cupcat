@@ -9,7 +9,7 @@
 
 聊着天就能把视频剪出来，自带提词器方便录口播，还能一个窗口同时往六个平台推直播、合并看弹幕，最后把所有平台的粉丝和播放数据汇总到同一页。
 
-免费开源（MIT）· 推荐装在 [猫窝 CatBox](https://github.com/guigulaoshi/catbox) 里用（带专属页面和定时自动更新数据）· 支持 Claude Code、Codex、Antigravity · 支持 macOS（Windows 上目前可以使用剪辑功能）
+免费开源（MIT）· 推荐装在 [猫窝 CatBox](https://github.com/guigulaoshi/catbox) 里用（带专属页面和点一下就更新数据）· 支持 Claude Code、Codex、Antigravity · 支持 macOS（Windows 上目前可以使用剪辑功能）
 
 ## 快速上手
 

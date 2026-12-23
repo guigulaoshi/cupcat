@@ -20,7 +20,7 @@ export const MARKER = '.media-recordings.json';
 const VIDEO = /\.(mkv|mp4|mov|flv|ts|m4v)$/i;
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-// 同一个目录：软链解开再比（~/Workspace/Dashboard 是 media 的软链，两种写法要认成同一个）
+// 同一个目录：软链解开再比（经软链和真实路径两种写法要认成同一个）
 const real = p => realpath(p).catch(() => path.resolve(p));
 const samePath = async (a, b) => !!a && !!b && (await real(a)) === (await real(b));
 

@@ -163,3 +163,55 @@ test('归档前清理：没有视频文件就什么都不做', async t => {
   assert.match(r.out, /没有视频文件/);
   assert.ok(existsSync(path.join(video, 'sources', '截图.png')));
 });
+
+test('归档前清理：放在别处的视频当原片传，不直接删；插件做出来的能重做，直接删', async t => {
+  const { video, env } = await setup(t);
+  for (const d of ['素材', 'project/剪辑.made']) await mkdir(path.join(video, d), { recursive: true });
+  await writeFile(path.join(video, '素材', '唯一.mov'), 'q');
+  await writeFile(path.join(video, 'project', '剪辑.made', '抠像.mov'), 'q');
+  const dry = await run([video, '--dry'], env);
+  assert.match(dry.out, /传 Photos 再删 素材\/唯一\.mov/);
+  assert.match(dry.out, /直接删（能重新做或已发出去） project\/剪辑\.made\/抠像\.mov/);
+  await rm(path.join(video, 'sources', '口播.mov')); await rm(path.join(video, 'final', '新品开箱.mp4'));
+  assert.equal((await run([video], env)).code, 2, '没传成就不删');
+  assert.ok(existsSync(path.join(video, '素材', '唯一.mov')));
+});
+
+test('归档前清理：有没保存的录音草稿就停下，一个都不删；保存过的不拦', async t => {
+  const { video, env } = await setup(t);
+  await rm(path.join(video, 'sources', '口播.mov')); await rm(path.join(video, 'final', '新品开箱.mp4'));
+  const s = path.join(video, 'project', '.cache', 'recording', 'sessions', 'abcdefgh-12345678');
+  await mkdir(s, { recursive: true });
+  await writeFile(path.join(s, 'session.json'), JSON.stringify({ id: 'x', name: '旁白' }));
+  await writeFile(path.join(s, '0000000000.chunk'), 'x');
+  const stop = await run([video], env);
+  assert.equal(stop.code, 2, stop.out); assert.match(stop.out, /旁白/);
+  assert.ok(existsSync(path.join(s, '0000000000.chunk'))); assert.ok(existsSync(path.join(video, 'drafts', '试渲染.mp4')));
+  await writeFile(path.join(s, 'session.json'), JSON.stringify({ id: 'x', name: '旁白', finished: true }));
+  assert.equal((await run([video], env)).code, 0);
+  assert.ok(!existsSync(path.join(video, 'drafts', '试渲染.mp4')));
+});
+
+test('批量收摊：下级未核验或有未保存录音时，整批视频和缓存都保留', async t => {
+  const { videos, env } = await inMain(t, ['合辑', '合辑/分集']);
+  const parent = path.join(videos, '合辑'), child = path.join(parent, '分集');
+  const render = path.join(parent, 'drafts', '预览.mp4');
+  await rm(path.join(parent, 'final', '成片.mp4'));
+  await writeFile(render, '可以重做');
+  await mkdir(path.join(parent, '.cache'));
+  const batch = ['--batch', parent, child];
+  const result = await run(batch, env);
+  assert.equal(result.code, 2, result.out);
+  assert.match(result.out, /Photos 没授权/);
+  assert.ok(existsSync(render));
+  assert.ok(existsSync(path.join(parent, '.cache')));
+  assert.ok(existsSync(path.join(child, 'final', '成片.mp4')));
+  const draft = path.join(child, 'project/.cache/recording/sessions/pending');
+  await mkdir(draft, { recursive: true });
+  await writeFile(path.join(draft, 'session.json'), '{"name":"尚未结束的录音"}');
+  const blocked = await run(batch, env);
+  assert.equal(blocked.code, 2, blocked.out);
+  assert.match(blocked.out, /分集.*尚未结束的录音/);
+  assert.ok(existsSync(render));
+  assert.ok(existsSync(draft));
+});

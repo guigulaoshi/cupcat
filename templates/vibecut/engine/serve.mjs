@@ -1,5 +1,5 @@
 // 剪辑的页面和核心库怎么送给浏览器：/vibecut/ 是页面，/vibecut/web/* 和 /vibecut/core/* 是脚本和样式，只送这两个目录里的文件；/vibecut/file 送工程引用的素材（handleFile），/vibecut/thumbs 送素材的缩略图拼图（handleThumbs），/vibecut/wave 送素材的波形（handleWave）；
-// /vibecut/doc 读写工程文件、/vibecut/watch 盯着工程文件和锁（handleDoc）；/vibecut/deliver 和 /vibecut/cover 送这支视频的封面和文案（handleDeliver）。
+// /vibecut/doc 读写工程文件、/vibecut/watch 盯着工程文件和锁（handleDoc）；/vibecut/deliver 和 /vibecut/cover 送这支视频的封面和文案，/vibecut/final 送这一版导出的成片（handleDeliver）。
 // 自媒体服务和测试里的假服务都用这一个 handle。
 import { readFile, stat, mkdir, rename, writeFile, realpath } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from './core/otio.mjs';
 import { writeDoc, lockState, revOf, StaleError, LockedError } from './store.mjs';
+import { finalPath, readFinal, whole } from './tools/deliver.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -37,7 +38,8 @@ export async function handle(req, res, url) {
 const MEDIA_TYPES = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.aac': 'audio/aac', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
 // 页面要放的素材：/vibecut/file?path=<本机路径>。allowed(路径) 由调用的服务给（只放工程里引用的素材）；支持 Range，<video> 才能跳着看
 // 只认本机地址来的请求（Host 是 127.0.0.1、localhost、[::1]）：别的网站借 DNS 重绑定冒充本机来读文件、改工程的，一律不理
-export const fromHere = req => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host || '');
+const LOOPBACK = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/i;
+export const fromHere = req => /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host || '') && (!req.socket?.remoteAddress || LOOPBACK.test(req.socket.remoteAddress));
 // 读素材和工程推送是页面从本机另一个名字（127.0.0.1 ↔ localhost）来读的（web/preview.js 的 side）：本机页面来的放行跨地址
 const cors = req => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.origin || '') ? { 'Access-Control-Allow-Origin': req.headers.origin, Vary: 'Origin' } : { Vary: 'Origin' };
 const refuse = res => { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('只给本机用'); return true; };
@@ -51,6 +53,10 @@ export async function handleFile(req, res, url, allowed) {
   let size;
   try { size = (await stat(file)).size; } catch { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, open); res.end(); } return true; }
   if (res.destroyed || res.writableEnded) return true;
+  return sendRange(req, res, file, size, open);
+}
+// 送一个文件，支持 Range
+function sendRange(req, res, file, size, open = {}) {
   const type = MEDIA_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
   // 看不懂的 Range（bytes=-、bytes=5-2）照规范不管它，送整个文件；读文件出错、浏览器中途断开都把读流关掉
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
@@ -232,6 +238,9 @@ export async function handleDoc(req, res, url, allowed) {
 // 没有清单时封面只认 final/ 里那三个固定名字的图。
 //   GET /vibecut/deliver?path=<工程>        { covers: [{ name, url }], copy: [{ name, text }], tags, plan: { at, platforms } }
 //   GET /vibecut/cover?path=<工程>&i=<第几张>  那张封面图（只送项目目录里的图片）
+//   GET /vibecut/final?path=<工程>          这一版导出的成片（位置照 deliver 的 finalPath）：{ state, name, at, size, url }，state 是 none 没导出、current 跟工程现在的版本一致、
+//                                           stale 导出后工程又改过、partial 版本对但帧数不够、unknown 成片里没有版本标记或读不出
+//   GET /vibecut/final/file?path=<工程>      那个成片，支持 Range
 //   PUT /vibecut/deliver?path=<工程>        界面改了标题、英文标题、标签、排期：{ title?, titleEn?, tags?, plan? }，带了哪样换哪样（标题、英文标题只换清单里「标题」「英文标题」那一条），别的照留
 // plan 是排好的发布：at 定在什么时刻（UTC ISO，空着是还没定），platforms 发到哪几个平台（编号同发布记录，没写过就是除 X、TikTok 以外的全部：X 不发，TikTok 只发英语观众关心的题材，要发的自己勾上）
 export const PLAN_PLATFORMS = ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok'];
@@ -241,7 +250,7 @@ export function cleanPlan(plan) {
   const platforms = Array.isArray(plan?.platforms) ? PLAN_PLATFORMS.filter(p => plan.platforms.includes(p)) : [...PLAN_DEFAULT];
   return { at, platforms };
 }
-const FINAL_COVERS = [['封面', '封面.png'], ['竖版 3:4', '封面-3x4.png'], ['横版 4:3', '封面-4x3.png'], ['横版 16:9', '封面-16x9.png']];
+export const FINAL_COVERS = [['封面', '封面.png'], ['竖版 3:4', '封面-3x4.png'], ['横版 4:3', '封面-4x3.png'], ['横版 16:9', '封面-16x9.png']];
 const IMAGE = /\.(png|jpe?g|webp)$/i;
 // 同一份清单的改动排队：读、改、写一个接一个，免得两次改动同时来互相盖掉
 const deliverQueue = new Map();
@@ -252,6 +261,16 @@ function queued(file, job) {
   tail.then(() => { if (deliverQueue.get(file) === tail) deliverQueue.delete(file); });
   return next;
 }
+// 交付清单（project/deliverables.json，Agent 写的）里的几列：缺字段、混进空项、写成别的类型都不出错；自媒体的发布页也用它
+export function cleanDeliverables(m) {
+  const clean = x => String(x ?? '').trim(), list = x => (Array.isArray(x) ? x : []);
+  return {
+    covers: list(m?.covers).map(c => ({ name: clean(c?.name), path: clean(c?.path) })).filter(c => c.path),
+    copy: list(m?.copy).map(c => ({ name: clean(c?.name), text: clean(c?.text) })).filter(c => c.text),
+    views: list(m?.views).map(v => ({ name: clean(v?.name), type: clean(v?.type), path: clean(v?.path) })).filter(v => v.name && v.path),
+    tags: list(m?.tags).map(clean).filter(Boolean),
+  };
+}
 async function deliverables(doc) {
   let dir = path.dirname(doc), m = null;
   for (let i = 0; i < 4 && !m; i++, dir = path.dirname(dir)) {
@@ -260,23 +279,48 @@ async function deliverables(doc) {
     if (await stat(path.join(dir, 'final')).then(s => s.isDirectory(), () => false)) { m = {}; break; }
   }
   if (!m) return { dir: null, covers: [], copy: [], tags: [], plan: cleanPlan(null) };
-  const clean = x => String(x ?? '').trim();
-  const covers = (Array.isArray(m.covers) ? m.covers : []).map(c => ({ name: clean(c?.name), path: clean(c?.path) })).filter(c => c.path);
+  const { covers, copy, tags } = cleanDeliverables(m);
   if (!covers.length) for (const [name, file] of FINAL_COVERS) if (await stat(path.join(dir, 'final', file)).then(s => s.isFile(), () => false)) covers.push({ name, path: `final/${file}` });
   return {
-    dir, covers,
-    copy: (Array.isArray(m.copy) ? m.copy : []).map(c => ({ name: clean(c?.name), text: clean(c?.text) })).filter(c => c.text),
-    tags: (Array.isArray(m.tags) ? m.tags : []).map(clean).filter(Boolean),
+    dir, covers, copy, tags,
     plan: cleanPlan(m.plan),
   };
 }
+// 这一版的成片：{ file, info }；没有、或软链指到项目目录外面的回 null
+async function finalOf(doc) {
+  const want = await finalPath(doc).catch(() => null);
+  if (!want) return null;
+  const root = await realpath(path.dirname(path.dirname(want))).catch(() => null), file = await realpath(want).catch(() => null);
+  if (!root || !file || !file.startsWith(root + path.sep)) return null;
+  const info = await stat(file).catch(() => null);
+  return info?.isFile() && info.size ? { file, info, name: path.basename(want) } : null;
+}
+// 成片跟工程对不对得上：页面隔几秒问一次，工程和成片都没动就用上次的
+const finalStates = new Map();
+async function finalState(doc, { file, info }) {
+  const d = await stat(doc).catch(() => null), key = `${d?.mtimeMs}:${d?.size}|${info.mtimeMs}:${info.size}`, had = finalStates.get(doc);
+  if (had?.key === key) return had.state;
+  let state = 'unknown';
+  try {
+    const [made, text] = await Promise.all([readFinal(file), readFile(doc, 'utf8')]);
+    if (made.stamp) state = made.stamp !== revOf(text) ? 'stale' : whole(fromOtio(JSON.parse(text)), made.frames) ? 'current' : 'partial';
+  } catch { /* 成片读不出、工程正写到一半 */ return state; }
+  finalStates.set(doc, { key, state });
+  return state;
+}
 export async function handleDeliver(req, res, url, allowed) {
-  if (!['/vibecut/deliver', '/vibecut/cover'].includes(url.pathname)) return false;
+  if (!['/vibecut/deliver', '/vibecut/cover', '/vibecut/final', '/vibecut/final/file'].includes(url.pathname)) return false;
   if (req.method !== 'GET' && !(req.method === 'PUT' && url.pathname === '/vibecut/deliver')) return false;
   if (!fromHere(req)) return refuse(res);
   const doc = url.searchParams.get('path') || '';
   const say = (code, body, type = 'text/plain; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); return true; };
   if (!path.isAbsolute(doc) || !(await allowed(doc))) return say(404, '没有这个工程');
+  if (url.pathname.startsWith('/vibecut/final')) {
+    const got = await finalOf(doc);
+    if (url.pathname === '/vibecut/final/file') return got ? sendRange(req, res, got.file, got.info.size) : say(404, '还没有导出成片');
+    const back = got ? { state: await finalState(doc, got), name: got.name, at: Math.round(got.info.mtimeMs), size: got.info.size, url: `/vibecut/final/file?path=${encodeURIComponent(doc)}&v=${Math.round(got.info.mtimeMs)}` } : { state: 'none' };
+    return say(200, JSON.stringify(back), 'application/json; charset=utf-8');
+  }
   const m = await deliverables(doc);
   if (req.method === 'PUT') {
     if (!m.dir) return say(404, '找不到这支视频的项目目录');

@@ -4,11 +4,11 @@
 //   node bin/backup.mjs status
 //       授权了没有（Drive、Photos 各一项）
 //   node bin/backup.mjs photos <视频> [--album 相册] [--force] [--project 项目] [--note 一句话]
-//       传进 Photos 里这个应用建的相册（默认「网红」）；相册里已有同名的不重传；相册里看得到才算核验完
+//       传进 Photos 里这个应用建的相册（默认「网红」），按相册查询或去重写入确认核验。
 // 给了 --project 就把结果写进自媒体数据库的备份记录（verified 核验完、uploaded 传了没核验完）；文件名、大小、本地 SHA-256 放在记录的 data 里。
 import path from 'node:path';
 import { existsSync } from 'node:fs';
-import { ingest } from '../common/db.mjs';
+import { ingest, readVideoRecords } from '../common/db.mjs';
 import { createDrive } from '../common/google-drive.mjs';
 import { catboxSettingsUrl, usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { ALBUM, createPhotos } from '../manage/google-photos.mjs';
@@ -45,7 +45,8 @@ if (cmd === 'status') {
   if (!file) die('用法：photos <视频> [--album 相册] [--force] [--project 项目] [--note 一句话]');
   const s = await drive.status();
   if (!s.photos) die(`Photos 还没授权：${authGuide}`);
-  const r = await toPhotos({ photos: createPhotos({ access: drive.access }), file, album: opts.album || ALBUM, force: !!opts.force, log: m => console.log(m) });
+  const records = opts.project ? readVideoRecords({ project: opts.project, kind: 'backup' }) : [];
+  const r = await toPhotos({ photos: createPhotos({ access: drive.access }), file, album: opts.album || ALBUM, force: !!opts.force, records, log: m => console.log(m) });
   await record(photosRecord(opts.project, opts.note, r));
   console.log(r.url);
   if (r.status !== 'verified') process.exit(2);

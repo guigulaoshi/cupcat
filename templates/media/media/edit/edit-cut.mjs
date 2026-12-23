@@ -11,6 +11,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
+import { cleanDeliverables, FINAL_COVERS } from '../../../vibecut/engine/serve.mjs';
 import { createScriptFiles, scriptRev } from '../../../vibecut/src/script-file.mjs';
 import { findMainRoot } from '../common/paths.mjs';
 import { LOADING_CSS, loading, loadingInline } from '../common/loading.mjs';
@@ -31,8 +32,12 @@ const PAGE_HEAD = '<script src="/edit/cut/web/boot.js"></script>';
 // 录音室是剪辑后台里自己写的那个（templates/vibecut/scripts/voice-recorder.mjs，固定 127.0.0.1:64979）：把它切到这个项目的目录，回带口令的地址。
 // 别的项目有没存完的录音时它不让切，报的话原样给页面。
 const RECORDER = path.resolve(here, '..', '..', 'vibecut', 'scripts', 'voice-recorder.mjs');
-// 项目里的稿子放在哪：先找到哪个有字就用哪个（录音室提词找的也是这几处，见 vibecut 的 src/voice-recorder.mjs）
-const SCRIPT_FILES = ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'], SCRIPT_MAX = 200000;
+const SCRIPT_FILES = {
+  zh: ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'],
+  en: ['project/英文文案.txt'],
+};
+const SCRIPT_MAX = 200000;
+const scriptFiles = lang => lang === 'en' ? SCRIPT_FILES.en : lang === 'zh' || lang == null ? SCRIPT_FILES.zh : null;
 const recorderOf = async () => RECORDER;
 const openRecorder = async dir => new Promise(async (done, fail) => execFile(process.execPath, [await recorderOf(dir), 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
   const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
@@ -69,17 +74,14 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
   // 加上 views（Agent 写的：名字、type、路径；type 是 html / video / image）。没有清单时封面只认 final/ 里固定名字的图（封面.png 或三种比例），
   // 文案找库里这个项目的发布记录：标题和各平台的文字。
   const VIEW_TYPES = new Set(['html', 'video', 'image']);
-  const FINAL_COVERS = [['封面', '封面.png'], ['竖版 3:4', '封面-3x4.png'], ['横版 4:3', '封面-4x3.png'], ['横版 16:9', '封面-16x9.png']];
   async function manifest(id) {
     const where = await dirFor(id);
     if (!where) return null;
     let m = {};
     try { m = JSON.parse(await readFile(path.join(where.dir, 'project', 'deliverables.json'), 'utf8')) || {}; } catch { m = {}; }
     const clean = x => String(x ?? '').trim();
-    let covers = (Array.isArray(m.covers) ? m.covers : []).map(c => ({ name: clean(c.name), path: clean(c.path) })).filter(c => c.path);
-    let copy = (Array.isArray(m.copy) ? m.copy : []).map(c => ({ name: clean(c.name), text: clean(c.text) })).filter(c => c.text);
-    const views = (Array.isArray(m.views) ? m.views : []).map(v => ({ name: clean(v.name), type: clean(v.type), path: clean(v.path) })).filter(v => v.name && v.path && VIEW_TYPES.has(v.type));
-    let tags = (Array.isArray(m.tags) ? m.tags : []).map(clean).filter(Boolean);
+    const got = cleanDeliverables(m), covers = got.covers, copy = got.copy, views = got.views.filter(v => VIEW_TYPES.has(v.type));
+    let tags = got.tags;
     // 没有清单：只认 final/ 里固定名字的封面，不去 drafts/ 里翻（那里是候选旧稿）
     // 规范见 templates/vibecut/SKILL.md「项目和目录」
     if (!covers.length) for (const [name, file] of FINAL_COVERS) {
@@ -112,11 +114,13 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
     .sort((a, b) => a.start - b.start).map(c => String(c.props?.text || '').trim()).filter(Boolean).join('\n');
   // 手机端「剪辑」页（/edit/cut/film）：预览播放器贴顶，操作栏紧随其后；「素材」列工程用的素材、能从手机导入
   const themeVars = tone => {
-    const light = '--bg:#fff;--ink:#14151a;--mute:#7b7f8c;--line:#e7e8ec;--wash:#f4f5f7;--honey:#f5b92e;--honey-ink:#8a5600;--rec:#e5342b;';
-    const dark = '--bg:#16171c;--ink:#eceef3;--mute:#9a9cab;--line:#2a2c35;--wash:#22242c;--honey:#f5b92e;--honey-ink:#f5b92e;--rec:#ef4444;';
-    if (tone === 'dark') return `:root{${dark}color-scheme:dark}`;
-    if (tone === 'light') return `:root{${light}color-scheme:light}`;
-    return `:root{${light}color-scheme:light dark}@media(prefers-color-scheme:dark){:root{${dark}}}`;
+    const light = '--bg:#fff;--ink:#14151a;--mute:#7b7f8c;--line:#e7e8ec;--wash:#f4f5f7;--honey:#f5b92e;--honey-ink:#8a5600;--rec:#e5342b;--saved:#24724e;';
+    const dark = '--bg:#16171c;--ink:#eceef3;--mute:#9a9cab;--line:#2a2c35;--wash:#22242c;--honey:#f5b92e;--honey-ink:#f5b92e;--rec:#ef4444;--saved:#81c9a3;';
+    // 开着的时候外壳换了深浅色：页面收到就写 data-tone（cut/film.js）
+    const forced = `:root[data-tone=dark]{${dark}color-scheme:dark}:root[data-tone=light]{${light}color-scheme:light}`;
+    if (tone === 'dark') return `:root{${dark}color-scheme:dark}${forced}`;
+    if (tone === 'light') return `:root{${light}color-scheme:light}${forced}`;
+    return `:root{${light}color-scheme:light dark}@media(prefers-color-scheme:dark){:root{${dark}}}${forced}`;
   };
   const film = tone => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title><script src="/lang-en.js"></script><script src="/lang.js"></script>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
@@ -149,6 +153,7 @@ body.assets .stage,body.assets .bar{display:none!important}
 #buf{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.5);color:#fff;font-size:14px;text-align:center;padding:0 24px;pointer-events:none}
 #buf .cb-loading{min-height:0}#buf .cb-loading::before{width:40px;height:40px}
 video{display:block;width:100%;min-height:0;object-fit:contain;object-position:top center}
+video:fullscreen{object-position:center}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
 #note{color:var(--mute);font-size:13.5px;min-width:0;flex:1}
 #export-why{margin:0;padding:0 16px calc(12px + env(safe-area-inset-bottom));color:var(--rec);font-size:13px;flex:none}body.assets #export-why{display:none}
@@ -162,62 +167,77 @@ ${LOADING_CSS}
 </style></head><body class="empty">
 <div id="cards" role="tablist"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button></div>
 <div id="vtabs" role="tablist" hidden></div>
-<div class="stage"><video id="v" controls playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span></div></div>
+<div class="stage"><video id="v" playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span></div></div>
 <div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button><button id="export" type="button" hidden>导出高清版</button></div>
 <p id="export-why" role="status" hidden></p>
 <div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
 <script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
-  // 手机端纯录音页（/edit/cut/recorder 手机访问时）：不要摄像头和录像。提词稿占满中间，录音的几样挤在最下面一条，录好的在「已录音频」页签里试听（存回本项目 sources/）；参数由 cut/mobile-audio.js 从地址里读
+  // 手机录音页：上方切换两版文案与录音列表，文案工具靠着编辑区，录音和浮窗提词放在底部。
   const mobileAudio = (tone, lang = '') => {
     const en = lang === 'en';
     return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif}[hidden]{display:none!important}
 body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
-.head{display:flex;align-items:center;gap:10px;padding:10px 14px 0;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
-.badge{font-size:12.5px;padding:3px 10px;border-radius:99px;background:var(--wash);color:var(--mute);flex:none;white-space:nowrap}.recording .badge{background:var(--rec);color:#fff}
-.tabs{display:flex;gap:6px;padding:10px 14px 8px;border-bottom:1px solid var(--line);flex:none;align-items:center}
-.tabs button{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mute);font:inherit;font-size:13.5px;padding:4px 14px;cursor:pointer;white-space:nowrap}
-.tabs button[aria-selected="true"]{border-color:var(--honey);color:var(--ink);font-weight:600}
-.tabs .spacer{flex:1}.tabs label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:12.5px;color:var(--mute)}.tabs input{width:84px;accent-color:var(--honey)}
+.head{padding:12px 16px 4px;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.badge{font-size:12.5px;border-radius:99px;color:var(--mute);white-space:nowrap}.badge:not(:empty){padding:3px 10px}.recording .badge{background:var(--rec);color:#fff}
+.tabs{display:flex;gap:4px;margin:4px 14px 8px;padding:4px;border-radius:12px;background:var(--wash);flex:none;align-items:center}
+.tabs button{flex:1;min-height:40px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--mute);font:inherit;font-size:13.5px;padding:4px 6px;cursor:pointer;white-space:nowrap}
+.tabs button[aria-selected="true"]{border-color:var(--line);background:var(--bg);color:var(--ink);font-weight:650}
+.tabs button:disabled{opacity:.55}
 .panel{flex:1;min-height:0;display:flex;flex-direction:column}
-#script-box{padding:12px 16px 0}
-.script-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}.script-note{color:var(--mute);font-size:12.5px;min-height:1.4em}
-#script-body{flex:1;min-height:0;width:100%;margin:0;padding:0 0 16px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-weight:500;line-height:1.65;overflow-y:auto}#script-body::placeholder{color:var(--mute);font-weight:400}#script-body[readonly]{opacity:.85}
+#script-box{border-top:1px solid var(--line)}
+.script-bar{flex:none;display:flex;align-items:center;gap:8px;padding:6px 14px;border-bottom:1px solid var(--line)}
+.script-note{flex:1;min-width:0;color:var(--mute);font-size:12.5px}
+.script-note[data-state="scriptSaved"]{color:var(--saved)}.script-note[data-state="scriptSaveFail"],.script-note[data-state="scriptFail"],.script-note[data-state="scriptClash"]{color:var(--rec)}
+.script-actions{display:flex;flex-wrap:wrap;gap:6px;padding:6px 14px;border-bottom:1px solid var(--line)}
+#script-save:not(:disabled){background:var(--honey);color:#14151a;border-color:var(--honey);font-weight:600}
+.font{display:flex;flex:none;align-items:center;gap:4px;white-space:nowrap;font-size:12px;color:var(--mute)}.font input{width:clamp(42px,15vw,84px);margin:0;accent-color:var(--honey)}
+#script-body{flex:1;min-height:0;width:100%;margin:0;padding:12px 16px 16px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-weight:500;line-height:1.65;overflow-y:auto}#script-body::placeholder{color:var(--mute);font-weight:400}
 #takes-box{overflow-y:auto;padding:4px 16px 16px}
 .take{border-bottom:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}
 .take-top{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}.take-top b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.take-top span{color:var(--mute);flex:none}
 .take audio{width:100%;height:38px}.empty{margin:12px 0;color:var(--mute);font-size:13.5px}
-.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);padding:8px 14px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:6px}
+.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);padding:8px 14px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.deck-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.deck-feedback:has(.badge:not(:empty),#up-retry:not([hidden])),.deck > #error,.deck > #progress{margin-bottom:6px}
 .deck-row{display:flex;align-items:center;gap:12px}
 .clock{font-size:18px;font-weight:600;font-feature-settings:"tnum";min-width:3.2em}
 #meter{flex:1;min-width:0;height:6px;border-radius:99px;background:var(--line)}
 .rec{width:52px;height:52px;border-radius:50%;border:3px solid var(--ink);background:transparent;position:relative;cursor:pointer;padding:0;font-size:0;flex:none}
 .rec::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--rec);transition:inset .15s,border-radius .15s}
-.recording .rec::after{inset:14px;border-radius:5px}.rec:disabled{opacity:.4;cursor:default}
-.btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;white-space:nowrap;flex:none}.btn:disabled{opacity:.4}
-#float{margin-left:auto}
+#pause:not([hidden]) ~ .rec::after{inset:14px;border-radius:5px}.rec:disabled{opacity:.4;cursor:default}
+.btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;min-height:40px;padding:6px 12px;cursor:pointer;white-space:nowrap;flex:none}.btn:disabled{opacity:.55}
+#float{border-color:var(--honey);color:var(--honey-ink)}
 .err{margin:0;color:var(--rec);font-size:13px}.prog{width:100%;accent-color:var(--honey)}
 ${LOADING_CSS}
 </style></head><body>
-<header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1><span id="status" class="badge" role="status" aria-live="polite">${en ? 'Ready' : '准备好了'}</span><button id="float" class="btn" type="button" hidden>${en ? 'Float prompter' : '浮窗提词'}</button></header>
-<nav class="tabs" role="tablist"><button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Script' : '提词稿'}</button><button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button><span class="spacer"></span><label id="font-wrap"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label></nav>
-<section id="script-box" class="panel" role="tabpanel">
-  <div class="script-bar"><span id="script-note" class="script-note" role="status" aria-live="polite"></span><button id="script-a" class="btn" type="button" hidden></button><button id="script-b" class="btn" type="button" hidden></button></div>
+<header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1></header>
+<nav class="tabs" role="tablist">
+  <button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Chinese script' : '中文稿'}</button>
+  <button id="tab-en" type="button" role="tab" aria-selected="false" aria-controls="script-box">${en ? 'English script' : '英文稿'}</button>
+  <button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button>
+</nav>
+<section id="script-box" class="panel" role="tabpanel" aria-labelledby="tab-script">
+  <div class="script-bar">
+    <span id="script-note" class="script-note" role="status"></span>
+    <label class="font"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label>
+    <button id="script-save" class="btn" type="button" disabled>${en ? 'Save' : '保存'}</button>
+  </div>
+  <div id="script-actions" class="script-actions" hidden><button id="script-a" class="btn" type="button" hidden></button><button id="script-b" class="btn" type="button" hidden></button></div>
   <div id="script-loading">${loading(en ? 'Loading' : '正在读')}</div>
-  <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Script' : '提词稿'}" placeholder="${en ? 'Write or paste the script here; it saves to this video automatically' : '在这里写或贴上要念的稿子，自动存进这个视频的文案'}"></textarea>
+  <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Chinese script' : '中文稿'}"></textarea>
 </section>
-<section id="takes-box" class="panel" role="tabpanel" hidden><div id="list">${loading(en ? 'Loading' : '正在读')}</div></section>
+<section id="takes-box" class="panel" role="tabpanel" aria-labelledby="tab-takes" hidden><div id="list">${loading(en ? 'Loading' : '正在读')}</div></section>
 <section id="deck" class="deck" aria-label="${en ? 'Audio recording' : '纯录音'}">
   <progress id="progress" class="prog" max="1" value="0" hidden></progress>
   <p id="error" class="err" role="alert" hidden></p>
+  <div class="deck-feedback"><span id="status" class="badge" role="status" aria-live="polite"></span><button id="up-retry" class="btn" type="button" hidden>${en ? 'Upload again' : '重新上传'}</button></div>
   <div class="deck-row">
     <div id="time" class="clock">00:00</div>
     <canvas id="meter" width="200" height="6" aria-label="${en ? 'Volume' : '音量'}"></canvas>
+    <button id="float" class="btn" type="button" hidden>${en ? 'Float prompter' : '浮窗提词'}</button>
     <button id="pause" class="btn" type="button" hidden>${en ? 'Pause' : '暂停'}</button>
-    <button id="up-retry" class="btn" type="button" hidden>${en ? 'Upload again' : '重新上传'}</button>
     <button id="up-cancel" class="btn" type="button" hidden>${en ? 'Cancel' : '取消'}</button>
-    <button id="pick" class="btn" type="button">${en ? 'Choose audio file' : '选音频文件'}</button>
-    <input id="file" type="file" accept="audio/*" capture hidden>
     <button id="toggle" class="rec" type="button" aria-label="${en ? 'Start recording' : '开始录音'}">${en ? 'Start recording' : '开始录音'}</button>
   </div>
 </section>
@@ -418,16 +438,23 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         res.end(film(url.searchParams.get('tone')));
         return true;
       }
-      // 手机「录音室」要的稿子：项目里的 文案.txt / 口播稿.txt（和剪辑后台手机版找的是同几处），都没有就拿成片里的字幕连起来。
-      // 文件里的原样给、带上是哪个文件（from），手机改完整份存回去；太长的只给前面一段、标 partial，手机就不让改，免得存回去把后面截掉
+      // 中文保留旧稿来源和字幕兜底；英文只看英文文案。已存在的空稿也保留文件来源。
       if (p === '/edit/cut/script' && req.method === 'GET') {
-        const id = url.searchParams.get('id') || '', where = await dirFor(id);
+        const id = url.searchParams.get('id') || '', files = scriptFiles(url.searchParams.get('scriptLang'));
+        if (!files) { send(400, { error: '无效的文案语言' }); return true; }
+        const where = await dirFor(id);
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
         let text = '';
-        for (const rel of where ? SCRIPT_FILES : []) {
-          try { text = await readFile(path.join(where.dir, rel), 'utf8'); } catch { text = ''; }
-          if (text.trim()) { send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) }); return true; }
+        for (const rel of files) {
+          try { text = await readFile(path.join(where.dir, rel), 'utf8'); }
+          catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+          send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) });
+          return true;
         }
-        text = '';
+        if (files === SCRIPT_FILES.en) {
+          send(200, { text: '', from: '', rev: '' });
+          return true;
+        }
         // 剪辑工程里字幕轨（role: captions）的字
         if (!text) {
           const vs = await versions(id), v = vs.find(x => x.id === '') || vs[0];
@@ -446,13 +473,15 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         send(200, { text: text.slice(0, SCRIPT_MAX), from: '', rev: '', ...(text.length > SCRIPT_MAX ? { partial: true } : {}) });
         return true;
       }
-      // 手机上改了稿子：存回读出来的那个文件（不是这几个之一、或原来是拿字幕拼的，就存 project/文案.txt）；稿子在别处改过的不盖，回 409 让人选（vibecut/src/script-file.mjs）
+      // 只允许存到当前语言的文案；稿子在别处改过时让用户选择。
       if (p === '/edit/cut/script' && req.method === 'POST') {
-        const got = await body(), where = await dirFor(String(got?.id || ''));
+        const got = await body(), files = scriptFiles(got?.scriptLang);
+        if (!files) { send(400, { error: '无效的文案语言' }); return true; }
+        const where = await dirFor(String(got?.id || ''));
         if (!where) { send(404, { error: '没有这个视频' }); return true; }
         const { text, from, seq, base, by } = got;
         if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) { send(400, { error: '稿子无效' }); return true; }
-        const rel = SCRIPT_FILES.includes(from) ? from : SCRIPT_FILES[0], file = path.join(where.dir, rel);
+        const rel = files.includes(from) ? from : files[0], file = path.join(where.dir, rel);
         const saved = await scripts.save(file, { text, base: String(base || ''), by: String(by || ''), seq });
         send(saved.conflict ? 409 : 200, { ...saved, from: rel });
         return true;

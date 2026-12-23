@@ -267,3 +267,43 @@ test('录像页：怎么转、转完重置，画面都整个在框里；存不�
     await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true });
   }
 });
+
+test('录音：中途有一块写不进浏览器缓存，等一会儿补上，整条照样存得下来', { skip }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-chunk-'));
+  const app = await createRecorderServer({ projectDir: dir, port: 0, token: 'chunk-token' });
+  const base = `http://127.0.0.1:${app.address().port}`;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(20000);
+  try {
+    await page.addInitScript(() => {
+      if (!navigator.mediaDevices) return;
+      AudioContext.prototype.resume = async () => {};
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm1', label: 'Mic' }];
+      navigator.mediaDevices.getUserMedia = async () => { const a = new AudioContext(), o = a.createOscillator(), d = a.createMediaStreamDestination(); o.connect(d); o.start(); return d.stream; };
+      // 确定性分块吐出：测 keepChunk 的 IndexedDB 写入失败重试与顺序上传，不依赖无头 Chrome 音频硬件时钟
+      window.MediaRecorder = class FakeRecorder {
+        static isTypeSupported() { return true; }
+        constructor() { this.state = 'inactive'; this._t = 0; }
+        start() {
+          this.state = 'recording';
+          let n = 0;
+          this._t = setInterval(() => {
+            if (this.state !== 'recording') return;
+            this.ondataavailable?.({ data: new Blob([new Uint8Array(64).fill(++n)]) });
+          }, 120);
+        }
+        stop() { clearInterval(this._t); this.state = 'inactive'; this.onstop?.(); }
+      };
+      const put = IDBObjectStore.prototype.put; window.__puts = 0;
+      IDBObjectStore.prototype.put = function (...a) { if (++window.__puts === 2) throw new DOMException('满了', 'QuotaExceededError'); return put.apply(this, a); };
+    });
+    const sent = [];
+    page.on('request', r => { const m = /chunks\/(\d+)$/.exec(r.url()); if (m && r.method() === 'PUT') sent.push(Number(m[1])); });
+    await page.goto(`${base}/?key=chunk-token&lang=zh`);
+    await page.waitForFunction(() => !document.getElementById('start').disabled);
+    await page.click('#start');
+    await page.waitForFunction(() => window.__puts >= 4);
+    for (const end = Date.now() + 8000; new Set(sent).size < 3 && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual([...new Set(sent)].slice(0, 3), [0, 1, 2], '一块不缺、按顺序');
+  } finally { await page.close(); app.closeAllConnections?.(); await new Promise(r => app.close(r)); await rm(dir, { recursive: true, force: true }); }
+});

@@ -67,4 +67,4 @@ description: 清理本地软件或游戏项目，制作不含私人数据和开�
 
 ## 记录
 
-发布记录按 [publish](../publish/SKILL.md#发布记录) 写进自媒体数据库（项目名用游戏名，平台用 `github`、`itch`、`toy`、`reddit`、`hackernews`）；包、商店截图、哈希放 `.local/game-releases/<游戏>/`，不进 Git。不登记私人仓库或预览密钥。
+发布记录按 [publish](../publish/SKILL.md#发布记录) 写进自媒体数据库：`node templates/media/media/bin/video-record.mjs add <游戏名> release <平台> <状态> --url … --note … --no-dir`（平台用 `github`、`itch`、`toy`、`reddit`、`hackernews`）；包、商店截图、哈希放 `.local/game-releases/<游戏>/`，不进 Git。不登记私人仓库或预览密钥。
