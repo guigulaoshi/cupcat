@@ -1,10 +1,10 @@
 {
   "name": "直播",
-  "description": "电脑多平台直播台：OBS 推流、信息流和上屏（挂在自媒体对话下，一个自媒体只建一个；播完的记录在自媒体的「直播记录」页面）。",
+  "description": "电脑多平台直播台：OBS 推流、信息流和上屏（挂在哈基杯对话下，每段哈基杯对话只建一个；播完的记录在哈基杯的「直播记录」页面）。",
   "welcome": "这里开直播。可以：\n· 在「直播」页面一键开播、多平台推流，看信息流、上屏\n· 在「设置」改各平台直播方式和直播间\n· 播完说「看看能剪什么」，我从录像里挑能剪的口播",
   "en": {
     "name": "Live",
-    "description": "Multi-platform live streaming from the computer: OBS streaming, the comment feed and on-screen overlays (lives under Creator, one per Creator; past streams are on Creator's Past streams page).",
+    "description": "Multi-platform live streaming from the computer: OBS streaming, the comment feed and on-screen overlays (lives under CupCat, one per CupCat chat; past streams are on CupCat's Past streams page).",
     "tabs": {
       "live": {
         "name": "Live",

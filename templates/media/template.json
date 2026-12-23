@@ -1,5 +1,5 @@
 {
-  "name": "自媒体",
+  "name": "哈基杯",
   "description": "自媒体工作台：多平台粉丝与互动数据、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑）和直播。",
   "requiresTools": [
     {
@@ -9,7 +9,7 @@
   ],
   "welcome": "这里管整个自媒体账号。可以：\n· 看各平台粉丝、播放和互动（「数据」页面），抓最新数据\n· 看直播记录、发布日历，管账号和平台设置\n· 开一条新视频或一场直播（左栏「+」）",
   "en": {
-    "name": "Creator",
+    "name": "CupCat",
     "description": "A creator desk: follower and engagement stats across platforms, a publishing calendar, past streams, account and platform settings, with each video (Edit) and live streaming underneath.",
     "tabs": {
       "stats": {

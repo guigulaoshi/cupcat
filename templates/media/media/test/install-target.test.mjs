@@ -48,6 +48,7 @@ test('在外面这一套的对话里替另一套装：给了 --port 或命令前
     assert.ok(existsSync(path.join(other.root, 'chats', 'media', '.catbox', 'chat.json')), `装进另一套：${r.out}`);
     assert.equal(existsSync(path.join(outer.root, 'chats', 'media')), false, '外面这一套不动');
     assert.deepEqual(other.added.map(x => x.dir), [path.join(other.root, 'chats', 'media')], '登记到另一套');
+    assert.equal(other.added[0].name, '哈基杯');
     assert.equal(outer.added.length, 0);
 
     await rm(path.join(other.root, 'chats', 'media'), { recursive: true }); other.added.length = 0;

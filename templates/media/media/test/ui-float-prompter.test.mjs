@@ -33,7 +33,7 @@ test('录音页「浮窗提词」：安卓 App 里才有；点了存稿并把稿
     await b.open(`${base}/shell`, 420, 860, ready);
     assert.equal(await b.run(`${frame}.getElementById('float').hidden`), true, '不在安卓 App 里不出现');
     // 安卓 App：桥注入到每一层框
-    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.CatboxAndroid = { prompterReady: () => true };' });
+    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.CatboxAndroid = { capabilities: () => JSON.stringify({ version: 2, keyed: true, methods: ["overlay.show"] }), callSync: () => JSON.stringify({ ok: true }) };' });
     await b.open(`${base}/shell`, 420, 860, ready);
     assert.equal(await b.run(`${frame}.getElementById('float').hidden`), false, '安卓 App 里有浮窗提词');
     assert.equal(await b.run(`${frame}.getElementById('float').textContent`), '浮窗提词');

@@ -1,4 +1,4 @@
-<h1><img src="templates/media/icon.svg" width="48" align="center" alt=""> CupCat 自媒体</h1>
+<h1><img src="templates/media/icon.svg" width="48" align="center" alt=""> 哈基杯 CupCat</h1>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/edit-zh-dark.png">

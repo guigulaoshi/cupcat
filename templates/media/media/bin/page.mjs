@@ -32,7 +32,7 @@ const appData = path.join(homedir(), 'Library/Application Support/CatBox');
 const newest = files => files.map(f => { try { return [statSync(f).mtimeMs, f]; } catch { return null; } }).filter(Boolean).sort((a, b) => b[0] - a[0])[0]?.[1];
 const controlFile = process.env.CATBOX_CONTROL_FILE || process.env.CUPCAT_CONTROL_FILE || newest(['chats', 'projects'].map(d => path.join(appData, d, 'media', 'control.json')));
 try { cfg = JSON.parse(readFileSync(controlFile, 'utf8')); }
-catch { console.error('CatBox 应用没开（找不到 Cupcat 的接口口令）。先打开 ~/Applications/CatBox.app'); process.exit(1); }
+catch { console.error('CatBox 应用没开（找不到哈基杯的接口口令）。先打开 ~/Applications/CatBox.app'); process.exit(1); }
 
 const body = { op, platform };
 const append = rest.includes('--append'), args = rest.filter(a => a !== '--append');

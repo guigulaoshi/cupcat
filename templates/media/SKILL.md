@@ -1,9 +1,9 @@
 ---
 name: media
-description: 自媒体工作台模板：多平台粉丝与互动数据汇总、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑模板）和直播（直播模板）；内置 crawl、backup、wrap-up、publish、cover、code-publish、media-dev 私有技能。第一步永远是把「数据」页打开给用户看，在哪个 Agent App 里都一样。
+description: 哈基杯自媒体工作台模板：多平台粉丝与互动数据汇总、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑模板）和直播（直播模板）；内置 crawl、backup、wrap-up、publish、cover、code-publish、media-dev 私有技能。第一步永远是把「数据」页打开给用户看，在哪个 Agent App 里都一样。
 ---
 
-# 自媒体工作台（`media`）
+# 哈基杯（`media`）
 
 提供自媒体主控台的三个固定页签：**数据**（`http://127.0.0.1:4319/accounts`）、**直播记录**（`http://127.0.0.1:4319/lives`，每场直播的数据、录像回放和「提取口播」）、**设置**（`http://127.0.0.1:4319/settings`）。每条视频是 `videos/` 下的一段对话（模板 `vibecut`，见 `templates/vibecut/SKILL.md`）；直播是下面的一段对话（模板 `live`，见 `templates/live/SKILL.md`）。
 

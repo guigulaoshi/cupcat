@@ -160,7 +160,7 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
   // 本机入口：/api/drive/auth 跳到谷歌授权页；/api/drive/callback 谷歌跳回来；/api/drive/status 授权了没有
   async function handle({ req, res, url, send }) {
     if (req.method !== 'GET' || !url.pathname.startsWith('/api/drive/')) return false;
-    const page = (code, text) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8"><title>自媒体 · Google Drive</title><body style="font:20px -apple-system,sans-serif;padding:48px">${text}</body>`); return true; };
+    const page = (code, text) => { res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8"><title>哈基杯 · Google Drive</title><body style="font:20px -apple-system,sans-serif;padding:48px">${text}</body>`); return true; };
     if (url.pathname === '/api/drive/status') { send(200, await status()); return true; }
     if (url.pathname === '/api/drive/auth') {
       if (platformMode) { res.writeHead(302, { Location: catboxSettingsUrl(), 'Cache-Control': 'no-store' }); res.end(); return true; }

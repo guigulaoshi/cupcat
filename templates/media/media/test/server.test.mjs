@@ -136,7 +136,7 @@ test('只接受带本机标记的本机请求；面板页面能打开', async ()
     const page = await fetch(`${t.base}/panel`);
     assert.equal(page.status, 200); assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'self' chrome-extension: http:\/\/127\.0\.0\.1:\* http:\/\/localhost:\*/);
     const html = await page.text();
-    assert.match(html, /自媒体[\s\S]*镜像/); assert.doesNotMatch(html, /下一条|id="next"/);
+    assert.match(html, /哈基杯[\s\S]*镜像/); assert.doesNotMatch(html, /下一条|id="next"/);
     for (const p of ['/panel.js', '/panel.css', '/wall', '/wall.js', '/wall.css', '/mic', '/mic.js', '/segmenter.js']) assert.equal((await fetch(t.base + p)).status, 200, p);
     assert.equal((await fetch(`${t.base}/../server.mjs`)).status, 404);
   } finally { await t.done(); }
@@ -194,8 +194,10 @@ test('平板入口：带钥匙才能进，只能看面板，什么都点不了',
     const entry = await fetch(`${base}/t/k3y4tablet`, { redirect: 'manual' });
     assert.equal(entry.status, 302); assert.match(entry.headers.get('set-cookie'), /cupcat_key=k3y4tablet;.*HttpOnly; Secure; SameSite=Strict/);
     const panel = await (await fetch(`${base}/`, { headers: cookie })).text();
-    assert.match(panel, /自媒体[\s\S]*镜像/); assert.doesNotMatch(panel, /下一条|id="next"/);
-    assert.equal((await fetch(`${base}/panel.js`, { headers: cookie })).status, 200);
+    assert.match(panel, /哈基杯[\s\S]*镜像/); assert.doesNotMatch(panel, /下一条|id="next"/);
+    for (const asset of ['panel.js', 'lang.js', 'lang-en.js']) {
+      assert.equal((await fetch(`${base}/${asset}`, { headers: cookie })).status, 200);
+    }
     assert.equal((await fetch(`${base}/gift.js`, { headers: cookie })).status, 200); assert.equal((await fetch(`${base}/gift.css`, { headers: cookie })).status, 200);
     assert.equal((await fetch(`${base}/puppet/torso.png`)).status, 403);   // 剪纸人的图也要钥匙
     // 直播画面那一页（/wall）只给本机：/t/<钥匙>/wall 不是进门地址，平板钥匙拿不到 /wall 和它的脚本、样式、字体、场景视频

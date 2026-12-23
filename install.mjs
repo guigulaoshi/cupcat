@@ -4,7 +4,7 @@
 //   装到哪一套：给了根目录就是它；给了 --port / --api（或命令前写了 CATBOX_PORT=…）就问那一套自己在哪；
 //   都没给：在 CatBox 的对话里跑就是那一套（CATBOX_EDIT_DIR 往上找），否则 ~/CatBox。
 //   在对话里替另一套装时，对话继承来的 CATBOX_API、CATBOX_EDIT_DIR 指的是外面这一套，一律让位给明确给的参数
-// macOS：把自媒体、直播、剪辑三个模板和审稿技能链进 <根>/templates、<根>/skills，建「自媒体」对话，CatBox 在跑就加进左栏。
+// macOS：把自媒体、直播、剪辑三个模板和审稿技能链进 <根>/templates、<根>/skills，建「哈基杯」对话，CatBox 在跑就加进左栏。
 // Windows：自媒体与直播暂只支持 macOS，只链剪辑和审稿技能；剪辑照 templates/vibecut/SKILL.md 单独用。
 // 已存在的同名实体目录不动，只提示。Windows 上用目录联接（junction），不要管理员权限。
 import { cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -57,7 +57,7 @@ if (WIN) {
 const chatDir = path.join(root, 'chats', 'media');
 mkdirSync(path.join(chatDir, '.catbox'), { recursive: true });
 if (!existsSync(path.join(chatDir, '.catbox', 'chat.json'))) {
-  writeFileSync(path.join(chatDir, '.catbox', 'chat.json'), `${JSON.stringify({ id: 'media', name: '自媒体', template: 'media' }, null, 2)}\n`);
+  writeFileSync(path.join(chatDir, '.catbox', 'chat.json'), `${JSON.stringify({ id: 'media', name: '哈基杯', template: 'media' }, null, 2)}\n`);
   console.log(`已建对话 ${chatDir}`);
 }
 const profile = path.join(here, 'templates/media/media/config/profile.json');
@@ -75,7 +75,7 @@ try {
   const tree = await (await fetch(`${base}/api/tree`, { signal: AbortSignal.timeout(3000) })).json();
   if (JSON.stringify(tree).includes(JSON.stringify(chatDir).slice(1, -1))) console.log('CatBox 里已有这个对话');
   else {
-    const r = await fetch(`${base}/api/tree/add`, { method: 'POST', headers: { 'X-Catbox': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ parent: '', name: '自媒体', dir: chatDir, id: 'media', template: 'media' }) });
+    const r = await fetch(`${base}/api/tree/add`, { method: 'POST', headers: { 'X-Catbox': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ parent: '', name: '哈基杯', dir: chatDir, id: 'media', template: 'media' }) });
     console.log(r.ok ? '已加进 CatBox 左栏' : `没加进左栏（${r.status}）：在左栏「+ 新对话」选目录 ${chatDir} 即可`);
   }
 } catch { console.log(`CatBox 没在运行：起来后在左栏「+ 新对话」选目录 ${chatDir} 即可`); }

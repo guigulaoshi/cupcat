@@ -164,7 +164,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
     if (url.pathname !== '/tablet') return false;
     const links = tabletLinks(), esc = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'self'" });
-    return res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>自媒体 · 平板</title><link rel="stylesheet" href="/panel.css"></head><body><header><b>自媒体</b><span>Cupcat</span></header><main class="help">${links.length
+    return res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>哈基杯 · 平板</title><link rel="stylesheet" href="/panel.css"></head><body><header><b>哈基杯</b></header><main class="help">${links.length
       ? `<p>平板和这台电脑连同一个 Wi-Fi，在平板的浏览器里打开下面的地址（任选一个，打不开换另一个）：</p>${links.map(link => `<p class="link">${esc(link)}</p>`).join('')}<p>打开以后是同一个面板，显示屏幕上现在的话题，可以开「镜像」。地址里最后那一串是钥匙，别发给别人。</p>`
       : '<p>平板入口没有打开。</p>'}</main></body></html>`);
   };

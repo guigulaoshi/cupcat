@@ -355,7 +355,14 @@ const scripts = { zh: newScript(), en: newScript() };
 const scriptTabs = { zh: 'tab-script', en: 'tab-en', takes: 'tab-takes' };
 let activeScript = 'zh', activeTab = 'zh', scriptSeq = 0;
 const scriptBy = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
-const floatOk = (() => { try { return !!window.CatboxAndroid?.prompterReady?.(); } catch { return false; } })();
+const floatOk = (() => {
+  try {
+    const b = window.CatboxAndroid || window.top?.CatboxAndroid;
+    if (typeof b?.capabilities !== 'function') return false;
+    const c = JSON.parse(b.capabilities() || 'null');
+    return Array.isArray(c?.methods) && c.methods.includes('overlay.show');
+  } catch { return false; }
+})();
 let floating = false;
 const isDirty = s => s.text !== s.savedText;
 const canSave = s => s.loaded && !s.partial && !s.clash && (isDirty(s) || (!s.from && !!s.text.trim()));

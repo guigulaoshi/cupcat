@@ -28,8 +28,11 @@ function render() {
   if (!s) return;
   const stage = $('stage'), nodes = [];
   const text = s.pin?.text || '';
-  if (text) nodes.push(el('div', 'topic', text));
-  else nodes.push(el('div', 'topic idle', '屏幕上现在没有话题'));
+  if (text) {
+    const topic = el('div', 'topic', text);
+    topic.translate = false;
+    nodes.push(topic);
+  } else nodes.push(el('div', 'topic idle', '屏幕上现在没有话题'));
   const note = trouble(s);
   if (note) nodes.push(el('div', 'note', note));
   stage.replaceChildren(...nodes);
@@ -55,6 +58,7 @@ function fit() {
   topic.style.fontSize = `${lo}px`;
 }
 new ResizeObserver(fit).observe($('stage'));
+addEventListener('cupcatlang', fit);
 
 // 镜像是可选的：点一下左右反过来，再点一下恢复。只记在这个浏览器里，下次打开还是上次的选择。
 let mirrored = false;

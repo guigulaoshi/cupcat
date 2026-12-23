@@ -5,7 +5,7 @@
 // extra：别的部分登记的一类文件（直播的人偶图这种按名字认的），由入口那边交进来，不在这里抄一份。
 export const REMOTE = {
   tablet: {
-    get: ['/', '/panel.js', '/panel.css', '/gift.js', '/gift.css', '/api/events'],
+    get: ['/', '/panel.js', '/panel.css', '/lang-en.js', '/lang.js', '/gift.js', '/gift.css', '/api/events'],
     post: ['/api/control'],
   },
   phone: {

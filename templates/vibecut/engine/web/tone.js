@@ -1,4 +1,4 @@
-// Cupcat 剪辑的白色 / 深色：跟其他页面用同一个选择（web/topbar.js）。应用在页面一开始设好 window.__catboxTone，换了颜色调 window.catboxTone；
+// 哈基杯剪辑的白色 / 深色：跟其他页面用同一个选择（web/topbar.js）。应用在页面一开始设好 window.__catboxTone，换了颜色调 window.catboxTone；
 // 手机端和浏览器默认跟随宿主主题或系统 prefers-color-scheme，放在 <head> 里同步跑，不先闪一下另一种颜色。
 // 改名前存的界面设置（快捷键、布局、栏宽，键名以 beeedit 开头）换成 vibecut 开头的新键名，换过就删旧的
 try { for (const k of Object.keys(localStorage)) if (k.startsWith('beeedit')) { const n = `vibecut${k.slice(7)}`; if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k)); localStorage.removeItem(k); } } catch { /* 读不了 localStorage 就算了 */ }

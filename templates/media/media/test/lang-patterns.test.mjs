@@ -36,7 +36,7 @@ test('英文对照表里每个中文只写一次：写两次的后一个悄悄�
   for (const [, k] of text.matchAll(/^\s*('(?:[^'\\]|\\.)+'|"[^"]+")\s*:/gm)) { if (seen.has(k)) dup.push(k); seen.set(k, true); }
   assert.deepEqual(dup, []);
   assert.equal(window.CUPCAT_EN['录像'], 'Recording');
-  assert.equal(window.CUPCAT_EN['自媒体 · 剪辑'], 'Media · Edit');
+  assert.equal(window.CUPCAT_EN['哈基杯 · 剪辑'], 'CupCat · Edit');
 });
 
 test('lang.js 换字：句式里抓到的部分带 $& $\' 这类（评论、礼物名），原样留着，不被当成替换符', async () => {

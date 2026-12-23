@@ -264,6 +264,8 @@ const applyRecorderTone = mode => {
 { const asked = embedQuery.get('tone'); if (asked === 'dark' || asked === 'light') store('recorder-tone', asked); let mode = ''; try { mode = localStorage.getItem('recorder-tone') || ''; } catch {} if (mode) applyRecorderTone(mode); }
 let recorderReady = false;
 window.addEventListener('message', e => {
+  if (e.source !== window.parent) return;
+  if (embedParent && e.origin !== embedParent && e.origin !== location.origin) return;
   if (e.data?.catbox === 'tone') applyRecorderTone(e.data.tone);
   if (e.data?.catbox === 'lang' && (e.data.lang === 'en' || e.data.lang === 'zh')) {
     lang = e.data.lang;

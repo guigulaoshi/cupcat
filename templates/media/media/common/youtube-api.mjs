@@ -126,7 +126,7 @@ export function createYoutubeApi({ dir, redirect = 'http://127.0.0.1:4319/api/yo
   // 本机入口的几个地址：/api/youtube/auth 跳到谷歌授权页；/api/youtube/callback 谷歌跳回来；/api/youtube/status 授权了没有
   async function handle({ req, res, url, send }) {
     if (req.method !== 'GET' || !url.pathname.startsWith('/api/youtube/')) return false;
-    const page = (status, text) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8"><title>自媒体 · YouTube</title><body style="font:20px -apple-system,sans-serif;padding:48px">${text}</body>`); return true; };
+    const page = (status, text) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(`<!doctype html><meta charset="utf-8"><title>哈基杯 · YouTube</title><body style="font:20px -apple-system,sans-serif;padding:48px">${text}</body>`); return true; };
     if (url.pathname === '/api/youtube/status') { send(200, await status()); return true; }
     if (url.pathname === '/api/youtube/auth') {
       if (platformMode) { res.writeHead(302, { Location: catboxSettingsUrl(), 'Cache-Control': 'no-store' }); res.end(); return true; }

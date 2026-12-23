@@ -1,6 +1,6 @@
 // 后台的「文件」：这台电脑上为剪辑、直播下载的工具和模型、缓存、视频项目和自媒体自己的数据，各占多少地方。
 // 只读、只统计，不删不改。清单在下面写死（在哪、叫什么、干什么用的）；没有的不列。
-// 五个标签：剪辑工具、其他工具、缓存（删了也没事，下次自动再生成）、视频数据（每支视频一行）、自媒体数据。
+// 五个标签：剪辑工具、其他工具、缓存（删了也没事，下次自动再生成）、视频数据（每支视频一行）、哈基杯数据。
 // 数大小要走一遍目录，所以事先数好存在运行目录的 tools-cache.json；服务一起来在后台数一遍，之后每 6 小时数一遍；打开设置直接给存好的，点「重新数」才当场数。
 import { readdir, realpath, stat, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -35,9 +35,9 @@ const mtime = p => stat(p).then(s => Math.round(s.mtimeMs), () => 0);
 const list = p => readdir(p).then(n => n.filter(x => !x.startsWith('.')), () => []);
 
 // 回 { sides, groups: [{ side, name, items: [{ name, use, path, size, at, keep? }] }] }；sides 五个都在，没东西的标签也列（大小 0）
-export const SIDES = ['剪辑工具', '其他工具', '缓存', '视频数据', '自媒体数据'];
+export const SIDES = ['剪辑工具', '其他工具', '缓存', '视频数据', '哈基杯数据'];
 const VIBECUT_MODELS = fileURLToPath(new URL('../../../vibecut/engine/models.json', import.meta.url)), VIBECUT_PLUGINS = fileURLToPath(new URL('../../../vibecut/engine/plugins/', import.meta.url));
-const KINDS = ['模型', '命令行工具', '程序', '剪辑', '自媒体', '视频项目', '原本', '直播', '设置', '密钥', '素材', '没在用'];
+const KINDS = ['模型', '命令行工具', '程序', '剪辑', '哈基杯', '视频项目', '原本', '直播', '设置', '密钥', '素材', '没在用'];
 // catbox：CatBox 总目录（'' 表示不在 CatBox）；剪辑的工具和模型在 CatBox 里放总目录 tools/<名>/，不在放 repo 的旧目录（规则见 vibecut 的 tool-dirs.mjs）
 export async function scanTools({ repo, skill, runtime, recordDir, liveModel, obsDir = h('Movies'), db, secrets = secretsDir(), catbox = catboxRoot() }) {
   const groups = [];
@@ -79,18 +79,18 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
   // —— 缓存：删了也没事，下次用到自动再生成，只是慢一点 ——
   await add('缓存', '剪辑', '剪辑缓存', '剪辑预览、抽帧', L('ai-cut/cache'));
   await add('缓存', '剪辑', '剪辑缩略图', '剪辑页左栏', R('edit-thumbs'));
-  await add('缓存', '自媒体', '直播现场', '最近的评论、发言、礼物，重启后接着显示', R('studio-session.json'));
-  await add('缓存', '自媒体', '视频封面', '平台封面代取', R('covers'));
-  await add('缓存', '自媒体', '朗读', '朗读的语音', R('tts'));
-  await add('缓存', '自媒体', '字形', '直播字幕雨的字', R('glyphs'));
-  await add('缓存', '自媒体', '占用空间', '这一页数好的大小', R('tools-cache.json'));
+  await add('缓存', '哈基杯', '直播现场', '最近的评论、发言、礼物，重启后接着显示', R('studio-session.json'));
+  await add('缓存', '哈基杯', '视频封面', '平台封面代取', R('covers'));
+  await add('缓存', '哈基杯', '朗读', '朗读的语音', R('tts'));
+  await add('缓存', '哈基杯', '字形', '直播字幕雨的字', R('glyphs'));
+  await add('缓存', '哈基杯', '占用空间', '这一页数好的大小', R('tools-cache.json'));
   // 应用里网页的数据（CatBox 应用的 Partitions/logins）：登录只是 Cookie 和网页存的那点；大头是网页缓存，删了再打开网页会自己重下
   {
     const part = app('CatBox/Partitions/logins'), WEB_CACHE = ['Cache', 'Code Cache', 'GPUCache', 'DawnWebGPUCache', 'DawnGraphiteCache', 'Service Worker', 'Shared Dictionary'];
     let cache = 0, login = 0, at = 0;
     for (const n of await list(part)) { const n2 = await sizeOf(path.join(part, n)); if (WEB_CACHE.includes(n)) cache += n2; else login += n2; at = Math.max(at, await mtime(path.join(part, n))); }
-    if (cache) push('缓存', '自媒体', { name: '应用里的网页缓存', use: '平台网页的图片、脚本', path: part, size: cache, at });
-    if (login) push('自媒体数据', '密钥', { name: '平台登录', use: '应用里各平台的登录（Cookie 和网页存的数据）', keep: '只在本机', path: part, size: login, at });
+    if (cache) push('缓存', '哈基杯', { name: '应用里的网页缓存', use: '平台网页的图片、脚本', path: part, size: cache, at });
+    if (login) push('哈基杯数据', '密钥', { name: '平台登录', use: '应用里各平台的登录（Cookie 和网页存的数据）', keep: '只在本机', path: part, size: login, at });
   }
 
   // —— 视频数据：videos/ 下每支视频一行（原片、工程、成片、草稿），直播录像也在这一栏；各项目 project/.cache 是剪辑中间渲染，算缓存 ——
@@ -124,11 +124,11 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
     if (cache) push('缓存', '剪辑', { name: '剪辑渲染缓存', use: '各项目 project/.cache', path: root, size: cache, at: cacheAt });
   }
 
-  // —— 自媒体数据：应用读写的文件；keep 是这份东西还有哪里有（数据库、Drive、Git，或者只在本机） ——
-  const dep = (kind, name, use, keep, p) => add('自媒体数据', kind, name, use, p, keep);
+  // —— 哈基杯数据：应用读写的文件；keep 是这份东西还有哪里有（数据库、Drive、Git，或者只在本机） ——
+  const dep = (kind, name, use, keep, p) => add('哈基杯数据', kind, name, use, p, keep);
   if (db) {
     let size = 0; for (const x of ['', '-wal', '-shm']) size += await sizeOf(`${db}${x}`);
-    if (size) push('自媒体数据', '原本', { name: '自媒体数据库', use: '视频、读数、对照表、评论私信、直播、发布和备份记录、新开的项目、设置', keep: '随 CatBox 每小时快照', path: db, size, at: await mtime(db) });
+    if (size) push('哈基杯数据', '原本', { name: '哈基杯数据库', use: '视频、读数、对照表、评论私信、直播、发布和备份记录、新开的项目、设置', keep: '随 CatBox 每小时快照', path: db, size, at: await mtime(db) });
   }
   if (recordDir) await add('视频数据', '直播', '直播录像', '自媒体录的直播', recordDir, '只在本机');
   const obs = [];
@@ -145,7 +145,7 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
   await dep('密钥', '手机钥匙和证书', '', '只在本机', S('phone-key'));
   await dep('密钥', 'Agent 操作网页的口令', '', '每次开 CatBox 应用重写', app('CatBox/chats/media/control.json'));
   // 直播特效的固定素材（背景、场景、纸偶、平台标志、滤镜格子图）在仓库 assets/ 里，是代码的一部分，不列。DJ 台的图用过就删，只留正在屏上的
-  await add('缓存', '自媒体', 'DJ 台的图', '正在屏上的那一张，换下、撤下就删', R('dj'));
+  await add('缓存', '哈基杯', 'DJ 台的图', '正在屏上的那一张，换下、撤下就删', R('dj'));
 
   for (const g of groups) g.items.sort((a, b) => b.size - a.size);
   return groups.sort((a, b) => SIDES.indexOf(a.side) - SIDES.indexOf(b.side) || KINDS.indexOf(a.name) - KINDS.indexOf(b.name));

@@ -13,12 +13,13 @@
   const docUrl = rel => `/edit/materials/doc?${new URLSearchParams({ ...project, path: rel })}`;
 
   // —— Markdown：先整段转义，再认标题、列表、表格、代码块、引用和行内的粗体、代码、链接 ——
-  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const safeHref = u => esc(u.replace(/&amp;/g, '&'));
   // 文档里的图（![说明](相对路径)）按文档所在目录找，从项目里取；跳不出项目
   let base = '';
   const under = rel => { const out = []; for (const p of `${base}/${rel}`.split('/')) { if (p === '..') { if (!out.pop()) return ''; } else if (p && p !== '.') out.push(p); } return out.join('/'); };
   const img = (alt, src) => {
-    if (/^https?:\/\//.test(src)) return `<a href="${src}" target="_blank" rel="noopener">${alt || src}</a>`;
+    if (/^https?:\/\//.test(src)) return `<a href="${safeHref(src)}" target="_blank" rel="noopener">${alt || src}</a>`;
     const rel = under(src.replace(/&amp;/g, '&'));
     return rel ? `<img class="mat-img" src="${esc(files('raw', rel))}" alt="${alt}" data-path="${esc(rel)}" loading="lazy">` : alt;
   };
@@ -28,8 +29,8 @@
     let out = esc(s.replaceAll('\u0000', ''))
     .replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`))
     .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => hold(img(alt, src)))
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, href) => hold(`<a href="${href}" target="_blank" rel="noopener">${text}</a>`))
-    .replace(/(^|[\s(（])(https?:\/\/[^\s<)），。、；：！？》】」』“”‘’]+)/g, (_, lead, href) => lead + hold(`<a href="${href}" target="_blank" rel="noopener">${href}</a>`))
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, href) => hold(`<a href="${safeHref(href)}" target="_blank" rel="noopener">${text}</a>`))
+    .replace(/(^|[\s(（])(https?:\/\/[^\s<)），。、；：！？》】」』“”‘’]+)/g, (_, lead, href) => lead + hold(`<a href="${safeHref(href)}" target="_blank" rel="noopener">${href}</a>`))
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
     while (/\u0000\d+\u0000/.test(out)) out = out.replace(/\u0000(\d+)\u0000/g, (_, n) => held[n]);
     return out;
@@ -142,7 +143,7 @@
         const where = el('span', 'mat-where', l.url ? l.url.replace(/^https?:\/\//, '') : l.where); where.translate = false;
         card.append(name, where);
         if (l.when) { const w = el('span', 'mat-when', l.when); w.translate = false; card.append(w); }
-        if (l.url) card.onclick = () => window.open(l.url, '_blank', 'noopener');
+        if (l.url) card.onclick = () => { if (/^https?:\/\//i.test(l.url)) window.open(l.url, '_blank', 'noopener'); };
         else if (l.kind === 'doc') card.onclick = () => openDoc(l.path, l.name);
         else if (l.kind === 'image') card.onclick = () => zoom([{ path: l.path, name: l.name }], 0);
         else if (l.path) card.onclick = () => window.open(files('raw', l.path), '_blank', 'noopener');

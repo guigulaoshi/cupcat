@@ -15,7 +15,7 @@ header { flex: none; display: flex; align-items: baseline; gap: 8px; padding: 14
 header b { font-family: var(--display); font-size: 17px; font-weight: 900; letter-spacing: .06em; color: var(--honey); }
 header span { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
 /* 镜像：可选。打开后话题区整块左右反过来，给从手机前置镜头画面里看的人用。 */
-#mirror { margin-left: auto; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--faint); font: inherit; font-size: 12px; cursor: pointer; }
+#mirror { margin-left: auto; white-space: nowrap; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--faint); font: inherit; font-size: 12px; cursor: pointer; }
 #mirror[aria-pressed="true"] { border-color: var(--honey); color: var(--honey); }
 body.mirrored #mid { transform: scaleX(-1); }
 
