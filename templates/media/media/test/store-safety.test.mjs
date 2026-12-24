@@ -134,3 +134,23 @@ test('读库时写库的进程正锁着：等它放开再读到真的值，不�
     assert.deepEqual(JSON.parse(out.split('\n')[1]), { v: 1 }, '等锁放开读到存的值');
   } finally { reader?.kill(); holder.kill(); await holderGone; }
 });
+
+test('并发向同一个库连发多次写：按调用顺序串行落盘，先发的慢写不会反超覆盖后发的新值', async t => {
+  const dir = await tmp(t), db = path.join(dir, 'a.sqlite3'), slow = path.join(dir, 'slow.py');
+  const began = path.join(dir, 'began'), go = path.join(dir, 'go'), secondRan = path.join(dir, 'second-ran');
+  const realScript = path.join(MEDIA, '..', 'crawl', 'scripts', 'interaction_store.py');
+  // 确定性门控（零 sleep 竞态）：第一次写库脚本启动后落 began 标记并阻塞等 go 文件出现才继续写库
+  await writeFile(slow, `import os, subprocess, sys, time\nopen(${JSON.stringify(began)}, 'w').close()\nwhile not os.path.exists(${JSON.stringify(go)}):\n  time.sleep(0.01)\nsys.exit(subprocess.call([sys.executable, ${JSON.stringify(realScript)}, *sys.argv[1:]]))\n`);
+  const fast = path.join(dir, 'fast.py');
+  await writeFile(fast, `import subprocess, sys\nopen(${JSON.stringify(secondRan)}, 'w').close()\nsys.exit(subprocess.call([sys.executable, ${JSON.stringify(realScript)}, *sys.argv[1:]]))\n`);
+  const first = ingest([stateRecord('settings', 'order', { v: 'old' })], { db, script: slow });
+  await until(() => existsSync(began), '第一次写库脚本已启动并阻塞');
+  const second = ingest([stateRecord('settings', 'order', { v: 'new' })], { db, script: fast });
+  // 确认第二次写库在第一次未放行前没有抢跑启动
+  await new Promise(r => setImmediate(r));
+  assert.equal(existsSync(secondRan), false, '第一次未写完前第二次应排队等待');
+  await writeFile(go, '1');
+  await Promise.all([first, second]);
+  assert.equal(existsSync(secondRan), true, '第二次写库已执行');
+  assert.deepEqual(readState({ db, namespace: 'settings', key: 'order' }), { v: 'new' }, '后发的新值一定在先发的慢写之后落盘');
+});

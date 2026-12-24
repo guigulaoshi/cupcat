@@ -93,6 +93,8 @@ window.CUPCAT_EN = {
   '备份': 'Backup',
   '数据库和资料': 'Database and notes',
   '随 CatBox 每小时快照': 'In CatBox hourly snapshots',
+  '视频已云端备份，其余随快照': 'Videos backed up in cloud, the rest in snapshots',
+  '视频只在本机，其余随快照': 'Videos local only, the rest in snapshots',
   '原片在 Photos，其余随快照': 'Originals in Photos, the rest in snapshots',
   '原片只在本机，其余随快照': 'Originals only on this Mac, the rest in snapshots',
   '随 CatBox 每小时快照备份': 'Backed up in CatBox hourly snapshots',

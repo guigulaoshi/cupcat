@@ -189,6 +189,7 @@ function applyTone(t) {
   s.colorScheme = t;
 }
 window.addEventListener('message', e => {
+  if (window.parent !== window && e.source !== window.parent) return;
   if (e.data?.catbox === 'tone' && (e.data.tone === 'dark' || e.data.tone === 'light')) applyTone(e.data.tone);
   const l = e.data?.catbox === 'lang' && e.data.lang;
   if (l === 'en' || l === 'zh') {
@@ -567,7 +568,7 @@ const framed = window !== window.top;
 let waited = !framed;   // 套在外壳里：先等外壳说露没露出来，一秒半还没说（老外壳）再自己判断
 const judge = () => { if (shell === null && !waited) return; setShown((shell ?? true) && onScreen && !document.hidden); };
 if (framed) setTimeout(() => { waited = true; judge(); }, 1500);
-window.addEventListener('message', e => { if (e.data?.catbox === 'shown') { shell = !!e.data.on; judge(); } });
+window.addEventListener('message', e => { if (window.parent !== window && e.source !== window.parent) return; if (e.data?.catbox === 'shown') { shell = !!e.data.on; judge(); } });
 if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen = es.some(e => e.isIntersecting); judge(); }).observe(document.body);
 else judge();
 document.addEventListener('visibilitychange', judge);

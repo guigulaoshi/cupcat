@@ -38,7 +38,7 @@ test('文件清单：剪辑工具、其他工具、缓存、视频数据（每�
   groups = await scanTools({ ...opts, db });
   const sides = [...new Set(groups.map(g => g.side))];
   assert.deepEqual(sides.filter(x => x !== '剪辑工具'), ['其他工具', '缓存', '视频数据', '哈基杯数据']);
-  assert.deepEqual(find(groups, '视频数据', '视频项目').map(i => [i.name, i.size, i.use, i.keep]), [['甲', 4100, '原片、工程', '原片在 Photos，其余随快照'], ['乙', 600, '草稿', '原片只在本机，其余随快照']]);
+  assert.deepEqual(find(groups, '视频数据', '视频项目').map(i => [i.name, i.size, i.use, i.keep]), [['甲', 4100, '原片、工程', '视频已云端备份，其余随快照'], ['乙', 600, '草稿', '视频只在本机，其余随快照']]);
   assert.deepEqual(find(groups, '缓存', '剪辑').map(i => [i.name, i.size]), [['剪辑缓存', 3000], ['剪辑渲染缓存', 2000]]);
   // 剪辑插件的模型：上面登记过的（DeepFilterNet3 整个目录）不重复列，没登记的照 models.json 补上、写明哪个插件用
   assert.deepEqual(find(groups, '剪辑工具', '模型').filter(i => i.path.startsWith(repo)).map(i => [i.name, i.use, i.size]).sort(), [['DeepFilterNet3', '口播降噪（平常用这个）', 800], ['Demucs htdemucs', '剪辑「人声分离」', 1000]]);

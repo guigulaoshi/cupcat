@@ -35,9 +35,10 @@ async function readTree(id) {
   if (!chats || !inside(rootDir, await realpath(chats))) throw new Error('视频项目不在猫窝管理的对话目录内，无法整组移动归档');
   const dirs = new Set();
   for (const node of entries) {
+    if (node.missing) throw new Error(`「${node.name}」的目录不存在，收摊已停止`);
     const dir = await realpath(node.dir);
     const hidden = node !== root && path.relative(rootDir, dir).split(path.sep).some(part => part.startsWith('.') || skipped.has(part));
-    if (node.missing || dirs.has(dir) || (node !== root && !inside(dir, rootDir)) || hidden) {
+    if (dirs.has(dir) || (node !== root && !inside(dir, rootDir)) || hidden) {
       throw new Error(`「${node.name}」的目录不在这组视频对话的独立目录内`);
     }
     dirs.add(dir);

@@ -210,29 +210,28 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     const ahead = allItems.filter(x => x.scheduled).sort((a, b) => (a.when || Infinity) - (b.when || Infinity));
     const out = [...allItems.filter(x => !x.scheduled && !x.pub), ...ahead, ...allItems.filter(x => x.pub).sort((a, b) => b.at - a.at)];
     const nextDue = ahead.map(x => x.when).filter(when => when > clock);
-    if (gen === wholeGen) whole = { until: Math.min(clock + 30000, ...nextDue), dbStamp, list: out };
-    const iso = t => (t ? new Date(t).toISOString() : null);
-    const summaries = local.map(x => {
-      const { status, when, titles } = x.state;
-      return { name: x.key, title: titles[0] || null, status: status === 'draft' ? 'editing' : status, local: !!x.local,
-        scheduled_at: status === 'scheduled' ? iso(when) : null, created_at: (rows.get(x.key) || unmatched.get(x.key))?.[0]?.recorded_at || null };
-    });
-    void syncProjects(summaries);
+    if (gen === wholeGen) {
+      whole = { until: Math.min(clock + 30000, ...nextDue), dbStamp, list: out };
+      const iso = t => (t ? new Date(t).toISOString() : null);
+      const summaries = local.map(x => {
+        const { status, when, titles } = x.state;
+        return { name: x.key, title: titles[0] || null, status: status === 'draft' ? 'editing' : status, local: !!x.local,
+          scheduled_at: status === 'scheduled' ? iso(when) : null, created_at: (rows.get(x.key) || unmatched.get(x.key))?.[0]?.recorded_at || null };
+      });
+      syncProjects(summaries);
+    }
     return out;
   }
-  // 只写有变化的行；写不进去下次再写
+  // 只写有变化的行；直接同步排入 db.mjs 按库串行写队列，不经过额外微任务延迟；写不进去下次再写
   const synced = new Map();
-  let syncLine = Promise.resolve();
   function syncProjects(rows) {
     if (!db) return;
-    syncLine = syncLine.then(async () => {
-      const changed = rows.filter(r => synced.get(r.name) !== JSON.stringify(r));
-      if (!changed.length) return;
-      try {
-        await ingest(changed.map(r => ({ record_type: 'project', ...r })), { db });
-        for (const r of changed) synced.set(r.name, JSON.stringify(r));
-      } catch { /* 下次再写 */ }
-    });
+    const changed = rows.filter(r => synced.get(r.name) !== JSON.stringify(r));
+    if (!changed.length) return;
+    const snap = changed.map(r => [r.name, JSON.stringify(r)]);
+    void ingest(changed.map(r => ({ record_type: 'project', ...r })), { db })
+      .then(() => { for (const [k, v] of snap) synced.set(k, v); })
+      .catch(() => { /* 下次再写 */ });
   }
   // 左栏的一页：从第 offset 条起给 limit 条，next 是下一页从哪儿起，没有了是 null。有没有本地小图只给这一页的看。
   async function page(offset = 0, limit = PAGE) {

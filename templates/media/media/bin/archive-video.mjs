@@ -72,9 +72,8 @@ process.env.CATBOX_CONNECTIONS ||= '1';
 const { ingest, readVideoRecords } = await import('../common/db.mjs');
 const { createDrive } = await import('../common/google-drive.mjs');
 const { findMainRoot, projectKeyFromDir, secretsFor } = await import('../common/paths.mjs');
-const { publicationIndex, publicationManifest, publicationState, videoProjects } = await import('../common/video-publication.mjs');
 const { ALBUM, createPhotos } = await import('../manage/google-photos.mjs');
-const { photosRecord, toPhotos } = await import('../manage/video-backup.mjs');
+const { DRIVE_VIDEOS, driveRecord, photosRecord, toDrive, toPhotos } = await import('../manage/video-backup.mjs');
 
 async function plan(dir) {
   let chat = {};
@@ -83,29 +82,22 @@ async function plan(dir) {
   await checkDrafts(dir, project);
   const videos = await inventory(dir);
   const under = (f, top) => f.rel.split('/')[0] === top;
-  // 发出去了：和左栏、剪辑清单同一套判定，该发的平台都公开了才算；还有没到点的、没发的，成片照样备份（改期、补发还要用）
   const real = p => { try { return realpathSync(p); } catch { return path.resolve(p); } };
   const videosRoot = path.join(real(findMainRoot()), 'videos'), key = projectKeyFromDir(videosRoot, real(dir));
-  const aliases = [...new Set([project, chat.name, path.basename(dir)].filter(Boolean))];
-  let pubRows;
-  if (key) {
-    const all = await videoProjects(videosRoot), { rows, unmatched } = publicationIndex(all, readVideoRecords({ kind: 'publish' }));
-    // 按显示名记的旧记录：别的视频也叫这个名字的不认
-    const mine = aliases.filter(a => !all.some(p => p.name === a || (p.key !== key && p.chatName === a)));
-    pubRows = [...(rows.get(key) || []), ...mine.flatMap(a => unmatched.get(a) || [])];
-  } else pubRows = readVideoRecords({ projects: aliases, kind: 'publish' });
-  pubRows.sort((a, b) => a.recorded_at.localeCompare(b.recorded_at) || a.id - b.id);
-  const published = publicationState(pubRows, await publicationManifest(dir)).status === 'published';
-  // 能直接删的只有确定能重新做的和已经发出去的；放在别处的认不准，当原片传
+  // 备份分工：只有 final/ 里的成片传 Google Photos 相册「网红」；草稿和插件产物直接删；其余录屏、原片和剪辑素材一律传 Google Drive。
   const remake = f => under(f, 'drafts') || /^project\/(?:.*\/)?[^/]+\.made\//.test(f.rel);
-  const send = videos.filter(f => !remake(f) && !(under(f, 'final') && published));
+  const sendPhotos = videos.filter(f => under(f, 'final'));
+  const sendDrive = videos.filter(f => !remake(f) && !under(f, 'final'));
 
-  return { dir, project, key, published, videos, send };
+  return { dir, project, key, videos, sendPhotos, sendDrive };
 }
 
-function describe({ project, videos, send, published }) {
-  console.log(`「${project}」：${videos.length} 个视频 ${mb(videos.reduce((n, f) => n + f.size, 0))}；传 Photos ${send.length} 个${published ? '（成片已经发出去，不另备）' : ''}，核验完全部删掉`);
-  for (const f of videos) console.log(`  ${send.includes(f) ? '传 Photos 再删' : '直接删（能重新做或已发出去）'} ${f.rel}（${mb(f.size)}）`);
+function describe({ project, videos, sendPhotos, sendDrive }) {
+  console.log(`「${project}」：${videos.length} 个视频 ${mb(videos.reduce((n, f) => n + f.size, 0))}；成片传 Photos ${sendPhotos.length} 个，素材传 Drive ${sendDrive.length} 个，核验完全部删掉`);
+  for (const f of videos) {
+    const how = sendPhotos.includes(f) ? '传 Photos 再删' : sendDrive.includes(f) ? '传 Drive 再删' : '直接删（草稿或插件产物）';
+    console.log(`  ${how} ${f.rel}（${mb(f.size)}）`);
+  }
 }
 
 async function run() {
@@ -118,25 +110,44 @@ async function run() {
   for (const p of plans) describe(p);
   if (dry) return;
   if (!batch && !plans[0].videos.length) { console.log('本地没有视频文件，什么都不做'); return; }
-  if (plans.some(p => p.send.length)) {
+  const needPhotos = plans.some(p => p.sendPhotos.length), needDrive = plans.some(p => p.sendDrive.length);
+  if (needPhotos || needDrive) {
     const drive = createDrive({ dir: secretsFor('youtube-client.json', 'drive-token.json') });
     const status = await drive.status().catch(() => ({}));
-    if (!status.photos) blocked('Photos 没授权：到 CatBox「设置 › 连接」授权 Google');
-    const photos = createPhotos({ access: drive.access });
-    for (const { project, key, send } of plans) {
-      if (!send.length) continue;
-      const records = readVideoRecords({ project: key || project, kind: 'backup' });
-      for (const f of send) {
-        let saved;
+    if (needPhotos && !status.photos) blocked('Photos 没授权：到 CatBox「设置 › 连接」授权 Google');
+    if (needDrive && !status.authorized) blocked('Drive 没授权：到 CatBox「设置 › 连接」授权 Google');
+    const photos = needPhotos ? createPhotos({ access: drive.access }) : null;
+    for (const { project, key, sendPhotos, sendDrive } of plans) {
+      if (sendPhotos.length) {
+        const records = readVideoRecords({ project: key || project, kind: 'backup' });
+        for (const f of sendPhotos) {
+          let saved;
+          try {
+            saved = await toPhotos({ photos, file: f.file, album: ALBUM, name: `${project}-${f.rel.replaceAll('/', '-')}`, note: `${key || project} ${f.rel}`, records, log: console.log });
+          } catch (e) { blocked(`「${project}」${f.rel} 备份到 Photos 失败：${e.message}`); }
+          await ingest([photosRecord(key || project, '归档时自动备份成片', saved)]);
+          if (saved.status !== 'verified') blocked(`「${project}」${f.rel} 还没核验完，稍后可重试，传过的不会重传`);
+        }
+      }
+      if (sendDrive.length) {
+        const folderParts = [...DRIVE_VIDEOS, ...(key ? key.split('/') : [project])];
+        let parentId, existing;
         try {
-          saved = await toPhotos({ photos, file: f.file, album: ALBUM, name: `${project}-${f.rel.replaceAll('/', '-')}`, note: `${key || project} ${f.rel}`, records, log: console.log });
-        } catch (e) { blocked(`「${project}」${f.rel} 备份失败：${e.message}`); }
-        await ingest([photosRecord(key || project, '归档时自动备份', saved)]);
-        if (saved.status !== 'verified') blocked(`「${project}」${f.rel} 还没核验完，稍后可重试，传过的不会重传`);
+          parentId = await drive.folder(folderParts, { deep: true });
+          existing = await drive.files(parentId);
+        } catch (e) { blocked(`「${project}」打开 Google Drive 目录失败：${e.message}`); }
+        for (const f of sendDrive) {
+          let saved;
+          try {
+            saved = await toDrive({ drive, file: f.file, folder: folderParts, name: f.rel.replaceAll('/', '-'), parentId, existing, log: console.log });
+          } catch (e) { blocked(`「${project}」${f.rel} 备份到 Drive 失败：${e.message}`); }
+          await ingest([driveRecord(key || project, '归档时自动备份素材', saved)]);
+          if (saved.status !== 'verified') blocked(`「${project}」${f.rel} Drive 核验未通过，稍后可重试`);
+        }
       }
     }
   }
-  // 上传期间有目录、文件、发布状态或草稿变化时，整批留在本地。
+  // 上传期间有目录、文件或草稿变化时，整批留在本地。
   for (const p of plans) {
     const current = await plan(p.dir);
     if (JSON.stringify(current) !== JSON.stringify(p)) blocked(`「${p.project}」在备份期间发生变化，请重试`);
@@ -148,7 +159,7 @@ async function run() {
   for (const p of plans) await clean(p);
 }
 
-async function clean({ dir, project, key, videos, send }) {
+async function clean({ dir, project, key, videos, sendPhotos, sendDrive }) {
   const isChild = p => p !== dir && isChat(p);
   // 都核验完：删本地的视频文件，再删缓存和空目录
   let freed = 0;
@@ -165,9 +176,9 @@ async function clean({ dir, project, key, videos, send }) {
     for (const n of await optionalRead(p)) { const q = path.join(p, n); if ((await lstat(q)).isDirectory() && !isChild(q) && !(n.startsWith('.') && !CACHE.has(n))) { await prune(q); await rmdir(q).catch(() => {}); } }
   }
   await prune(dir);
-  await ingest([{ record_type: 'video_record', project: key || project, kind: 'cleanup', target: 'local', status: 'deleted', message: `归档后删本地视频：${videos.length} 个 ${mb(freed)}，其余留着`, data: { dir, removed: videos.map(f => ({ path: f.rel, size: f.size, photos: send.includes(f) })) } }]);
-  console.log(`删好了：${videos.length} 个视频，腾出 ${mb(freed)}${send.length ? `；传过的在 Google Photos 相册「${ALBUM}」` : ''}`);
-
+  await ingest([{ record_type: 'video_record', project: key || project, kind: 'cleanup', target: 'local', status: 'deleted', message: `归档后删本地视频：${videos.length} 个 ${mb(freed)}，其余留着`, data: { dir, removed: videos.map(f => ({ path: f.rel, size: f.size, photos: sendPhotos.includes(f), drive: sendDrive.includes(f) })) } }]);
+  const where = [sendPhotos.length ? `成片在 Google Photos 相册「${ALBUM}」` : '', sendDrive.length ? `素材在 Google Drive「${DRIVE_VIDEOS.join('/')}」` : ''].filter(Boolean).join('，');
+  console.log(`删好了：${videos.length} 个视频，腾出 ${mb(freed)}${where ? `；${where}` : ''}`);
 }
 
 try { await run(); } catch (e) {

@@ -366,7 +366,19 @@ test('剪辑：点素材弹出来看（视频、音频带播放条不自己放�
   const p = sample();
   p.media.m4 = { name: '图', url: 'file:///test/d.png', duration: 0, video: true, audio: false, width: 1080, height: 1440 };
   await ed.open(p);
-  const shown = () => ed.run(`(() => { const d = document.querySelector('dialog#viewer[open]'); if (!d) return null; const el = d.querySelector('.viewer-body > *'); return [el.tagName.toLowerCase(), decodeURIComponent(el.getAttribute('src')).replace(/^.*path=/, ''), d.querySelector('h2').textContent, !!el.autoplay]; })()`);
+  // 假路径 /test/a.mp4 会在打开后异步 404 触发 video error 换成 <p> 提示：在 showModal 同步瞬间记下初始媒体元素，消除与 404 的竞态
+  await ed.run(`(() => {
+    window.__viewerSnap = null;
+    const orig = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () {
+      if (this.id === 'viewer') {
+        const el = this.querySelector('.viewer-body > *');
+        window.__viewerSnap = el ? [el.tagName.toLowerCase(), decodeURIComponent(el.getAttribute('src') || '').replace(/^.*path=/, ''), this.querySelector('h2')?.textContent || '', !!el.autoplay] : null;
+      }
+      return orig.apply(this, arguments);
+    };
+  })()`);
+  const shown = () => ed.run(`(() => { const d = document.querySelector('dialog#viewer[open]'); return d ? window.__viewerSnap : null; })()`);
   await ed.clickOn('[data-media="m1"]');
   assert.deepEqual(await shown(), ['video', '/test/a.mp4', '口播', false]);
   await ed.clickOn('#viewer .viewer-close');

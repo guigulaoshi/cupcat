@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 视频原片传 Google Photos，走官方接口（google-photos.mjs；授权在 CatBox「设置 › 连接」，独立运行时用钥匙目录里的谷歌凭据）。做法见 templates/media/skills/backup/SKILL.md。
+// 视频成片传 Google Photos、原片/录屏传 Google Drive，走官方接口（授权在 CatBox「设置 › 连接」，独立运行时用钥匙目录里的谷歌凭据）。做法见 templates/media/skills/backup/SKILL.md。
 // 工程、文稿、图片和自媒体数据库随 CatBox 每小时快照走，不在这里传。
 //   node bin/backup.mjs status
 //       授权了没有（Drive、Photos 各一项）

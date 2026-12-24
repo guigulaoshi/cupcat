@@ -49,11 +49,11 @@ export function toRecords(stats, at = Date.now(), { account = DEFAULT_ACCOUNT } 
   return out;
 }
 
-// 写进库：经 interaction_store.py 的 CLI（一个事务）。python 到时间还没写完（库被别的进程一直锁着、卡住了）就掐掉、算没写成：事务会整个回滚，调用方照没写成处理。
-// later / cancel：到时间掐掉用的定时（测试换成手动放行的，不真等）
-export function ingest(records, { db = storeDb(), python = 'python3', script = STORE_SCRIPT, timeout = 60000, later = setTimeout, cancel = clearTimeout } = {}) {
+// 同一个库文件在本进程内串行写入：既防止先发的旧快照慢一步反超覆盖新值，也避免多进程并发写触发锁冲突
+const ingestQueue = new Map();
+
+function runIngest(records, { db, python, script, timeout, later, cancel }) {
   return new Promise((resolve, reject) => {
-    if (!records.length) return resolve({ total: 0 });
     const lost = records.filter(r => r?.record_type === 'state' && unread.has(stateKey(db, r.namespace, r.key)));
     if (lost.length) return reject(new Error(`「${lost.map(r => `${r.namespace}/${r.key}`).join('、')}」上次没从数据库读出来，这次不写：手里的是默认值，写进去会盖掉库里原来的。数据库读得出来以后重启服务`));
     const job = spawn(python, [script, '--db', db, 'ingest', '--input', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
@@ -70,6 +70,20 @@ export function ingest(records, { db = storeDb(), python = 'python3', script = S
     job.stdin.on('error', () => { /* python 先退了：结果看退出码 */ });
     job.stdin.end(records.map(r => JSON.stringify(r, whole)).join('\n') + '\n');
   });
+}
+
+// 写进库：经 interaction_store.py 的 CLI（一个事务）。python 到时间还没写完（库被别的进程一直锁着、卡住了）就掐掉、算没写成：事务会整个回滚，调用方照没写成处理。
+// later / cancel：到时间掐掉用的定时（测试换成手动放行的，不真等）
+export function ingest(records, { db = storeDb(), python = 'python3', script = STORE_SCRIPT, timeout = 60000, later = setTimeout, cancel = clearTimeout } = {}) {
+  if (!records.length) return Promise.resolve({ total: 0 });
+  const opts = { db, python, script, timeout, later, cancel };
+  const key = path.resolve(db);
+  const prev = ingestQueue.get(key);
+  const next = prev ? prev.then(() => runIngest(records, opts), () => runIngest(records, opts)) : runIngest(records, opts);
+  const tail = next.then(() => {}, () => {});
+  ingestQueue.set(key, tail);
+  tail.finally(() => { if (ingestQueue.get(key) === tail) ingestQueue.delete(key); });
+  return next;
 }
 
 // 按长度截断的字可能把一个 emoji 切成两半：半个字写不进库，还连累同一批的，这里统一换成 �
@@ -114,7 +128,7 @@ export function readVideos({ db = storeDb() } = {}) {
 // 「没有」只指库文件还没建、表还没有、这一条没存过。库文件在但读不出来（schema 版本对不上、打不开、存的内容坏了）也先给 fallback 让服务照常跑，
 // 但把这一条记成「没读出来」：之后往这一条写会被 ingest 拒掉，等哪次真读出来了才放开。
 const unread = new Set();
-const stateKey = (db, namespace, key) => `${db}\n${namespace}\n${key}`;
+const stateKey = (db, namespace, key) => `${path.resolve(db)}\n${namespace}\n${key}`;
 const absent = (db, error) => !existsSync(db) || /no such table/.test(String(error?.message));
 export function readState({ db = storeDb(), namespace, key, fallback = null }) {
   const id = stateKey(db, namespace, key);

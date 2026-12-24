@@ -118,7 +118,7 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
         parts.push({ sources: '原片', drafts: '草稿', final: '成片', assets: '素材' }[part] || '其他');
       }
       const chat = await readFile(path.join(dir, '.catbox', 'chat.json'), 'utf8').then(JSON.parse).catch(() => null);
-      const keep = [name, chat?.name].some(x => backedUp.get(x)?.has('photos')) ? '原片在 Photos，其余随快照' : '原片只在本机，其余随快照';
+      const keep = [name, chat?.name].some(x => backedUp.get(x)?.has('photos') || backedUp.get(x)?.has('drive')) ? '视频已云端备份，其余随快照' : '视频只在本机，其余随快照';
       push('视频数据', '视频项目', { name, use: ['原片', '工程', '素材', '草稿', '成片', '其他'].filter(x => parts.includes(x)).join('、'), keep, path: dir, size, at });
     }
     if (cache) push('缓存', '剪辑', { name: '剪辑渲染缓存', use: '各项目 project/.cache', path: root, size: cache, at: cacheAt });
