@@ -35,8 +35,7 @@ const I18N = {
     paused: '已暂停',
     noAudio: '没录到声音',
     noProject: '没打开哪个视频，录了存不下，请从视频项目里进来',
-    chineseScript: '中文稿',
-    englishScript: '英文稿',
+    scriptTab: '提词稿',
     fontLabel: '字号',
     fontAria: '提词字号',
     scriptPlaceholder: '输入或粘贴文案',
@@ -86,8 +85,7 @@ const I18N = {
     paused: 'Paused',
     noAudio: 'No audio recorded',
     noProject: 'No video is open, so a recording can’t be saved. Open this from a video project.',
-    chineseScript: 'Chinese script',
-    englishScript: 'English script',
+    scriptTab: 'Script',
     fontLabel: 'Size',
     fontAria: 'Script font size',
     scriptPlaceholder: 'Write or paste a script',
@@ -170,8 +168,7 @@ function applyLang() {
   $('script-body')?.setAttribute('placeholder', t('scriptPlaceholder'));
   if ($('font-label')) $('font-label').textContent = t('fontLabel');
   $('font')?.setAttribute('aria-label', t('fontAria'));
-  $('tab-script').textContent = t('chineseScript');
-  $('tab-en').textContent = t('englishScript');
+  $('tab-script').textContent = t('scriptTab');
   $('tab-takes').textContent = takeCount ? `${t('takesHeading')} ${takeCount}` : t('takesHeading');
   $('script-save').textContent = t('scriptSave');
   renderScript();
@@ -346,14 +343,11 @@ const setFont = px => {
 fontInput.addEventListener('input', e => setFont(e.target.value));
 setFont((() => { try { return localStorage.getItem('mobile-audio-font') || '26'; } catch { return '26'; } })());
 
-// 两版文案各自保存。切换页签时，等待中的请求仍只更新发起请求的那一版。
-function newScript() {
-  return { text: '', savedText: '', from: '', rev: '', loaded: false, partial: false, loading: false,
-    loadFailed: false, saveFailed: false, saving: null, timer: 0, clash: null, scrollTop: 0 };
-}
-const scripts = { zh: newScript(), en: newScript() };
-const scriptTabs = { zh: 'tab-script', en: 'tab-en', takes: 'tab-takes' };
-let activeScript = 'zh', activeTab = 'zh', scriptSeq = 0;
+// 单一版本提词稿状态。
+const script = { text: '', savedText: '', from: '', rev: '', loaded: false, partial: false, loading: false,
+  loadFailed: false, saveFailed: false, saving: null, timer: 0, clash: null, scrollTop: 0 };
+const tabs = { script: 'tab-script', takes: 'tab-takes' };
+let activeTab = 'script', scriptSeq = 0;
 const scriptBy = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 const floatOk = (() => {
   try {
@@ -364,115 +358,107 @@ const floatOk = (() => {
   } catch { return false; }
 })();
 let floating = false;
-const isDirty = s => s.text !== s.savedText;
-const canSave = s => s.loaded && !s.partial && !s.clash && (isDirty(s) || (!s.from && !!s.text.trim()));
+const isDirty = () => script.text !== script.savedText;
+const canSave = () => script.loaded && !script.partial && !script.clash && (isDirty() || (!script.from && !!script.text.trim()));
 
-function scriptStatus(s) {
-  if (!s.loaded) return s.loadFailed ? 'scriptFail' : 'scriptLoading';
-  if (s.clash) return 'scriptClash';
-  if (s.partial) return 'scriptPartial';
-  if (s.saving) return 'scriptSaving';
-  if (s.saveFailed) return 'scriptSaveFail';
-  if (isDirty(s)) return 'scriptDirty';
-  if (s.from) return 'scriptSaved';
-  return s.text.trim() ? 'scriptDraft' : 'scriptEmpty';
+function scriptStatus() {
+  if (!script.loaded) return script.loadFailed ? 'scriptFail' : 'scriptLoading';
+  if (script.clash) return 'scriptClash';
+  if (script.partial) return 'scriptPartial';
+  if (script.saving) return 'scriptSaving';
+  if (script.saveFailed) return 'scriptSaveFail';
+  if (isDirty()) return 'scriptDirty';
+  if (script.from) return 'scriptSaved';
+  return script.text.trim() ? 'scriptDraft' : 'scriptEmpty';
 }
 
 function renderScript() {
-  const s = scripts[activeScript], box = $('script-body');
-  box.hidden = !s.loaded;
-  box.readOnly = !!rec || s.partial || !s.loaded;
-  box.lang = activeScript;
-  box.setAttribute('aria-label', t(activeScript === 'en' ? 'englishScript' : 'chineseScript'));
-  if (box.value !== s.text) box.value = s.text;
+  const box = $('script-body');
+  box.hidden = !script.loaded;
+  box.readOnly = !!rec || script.partial || !script.loaded;
+  box.setAttribute('aria-label', t('scriptTab'));
+  if (box.value !== script.text) box.value = script.text;
   if (rec && document.activeElement === box) box.blur();
-  $('script-loading').hidden = s.loaded || s.loadFailed;
-  const status = scriptStatus(s), note = $('script-note');
+  $('script-loading').hidden = script.loaded || script.loadFailed;
+  const status = scriptStatus(), note = $('script-note');
   note.dataset.state = status;
   const label = t(status);
   if (note.textContent !== label) note.textContent = label;
-  $('script-save').disabled = !canSave(s) || !!s.saving;
-  const retryRead = !s.loaded && s.loadFailed, clash = !!s.clash;
+  $('script-save').disabled = !canSave() || !!script.saving;
+  const retryRead = !script.loaded && script.loadFailed, clash = !!script.clash;
   $('script-actions').hidden = !retryRead && !clash;
   $('script-a').hidden = !retryRead && !clash;
   $('script-a').textContent = t(clash ? 'scriptTheirs' : 'scriptRetry');
   $('script-b').hidden = !clash;
   $('script-b').textContent = t('scriptMine');
-  $('tab-script').disabled = !!rec && activeScript !== 'zh';
-  $('tab-en').disabled = !!rec && activeScript !== 'en';
   $('float').hidden = !floatOk || !!rec || uploading;
-  $('float').disabled = floating || opening || !s.loaded || s.partial || !!s.clash || !s.text.trim();
+  $('float').disabled = floating || opening || !script.loaded || script.partial || !!script.clash || !script.text.trim();
 }
 
-async function loadScript(language = activeScript) {
-  const s = scripts[language];
-  if (!id || s.loading || isDirty(s) || s.saving || s.clash || rec) return;
-  s.loading = true;
-  s.loadFailed = false;
+async function loadScript() {
+  if (!id || script.loading || isDirty() || script.saving || script.clash || rec) return;
+  script.loading = true;
+  script.loadFailed = false;
   renderScript();
   try {
-    const query = new URLSearchParams({ id, scriptLang: language });
-    const r = await fetch(withBase('/edit/cut/script?' + query));
+    const r = await fetch(withBase('/edit/cut/script?' + new URLSearchParams({ id })));
     if (!r.ok) throw new Error();
     const j = await r.json();
     if (typeof j.text !== 'string' || typeof j.from !== 'string' || (!j.partial && typeof j.rev !== 'string')) throw new Error();
-    if (isDirty(s) || s.saving || (s.loaded && language === activeScript && document.activeElement === $('script-body'))) return;
-    Object.assign(s, { loaded: true, text: j.text, savedText: j.text, from: j.from, rev: j.rev || '', partial: !!j.partial, saveFailed: false });
+    if (isDirty() || script.saving || (script.loaded && document.activeElement === $('script-body'))) return;
+    Object.assign(script, { loaded: true, text: j.text, savedText: j.text, from: j.from, rev: j.rev || '', partial: !!j.partial, saveFailed: false });
   } catch {
-    if (!s.loaded) s.loadFailed = true;
+    if (!script.loaded) script.loadFailed = true;
   } finally {
-    s.loading = false;
+    script.loading = false;
     renderScript();
   }
 }
 
-async function writeScript(language, keepalive) {
-  const s = scripts[language];
+async function writeScript(keepalive) {
   try {
     do {
-      const text = s.text;
+      const text = script.text;
       const r = await fetch(withBase('/edit/cut/script'), {
         method: 'POST', keepalive, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
-        body: JSON.stringify({ id, scriptLang: language, text, from: s.from, base: s.rev, by: scriptBy, seq: ++scriptSeq }),
+        body: JSON.stringify({ id, text, from: script.from, base: script.rev, by: scriptBy, seq: ++scriptSeq }),
       });
       const j = await r.json();
       if (r.status === 409 && j.conflict) {
-        s.clash = j;
+        script.clash = j;
         return false;
       }
       if (!r.ok || j.ok !== true || j.stale || typeof j.rev !== 'string' || !j.from) throw new Error();
-      Object.assign(s, { savedText: text, from: j.from, rev: j.rev });
-    } while (isDirty(s));
+      Object.assign(script, { savedText: text, from: j.from, rev: j.rev });
+    } while (isDirty());
     return true;
   } catch {
-    s.saveFailed = true;
+    script.saveFailed = true;
     return false;
   }
 }
 
-function saveScript(language = activeScript, keepalive = false) {
-  const s = scripts[language];
-  clearTimeout(s.timer);
-  if (s.saving) return s.saving;
-  if (!id || !canSave(s)) return Promise.resolve(s.loaded && !s.clash && !isDirty(s));
-  s.saveFailed = false;
-  s.saving = writeScript(language, keepalive).finally(() => {
-    s.saving = null;
+function saveScript(keepalive = false) {
+  clearTimeout(script.timer);
+  if (script.saving) return script.saving;
+  if (!id || !canSave()) return Promise.resolve(script.loaded && !script.clash && !isDirty());
+  script.saveFailed = false;
+  script.saving = writeScript(keepalive).finally(() => {
+    script.saving = null;
     renderScript();
   });
   renderScript();
-  return s.saving;
+  return script.saving;
 }
 
 function chooseScript(useMine) {
-  const s = scripts[activeScript];
-  if (!s.clash) { void loadScript(); return; }
-  const { text, rev, from } = s.clash;
-  Object.assign(s, { clash: null, savedText: text, rev, from });
+  if (!script.clash) { void loadScript(); return; }
+  const { text, rev, from } = script.clash;
+  Object.assign(script, { clash: null, savedText: text, rev, from });
   if (useMine) void saveScript();
   else {
-    s.text = text;
-    s.saveFailed = false;
+    script.text = text;
+    script.saveFailed = false;
     renderScript();
   }
 }
@@ -481,19 +467,18 @@ $('script-a').onclick = () => chooseScript(false);
 $('script-b').onclick = () => chooseScript(true);
 $('script-save').onclick = () => { void saveScript(); };
 $('script-body').addEventListener('input', e => {
-  const language = activeScript, s = scripts[language];
-  s.text = e.target.value;
-  s.saveFailed = false;
-  clearTimeout(s.timer);
-  if (isDirty(s) && !s.clash) s.timer = setTimeout(() => { void saveScript(language); }, 600);
+  script.text = e.target.value;
+  script.saveFailed = false;
+  clearTimeout(script.timer);
+  if (isDirty() && !script.clash) script.timer = setTimeout(() => { void saveScript(); }, 600);
   renderScript();
 });
 function flushScripts() {
-  for (const [language, s] of Object.entries(scripts)) if (isDirty(s)) void saveScript(language, true);
+  if (isDirty()) void saveScript(true);
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flushScripts();
-  else if (activeTab !== 'takes') void loadScript();
+  else if (activeTab === 'script') void loadScript();
 });
 window.addEventListener('pagehide', flushScripts);
 
@@ -537,35 +522,31 @@ async function loadFiles() {
 
 function showTab(which) {
   if (activeTab === which) return;
-  if (rec && which !== 'takes' && which !== activeScript) return;
-  const previous = activeScript, previousScript = scripts[previous], box = $('script-body');
-  if (activeTab !== 'takes') previousScript.scrollTop = box.scrollTop;
+  const box = $('script-body');
+  if (activeTab === 'script') script.scrollTop = box.scrollTop;
   activeTab = which;
-  if (which !== 'takes') activeScript = which;
-  for (const [key, tab] of Object.entries(scriptTabs)) $(tab).setAttribute('aria-selected', String(key === which));
-  $('script-box').hidden = which === 'takes';
+  for (const [key, tab] of Object.entries(tabs)) $(tab).setAttribute('aria-selected', String(key === which));
+  $('script-box').hidden = which !== 'script';
   $('takes-box').hidden = which !== 'takes';
-  $('script-box').setAttribute('aria-labelledby', scriptTabs[activeScript]);
   renderScript();
-  if (isDirty(previousScript) && (which === 'takes' || previous !== activeScript)) void saveScript(previous);
-  if (which !== 'takes') {
-    box.scrollTop = scripts[activeScript].scrollTop;
+  if (which === 'takes' && isDirty()) void saveScript();
+  if (which === 'script') {
+    box.scrollTop = script.scrollTop;
     void loadScript();
   }
 }
 
-for (const [key, tab] of Object.entries(scriptTabs)) $(tab).onclick = () => showTab(key);
-// 交给安卓浮窗的是当前语言的已确认文案。
+for (const [key, tab] of Object.entries(tabs)) $(tab).onclick = () => showTab(key);
+// 交给安卓浮窗的是已确认保存的文案。
 $('float').onclick = async () => {
   if ($('float').disabled || rec || opening || uploading) return;
-  const language = activeScript;
-  if (activeTab === 'takes') showTab(language);
+  if (activeTab !== 'script') showTab('script');
   floating = true;
   renderScript();
   try {
-    if (!await saveScript(language) || activeScript !== language || rec || opening) return;
+    if (!await saveScript() || rec || opening) return;
     markShoot();
-    window.top.postMessage({ catbox: 'prompter', text: scripts[language].savedText, title: projectName }, location.origin);
+    window.top.postMessage({ catbox: 'prompter', text: script.savedText, title: projectName }, location.origin);
   } finally {
     floating = false;
     renderScript();
@@ -595,7 +576,7 @@ window.cupcatPause = () => {
   for (const a of document.querySelectorAll('audio')) a.pause();
 };
 window.addEventListener('beforeunload', e => {
-  if (rec || uploading || kept || Object.values(scripts).some(s => isDirty(s) || s.saving)) { e.preventDefault(); e.returnValue = ''; }
+  if (rec || uploading || kept || isDirty() || script.saving) { e.preventDefault(); e.returnValue = ''; }
 });
 
 applyLang();

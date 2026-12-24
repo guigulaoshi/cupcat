@@ -32,12 +32,8 @@ const PAGE_HEAD = '<script src="/edit/cut/web/boot.js"></script>';
 // 录音室是剪辑后台里自己写的那个（templates/vibecut/scripts/voice-recorder.mjs，固定 127.0.0.1:64979）：把它切到这个项目的目录，回带口令的地址。
 // 别的项目有没存完的录音时它不让切，报的话原样给页面。
 const RECORDER = path.resolve(here, '..', '..', 'vibecut', 'scripts', 'voice-recorder.mjs');
-const SCRIPT_FILES = {
-  zh: ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'],
-  en: ['project/英文文案.txt'],
-};
+const SCRIPT_FILES = ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'];
 const SCRIPT_MAX = 200000;
-const scriptFiles = lang => lang === 'en' ? SCRIPT_FILES.en : lang === 'zh' || lang == null ? SCRIPT_FILES.zh : null;
 const recorderOf = async () => RECORDER;
 const openRecorder = async dir => new Promise(async (done, fail) => execFile(process.execPath, [await recorderOf(dir), 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
   const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
@@ -172,7 +168,7 @@ ${LOADING_CSS}
 <p id="export-why" role="status" hidden></p>
 <div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
 <script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
-  // 手机录音页：上方切换两版文案与录音列表，文案工具靠着编辑区，录音和浮窗提词放在底部。
+  // 手机录音页：上方切换提词稿与已录音频，文案工具靠着编辑区，录音和浮窗提词放在底部。
   const mobileAudio = (tone, lang = '') => {
     const en = lang === 'en';
     return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
@@ -213,8 +209,7 @@ ${LOADING_CSS}
 </style></head><body>
 <header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1></header>
 <nav class="tabs" role="tablist">
-  <button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Chinese script' : '中文稿'}</button>
-  <button id="tab-en" type="button" role="tab" aria-selected="false" aria-controls="script-box">${en ? 'English script' : '英文稿'}</button>
+  <button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Script' : '提词稿'}</button>
   <button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button>
 </nav>
 <section id="script-box" class="panel" role="tabpanel" aria-labelledby="tab-script">
@@ -225,7 +220,7 @@ ${LOADING_CSS}
   </div>
   <div id="script-actions" class="script-actions" hidden><button id="script-a" class="btn" type="button" hidden></button><button id="script-b" class="btn" type="button" hidden></button></div>
   <div id="script-loading">${loading(en ? 'Loading' : '正在读')}</div>
-  <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Chinese script' : '中文稿'}"></textarea>
+  <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Script' : '提词稿'}"></textarea>
 </section>
 <section id="takes-box" class="panel" role="tabpanel" aria-labelledby="tab-takes" hidden><div id="list">${loading(en ? 'Loading' : '正在读')}</div></section>
 <section id="deck" class="deck" aria-label="${en ? 'Audio recording' : '纯录音'}">
@@ -438,21 +433,16 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         res.end(film(url.searchParams.get('tone')));
         return true;
       }
-      // 中文保留旧稿来源和字幕兜底；英文只看英文文案。已存在的空稿也保留文件来源。
+      // 提词稿：优先读项目里的文案文件，没有则用字幕轨兜底；已存在的空稿也保留文件来源。
       if (p === '/edit/cut/script' && req.method === 'GET') {
-        const id = url.searchParams.get('id') || '', files = scriptFiles(url.searchParams.get('scriptLang'));
-        if (!files) { send(400, { error: '无效的文案语言' }); return true; }
+        const id = url.searchParams.get('id') || '';
         const where = await dirFor(id);
         if (!where) { send(404, { error: '没有这个视频' }); return true; }
         let text = '';
-        for (const rel of files) {
+        for (const rel of SCRIPT_FILES) {
           try { text = await readFile(path.join(where.dir, rel), 'utf8'); }
           catch (e) { if (e.code === 'ENOENT') continue; throw e; }
           send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) });
-          return true;
-        }
-        if (files === SCRIPT_FILES.en) {
-          send(200, { text: '', from: '', rev: '' });
           return true;
         }
         // 剪辑工程里字幕轨（role: captions）的字
@@ -473,15 +463,14 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         send(200, { text: text.slice(0, SCRIPT_MAX), from: '', rev: '', ...(text.length > SCRIPT_MAX ? { partial: true } : {}) });
         return true;
       }
-      // 只允许存到当前语言的文案；稿子在别处改过时让用户选择。
+      // 存回本项目文案文件；稿子在别处改过时让用户选择。
       if (p === '/edit/cut/script' && req.method === 'POST') {
-        const got = await body(), files = scriptFiles(got?.scriptLang);
-        if (!files) { send(400, { error: '无效的文案语言' }); return true; }
+        const got = await body();
         const where = await dirFor(String(got?.id || ''));
         if (!where) { send(404, { error: '没有这个视频' }); return true; }
         const { text, from, seq, base, by } = got;
         if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) { send(400, { error: '稿子无效' }); return true; }
-        const rel = files.includes(from) ? from : files[0], file = path.join(where.dir, rel);
+        const rel = SCRIPT_FILES.includes(from) ? from : SCRIPT_FILES[0], file = path.join(where.dir, rel);
         const saved = await scripts.save(file, { text, base: String(base || ''), by: String(by || ''), seq });
         send(saved.conflict ? 409 : 200, { ...saved, from: rel });
         return true;

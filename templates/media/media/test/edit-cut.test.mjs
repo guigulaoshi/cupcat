@@ -172,7 +172,7 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.match(page.html, /id="script-loading"/);
     // 提词稿占满中间（默认页签），录好的在另一个页签，录音的几样在最下面一条
     assert.match(page.html, /id="tab-script"[^>]*aria-selected="true"/);
-    assert.match(page.html, /id="tab-en"[^>]*aria-selected="false"/);
+    assert.doesNotMatch(page.html, /id="tab-en"/);
     assert.match(page.html, /id="script-save"[^>]*>保存/);
     assert.match(page.html, /<section id="takes-box"[^>]*hidden/);
     assert.ok(page.html.indexOf('id="deck"') > page.html.indexOf('id="takes-box"'), '录音栏在最下面');
@@ -181,13 +181,8 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: '', rev: '' });
     assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '第一版', from: '', seq: 10 }), { code: 200, ok: true, rev: scriptRev('第一版'), from: 'project/文案.txt' });
     assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '第一版');
-    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1&scriptLang=en'), { code: 200, text: '', from: '', rev: '' });
-    assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', scriptLang: 'en', from: 'project/文案.txt', text: 'English draft', seq: 11 }), { code: 200, ok: true, rev: scriptRev('English draft'), from: 'project/英文文案.txt' });
-    assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '第一版');
-    assert.equal((await call('GET', '/edit/cut/script?id=p1&scriptLang=en')).text, 'English draft');
-    await call('POST', '/edit/cut/script', { id: 'p1', scriptLang: 'en', text: '', base: scriptRev('English draft'), seq: 12 });
-    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1&scriptLang=en'), { code: 200, text: '', from: 'project/英文文案.txt', rev: '' });
-    assert.equal((await call('GET', '/edit/cut/script?id=p1&scriptLang=other')).code, 400);
+    await call('POST', '/edit/cut/script', { id: 'p1', text: '', base: scriptRev('第一版'), seq: 11 });
+    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: 'project/文案.txt', rev: '' });
     // 读到的是口播稿.txt：存回口播稿.txt
     await rm(path.join(dir, 'project'), { recursive: true });
     await writeFile(path.join(dir, '口播稿.txt'), '原稿\n第二行\n');

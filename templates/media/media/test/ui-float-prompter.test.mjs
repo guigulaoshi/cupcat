@@ -44,12 +44,6 @@ test('录音页「浮窗提词」：安卓 App 里才有；点了存稿并把稿
     assert.deepEqual(got[0].data, { catbox: 'prompter', text: '改过的第一句\n第二句', title: 'p1' });
     assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '改过的第一句\n第二句', '发之前已经存回文案');
     assert.equal(await b.run(`${frame}.getElementById('float').closest('#deck') !== null`), true);
-    await b.run(`${frame}.getElementById('tab-en').click()`);
-    await settle(() => b.run(`${frame}.getElementById('script-body').lang + ':' + ${frame}.getElementById('script-body').hidden`), value => value === 'en:false');
-    await b.run(`(() => { const t = ${frame}.getElementById('script-body'); t.value = 'English script'; t.dispatchEvent(new Event('input')); ${frame}.getElementById('float').click(); })()`);
-    const both = await settle(() => b.run('window.got'), g => g?.length === 2);
-    assert.equal(both[1].data.text, 'English script');
-    assert.equal(await readFile(path.join(dir, 'project', '英文文案.txt'), 'utf8'), 'English script');
     // 英文界面按钮是英文
     await b.open(`${base}/shell`, 420, 860, ready);
     await b.run(`document.getElementById('f').contentWindow.postMessage({ catbox: 'lang', lang: 'en' }, '*')`);

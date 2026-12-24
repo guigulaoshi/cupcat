@@ -70,7 +70,7 @@ test('录音页：上传卡住能取消，留着的这一段能重新上传', { 
 test('录音页的稿子：没读到不能写、能重试；在别处改过不盖、让人选；录音键连点只开一路麦', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'audio-script-')), file = path.join(dir, 'project', '文案.txt');
   await mkdir(path.dirname(file)); await writeFile(file, '原稿');
-  let down = true, rejectEnglishSave = false;
+  let down = true, rejectSave = false;
   const cut = createEditCut({ dirFor: async () => ({ dir }), vibecutFor: async () => null, sendFile: () => {} });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
@@ -80,7 +80,7 @@ test('录音页的稿子：没读到不能写、能重试；在别处改过不�
     if (url.pathname === '/edit/cut/script' && down) return json({}, 502);
     if (url.pathname === '/edit/cut/script' && req.method === 'POST') {
       const data = await body();
-      if (rejectEnglishSave && data.scriptLang === 'en') return json({});
+      if (rejectSave) return json({});
       return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => data });
     }
     if (url.pathname.startsWith('/edit/cut/')) return cut.handle({ req, res, url, send: (c, b) => json(b, c), body });
@@ -108,20 +108,16 @@ test('录音页的稿子：没读到不能写、能重试；在别处改过不�
     await write('再改一次');
     await until(`document.getElementById('script-note').textContent === '已保存到电脑'`, '接着存');
     assert.equal(await readFile(file, 'utf8'), '再改一次');
-    await ed.run(`document.getElementById('tab-en').click()`);
-    await until(`document.getElementById('script-body').value === '' && document.getElementById('script-note').textContent === '还没有文案'`, '打开独立英文稿');
-    rejectEnglishSave = true;
-    await write('English draft');
+    // 保存失败时保留输入并允许手动重试
+    rejectSave = true;
+    await write('待重试新稿');
     await ed.run(`document.getElementById('script-save').click()`);
     await until(`document.getElementById('script-note').textContent.includes('保存失败') && !document.getElementById('script-save').disabled`, '没有保存确认时提示重试');
-    assert.equal(await ed.run(`document.getElementById('script-body').value`), 'English draft');
-    rejectEnglishSave = false;
+    assert.equal(await ed.run(`document.getElementById('script-body').value`), '待重试新稿');
+    rejectSave = false;
     await ed.run(`document.getElementById('script-save').click()`);
-    await until(`document.getElementById('script-note').textContent === '已保存到电脑'`, '手动保存英文稿');
-    assert.equal(await readFile(path.join(dir, 'project', '英文文案.txt'), 'utf8'), 'English draft');
-    assert.equal(await readFile(file, 'utf8'), '再改一次');
-    await ed.run(`document.getElementById('tab-script').click()`);
-    await until(`document.getElementById('script-body').value === '再改一次'`, '切回中文稿');
+    await until(`document.getElementById('script-note').textContent === '已保存到电脑'`, '手动重试保存成功');
+    assert.equal(await readFile(file, 'utf8'), '待重试新稿');
     // 问麦克风的工夫连点两下
     await ed.run(`(() => { window.opens = 0; navigator.mediaDevices.getUserMedia = () => { opens++; return new Promise(() => {}); }; const b = document.getElementById('toggle'); b.click(); b.click(); })()`);
     assert.equal(await ed.run('opens'), 1);
