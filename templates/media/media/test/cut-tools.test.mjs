@@ -6,7 +6,7 @@ import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createProject, makeItem } from '../../../vibecut/engine/core/model.mjs';
@@ -119,4 +119,119 @@ test('导出没成：给原因编号，不把命令行原话带出去，临时�
     assert.deepEqual(s, { status: 'failed', why: 'failed' });
     assert.deepEqual(await readdir(path.join(dir, 'final')).catch(() => []), []);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('响度不达标自动派给 Agent 调整并重导，且防死循环（最多自动重试 2 次）', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, doc, versions, dirFor } = await setup();
+  try {
+    const sent = [];
+    const realLufs = await lufsOf(path.join(dir, 'sources', '口播.mp4'));
+    // 先设一个不达标的响度目标，触发自动派给 Agent
+    await writeFile(path.join(dir, 'project', 'deliverables.json'), JSON.stringify({ revision: 1, loudness: { lufs: -30, tp: -1 } }));
+
+    // 验证 /edit/cut/audio-check 提前发现不达标
+    const tools = createCutTools({
+      dirFor, versions, maxAutoFix: 2, fixPollMs: 120,
+      sendToChat: async payload => { sent.push(payload); return true; },
+    });
+    const cut = createEditCut({ vibecutFor: async () => null, dirFor, versions, tools, sendFile: async () => {} });
+    let pre;
+    await cut.handle({ req: { method: 'GET', headers: {} }, res: {}, url: new URL(`http://x/edit/cut/audio-check?id=${encodeURIComponent('p:样片')}`), send: (c, b) => { pre = [c, b]; }, body: async () => ({}) });
+    assert.equal(pre[0], 200);
+    assert.equal(pre[1].ok, false);
+    assert.equal(pre[1].why, 'loud');
+
+    // 点导出：自动派给 Agent，进入 fixing 状态
+    await tools.startExport('p:样片');
+    let st;
+    for (const end = Date.now() + 30000; Date.now() < end && (st = await tools.exportStatus('p:样片')).status === 'running';) await new Promise(r => setTimeout(r, 120));
+    assert.equal(st.status, 'fixing', JSON.stringify(st));
+    assert.equal(st.attempt, 1);
+    assert.equal(st.maxAttempts, 2);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /剪辑\.otio/);
+    assert.match(sent[0].text, /LUFS/);
+
+    // 模拟 Agent 调好响度并更新工程 rev：服务自动检测到变化并重新导出成片
+    await writeFile(path.join(dir, 'project', 'deliverables.json'), JSON.stringify({ revision: 2, loudness: { lufs: realLufs, tp: 0 } }));
+    const { project, rev } = await readDoc(doc);
+    await writeDoc(doc, apply(project, { type: 'setting', key: 'snap', value: false }).project, { rev });
+    for (const end = Date.now() + 60000; Date.now() < end && !['done', 'failed'].includes((st = await tools.exportStatus('p:样片')).status);) await new Promise(r => setTimeout(r, 150));
+    assert.equal(st.status, 'done', JSON.stringify(st));
+    tools.close();
+
+    // 防死循环：连续 2 次改工程后响度仍不达标，第 3 次不再派发，进入 failed + exhausted
+    await rm(path.join(dir, 'final', '样片.mp4'), { force: true });
+    const sentLoop = [];
+    const loopTools = createCutTools({
+      dirFor, versions, maxAutoFix: 2, fixPollMs: 100, fixSettleMs: 200,
+      sendToChat: async payload => { sentLoop.push(payload); return true; },
+    });
+    await writeFile(path.join(dir, 'project', 'deliverables.json'), JSON.stringify({ revision: 3, loudness: { lufs: -35, tp: -1 } }));
+    await loopTools.startExport('p:样片');
+    for (let step = 1; step <= 2; step++) {
+      for (const end = Date.now() + 30000; Date.now() < end && !((st = await loopTools.exportStatus('p:样片')).status === 'fixing' && st.attempt === step);) await new Promise(r => setTimeout(r, 80));
+      assert.equal(st.attempt, step, `第 ${step} 次应进入 fixing：${JSON.stringify(st)}`);
+      const cur = await readDoc(doc);
+      await writeDoc(doc, { ...cur.project, name: `样片-${step}` }, { rev: cur.rev });
+    }
+    for (const end = Date.now() + 30000; Date.now() < end && (st = await loopTools.exportStatus('p:样片')).status === 'fixing';) await new Promise(r => setTimeout(r, 100));
+    assert.equal(st.status, 'failed', JSON.stringify(st));
+    assert.equal(st.exhausted, true);
+    assert.equal(sentLoop.length, 2, '达到上限后必须停止自动派发');
+    loopTools.close();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+// 假的预检和命令行：响度过不过看交付清单里的 good，每导一次记一行
+async function fakeLoud(opts) {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cut-tools-fix-')));
+  const dir = path.join(root, '样片'), doc = path.join(dir, 'project', '剪辑.otio'), list = path.join(dir, 'project', 'deliverables.json'), runs = path.join(root, 'runs.txt'), cli = path.join(root, 'cli.mjs');
+  await mkdir(path.dirname(doc), { recursive: true });
+  await writeDoc(doc, createProject({ name: '样片', width: 240, height: 320 }), { rev: null });
+  await writeFile(runs, '');
+  await writeFile(cli, `import { appendFileSync, readFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(runs)}, 'x');
+let good = false; try { good = JSON.parse(readFileSync(${JSON.stringify(list)}, 'utf8')).good; } catch {}
+if (!good) { process.stderr.write('交付检查没过，final 没换：响度（-20 LUFS）'); process.exit(1); }`);
+  const sent = [], preflight = async () => {
+    const good = JSON.parse(await readFile(list, 'utf8').catch(() => '{}')).good;
+    return good ? { ok: true } : { ok: false, why: 'loud', lufs: -20, tp: -3, target: { lufs: -14, tolerance: 1, tp: -1, from: '清单' }, detail: '实测 -20.0 LUFS / -3.0 dBTP，目标 -14±1 LUFS / ≤ -1 dBTP' };
+  };
+  const tools = createCutTools({ dirFor: async () => ({ dir }), versions: async () => [{ id: '', label: '', file: doc }], cli, preflight, fixPollMs: 30, fixSettleMs: 60, sendToChat: async p => { sent.push(p); return true; }, ...opts?.(sent) });
+  const touch = async () => { const { project, rev } = await readDoc(doc); await writeDoc(doc, { ...project, name: `${project.name}·` }, { rev }); };
+  return { root, list, sent, tools, touch, cli, exports: async () => (await readFile(runs, 'utf8')).length, status: () => tools.exportStatus('p:样片') };
+}
+const waitFor = async (cond, what) => { for (const end = Date.now() + 20000; Date.now() < end;) { if (await cond()) return; await new Promise(r => setTimeout(r, 25)); } assert.fail(`等不到：${what}`); };
+
+test('自动调响度：Agent 还在忙、分几步存、没达标时不重导也不再派；只改交付清单也认；命令路径是真的', async () => {
+  let asked = 0;
+  const x = await fakeLoud(() => ({ chatBusy: async () => { asked++; return true; } }));
+  try {
+    await x.tools.startExport('p:样片');
+    await waitFor(async () => (await x.status()).status === 'fixing', '派给 Agent');
+    assert.ok(x.sent[0].text.includes(`node "${x.cli}" check-audio`), '给的是绝对路径，在哪个目录跑都行');
+    await x.touch();
+    await waitFor(() => asked >= 3, '没达标，看过几次那段对话还在忙');
+    assert.equal((await x.status()).status, 'fixing');
+    assert.equal(await x.exports(), 1, '没达标不重导');
+    assert.equal(x.sent.length, 1, 'Agent 还在忙，不再派');
+    await writeFile(x.list, JSON.stringify({ good: true }));
+    await waitFor(async () => await x.exports() === 2, '只改了交付清单也自动重导');
+    await waitFor(async () => !['fixing', 'running'].includes((await x.status()).status), '导完');
+    assert.notEqual((await x.status()).status, 'failed');
+  } finally { x.tools.close(); await rm(x.root, { recursive: true, force: true }); }
+});
+
+test('自动调响度：再派时一时派不出去接着等，不当成没成', async () => {
+  let calls = 0;
+  const x = await fakeLoud(sent => ({ sendToChat: async p => { calls++; if (calls === 2 || calls === 3) return false; sent.push(p); return true; } }));
+  try {
+    await x.tools.startExport('p:样片');
+    await waitFor(async () => (await x.status()).status === 'fixing', '派给 Agent');
+    await x.touch();
+    await waitFor(() => x.sent.length === 2, '派不出去的两次以后又派出去了');
+    const st = await x.status();
+    assert.deepEqual([st.status, st.attempt], ['fixing', 2]);
+  } finally { x.tools.close(); await rm(x.root, { recursive: true, force: true }); }
 });

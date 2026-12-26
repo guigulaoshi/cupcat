@@ -504,7 +504,6 @@ test('剪辑：播放头不在片段上按分割，提示切不了', { skip }, a
 });
 
 // —— 试用找出的手感问题 ——
-const wait = ms => new Promise(r => setTimeout(r, ms));
 const scrollLeft = () => ed.run('vibecut.scrollLeft');
 const edgeX = async () => (await ed.rect('.tl-scroll')).right;
 
@@ -514,8 +513,7 @@ test('剪辑：点时间轴靠右边的地方，时间轴不翻页；按住播�
   const right = await edgeX(), y = (await ed.rect('.tl-ruler')).y;
   await ed.click({ x: right - 10, y });
   assert.equal(await scrollLeft(), 0);
-  const seen = await ed.drag({ x: right - 300, y }, { x: right - 8, y }, { steps: 6, held: async () => { await wait(500); return { scroll: await scrollLeft(), x: await ed.run('vibecut.frameX(vibecut.playhead)') }; } });
-  assert.ok(seen.scroll > 0, '时间轴该滚了');
+  const seen = await ed.drag({ x: right - 300, y }, { x: right - 8, y }, { steps: 6, held: async () => { await until(async () => await scrollLeft() > 0, '时间轴该滚了'); return { x: await ed.run('vibecut.frameX(vibecut.playhead)') }; } });
   assert.ok(Math.abs(seen.x - (right - 8)) <= 20, `播放头在 ${seen.x}，鼠标在 ${right - 8}`);
 });
 
@@ -523,7 +521,9 @@ test('剪辑：片段拖到时间轴右边上停住，时间轴跟着滚，能�
   await ed.open();
   await ed.run('vibecut.zoom(20)');
   const t = await ed.clip(T), right = await edgeX();
-  await ed.drag(t, { x: right - 6, y: t.y }, { steps: 10, held: () => wait(600) });
+  // 滚到片段的头也过了原来的右边（多滚两帧，免得正好落在边上）再松手
+  const far = t.x - t.left + 6 + 2 * 20;
+  await ed.drag(t, { x: right - 6, y: t.y }, { steps: 10, held: () => until(async () => await scrollLeft() > far, '时间轴跟着滚过原来的右边') });
   const at = await ed.run(`vibecut.project.tracks[0].items[0].start`);
   assert.ok(at * 20 + 132 > right, `落在第 ${at} 帧，还在原来看得见的地方`);
   await same([{ type: 'move', ids: [T], track: 't9', at }]);

@@ -45,13 +45,13 @@ test('check-review-audio：支持 OTIO 工程，检出同源重叠双声并忽�
     const out = JSON.parse(r.stdout);
     assert.equal(out.passed, false);
     assert.equal(out.duplicates.length, 1);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
-test('align_captions.py：能从 OTIO 工程提取字幕并跳过隐藏轨与装饰文字；缺依赖退出码为 2', () => {
+test('align_captions.py：能从 OTIO 工程提取字幕并跳过隐藏轨与装饰文字；缺依赖退出码为 2', t => {
   const py = process.platform === 'win32' ? 'python' : 'python3';
   const hasPy = spawnSync(py, ['--version']).status === 0;
-  if (!hasPy) return;
+  if (!hasPy) return t.skip('这台机器没有 Python');
 
   const p = createProject({ name: '字幕测试', fps: 30 });
   p.tracks = [
@@ -97,5 +97,5 @@ sys.stdout.buffer.write(json.dumps({'fps': fps, 'caps': caps}, ensure_ascii=Fals
       env: { ...process.env, PATH: dir },
     });
     assert.equal(r2.status, 2);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

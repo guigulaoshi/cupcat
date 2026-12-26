@@ -59,7 +59,7 @@ test('成片接口：没导出、一致、改过、不完整、认不出；能�
     await copyFile(doc, away); await rm(out); await symlink(away, out);
     assert.equal(await state(), 'none');
     assert.equal((await fetch(`${base}/vibecut/final?path=${encodeURIComponent(away)}`)).status, 404, '不是放行的工程');
-  } finally { server.closeAllConnections(); server.close(); await rm(home, { recursive: true, force: true }); }
+  } finally { server.closeAllConnections(); server.close(); await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('「预览成片」：没导出写一句；导好了自己出现，弹窗里放、能跳、关掉就停；改过、坏文件都说清楚；版本各放各的', { skip: !browser && '没有无头浏览器或 ffmpeg' }, async () => {
@@ -111,5 +111,5 @@ test('「预览成片」：没导出写一句；导好了自己出现，弹窗�
     await page.waitForFunction(() => document.querySelector('#viewer .viewer-bad')?.innerText.includes('can’t be played'));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.getElementById('viewer'));
-  } finally { await page.close(); await app.close(); await rm(dir, { recursive: true, force: true }); }
+  } finally { await page.close(); await app.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

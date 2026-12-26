@@ -90,6 +90,7 @@ export async function check({ file, home: projectHome, unclear }) {
 
 async function main() {
   let text = '';
+  process.stdin.setEncoding('utf8');
   for await (const c of process.stdin) text += c;
   let input;
   try { input = JSON.parse(text || '{}'); } catch { return 0; }

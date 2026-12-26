@@ -70,6 +70,6 @@ test('播放器：下一段换过的声音到点前已静音起播，到点取�
   } finally {
     await page.close();
     await app.close?.();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

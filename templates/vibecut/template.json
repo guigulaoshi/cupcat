@@ -20,12 +20,17 @@
       },
       "materials": {
         "name": "Materials",
-        "description": "Collected materials for this video: source list, documents, screenshots and images"
+        "description": "Scripts and collected materials for this video: outlines, drafts, source list, documents, screenshots and images"
       }
     },
     "welcome": "One video:\n· Write and review the script and record with the teleprompter (Record)\n· Tell me how to cut it and I edit the timeline, add subtitles and titles, and export (Edit)\n· Make covers, schedule posts and check each platform in Edit › Publish; when done, say “upload and delete” to back up and clear local files"
   },
   "icon": "icon.svg",
+  "offline": {
+    "docs": [
+      { "path": "project/文案.txt", "name": "文案", "also": ["文案.txt", "口播稿.txt", "project/口播稿.txt"] }
+    ]
+  },
   "requires": [
     "media",
     "vibecut"
@@ -55,7 +60,7 @@
     {
       "id": "materials",
       "name": "资料",
-      "description": "这条视频收集的资料：资料清单、文档、截图和图片",
+      "description": "这条视频的文稿和资料：大纲、脚本、资料清单、文档、截图和图片",
       "url": "http://127.0.0.1:4319/materials?dir={dir}"
     }
   ],

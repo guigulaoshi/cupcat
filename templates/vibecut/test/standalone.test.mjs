@@ -51,21 +51,27 @@ test('standalone server: health, desktop vibecut, doc GET/PUT, mobile film & rec
     assert.equal(putDoc.status, 200);
 
     // /film 可读
-    const film = await fetch(`${base}/film`);
+    const film = await fetch(`${base}/film?lang=zh`);
     assert.equal(film.status, 200);
     assert.match(await film.text(), /暂无可预览成片/);
+    // 看片页按 ?lang= 出字，没写的看浏览器语言（zh 开头走中文，其余英文）
+    const filmIn = async (q, accept) => (await fetch(`${base}/film${q}`, { headers: { 'Accept-Language': accept } })).text();
+    for (const text of [await filmIn('?lang=en', 'zh-CN'), await filmIn('', 'fr-FR')]) { assert.match(text, /<html lang="en">/); assert.match(text, /No finished video yet/); assert.doesNotMatch(text, /[\u4e00-\u9fff]/); }
+    assert.match(await filmIn('', 'zh-CN,zh;q=0.9'), /暂无可预览成片/);
 
-    // /recorder?phone=1 自动拉起独立录音室并重定向；两个请求同时进来只起一份，转去同一个地址、同一个口令
-    const [rec, rec2] = await Promise.all([1, 2].map(() => fetch(`${base}/recorder?phone=1`, { redirect: 'manual' })));
+    // /recorder?phone=1&lang=zh&tone=dark 自动拉起独立录音室并重定向，保留 lang/tone；两个请求同时进来只起一份，转去同一个地址、同一个口令
+    const [rec, rec2] = await Promise.all([1, 2].map(() => fetch(`${base}/recorder?phone=1&lang=zh&tone=dark`, { redirect: 'manual' })));
     assert.equal(rec.status, 302);
     const recLoc = rec.headers.get('location') || '';
     assert.match(recLoc, /phone=1/);
+    assert.match(recLoc, /lang=zh/);
+    assert.match(recLoc, /tone=dark/);
     assert.equal(rec2.headers.get('location'), recLoc, '同时进来的两个请求拿到同一个录音室和口令');
     const recPage = await fetch(recLoc);
     assert.equal(recPage.status, 200);
   } finally {
     await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -96,9 +102,10 @@ test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个
   const base = `http://127.0.0.1:${app.port}`;
   try {
     // 还没开项目：根路径给说明页，不报错
-    const idle = await fetch(`${base}/`);
+    const idle = await fetch(`${base}/?lang=zh`);
     assert.equal(idle.status, 200);
     assert.match(await idle.text(), /剪辑项目/);
+    assert.doesNotMatch(await (await fetch(`${base}/?lang=en`)).text(), /[\u4e00-\u9fff]/);
     // 不是 CatBox 项目的目录、没有 .catbox/chat.json 的顶层目录、相对路径都不认
     assert.equal((await fetch(`${base}/open?dir=${encodeURIComponent(plain)}`, { redirect: 'manual' })).status, 400);
     assert.equal((await fetch(`${base}/open?dir=${encodeURIComponent(rootOnly)}`, { redirect: 'manual' })).status, 400);
@@ -126,7 +133,7 @@ test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个
     assert.notEqual((await fetch(`${base}/vibecut/doc?path=${encodeURIComponent(path.join(plain, 'project', 'x.otio'))}`)).status, 200);
   } finally {
     await app.close();
-    await rm(top, { recursive: true, force: true });
+    await rm(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -166,7 +173,7 @@ test('多项目模式：看片、录音各认各的项目；开别的项目不�
     assert.equal(r.status, 500);
     assert.match(await r.text(), /没做成/);
     assert.equal((await fetch(`${base}/api/health`)).status, 200);
-  } finally { await app.close(); await rm(top, { recursive: true, force: true }); }
+  } finally { await app.close(); await rm(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('素材地址写坏的一条跳过，别的照认', async () => {

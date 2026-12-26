@@ -4,6 +4,7 @@ import http from 'node:http';
 import { mkdtemp, mkdir, readdir, readFile, readlink, realpath, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createTerm, sessionEnv } from '../term/term-server.mjs';
 import { createEditProjects, findMainRoot, idOk, matchProject, nameOk } from '../edit/edit-projects.mjs';
 import { until as waitFor } from './until.mjs';
@@ -343,11 +344,12 @@ test('剪辑页的清单：每一条接哪段对话——对话记录里主要�
 test('终端服务：会话收掉时，里面还在跑的程序一定被带走（不留孤儿）', async () => {
   const { term, call, until } = await setup();
   const { execFileSync } = await import('node:child_process');
-  // 只数命令行正好是这一条的进程（按字样搜会把别的带着这串字的进程也算进来）
-  const alive = () => execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' }).split('\n').filter(l => l.trim() === 'sleep 31415').length;
+  // 只数命令行正好是这一条的进程（按字样搜会把别的带着这串字的进程也算进来）；秒数带上自己的进程号，同时跑着的另一份测试不互相数到
+  const nap = `sleep 31415.${process.pid}`;
+  const alive = () => execFileSync('/bin/ps', ['-axo', 'command='], { encoding: 'utf8' }).split('\n').filter(l => l.trim() === nap).length;
   try {
     await call('/api/open' + Q, { method: 'POST', body: '{}' });
-    await call('/api/in' + Q, { method: 'POST', body: 'sleep 31415 & echo started-$((1+1))\r' });
+    await call('/api/in' + Q, { method: 'POST', body: `${nap} & echo started-$((1+1))\r` });
     await until('p:测试项目', 'started-2');
     // 放到后台的那个先分出一份 shell 再换成 sleep：echo 打出来时它可能还没换过去，等它出现
     for (let i = 0; i < 50 && alive() !== 1; i++) await new Promise(r => setTimeout(r, 100));
@@ -409,6 +411,17 @@ test('剪辑页的小图：做过一次就按项目名另留一张，本地素�
   assert.equal(await again.thumb(later.id), kept, '素材清掉以后给留着的那张');
 });
 
+test('剪辑页的小图：不到一秒的视频取第一帧；几处同时要，拿到的都是做完的整张', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'thumb-short-')));
+  const dir = path.join(root, 'videos', '短片'), cache = path.join(root, 'cache');
+  await mkdir(path.join(dir, 'final'), { recursive: true }); await mkdir(path.join(dir, 'sources'), { recursive: true });
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=d=0.5:s=320x240:r=10', path.join(dir, 'final', 'a.mp4')]);
+  const edit = createEditProjects({ mainRoot: root, cacheDir: cache, ownFile: path.join(root, 'own.json'), desktopDir: path.join(root, 'none'), transcriptRoot: path.join(root, 'none') });
+  const got = await Promise.all(Array.from({ length: 4 }, async () => { const b = await readFile(await edit.thumb('p:短片', true)); return [b.subarray(0, 2).toString('hex'), b.subarray(-2).toString('hex')]; }));
+  for (const ends of got) assert.deepEqual(ends, ['ffd8', 'ffd9'], '整张 JPEG');
+  assert.deepEqual((await readdir(cache)).filter(n => n.includes('.tmp')), [], '不留临时文件');
+});
+
 test('剪辑页的小图：封面放在 drafts/封面/ 里也认；手机预览要大图（720 宽）另做一张，不顶替清单小图', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'thumb-big-')));
   const repo = path.join(root, 'repo'), dir = path.join(repo, 'videos', '小小厨师', 'drafts', '封面'), cache = path.join(root, 'cache');
@@ -467,4 +480,9 @@ test('终端服务：两个窗口同时打开同一条，只起一个会话', as
     // 开着的就是回给每个窗口的那一个，没有被后来的顶掉
     assert.equal(term.sessions.get('p:测试项目').startedAt, got[0].startedAt);
   } finally { await term.close(); }
+});
+
+test('终端桥接：改大小和打字同时到时先改大小，后打进去的命令看到的是新大小', async () => {
+  const src = await readFile(new URL('../platform/term/pty-bridge.py', import.meta.url), 'utf8');
+  assert.ok(src.indexOf('if 3 in ready:') > 0 && src.indexOf('if 3 in ready:') < src.indexOf('if 0 in ready:'));
 });

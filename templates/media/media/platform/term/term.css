@@ -18,7 +18,7 @@ body { display: flex; flex-direction: column; background: var(--paper); color: v
 .cover.wait p::after { content: ""; display: block; width: 26px; height: 26px; background: url(loading.svg) center / contain no-repeat; }
 .cover button { border: 0; border-radius: 12px; padding: 11px 30px; background: var(--honey); color: #2b1f00; font: 700 16px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
 /* 手机上（phone=1）：底下的输入框和一排常用键 */
-.say { flex: none; padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--paper); }
+.say { flex: none; padding: 6px 8px calc(8px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))); border-top: 1px solid var(--line); background: var(--paper); }
 .say .keys { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
 .say .keys button { flex: none; min-width: 44px; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--wash); color: var(--ink); font: 600 14px -apple-system, "PingFang SC", sans-serif; }
 .say .line { display: flex; gap: 6px; align-items: flex-end; }

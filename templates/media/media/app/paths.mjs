@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
+import { IS_MAC, IS_WIN, python } from '../lib/portable.mjs';
 import { findMainRoot } from '../common/paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -27,7 +28,12 @@ export function setWebPartition(value) { if (typeof value === 'string' && value.
 
 // 自媒体自己的数据（Agent 接口的口令文件、日志）：CatBox 给这段对话的数据目录（应用数据目录 chats/media），room.mjs 一开始就设好；CUPCAT_USER_DATA 换一个目录（测试用临时目录）。
 // 网页登录分区由 CatBox 外壳传入；独立运行时回退到 persist:logins。
-export let USER_DATA = env.CATBOX_USER_DATA || env.CUPCAT_USER_DATA || path.join(homedir(), 'Library', 'Application Support', 'CatBox', 'chats', 'media');
+export const catboxAppData = (e = env) => (IS_WIN
+  ? path.join(e.APPDATA || path.join(homedir(), 'AppData', 'Roaming'), 'CatBox')
+  : IS_MAC
+    ? path.join(homedir(), 'Library', 'Application Support', 'CatBox')
+    : path.join(e.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'CatBox'));
+export let USER_DATA = env.CATBOX_USER_DATA || env.CUPCAT_USER_DATA || path.join(catboxAppData(), 'chats', 'media');
 export let CONTROL_DIR = USER_DATA;
 // 错误日志：数据目录里的 app.log，超过 500 KB 换一份（旧的改名 app.log.1）；同时打到 stderr
 export let LOG_FILE = path.join(USER_DATA, 'app.log');
@@ -93,7 +99,8 @@ export function flushPrefs() {
   try {
     mkdirSync(USER_DATA, { recursive: true });
     fd = openSync(LOG_FILE, 'a');
-    const job = spawn(existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3', [STORE, '--db', DB, 'ingest', '--input', '-'], { detached: true, stdio: ['pipe', 'ignore', fd] });
+    const [pyBin, ...pyArgs] = python();
+    const job = spawn(pyBin, [...pyArgs, STORE, '--db', DB, 'ingest', '--input', '-'], { detached: true, stdio: ['pipe', 'ignore', fd], windowsHide: true });
     job.on('error', e => logError('存应用设置的进程起不来', e));
     job.on('exit', code => { if (code) logError(`存应用设置失败（interaction_store.py 退出码 ${code}，出错信息在上面）`); });
     job.stdin.on('error', e => logError('存应用设置时写不进去', e));

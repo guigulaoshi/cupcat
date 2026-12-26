@@ -24,6 +24,8 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
   addEventListener('storage', e => { if (e.key === KEY && (e.newValue === 'en' || e.newValue === 'zh')) use(e.newValue); });
   // CatBox 外壳换语言发 { catbox: 'lang', lang }：当场换，不记进 localStorage（跟着外壳走）
   addEventListener('message', e => { const l = e.data?.catbox === 'lang' && e.data.lang; if (l === 'en' || l === 'zh') use(l); });
+  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
+  addEventListener('message', e => { if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`); });
 
   const dict = window.CUPCAT_EN || {}, patterns = window.CUPCAT_EN_PATTERNS || [];
   const HAN = /[㐀-鿿]/;
@@ -64,6 +66,8 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
       else if (!skip(n)) setText(n);
     }
   }
+  // 要先拿到英文再排版的字（按宽度折行的）用它
+  window.cupcatT = text => (lang === 'en' && tr(text)) || text;
   let watcher = null, titleWas = null;
   function start() {
     document.documentElement.lang = 'en';

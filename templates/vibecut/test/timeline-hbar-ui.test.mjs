@@ -58,6 +58,6 @@ test('平板尺寸：时间轴超出一屏时底下有横向滚动条，拖滑�
   } finally {
     await page.close();
     await app.close?.();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

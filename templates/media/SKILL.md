@@ -5,6 +5,8 @@ description: 哈基杯自媒体工作台模板：多平台粉丝与互动数据�
 
 # 哈基杯（`media`）
 
+下文和各私有技能里的「自媒体对话」指用「哈基杯」模板建的那段对话。
+
 提供自媒体主控台的三个固定页签：**数据**（`http://127.0.0.1:4319/accounts`）、**直播记录**（`http://127.0.0.1:4319/lives`，每场直播的数据、录像回放和「提取口播」）、**设置**（`http://127.0.0.1:4319/settings`）。每条视频是 `videos/` 下的一段对话（模板 `vibecut`，见 `templates/vibecut/SKILL.md`）；直播是下面的一段对话（模板 `live`，见 `templates/live/SKILL.md`）。
 
 「数据」页（`http://127.0.0.1:4319/accounts`）在桌面端展示全平台粉丝、热度趋势、视频列表/日历以及各平台创作者后台标签；手机端自动精简为可看数据的标签（列表、日历与官方接口平台）并跟随系统/宿主深浅色模式，切回前台自动刷新最新数据。多平台数据由私有技能 `crawl` 增量采集并经 `templates/media/crawl/scripts/interaction_store.py` 写入对话 SQLite 数据库。
@@ -19,7 +21,7 @@ description: 哈基杯自媒体工作台模板：多平台粉丝与互动数据�
    node <本技能目录>/compat/open-ui.mjs <对话目录>
    ```
    指定打开数据页可加 `--tab accounts`。`<本技能目录>` 就是这份 SKILL.md 所在的目录：按你读到它的路径写（软链进来的也照用软链路径），别在当前工作区里找 `templates/`。
-   它在后台起好自媒体服务（端口 4319，已在跑就复用）、立刻返回，并打印网址和你这家 App 怎么把它打开（Claude 用 `preview_start`、豆包用 `present_files`……），照做。各家 App 的差别都在 [compat/README.md](compat/README.md)。
+   它在后台起好自媒体服务（端口 4319，已在跑就复用）、立刻返回，并打印网址和你这家 App 怎么把它打开，照做。各家 App 的差别都在 [compat/README.md](compat/README.md)。
 3. 回话里告诉用户页面开在哪。做完这一步再往下。
 
 ## 创作与协作客观规矩
@@ -29,7 +31,7 @@ description: 哈基杯自媒体工作台模板：多平台粉丝与互动数据�
 
 ## 与自媒体平台互动的防风控规矩
 
-- **仅在与自媒体平台直接互动的环节**（B站 / 抖音 / 小红书 / 视频号 / 微博 / YouTube Studio / TikTok 的发布、创作者后台、页面抓取/读数/看评论）才启用慢速拟人前台操作：在用户已登录的主 Chrome 中使用 `mac-computer-use` 的 `human` 默认慢速拟人模式（**不加 `--fast`**，保留贝塞尔曲线、按键节奏与步骤间 `human pause` 随机停顿），不用自带浏览器扩展工具或 `browser-chrome`、独立隔离浏览器去碰这些平台后台，防风控限流。
+- **仅在与自媒体平台直接互动的环节**（B站 / 抖音 / 小红书 / 视频号 / 微博 / YouTube Studio / TikTok 的发布、创作者后台、页面抓取/读数/看评论）才启用慢速拟人前台操作：在用户已登录的主 Chrome 里操作，Agent 自带 computer use 工具的就用它，步骤之间照样停一停、长短不一；没有就用 `mac-computer-use` 的 `human` 默认慢速拟人模式（**不加 `--fast`**），不用自带浏览器扩展工具或 `browser-chrome`、独立隔离浏览器去碰这些平台后台，防风控限流。例外：平台后台读数用 `page.mjs collect`（自带慢速节奏，见 [crawl](skills/crawl/SKILL.md)），发布和其他操作不用它。
 - **其他环节一律走快通道**：选题调研、搜索外部资料、查网页信息、本地剪辑与工具脚本照常使用 Web Search / 无头隔离 `browser` / 自带主 Chrome 浏览器工具（次选 `browser-chrome`）/ 快速桌面操作，不刻意减速。
 
 ## 私有技能索引

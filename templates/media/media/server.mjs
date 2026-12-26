@@ -107,7 +107,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   const lanApi = async ({ req, url, send, body, remote }) => {
     if (url.pathname !== '/api/lan') return false;
     if (remote) { send(403, { error: '只在本机管' }); return true; }
-    if (req.method === 'POST') { const j = await body(); try { await lan.set(!!j.on); } catch (e) { send(500, { error: `局域网入口没开起来：${e.message}` }); return true; } }
+    if (req.method === 'POST') { const j = await body(); try { await lan.set(!!j.on); } catch (e) { console.error(`局域网入口没开起来：${e.message}`); send(500, { error: '局域网入口没开起来' }); return true; } }
     send(200, { on: await lan.saved(), up: lan.up(), can: !!site });
     return true;
   };
@@ -144,18 +144,19 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
     if (!remoteOk('tablet', req.method, url.pathname)) { send(404, { error: '页面不存在' }); return 'done'; }
     return 'pass';
   };
-  // 各 App 和公共的几样，按这个顺序问
+  // 各 App 和公共的几样，按这个顺序问；整个 ctx 都交过去（remote、fromSite 是谁从哪进来的，各家照它拦）
   const more = { siteUp: () => !!site?.listening };
-  const raw = res => (status, type, text) => { res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(text); };
+  // 现拼的脚本：X-Catbox-Live 让手机上的离线缓存每次都来问，不当成「代码没变就不变」
+  const raw = res => (status, type, text) => { res.writeHead(status, { 'Content-Type': type, 'X-Catbox-Live': '1', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(text); };
   const apps = [
     ctx => live.handle({ ...ctx, ...more }),
     ctx => editPart.handle({ ...ctx, ...more }),
     // 公共的：设置里的 Agent、平台，YouTube 授权
-    ({ req, url, send, body }) => agents.handle({ req, url, send, body }),
-    ({ req, res, url, send, body }) => platforms.handle({ req, url, send, body, raw: raw(res) }),
-    ({ req, res, url, send }) => youtube.handle({ req, res, url, send }),
-    ({ req, url, send, body }) => prefs.handle({ req, url, send, body }),
-    ({ req, url, send }) => services.handle({ req, url, send }),
+    ctx => agents.handle(ctx),
+    ctx => platforms.handle({ ...ctx, raw: raw(ctx.res) }),
+    ctx => youtube.handle(ctx),
+    ctx => prefs.handle(ctx),
+    ctx => services.handle(ctx),
     ctx => lanApi(ctx),
     ctx => managePart.handle({ ...ctx, ...more }),
   ];

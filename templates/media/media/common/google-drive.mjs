@@ -112,14 +112,13 @@ export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/c
   }
   const files = parent => list(`${quote(parent)} in parents and trashed = false and mimeType != '${FOLDER}'`);
   const folders = parent => list(`${quote(parent)} in parents and trashed = false and mimeType = '${FOLDER}'`);
-  // 传一个文件：同名的已经有了就换掉内容（不留两份），没有就新建。分块续传，返回 Drive 记下的 md5 和大小
-  async function upload(file, parent, name = path.basename(file), { existing } = {}) {
-    const old = existing !== undefined ? existing : (await files(parent)).find(f => f.name === name);
+  // 传一个文件：一律新建，不动已有的（同名怎么办由调用方定）。分块续传，返回 Drive 记下的 md5 和大小
+  async function upload(file, parent, name = path.basename(file)) {
     const size = (await stat(file)).size;
-    const start = await get(old ? `${UPLOAD}/files/${old.id}?uploadType=resumable&fields=id,md5Checksum,size` : `${UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`, {
-      method: old ? 'PATCH' : 'POST',
+    const start = await get(`${UPLOAD}/files?uploadType=resumable&fields=id,md5Checksum,size`, {
+      method: 'POST',
       headers: { Authorization: `Bearer ${await access()}`, 'Content-Type': 'application/json; charset=UTF-8', 'X-Upload-Content-Type': 'application/octet-stream', 'X-Upload-Content-Length': String(size) },
-      body: JSON.stringify(old ? {} : { name, parents: [parent] }),
+      body: JSON.stringify({ name, parents: [parent] }),
     });
     if (!start.ok) throw new Error(`Drive 不让传（${start.status}）${await start.text().then(t => t.slice(0, 200), () => '')}`);
     const at = start.headers.get('location');

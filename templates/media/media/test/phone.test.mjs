@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import https from 'node:https';
-import { mkdtemp, mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createPhone, phoneKey, phoneTls } from '../edit/phone.mjs';
@@ -124,6 +124,10 @@ test('上传和文件清单：存进项目的 sources/，重名不覆盖，没�
     assert.equal((await readdir(path.join(root, 'videos', '手机测试', 'sources'))).filter(n => n.startsWith('.')).length, 0);
     const odd = await (await up({ id, name: '.hidden' }, 'z')).json();
     assert.match(odd.name, /^上传-\d{8}-\d{6}$/);
+    // 名字太长：截短主名，扩展名留着（剪辑靠它认是视频）；同名的照样加序号
+    const long = { id, name: `${'长'.repeat(150)}.mp4` }, cut = [await (await up(long, 'l')).json(), await (await up(long, 'm')).json()].map(x => x.name);
+    assert.deepEqual(cut, [`${'长'.repeat(116)}.mp4`, `${'长'.repeat(116)}-2.mp4`]);
+    for (const n of cut) await rm(path.join(root, 'videos', '手机测试', 'sources', n));
     assert.equal((await up({ id: 'p:没有这个', name: 'a.mov' }, 'x')).status, 404);
     const files = await (await fetch(`${base}/api/edit/files?id=${encodeURIComponent(id)}`)).json();
     assert.equal(files.local, true);

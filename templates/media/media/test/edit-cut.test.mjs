@@ -56,6 +56,13 @@ test('录音室标签：桌面端跳录音室 64979，手机端只给纯录音�
   assert.equal(missEn.code, 404);
   assert.match(missEn.html, /<html lang="en">/);
   assert.doesNotMatch(missEn.html, /[\u4e00-\u9fff]/);
+  // 录音室没开成：英文界面给英文；中文界面原样给那句中文，程序的英文原文不给
+  const stuck = async (said, query) => (await go(async () => ({ dir: '/v/街角小吃' }), async () => { throw new Error(said); }, { query })).html;
+  const unsaved = '还有未保存的录音，请先保存或删除草稿再切换作品';
+  assert.match(await stuck(unsaved, 'id=p1&lang=en'), /unsaved recording/);
+  for (const said of [unsaved, '录音室没找到，请检查剪辑模板是否装好', 'Command failed: node x']) { const html = await stuck(said, 'id=p1&lang=en'); assert.doesNotMatch(html, /[\u4e00-\u9fff]|Command failed/); }
+  assert.match(await stuck(unsaved, 'id=p1&lang=zh'), /还有未保存的录音/);
+  assert.doesNotMatch(await stuck('Command failed: node x', 'id=p1&lang=zh'), /Command failed/);
   // 手机纯录音脚本 mobile-audio.js 中英文词典完整且英文无中文残留
   const mobileJs = await readFile(new URL('../cut/mobile-audio.js', import.meta.url), 'utf8');
   const dm = mobileJs.match(/const I18N = (\{[\s\S]*?\n\});/);
@@ -120,6 +127,7 @@ test('加素材：文件带着原名交给剪辑后台导入（它自己拷进 s
   assert.deepEqual(state.variants.variants.map(x => x.revision), [9, 5], '横版跟着指到新版本，竖版不动');
   assert.equal((await add('b.png', 'v')).code, 409);
   assert.deepEqual(state.variants.variants.map(x => x.revision), [9, 5]);
+  assert.equal((await add(`${'长'.repeat(300)}.mov`)).name, `${'长'.repeat(196)}.mov`, '名字太长：截短主名，扩展名留着');
 });
 
 test('「发布」标签：没有文案清单时，文案从库里这个项目的发布记录拿（标题、各平台的字），一样的只列一次', async () => {
@@ -183,6 +191,9 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '第一版');
     await call('POST', '/edit/cut/script', { id: 'p1', text: '', base: scriptRev('第一版'), seq: 11 });
     assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: 'project/文案.txt', rev: '' });
+    // 前面的稿子清空了：不翻出后面旧的那份
+    await writeFile(path.join(dir, '口播稿.txt'), '旧稿');
+    assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: 'project/文案.txt', rev: '' });
     // 读到的是口播稿.txt：存回口播稿.txt
     await rm(path.join(dir, 'project'), { recursive: true });
     await writeFile(path.join(dir, '口播稿.txt'), '原稿\n第二行\n');
@@ -241,4 +252,102 @@ test('录音室是自媒体模板声明的服务（端口和录音室默认端�
   const src = await rf(p.resolve(tpl, '..', 'vibecut', 'src', 'voice-recorder.mjs'), 'utf8');
   const port = Number(/createRecorderServer\(\{[^)]*port = (\d+)/.exec(src)[1]);
   assert.ok(services.some(s => s.name === '录音室' && s.port === port && !s.command), '声明了、不由平台起');
+});
+
+test('非业务底层异常不把原始错误信息直接暴露给前端', async () => {
+  const cut = createEditCut({
+    vibecutFor: async () => { throw new Error('ECONNREFUSED 127.0.0.1:9999 internal stack'); },
+    sendFile: () => {},
+  });
+  let got = null;
+  await cut.handle({
+    req: { method: 'GET', headers: {} },
+    res: { headersSent: false, end() {} },
+    url: new URL('http://127.0.0.1/edit/cut/api/doc?id=p1'),
+    send: (code, v) => { got = { code, v }; },
+    body: async () => ({}),
+  });
+  assert.equal(got.code, 502);
+  assert.doesNotMatch(got.v.error, /ECONNREFUSED|9999/);
+  assert.equal(got.v.error, '剪辑服务暂时不可用，请稍后重试');
+});
+
+test('手机「发布」读写交付清单（GET/POST /edit/cut/deliver）：只改传入字段，保留原有封面、响度与其他文案', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cut-deliver-'));
+  try {
+    await mkdir(path.join(dir, 'project'), { recursive: true });
+    await mkdir(path.join(dir, 'final'), { recursive: true });
+    await writeFile(path.join(dir, 'final', '封面-3x4.png'), 'png');
+    await writeFile(path.join(dir, 'project', 'deliverables.json'), JSON.stringify({
+      covers: [{ name: '竖版 3:4', path: 'final/封面-3x4.png' }],
+      copy: [{ name: '标题', text: '旧标题' }, { name: '简介', text: '简介正文' }],
+      tags: ['标签一'],
+      loudness: { targetI: -14 },
+    }, null, 2));
+    const cut = createEditCut({
+      vibecutFor: async () => null,
+      dirFor: async id => (id === 'p1' ? { dir } : null),
+      sendFile: () => {},
+    });
+    const call = async (method, rawUrl, b) => {
+      let out = null;
+      await cut.handle({
+        req: { method, headers: {} },
+        res: {},
+        url: new URL(rawUrl, 'http://127.0.0.1'),
+        send: (code, body) => { out = { code, body }; },
+        body: async () => b,
+      });
+      return out;
+    };
+    const r0 = await call('GET', '/edit/cut/deliver?id=p1');
+    assert.equal(r0.code, 200);
+    assert.equal(r0.body.covers.length, 1);
+    assert.equal(r0.body.copy[0].text, '旧标题');
+    assert.deepEqual(r0.body.tags, ['标签一']);
+    assert.equal(r0.body.plan.at, '');
+
+    const at = '2026-12-26T02:00:00.000Z';
+    const r1 = await call('POST', '/edit/cut/deliver', {
+      id: 'p1',
+      title: '  新标题  ',
+      titleEn: 'New English Title',
+      tags: ['标签一', '标签二', '标签一'],
+      plan: { at, platforms: ['douyin', 'tiktok'] },
+    });
+    assert.equal(r1.code, 200);
+    assert.deepEqual(r1.body, {
+      title: '新标题',
+      titleEn: 'New English Title',
+      tags: ['标签一', '标签二'],
+      plan: { at, platforms: ['douyin', 'tiktok'] },
+    });
+    const saved = JSON.parse(await readFile(path.join(dir, 'project', 'deliverables.json'), 'utf8'));
+    assert.deepEqual(saved.covers, [{ name: '竖版 3:4', path: 'final/封面-3x4.png' }]);
+    assert.deepEqual(saved.loudness, { targetI: -14 });
+    assert.deepEqual(saved.copy, [
+      { name: '标题', text: '新标题' },
+      { name: '英文标题', text: 'New English Title' },
+      { name: '简介', text: '简介正文' },
+    ]);
+
+    // 清单里还没有文案、显示的是发布记录里的：改了标题，别的文案和标签还在；标签清空了不会又冒出来
+    const recorded = createEditCut({ vibecutFor: async () => null, sendFile: () => {}, dirFor: async () => ({ dir, records: async () => [{ target: 'douyin', title: '发过的标题', data: { platforms: { douyin: { desc: '发过的简介', tags: ['甲', '乙'] } } } }] }) });
+    const say = async (method, b) => { let out; await recorded.handle({ req: { method, headers: {} }, res: {}, url: new URL('http://127.0.0.1/edit/cut/deliver?id=p1'), send: (code, body) => { out = { code, body }; }, body: async () => b }); return out; };
+    await rm(path.join(dir, 'project', 'deliverables.json'));
+    assert.equal((await say('POST', { id: 'p1', title: '新标题' })).code, 200);
+    const r2 = (await say('GET')).body;
+    assert.equal(r2.copy.find(c => c.name === '标题').text, '新标题');
+    assert.ok(r2.copy.some(c => c.text === '发过的简介'), JSON.stringify(r2.copy));
+    assert.deepEqual(r2.tags, ['甲', '乙']);
+    await say('POST', { id: 'p1', tags: [] });
+    assert.deepEqual((await say('GET')).body.tags, []);
+
+    assert.equal((await call('POST', '/edit/cut/deliver', { id: 'p9', title: '无' })).code, 404);
+    await writeFile(path.join(dir, 'project', 'deliverables.json'), '{坏掉');
+    assert.equal((await call('POST', '/edit/cut/deliver', { id: 'p1', title: '不盖' })).code, 409);
+    assert.equal(await readFile(path.join(dir, 'project', 'deliverables.json'), 'utf8'), '{坏掉');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -84,6 +84,10 @@ test('文件：左栏是项目目录树、右边是这一层的目录和文件�
     await b.run(`document.querySelector('.node[data-path=project] .label').click()`);
     await until(() => b.run(`document.querySelector('.node[aria-current]')?.dataset.path === 'project' && !document.querySelector('.cell')`), '点左栏的目录看那一层');
     assert.deepEqual(await b.run(`[document.querySelectorAll('.cell').length, document.querySelector('.node[aria-current]').dataset.path]`), [0, 'project']);
+    // 英文界面：目录名碰巧跟界面上的字一样也不翻
+    await b.run(`(() => { postMessage({ catbox: 'lang', lang: 'en' }, '*'); window.fetch = async () => new Response(JSON.stringify({ path: '', dirs: ['素材'], files: [{ name: '封面', size: 1, at: 1, kind: 'text' }] })); window.dispatchEvent(new Event('focus')); })()`);
+    await until(() => b.run(`document.documentElement.lang === 'en' && document.querySelectorAll('.cell').length === 2 && !!document.querySelector('.twist[aria-label="Collapse"]')`), '换成英文重画');
+    assert.deepEqual(await b.run(`[...document.querySelectorAll('.cell .fname'), document.querySelectorAll('.node .label')[1]].map(x => x.textContent)`), ['素材', '封面', '素材']);
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
 });
@@ -105,6 +109,13 @@ test('文件查看：双击视频就放、双击图片放大（点一下看原�
     await b.run(`document.querySelector('.copy-path').click()`);
     await until(() => b.run(`window.__copied.length`), '点了拷贝路径');
     assert.deepEqual(await b.run(`window.__copied`), ['/Users/x/videos/樱花/a.mov']);
+    // 换成英文：详情和按钮跟着换，文件名、路径不动
+    await b.run(`postMessage({ catbox: 'lang', lang: 'en' }, '*')`);
+    await until(() => b.run(`document.querySelector('.facts dt').textContent === 'Size'`), '详情换成英文');
+    assert.deepEqual(await b.run(`[...document.querySelectorAll('.facts > *')].map(x => x.textContent).filter(t => /[㐀-鿿]/.test(t))`), []);
+    assert.deepEqual(await b.run(`['.vname', '.where', '.shut'].map(s => { const e = document.querySelector('.viewer ' + s); return e.textContent || e.getAttribute('aria-label'); })`), ['a.mov', '/Users/x/videos/樱花/a.mov', 'Close']);
+    await b.run(`postMessage({ catbox: 'lang', lang: 'zh' }, '*')`);
+    await until(() => b.run(`document.querySelector('.facts dt').textContent === '大小'`), '换回中文');
     // → 下一个：网页能看的图直接用原图，点一下看原始像素
     for (const type of ['rawKeyDown', 'keyUp']) await b.send('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
     await until(() => b.run(`document.querySelector('.viewer img')?.src.includes('b.jpg')`), '→ 换到下一张图');

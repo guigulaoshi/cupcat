@@ -69,6 +69,7 @@ export function spawnLines(command, args, { cwd, env = agentEnv(), onMessage, on
   });
   // 退出前最后半行（没换行就退了）也要读
   child.stdout.on('end', () => { if (buf) { take(buf); buf = ''; } });
+  child.stderr.setEncoding('utf8');
   child.stderr.on('data', d => { err = (err + d).slice(-4000); });
   child.stdin.on('error', () => {});
   child.on('error', e => { forget(); if (gone) return; gone = true; onExit({ code: null, error: e.code === 'ENOENT' ? `找不到命令 ${command}` : e.message, stderr: err }); });

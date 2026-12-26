@@ -8,11 +8,11 @@
 <link rel="stylesheet" href="/loading.css">
 </head>
 <body class="materials">
-<!-- 每条视频的「资料」页：资料清单（AGENTS.md 的「资料」一节）、文档（sources/ 和 .catbox/docs/ 的 .md、.txt）、图片（sources/ 下按目录分组）；见 edit/edit-materials.mjs -->
+<!-- 每条视频的「资料」页：自动扫描整个项目目录（加 .catbox/docs/，排除音视频、缓存、衍生与子对话），分文稿、资料清单、文档与附件、图片四块展示；见 edit/edit-materials.mjs -->
 <main id="list" class="mat-list" aria-label="资料"><div class="cb-loading" role="status" aria-label="正在读"></div></main>
 <section id="reader" class="mat-reader" hidden aria-label="文档">
-  <header class="mat-bar"><button id="back" type="button" class="mat-back">返回</button><b id="doc-name" translate="no"></b></header>
-  <article id="doc" class="mat-doc" translate="no"></article>
+  <header class="mat-bar"><button id="back" type="button" class="mat-back">返回</button><b id="doc-name" translate="no"></b><a id="doc-open" class="mat-open" target="_blank" rel="noopener" hidden>新窗口打开</a></header>
+  <article id="doc" class="mat-doc"></article>
 </section>
 <dialog id="zoom" class="mat-zoom" aria-label="看大图">
   <img id="zoom-img" alt="">

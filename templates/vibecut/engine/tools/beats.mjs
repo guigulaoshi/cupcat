@@ -126,6 +126,7 @@ export function beatsOf(file) {
       meter.push(samples);
       rest = Buffer.from(all.subarray(whole));
     });
+    ff.stderr.setEncoding('utf8');
     ff.stderr.on('data', d => { err += d; });
     ff.on('error', reject);
     ff.on('close', code => {

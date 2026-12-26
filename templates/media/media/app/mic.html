@@ -14,7 +14,7 @@ async function start() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     track = stream.getAudioTracks()[0];
   } catch (e) {
-    window.cupcatMic.problem('麦克风没有接上：到「系统设置 → 隐私与安全性 → 麦克风」里允许猫窝');
+    window.cupcatMic.problem('麦克风没有接上：到「系统设置 → 隐私与安全性 → 麦克风」里允许 CatBox');
     setTimeout(() => { if (wanted) start(); }, 3000);
     return;
   }

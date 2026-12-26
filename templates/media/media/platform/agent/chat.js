@@ -7,18 +7,25 @@ if (params.get('tone') === 'dark') document.documentElement.dataset.mode = 'dark
 const post = (path, body, type = 'application/json') => fetch(path + q, { method: 'POST', body: typeof body === 'string' || body instanceof Blob ? body : JSON.stringify(body || {}), headers: { 'Content-Type': type } });
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// 聊天内容（说的话、回答、问题和选项）：不跟着界面语言换
+const own = (tag, cls, text) => { const e = el(tag, cls, text); e.translate = false; return e; };
 
 // —— 一小段 Markdown：段落、标题、列表、代码、表格、粗体、链接；先转义，不认 HTML ——
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-const inline = s => esc(s)
-  .replace(/`([^`]+)`/g, '<code>$1</code>')
-  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  // 本机图片（file:// 或绝对路径，Agent 写成图片或链接都算）：直接显示，经终端服务的 api/agent/image 取
-  .replace(/!?\[([^\]]*)\]\(((?:file:\/\/)?\/[^)\s]+?\.(?:png|jpe?g|webp|gif))\)/gi, (_, alt, at) => {
-    const raw = at.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
-    return `<img class="pic" src="api/agent/image${q}&path=${encodeURIComponent(raw)}" alt="${alt}" loading="lazy">`;
-  })
-  .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+const inline = s => {
+  const slots = [];
+  const hold = html => `\x00${slots.push(html) - 1}\x00`;
+  return esc(s)
+    .replace(/`([^`]+)`/g, (_, c) => hold(`<code>${c}</code>`))
+    // 本机图片（file:// 或绝对路径，Agent 写成图片或链接都算）：直接显示，经终端服务的 api/agent/image 取
+    .replace(/!?\[([^\]]*)\]\(((?:file:\/\/)?\/[^)\s]+?\.(?:png|jpe?g|webp|gif))\)/gi, (_, alt, at) => {
+      const raw = at.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+      return hold(`<img class="pic" src="api/agent/image${q}&path=${encodeURIComponent(raw)}" alt="${alt}" loading="lazy">`);
+    })
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noreferrer">${label}</a>`))
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\x00(\d+)\x00/g, (_, i) => slots[Number(i)]);
+};
 function md(text) {
   const lines = String(text).split('\n'), out = [];
   for (let i = 0; i < lines.length;) {
@@ -59,13 +66,13 @@ let items = [], phase = 'idle';
 const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
 function view(it) {
   const row = el('div', `row ${it.k}`);
-  if (it.k === 'me') row.append(el('div', 'bubble', it.text + (it.pics ? ` 〔图 ${it.pics} 张〕` : '')));
-  else if (it.k === 'ai') row.innerHTML = md(it.text);
+  if (it.k === 'me') { const bubble = el('div', 'bubble'); bubble.append(own('span', '', it.text), ...(it.pics ? [` 〔图 ${it.pics} 张〕`] : [])); row.append(bubble); }
+  else if (it.k === 'ai') { row.translate = false; row.innerHTML = md(it.text); }
   else if (it.k === 'note') row.textContent = it.text;
   else if (it.k === 'tools') {
     const box = el('details'), sum = el('summary');
-    sum.append(el('span', '', it.list.at(-1) || ''), ...(it.n > 1 ? [el('b', '', `等 ${it.n} 步`)] : []));
-    const ol = el('ol'); for (const t of it.list) ol.append(el('li', '', t));
+    sum.append(own('span', '', it.list.at(-1) || ''), ...(it.n > 1 ? [el('b', '', `等 ${it.n} 步`)] : []));
+    const ol = el('ol'); for (const t of it.list) ol.append(own('li', '', t));
     box.append(sum, ol); row.append(box);
   } else if (it.k === 'ask') askView(it, row);
   return row;
@@ -80,11 +87,11 @@ function askView(it, row) {
     const picks = it.questions.map(() => new Set());
     for (const [n, qq] of it.questions.entries()) {
       const box = el('div', 'q');
-      if (qq.header) box.append(el('div', 'head', qq.header));
-      box.append(el('h4', '', qq.q));
+      if (qq.header) box.append(own('div', 'head', qq.header));
+      box.append(own('h4', '', qq.q));
       const opts = el('div', 'opts');
       for (const o of qq.options) {
-        const b = el('button', 'opt'); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
+        const b = own('button', 'opt'); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
         b.append(o.label, ...(o.desc ? [el('small', '', o.desc)] : []));
         b.onclick = () => {
           if (!qq.multi) picks[n].clear();
@@ -105,7 +112,7 @@ function askView(it, row) {
     return;
   }
   row.append(el('h4', '', it.title || '要权限'));
-  if (it.text) row.append(el('pre', '', it.text));
+  if (it.text) row.append(own('pre', '', it.text));
   const opts = el('div', 'opts');
   for (const [n, o] of (it.options || []).entries()) { const b = el('button', `opt${n === 0 ? ' main' : ''}`, o.label); b.type = 'button'; b.onclick = () => answer(it, { option: o.id }); opts.append(b); }
   row.append(opts);

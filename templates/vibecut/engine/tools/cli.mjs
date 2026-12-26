@@ -16,7 +16,7 @@ import { parseSrt, formatSrt, groupWords } from '../core/srt.mjs';
 import { totalFrames } from '../core/render.mjs';
 import { readDoc, writeDoc, edit, hold, lockState } from '../store.mjs';
 import { exportProject, exportSound, mediaFile } from './export.mjs';
-import { deliver, verifyExport } from './deliver.mjs';
+import { deliver, preflightAudio, verifyExport } from './deliver.mjs';
 import { sidecarDir, processFile } from './process.mjs';
 import { scanPlugins, findPlugin } from './plugins.mjs';
 import { paramValues, applyPatch } from '../core/plugins.mjs';
@@ -48,6 +48,7 @@ const USAGE = `用法：node engine/tools/cli.mjs <命令> <工程.otio> [参数
   tidy <工程>                                                        收拾：没用到的插件版本从素材表去掉，旁路文件夹里没人用的文件移到废纸篓
   export <工程> <成片.mp4>                                           导出成片（审片、草稿用；成片里记着工程版本）
   deliver <工程> [--force]                                           交付成片：导到 final/<项目名>[-<版本名>].mp4，逐项检查全过才换上；已经是当前版本的跳过（--force 照样重导）
+  check-audio <工程> [--json]                                        极速纯音频混音预检响度与真峰值（不渲染画面）
   verify <工程> <成片.mp4>                                           核对成片是不是从工程当前版本导出的，不是就非零退出并说原因
   import-fablecut <工程> <剪辑后台的工程名或编号> [--db 库]            把剪辑后台（FableCut）那个工程的最新版单向转成新工程（原工程不动，工程文件已经有了不覆盖）
 操作有哪些、参数是什么见 engine/AGENT.md。时间一律是帧。`;
@@ -499,6 +500,14 @@ async function main(argv) {
     const r = await deliver(file, { force: !!opts.force, log: t => console.log(t), progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
     if (!r.skipped) process.stderr.write('\n');
     return 0;
+  }
+  if (cmd === 'check-audio') {
+    const r = await preflightAudio(file);
+    if (opts.json) console.log(JSON.stringify(r));
+    else if (r.silent) console.log('工程里没有声音，跳过响度预检');
+    else if (r.ok) console.log(`音频预检通过：${r.detail}`);
+    else console.error(r.reason || r.detail);
+    return r.ok ? 0 : 1;
   }
   if (cmd === 'verify') {
     if (!args[0]) throw new Error('要给成片的路径');

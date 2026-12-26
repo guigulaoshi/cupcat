@@ -14,8 +14,10 @@
 //   node … upload <平台> <文件…>                                              下次网页弹“选文件”时直接交这些文件（接着 click 上传按钮）
 // 平台：douyin weixin xiaohongshu bilibili youtube tiktok（app/accounts.mjs 的 ACCOUNT_HOMES；微博、X 用 Chrome）。CatBox 应用没开时会说一声。
 import { readFileSync, statSync } from 'node:fs';
+import http from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { IS_MAC, IS_WIN } from '../lib/portable.mjs';
 
 const [op, platform, ...rest] = process.argv.slice(2);
 // match：叫 Agent 把最近的视频重认一遍（哪几条是同一个视频），这个走自媒体的服务，不经过应用
@@ -28,11 +30,15 @@ if (!op) { console.log(readFileSync(new URL(import.meta.url)).toString().split('
 let cfg;
 // 口令在 CatBox 给这段对话（编号 media）的数据目录 chats/media 里；改名前打开、还没重开的 CatBox 应用写在 projects/media，两份取最新写的那份。
 // CUPCAT_CONTROL_FILE：试用版的 CatBox 应用把口令写在另一个文件（见 app/control.mjs）
-const appData = path.join(homedir(), 'Library/Application Support/CatBox');
+const appData = IS_WIN
+  ? path.join(process.env.APPDATA || path.join(homedir(), 'AppData', 'Roaming'), 'CatBox')
+  : IS_MAC
+    ? path.join(homedir(), 'Library', 'Application Support', 'CatBox')
+    : path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), '.config'), 'CatBox');
 const newest = files => files.map(f => { try { return [statSync(f).mtimeMs, f]; } catch { return null; } }).filter(Boolean).sort((a, b) => b[0] - a[0])[0]?.[1];
 const controlFile = process.env.CATBOX_CONTROL_FILE || process.env.CUPCAT_CONTROL_FILE || newest(['chats', 'projects'].map(d => path.join(appData, d, 'media', 'control.json')));
 try { cfg = JSON.parse(readFileSync(controlFile, 'utf8')); }
-catch { console.error('CatBox 应用没开（找不到哈基杯的接口口令）。先打开 ~/Applications/CatBox.app'); process.exit(1); }
+catch { console.error('CatBox 应用没开（找不到自媒体的接口口令）。请先打开 CatBox 应用'); process.exit(1); }
 
 const body = { op, platform };
 const append = rest.includes('--append'), args = rest.filter(a => a !== '--append');
@@ -48,11 +54,43 @@ switch (op) {
   case 'upload': body.files = args.map(f => path.resolve(f)); break;
 }
 
-let res;
+// 用 node:http 发本机请求，避开 Node 内置 fetch（undici）默认 5 分钟的 headersTimeout（collect 读多个平台可能超过 5 分钟）
+function postControl(port, token, payload, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(payload), 'utf8');
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: '/',
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Content-Length': data.length },
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => {
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
+        catch (e) { reject(Object.assign(new Error(`返回不是合法 JSON：${e.message}`), { kind: 'bad_json' })); }
+      });
+    });
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(Object.assign(new Error(`自媒体应用响应超时（超过 ${Math.round(timeoutMs / 1000)} 秒）`), { kind: 'timeout' }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+const envTimeout = Number(process.env.CUPCAT_PAGE_TIMEOUT_MS);
+const timeoutMs = Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : (op === 'collect' ? 1800000 : 30000);
+let out;
 try {
-  res = await fetch(`http://127.0.0.1:${cfg.port}/`, { method: 'POST', headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(op === 'collect' ? 1800000 : 30000) });
-} catch { console.error('连不上自媒体应用的接口：应用没开，或者刚重开（口令换了）—— 再试一次'); process.exit(1); }
-const out = await res.json();
+  out = await postControl(cfg.port, cfg.token, body, timeoutMs);
+} catch (e) {
+  if (e?.kind === 'timeout') console.error(e.message);
+  else if (e?.kind === 'bad_json') console.error(e.message);
+  else console.error(`连不上自媒体应用的接口：应用没开，或者刚重开（口令换了）—— 再试一次${e?.code ? `（${e.code}）` : ''}`);
+  process.exit(1);
+}
 if (op === 'read' && out.items) {
   console.log(`${out.title}\n${out.url}\n`);
   console.log(out.items.join('\n'));

@@ -296,6 +296,8 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
   async function handle({ req, res, url, send, body }) {
     const route = `${req.method} ${url.pathname}`;
     const reply = (status, value) => { send(status, value); return true; };
+    // 没写进数据库：原因（python、SQLite 的英文原文）记日志，只回一句
+    const unsaved = e => { console.error('[写数据库没成]', url.pathname, e.message); return reply(500, { error: '写数据库没成' }); };
     switch (route) {
       case 'GET /api/accounts/cover': {
         const image = await cover(String(url.searchParams.get('u') || ''));
@@ -313,7 +315,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       case 'POST /api/problems/dismiss': {
         const b = await body(), id = String(b.id || ''), at = Number(b.at);
         if (!/^[\w-]+:[\w-]+$/.test(id) || !Number.isFinite(at)) return reply(400, { error: '哪一条、哪一回没说清' });
-        try { await dismiss(id, at); } catch (e) { return reply(500, { error: `写数据库没成：${e.message}`.slice(0, 300) }); }
+        try { await dismiss(id, at); } catch (e) { return unsaved(e); }
         return reply(200, { ok: true });
       }
       // 应用一个平台读完交一次（partial: true，只存这一个），一轮读完再交一次（不带 partial：再问官方接口的平台、认新视频）；
@@ -327,7 +329,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
           if (b.partial) { delete stats[p]; continue; }
           try { stats[p] = await api.collect(); } catch (e) { stats[p] = { error: e.message.slice(0, 200), via: 'api' }; }
         }
-        try { await saveStats(stats, at, { match: !b.partial }); } catch (e) { return reply(500, { error: `写数据库没成：${e.message}`.slice(0, 300) }); }
+        try { await saveStats(stats, at, { match: !b.partial }); } catch (e) { return unsaved(e); }
         if (!b.partial) log('读数：这一轮交齐了');
         return reply(200, { ok: true });
       }

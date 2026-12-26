@@ -3,6 +3,7 @@
 import { createContexts } from '../platform/agent/context.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
 import { findMainRoot, secret } from '../common/paths.mjs';
+import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createEditProjects } from './edit-projects.mjs';
 import { createEditFiles } from './edit-files.mjs';
@@ -43,17 +44,43 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // 手机「成片 · 低清版」：电脑后台出的 720p 串流（edit-stream.mjs）
   const cutStreams = createEditStream();
   // 「工具」里的「文件」（edit-files.mjs）：列项目目录、出文件小图
-  const files = createEditFiles({ dirFor: id => edit.dirFor(id), cacheDir: path.join(localDir, 'edit-thumbs', 'files'), sendFile });
+  const files = createEditFiles({ dirFor: edit.dirFor, cacheDir: path.join(localDir, 'edit-thumbs', 'files'), sendFile });
   // 每条视频的「资料」页（资料清单、文档、图片）
-  const materials = createEditMaterials({ dirFor: id => edit.dirFor(id), idForDir: edit.idForDir });
-  const cutTools = createCutTools({ dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), log: text => console.log(text) });
+  const materials = createEditMaterials({ dirFor: edit.dirFor, idForDir: edit.idForDir });
+  const catboxApi = (process.env.CATBOX_API || `http://127.0.0.1:${process.env.CATBOX_PORT || 4500}`).replace(/\/$/, '');
+  // 这个目录是哪段对话（平台没开、没有这段对话回 null）
+  const videoChat = async dir => {
+    const r = await fetch(`${catboxApi}/api/chat/list`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
+    if (!r?.ok) return null;
+    const body = await r.json().catch(() => null);
+    const list = Array.isArray(body) ? body : (body?.chats || body?.list || []);
+    const want = await realpath(dir).catch(() => path.resolve(dir));
+    for (const c of list) {
+      if (!c?.id || typeof c.dir !== 'string') continue;
+      const cd = await realpath(c.dir).catch(() => path.resolve(c.dir));
+      if (cd === want) return c;
+    }
+    return null;
+  };
+  const sendToVideoChat = async ({ dir, text }) => {
+    const hit = await videoChat(dir);
+    if (!hit) return false;
+    const s = await fetch(`${catboxApi}/api/chat/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Catbox': '1' },
+      body: JSON.stringify({ from: 'media', to: hit.id, text, callback: false }),
+      signal: AbortSignal.timeout(5000),
+    }).catch(() => null);
+    return !!s?.ok;
+  };
+  const cutTools = createCutTools({ dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendToChat: sendToVideoChat, chatBusy: async ({ dir }) => ['run', 'ask'].includes((await videoChat(dir))?.phase), log: text => console.log(text) });
   bus.provide('edit.exporting', () => cutTools.exporting());
-  const cut = createEditCut({ vibecutFor: id => edit.vibecutFor(id), dirFor: id => edit.dirFor(id), versions: id => bee.versions(id), sendFile, fileThumb: files.thumb, streams: cutStreams,
+  const cut = createEditCut({ vibecutFor: edit.vibecutFor, dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendFile, fileThumb: files.thumb, streams: cutStreams,
     tools: cutTools });
   // 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（phone-shoot.mjs）
-  const shoot = createPhoneShoot({ dirFor: id => edit.dirFor(id), videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
+  const shoot = createPhoneShoot({ dirFor: edit.dirFor, videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
   // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的
-  const bee = createEditEngine({ mainRoot: edit.mainRoot, dirFor: id => edit.dirFor(id), create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
+  const bee = createEditEngine({ mainRoot: edit.mainRoot, dirFor: edit.dirFor, create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
   // 手机 App 的对话（edit-chat.mjs）：读对话记录、把话和按键送进终端服务里那个会话
   const chat = createEditChat({ edit, imageDir: path.join(localDir, 'edit-chat-images') });
   const handoff = createAgentHandoff({ agents, chat, edit, dir: path.join(localDir, 'agent-handoff') });
@@ -68,7 +95,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
 
   // siteUp：局域网入口开着没有（服务那边开的）
   const pluginsList = createPluginsList();
-  async function handle({ req, res, url, send, body, remote, siteUp }) {
+  async function handle({ req, res, url, send, body, remote, fromSite, siteUp }) {
     if (req.method === 'GET' && url.pathname === '/edit/cut/recorder' && url.searchParams.has('dir')) {
       const id = edit.idForDir(url.searchParams.get('dir'));
       url.searchParams.delete('dir');
@@ -80,7 +107,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
     // 手机剪辑和平板面板的地址（带钥匙，只在本机入口给；给 `/api/edit/phone` 这类取地址的接口用）
     if (req.method === 'GET' && url.pathname === '/api/phone/links' && !remote) { send(200, { links: phone && siteUp() ? phone.links() : [], pin: phone?.pin || '' }); return true; }
     if (await pluginsList.handle({ req, url, send })) return true;
-    if (await handoff.handle({ req, url, send, body })) return true;
+    if (await handoff.handle({ req, url, send, body, remote, fromSite })) return true;
     if (await contexts.handle({ req, url, send, body })) return true;
     if (await chat.handle({ req, url, send, body })) return true;
     if (await edit.handle({ req, res, url, send, body })) return true;
@@ -94,5 +121,5 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // start：几个部分都建好以后再开后台的活（要问别的部分）
   // 电脑上的客户端也只认主入口：/term/ 下面转给对话服务
   const term = createTermProxy({ termInfo: () => edit.termInfo() });
-  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => { edit.warm(); shoot.start(); }, close: async () => { shoot.close(); await cutStreams.close(); } };
+  return { handle, phone, term, mainRoot: edit.mainRoot, start: () => { edit.warm(); shoot.start(); }, close: async () => { cutTools.close(); shoot.close(); await cutStreams.close(); } };
 }

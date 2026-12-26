@@ -71,7 +71,7 @@ test('剪辑页：文件在界面不知道时被改过，拖动这一步在新�
   } finally {
     await page.close();
     await app.close?.();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -123,7 +123,7 @@ test('剪辑页：拖到一半 Agent 占了工程，这一下照样拖完不缩�
   } finally {
     await page.close();
     await app.close?.();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -131,7 +131,7 @@ test('剪辑页：拖到一半 Agent 占了工程，这一下照样拖完不缩�
 async function open(t, lines = ['甲', '乙']) {
   const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-keep-')), app = await createStandaloneServer({ dir, port: 0 }), base = `http://127.0.0.1:${app.port}`;
   const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-  t.after(async () => { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true }); });
+  t.after(async () => { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
   const doc = (await fetch(`${base}/api/health`).then(r => r.json())).doc, p = createProject({ name: '示例' });
   const items = lines.map((text, i) => makeItem(p, { kind: 'text', start: i * 60, duration: 30, props: { text } }));
   p.tracks.unshift({ id: 't9', type: 'text', name: '', role: 'captions', locked: false, hidden: false, muted: false, items, extra: {} });
@@ -279,5 +279,5 @@ test('剪辑页：写进去了但回话断在半路，不重做一遍；服务�
     await page.evaluate(id => { vibecut.act({ type: 'text', id, value: '不能丢' }); }, id);
     for (const end = Date.now() + 10000; Date.now() < end && !(await items()).some(x => x.props.text === '不能丢');) await new Promise(r => setTimeout(r, 50));
     assert.ok((await items()).some(x => x.props.text === '不能丢')); assert.equal(puts, 2);
-  } finally { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true }); }
+  } finally { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

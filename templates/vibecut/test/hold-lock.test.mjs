@@ -25,6 +25,6 @@ test('同 who 两条同时占着：最后续期的先放手，另一条还在跑
   } finally {
     await b?.release();
     await a?.release();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

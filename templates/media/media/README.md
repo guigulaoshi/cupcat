@@ -2,7 +2,7 @@
 
 一个人做多平台直播用的本机工具：一台 Mac 同时在几个平台开播，把各平台的评论和礼物汇成一条信息流、挑一条放到直播画面上；播完回看每一场的人数、评论和转写；平时看各平台每条视频的数据、接着命令行 Agent 剪视频。都在这台电脑上跑，不经过云端。
 
-在 CatBox 里是一段「自媒体」对话，右栏各页是数据、直播记录和设置，直播、剪辑是它的下级对话；背后是一个本机服务，按直播、剪辑、管理三块加公共部分分开。
+在 CatBox 里是一段「哈基杯」对话，右栏各页是数据、直播记录和设置，直播、剪辑是它的下级对话；背后是一个本机服务，按直播、剪辑、管理三块加公共部分分开。
 
 约定、边界和坑见 [../skills/media-dev/SKILL.md](../skills/media-dev/SKILL.md)。
 
@@ -10,17 +10,17 @@
 
 - macOS，Node.js 22.13 以上（用自带的 `node:sqlite`），Python 3（写自媒体数据库）。
 - 直播要 OBS Studio（开 WebSocket 服务器、带密码）、obs-shaderfilter 插件、`brew install mediamtx ffmpeg`。
-- 在 CatBox 里跑：CatBox 的 Mac 应用（`~/CatBox/platform`）建一段「自媒体」对话（`chats/media/.catbox/chat.json` 写 `"template": "media"`，模板清单是 `templates/media/template.json`），它按需带起服务、挂上 `app/`。
+- 在 CatBox 里跑：CatBox 的 Mac 应用（`~/CatBox/platform`）建一段「哈基杯」对话（`<对话目录>/.catbox/chat.json` 写 `"template": "media"`，模板清单是 `templates/media/template.json`），它按需带起服务、挂上 `app/`。
 - 主播资料：`cp config/profile.example.json config/profile.json`，填名字和各平台直播间地址；第一次起服务时导进自媒体数据库，之后这个文件可以删掉。
 
 ## 开
 
 ```bash
-open ~/Applications/CatBox.app   # CatBox 把服务带起来，「自媒体」对话右栏是各页
+open ~/Applications/CatBox.app   # CatBox 把服务带起来，「哈基杯」对话右栏是各页
 scripts/start.sh         # 只起服务：http://127.0.0.1:4319/studio
 ```
 
-- 改了 `app/` 重开 CatBox 应用（CatBox 的 `scripts/reopen-app.sh`）；改了 `web/` 页面里刷新；改了服务代码重启服务。直播中都不做。
+- 改了 `app/` 请用户自己退出 CatBox 再打开；改了 `web/` 页面里刷新；改了服务代码重启服务。直播中都不做。
 - 本机数据在仓库的 `.local/media/`（不进 Git）；钥匙和登录态在 CatBox 运行目录的 `secrets/media`；设置和日志在自媒体数据库里。
 
 ## 测

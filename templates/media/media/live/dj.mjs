@@ -5,8 +5,13 @@
 // 进度：直播台拖进度条、暂停、继续 → 这里记一条命令（seq 加一）→ 前景页面照着让播放器跳过去 / 停 / 放；前景页面每秒把播到哪儿报回来（tick），直播台的进度条照着走。
 // 版权：别人的图、视频在直播里放，版权方照样可能投诉（YouTube 直播会被 Content ID 静音、下架、给频道记警告，别的平台可能判搬运）。
 import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { mkdir, readdir, stat, unlink, rename, open } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
+import { BlockList, isIP } from 'node:net';
+import { Readable } from 'node:stream';
 import path from 'node:path';
 
 const LIMIT = 40e6;   // 一张图最大多少字节
@@ -26,15 +31,40 @@ const UA = 'CupcatMindWhisperer/1.0 (live DJ panel)';
 export const VOLUME = { first: 15, max: 100 };
 export const volumeOf = n => Number.isFinite(Number(n)) ? Math.min(VOLUME.max, Math.max(0, Math.round(Number(n)))) : VOLUME.first;
 
-export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetch, now = () => Date.now(), volume: startVolume } = {}) {
+// 禁止拉取本机或内网私有地址（防 SSRF）：本机、私网、链路本地、运营商内网、组播，以及能绕回 IPv4 的几段 IPv6
+const PRIVATE = new BlockList();
+for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16], ['224.0.0.0', 3]]) PRIVATE.addSubnet(ip, bits, 'ipv4');
+for (const [ip, bits] of [['::', 127], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2001::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 9], ['ff00::', 8]]) PRIVATE.addSubnet(ip, bits, 'ipv6');
+export function isPrivateHost(host) {
+  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
+  const v4 = h.startsWith('::ffff:') ? h.slice(7) : h;
+  if (isIP(v4) === 4) return PRIVATE.check(v4, 'ipv4');
+  return isIP(h) === 6 && (h.startsWith('::ffff:') || PRIVATE.check(h, 'ipv6'));
+}
+// 取一个地址，只连校验过的那几个 IP（自己不再解析一次，域名中途换了指向也连不到内网）；跳转不跟
+const pinnedGet = (url, addrs, { headers, signal }) => new Promise((resolve, reject) => {
+  const lookup = (_host, opts, cb) => (opts.all ? cb(null, addrs) : cb(null, addrs[0].address, addrs[0].family));
+  const req = (url.startsWith('https:') ? https : http).get(url, { headers, signal, lookup }, msg => {
+    const status = msg.statusCode, bare = [204, 205, 304].includes(status);
+    if (bare) msg.resume();
+    try { resolve(new Response(bare ? null : Readable.toWeb(msg), { status, headers: Object.entries(msg.headersDistinct).flatMap(([k, vs]) => vs.map(v => [k, v])) })); } catch (e) { msg.destroy(); reject(e); }
+  });
+  req.on('error', reject);
+});
+
+export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetch, lookupImpl = lookup, timeoutMs = 15000, now = () => Date.now(), volume: startVolume } = {}) {
+  const real = fetchImpl === globalThis.fetch, checkDns = real || lookupImpl !== lookup;
   const items = new Map(), thumbs = new Map();
   let visual = null, error = '', seq = 0, volume = volumeOf(startVolume);
   const remember = item => { items.delete(item.id); items.set(item.id, item); while (items.size > 400) items.delete(items.keys().next().value); return item; };
   const outward = item => { const { file, ...rest } = item; return file ? { ...rest, url: `/dj/${file}` } : { ...rest }; };   // url：直播台拿它预览（YouTube 的没有本机文件）
 
-  // 删掉除了正在屏上的、和 keep 这一张以外的图（还有没写完的 .part）
-  async function prune(keep = '') {
-    for (const name of await readdir(dir).catch(() => [])) if ((FILE.test(name) || name.endsWith('.part')) && name !== visual?.file && name !== keep) await unlink(path.join(dir, name)).catch(() => {});
+  // 删掉除了正在屏上的、正在存的（busy）、刚贴好还没上过屏的那张（fresh）以外的图（还有上次没写完的 .part）。上屏、撤下后的清理在后台跑，跟新贴的图撞在一起也不许删它
+  const busy = new Set();
+  let fresh = '';
+  async function prune() {
+    for (const name of await readdir(dir).catch(() => [])) if ((FILE.test(name) || name.endsWith('.part')) && name !== visual?.file && name !== fresh && !busy.has(name)) await unlink(path.join(dir, name)).catch(() => {});
   }
   const ready = prune();
   // 粘贴进来的图片：存进来，之后点「上屏」才贴。
@@ -42,11 +72,16 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
     type = String(type || '').split(';')[0].trim().toLowerCase();
     if (!EXT[type]) throw new Error(ONLY);
     await mkdir(dir, { recursive: true });
-    const id = `local-${randomUUID().slice(0, 18)}`, file = `${id}.${EXT[type]}`, tmp = path.join(dir, `${randomUUID()}.part`), handle = await open(tmp, 'w');
+    const id = `local-${randomUUID().slice(0, 18)}`, file = `${id}.${EXT[type]}`, part = `${randomUUID()}.part`, tmp = path.join(dir, part);
+    busy.add(part); busy.add(file);
+    try { return await save({ id, file, tmp, name, body }); } finally { busy.delete(part); busy.delete(file); }
+  }
+  async function save({ id, file, tmp, name, body }) {
+    const handle = await open(tmp, 'w');
     let got = 0;
     try { for await (const chunk of body) { got += chunk.length; if (got > LIMIT) throw new Error('图太大'); await handle.write(chunk); } }
     catch (e) { await handle.close(); await unlink(tmp).catch(() => {}); throw e; }
-    await handle.close(); await rename(tmp, path.join(dir, file)); await prune(file);
+    await handle.close(); await rename(tmp, path.join(dir, file)); fresh = file; await prune();
     return outward(remember({ id, kind: 'image', title: clip(String(name || '').replace(/\.\w+$/, ''), 80) || '贴进来的图片', local: true, file }));
   }
   // 贴进来的 YouTube 链接：问 oEmbed 要标题、作者（问不到就叫“YouTube 视频”），封面走本机转一手。之后点「上屏」才放。
@@ -61,14 +96,45 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
     } catch { /* 问不到标题照样能放 */ }
     return outward(remember({ id: `yt-${vid}`, kind: 'youtube', vid, title: title || 'YouTube 视频', author, thumb: `/api/dj/thumb?v=${vid}` }));
   }
-  // 贴进来的图片链接：把图取回本机存下，之后和贴进来的图片一样
+  // 校验目标地址：协议限 http(s)、主机名与 DNS 解析出的全部 IP 均不得为内网/本机；回 { parsed, addrs }
+  async function assertPublicUrl(rawUrl) {
+    let parsed;
+    try { parsed = new URL(rawUrl); } catch { throw new Error('这个链接不是图片'); }
+    if (!['http:', 'https:'].includes(parsed.protocol) || isPrivateHost(parsed.hostname)) throw new Error('不允许访问本机或内网地址');
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    let addrs = isIP(host) ? [{ address: host, family: isIP(host) }] : [];
+    if (checkDns && !addrs.length) {
+      try { addrs = await lookupImpl(host, { all: true }); } catch { throw new Error('这张图取不到'); }
+      if (!addrs.length || addrs.some(a => isPrivateHost(a?.address || a))) throw new Error('不允许访问本机或内网地址');
+    }
+    return { parsed, addrs };
+  }
+  // 贴进来的图片链接：把图取回本机存下，之后和贴进来的图片一样（手动处理跳转，每跳先验公网地址防 SSRF）
   async function grab(url) {
-    let res;
-    try { res = await fetchImpl(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(15000) }); } catch { throw new Error('这张图取不到'); }
+    let cur = url, { parsed, addrs } = await assertPublicUrl(cur), res;
+    for (let hops = 0; hops <= 5; hops++) {
+      const opts = { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) };
+      try { res = await (real ? pinnedGet(cur, addrs, opts) : fetchImpl(cur, opts)); } catch { throw new Error('这张图取不到'); }
+      if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+        await res.body?.cancel?.().catch(() => {});
+        if (hops === 5) throw new Error('这张图取不到');
+        try { cur = new URL(res.headers.get('location'), cur).toString(); } catch { throw new Error('这张图取不到'); }
+        ({ parsed, addrs } = await assertPublicUrl(cur));
+        continue;
+      }
+      if (res.url) {
+        let finalHost = '';
+        try { finalHost = new URL(res.url).hostname; } catch { /* 忽略无效跳转地址 */ }
+        if (finalHost && isPrivateHost(finalHost)) { await res.body?.cancel?.().catch(() => {}); throw new Error('不允许访问本机或内网地址'); }
+      }
+      break;
+    }
     const type = String(res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!res.ok || !EXT[type]) throw new Error('这个链接不是图片');
-    let name = ''; try { name = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch { /* 名字怪就不要了 */ }
-    return put({ name, type, body: [Buffer.from(await res.arrayBuffer())] });
+    if (!res.ok || !EXT[type]) { await res.body?.cancel?.().catch(() => {}); throw new Error('这个链接不是图片'); }
+    const len = Number(res.headers.get('content-length'));
+    if (Number.isFinite(len) && len > LIMIT) { await res.body?.cancel?.().catch(() => {}); throw new Error('图太大'); }
+    let name = ''; try { name = decodeURIComponent(parsed.pathname.split('/').pop() || ''); } catch { /* 名字怪就不要了 */ }
+    return put({ name, type, body: res.body || [] });
   }
   // 封面小图：YouTube 的 hqdefault，取过的记在内存里（最多 50 张）
   async function thumb(vid) {
@@ -85,7 +151,7 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
     const item = items.get(id);
     if (item?.kind === 'youtube') { error = ''; visual = { ...outward(item), at: 0, paused: false, seq: ++seq, pos: 0, dur: 0, posAt: now(), volume }; onChange(); void prune(); return 'visual'; }
     if (!item || !(await stat(path.join(dir, item.file)).catch(() => null))) { error = '这张图已经不在了，再贴一次'; onChange(); throw new Error(error); }
-    error = ''; visual = outward(item); visual.file = item.file; onChange(); void prune(); return 'visual';
+    error = ''; visual = outward(item); visual.file = item.file; if (fresh === item.file) fresh = ''; onChange(); void prune(); return 'visual';
   }
   function stop() { if (!visual) return; visual = null; onChange(); void prune(); }
   // 直播台控制正在放的视频：seek 跳到第几秒、pause 暂停、resume 继续。seq 加一，前景页面见了就照做。
@@ -127,7 +193,7 @@ export async function sendFile(req, res, file, kind) {
   // （不然换了背景图，OBS 还拿着缓存里的旧图，版面却照新图摆，整个就乱了）
   const modified = info.mtime.toUTCString(), head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'Last-Modified': modified, 'X-Content-Type-Options': 'nosniff' };
   if (req.headers['if-modified-since'] && !req.headers.range && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(req.headers['if-modified-since']) / 1000)) { res.writeHead(304, head); return res.end(); }
-  const pipe = opts => { const s = createReadStream(file, opts); s.on('error', () => { if (!res.headersSent) res.writeHead(404); res.end(); }); res.on('close', () => s.destroy()); s.pipe(res); };
+  const pipe = opts => { if (res.destroyed) return; const s = createReadStream(file, opts); s.on('error', () => { if (!res.headersSent) res.writeHead(404); res.end(); }); res.on('close', () => s.destroy()); s.pipe(res); };
   if (range && (range[1] || range[2])) {
     let start = range[1] ? Number(range[1]) : info.size - Number(range[2]), end = range[1] && range[2] ? Number(range[2]) : info.size - 1;
     start = Math.max(0, start); end = Math.min(info.size - 1, end);

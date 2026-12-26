@@ -28,7 +28,7 @@ test('opening another localhost recorder does not replace the production authent
     assert.equal((await fetch(base(production) + '/api/context', { headers: { Cookie: 'vibecut_recorder_' + fixture.address().port + '=fixture-token' } })).status, 403);
   } finally {
     await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -87,7 +87,7 @@ test('recording preserves >30 seconds, retries safely, restores drafts and files
     assert.ok((await (await request('/api/sessions')).json()).sessions.some(s => s.id === empty.id));
   } finally {
     if (server?.listening) await new Promise(resolve => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -160,7 +160,7 @@ test('录像：收视频分块，存成作品 sources/ 里的「口播-…」（
     assert.equal(media.status, 206); assert.equal(media.headers.get('content-type'), 'video/webm');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -194,6 +194,6 @@ test('录像页英文界面：?lang=en 与 postMessage({ catbox: "lang" }) 切�
     }
   } finally {
     if (server?.listening) await new Promise(resolve => server.close(resolve));
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

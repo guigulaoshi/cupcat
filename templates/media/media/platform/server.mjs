@@ -19,11 +19,16 @@ const LOCAL = /^(127\.0\.0\.1|localhost)(:\d+)?$/;
 // tls：外面那个口的证书（没有就不开外面的口）；sitePort：外面那个口的端口（配对地址里用）；lanOpen：配对前把外面那个口打开（它默认关着）
 export function createPlatform({ registries = [], devices, term, gates = [], apps = [], files = [], pages = {}, root, pageHeaders = () => ({}), landing = () => '/', tls = null, sitePort = 4322, lanOpen = async () => {} }) {
   const handler = remote => async (req, res) => {
-    const send = (status, value) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value)); };
+    const send = (status, value) => {
+      // 给人看的报错都是中文写的；一个汉字都没有的是程序出错的英文原文：记日志，回一句通用的
+      if (status >= 400 && typeof value?.error === 'string' && !/[㐀-鿿]/.test(value.error)) { console.error('[服务出错]', String(req.url).split('?')[0], value.error); value = { ...value, error: '服务出错了' }; }
+      res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(value));
+    };
     let url;
-    try { url = new URL(req.url || '/', 'http://127.0.0.1'); }
+    // 编码坏的（%E0%A4%A 这种）也算无效：各 App 解地址时不会再抛
+    try { url = new URL(req.url || '/', 'http://127.0.0.1'); decodeURIComponent(url.pathname); }
     catch { return send(400, { error: '请求地址无效' }); }
-    const body = () => new Promise((resolve, reject) => { const chunks = []; let size = 0; req.on('data', c => { const buf = Buffer.isBuffer(c) ? c : Buffer.from(c); size += buf.length; if (size > 12000000) { reject(new Error('请求太大')); req.destroy(); return; } chunks.push(buf); }); req.on('end', () => { const data = Buffer.concat(chunks).toString('utf8'); try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('请求格式不正确')); } }); req.on('error', reject); });
+    const body = () => new Promise((resolve, reject) => { const chunks = []; let size = 0; req.on('data', c => { const buf = Buffer.isBuffer(c) ? c : Buffer.from(c); size += buf.length; if (size > 12000000) { reject(new Error('请求太大')); req.destroy(); return; } chunks.push(buf); }); req.on('end', () => { const data = Buffer.concat(chunks).toString('utf8'); try { resolve((data ? JSON.parse(data) : null) ?? {}); } catch { reject(new Error('请求格式不正确')); } }); req.on('error', reject); });
     // 新地址（/api/<部分>/…）换回各 App 认的老地址；外面的门也照老地址查
     const old = oldAddress(registries, url.pathname);
     if (old) url.pathname = old;
@@ -66,10 +71,10 @@ export function createPlatform({ registries = [], devices, term, gates = [], app
       res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...pageHeaders(url.pathname) });
       res.end(page);
     } catch (error) {
-      // 系统层的报错（找不到文件、没权限……）带着本机路径：不原样回给外面，记日志、回一句通用的
-      const sys = !error.status && typeof error.code === 'string' && /^E[A-Z]+$/.test(error.code);
-      if (sys) console.error('[服务出错]', url.pathname, error);
-      if (!res.headersSent) send(sys ? 500 : error.status || 400, { error: sys ? '服务出错了' : error.message }); else res.end();
+      // 系统层的报错（找不到文件、没权限……）带着本机路径，程序出错的是英文原文：不原样回给外面，记日志、回一句通用的
+      const raw = !error.status && ((typeof error.code === 'string' && /^E[A-Z]+$/.test(error.code)) || !/[㐀-鿿]/.test(error.message || ''));
+      if (raw) console.error('[服务出错]', url.pathname, error);
+      if (!res.headersSent) send(raw ? 500 : error.status || 400, { error: raw ? '服务出错了' : error.message }); else res.end();
     }
   };
   const server = http.createServer(handler(false));

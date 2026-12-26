@@ -39,8 +39,8 @@ test('open-ui：起服务、复用、端口被占往后找', async () => {
     assert.match(text, /present_files/);
   } finally {
     for (const pid of pids) try { process.kill(pid); } catch {}
-    await rm(dir, { recursive: true, force: true });
-    await rm(other, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(other, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -55,5 +55,5 @@ test('open-ui：在 WorkBuddy 里不自己起服务，交回一条前台命令�
     const text = execFileSync(process.execPath, [script, dir, '--port', String(port)], { encoding: 'utf8', timeout: 30000, env });
     assert.match(text, /后台任务/);
     assert.match(text, /WorkBuddy：用右边自带的浏览器栏/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

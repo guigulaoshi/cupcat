@@ -28,7 +28,7 @@ function source(dir) {
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=30:duration=10', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=10', '-c:v', 'libx264', '-g', '45', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', src]);
   return src;
 }
-const temp = async run => { const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-export-')); try { return await run(dir); } finally { await rm(dir, { recursive: true, force: true }); } };
+const temp = async run => { const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-export-')); try { return await run(dir); } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } };
 const frames = out => Number(JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-count_frames', '-show_entries', 'stream=nb_read_frames', '-of', 'json', out])).streams[0].nb_read_frames);
 const raw = args => execFileSync('ffmpeg', args, { maxBuffer: 1 << 30 });
 

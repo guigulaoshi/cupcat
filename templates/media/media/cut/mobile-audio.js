@@ -34,6 +34,7 @@ const I18N = {
     resume: '继续',
     paused: '已暂停',
     noAudio: '没录到声音',
+    takeNotKept: '这段没存进这台设备，录完传好之前别关这一页',
     noProject: '没打开哪个视频，录了存不下，请从视频项目里进来',
     scriptTab: '提词稿',
     fontLabel: '字号',
@@ -43,6 +44,8 @@ const I18N = {
     scriptLoading: '正在读取…',
     scriptSaving: '正在保存…',
     scriptSaved: '已保存到电脑',
+    scriptHeld: '已存在这台设备上，连上自动交',
+    scriptMerge: '电脑上也改过，到「合稿」里合成一份',
     scriptDirty: '有未保存更改',
     scriptDraft: '文案尚未保存',
     scriptEmpty: '还没有文案',
@@ -83,6 +86,7 @@ const I18N = {
     pause: 'Pause',
     resume: 'Resume',
     paused: 'Paused',
+    takeNotKept: 'Not saved on this device. Keep this page open until it uploads.',
     noAudio: 'No audio recorded',
     noProject: 'No video is open, so a recording can’t be saved. Open this from a video project.',
     scriptTab: 'Script',
@@ -93,6 +97,8 @@ const I18N = {
     scriptLoading: 'Loading…',
     scriptSaving: 'Saving…',
     scriptSaved: 'Saved to computer',
+    scriptHeld: 'Saved on this device; sends when connected',
+    scriptMerge: 'Also changed on the computer. Combine them in Merge',
     scriptDirty: 'Unsaved changes',
     scriptDraft: 'Script not saved',
     scriptEmpty: 'No script yet',
@@ -145,9 +151,14 @@ function setStatus(key, isRec = false) {
   document.body.classList.toggle('recording', isRec);
   renderScript();
 }
+// 没存进这台设备、也还没传到电脑上的录音：关了页就没了，传好之前一直提醒，别的提示不盖掉它
+const unkept = new Set(), sent = new Set();   // sent：已经传到电脑上的，晚到的存储出错不再算它
+let errorText = '';
 function setError(msg) {
-  $('error').textContent = msg || '';
-  $('error').hidden = !msg;
+  errorText = msg || '';
+  const lines = [errorText, unkept.size ? t('takeNotKept') : ''].filter(Boolean);
+  $('error').textContent = lines.join('\n');
+  $('error').hidden = !lines.length;
 }
 function applyLang() {
   document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
@@ -191,6 +202,8 @@ function applyTone(t) {
 window.addEventListener('message', e => {
   if (window.parent !== window && e.source !== window.parent) return;
   if (e.data?.catbox === 'tone' && (e.data.tone === 'dark' || e.data.tone === 'light')) applyTone(e.data.tone);
+  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
+  if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
   const l = e.data?.catbox === 'lang' && e.data.lang;
   if (l === 'en' || l === 'zh') {
     lang = l;
@@ -226,19 +239,50 @@ function stopAudioGraph() {
   clearInterval(timer); timer = 0;
 }
 
-// 录好的一段传上去：能取消，没动静自己停；没存上的这一段留着，点「重新上传」接着传，直到开始录下一段
-let kept = null, sending = null;
-const keep = one => { kept = one; $('up-retry').hidden = !one; };
-async function uploadAudio(blob, filename) {
+// 在猫窝外壳里：对话的固定编号，对话挪了地方也找得回没传的录音
+function chatUid() { try { return window.top.catboxUid?.(window.frameElement?.nodeId) || ''; } catch { return ''; } }
+// 每段录音归一个页面管（锁跟着页面走，关了自动放）：同一条视频在两个窗口开着时，别的页面不会把正在录的当成没传完的拿去传、删掉
+const mine = new Map();
+function own(take) {
+  if (mine.has(take)) return Promise.resolve(true);
+  if (!navigator.locks) return Promise.resolve(true);
+  return new Promise(ok => { void navigator.locks.request(`catbox-take:${take}`, { ifAvailable: true }, lock => { if (!lock) return ok(false); return new Promise(free => { mine.set(take, free); ok(true); }); }).catch(() => ok(true)); });
+}
+const disown = take => { mine.get(take)?.(); mine.delete(take); };
+// 录音边录边存进这台设备（一秒一块）：没网、录到一半 App 被收掉，再打开这一页都还在；传到电脑上才删
+const takes = (() => {
+  let db = null;
+  const open = () => (db ||= new Promise((ok, no) => { const r = indexedDB.open('catbox-takes', 1); r.onupgradeneeded = () => { r.result.createObjectStore('takes', { keyPath: 'take' }); r.result.createObjectStore('chunks'); }; r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
+  const run = async (mode, fn) => { const tx = (await open()).transaction(['takes', 'chunks'], mode), out = fn(tx.objectStore('takes'), tx.objectStore('chunks')); return new Promise((ok, no) => { tx.oncomplete = () => ok(out?.result); tx.onerror = tx.onabort = () => no(tx.error); }); };
+  const range = take => IDBKeyRange.bound([take, 0], [take, Infinity]);
+  return {
+    begin: row => run('readwrite', t => t.put(row)),
+    chunk: (take, n, blob) => run('readwrite', (t, c) => c.put(blob, [take, n])),
+    drop: take => run('readwrite', (t, c) => { t.delete(take); c.delete(range(take)); }),
+    // 取消上传的记一笔：以后不自己传，等人点「重新上传」
+    hush: take => run('readwrite', t => { const q = t.get(take); q.onsuccess = () => { if (q.result) t.put({ ...q.result, cancelled: true }); }; }),
+    async list(project) {
+      const uid = chatUid(), rows = (await run('readonly', t => t.getAll())).filter(r => r.project === project || (uid && r.uid === uid)), out = [];
+      for (const r of rows) { if (!await own(r.take)) continue; const parts = await run('readonly', (t, c) => c.getAll(range(r.take))); if (parts.length) out.push({ take: r.take, filename: r.filename, blob: new Blob(parts, { type: r.type }), cancelled: !!r.cancelled }); else await takes.drop(r.take); }
+      return out;
+    },
+  };
+})();
+// 录好的一段传上去：能取消，没动静自己停；没存上的都留着，点「重新上传」或恢复联网时接着传
+let left = [], sending = null;
+const keep = one => { left = [...left.filter(x => x.take !== one.take), one]; $('up-retry').hidden = false; };
+const unkeep = take => { left = left.filter(x => x.take !== take); $('up-retry').hidden = !left.length; };
+async function uploadLeft({ all = false } = {}) { for (const one of left.filter(x => all || !x.cancelled)) { if (uploading || rec || opening) return; if (!await uploadAudio(one.blob, one.filename, one.take)) return; } }
+async function uploadAudio(blob, filename, take) {
   // 存不了（没打开哪个视频、没录到东西）也要把按钮和状态放回来，不卡在「正在录音」
   if (!id || !blob?.size) {
     uploading = false;
     $('toggle').disabled = false; $('progress').hidden = true;
     setStatus('ready', false); setError(t(id ? 'noAudio' : 'noProject'));
-    return;
+    return false;
   }
   uploading = true;
-  keep(null);
+  unkeep(take);
   $('toggle').disabled = true; $('pause').hidden = true; $('up-cancel').hidden = false;
   $('progress').hidden = false; $('progress').value = 0;
   setStatus('uploading', false); setError('');
@@ -247,20 +291,26 @@ async function uploadAudio(blob, filename) {
   sending = null; uploading = false;
   $('toggle').disabled = false; $('up-cancel').hidden = true; $('progress').hidden = true;
   if (got.ok) {
+    sent.add(take); unkept.delete(take); setError('');
     setStatus('saved', false);
     $('time').textContent = '00:00'; elapsed = 0; activeAt = 0;
+    void takes.drop(take).catch(() => {}).then(() => disown(take));
     void loadFiles();
-    return;
+    return true;
   }
-  keep({ blob, filename });
-  if (got.why === 'cancel') { setStatus('uploadCancelled', false); return; }
+  keep({ take, blob, filename, cancelled: got.why === 'cancel' });
+  if (got.why === 'cancel') { void takes.hush(take).catch(() => {}); setStatus('uploadCancelled', false); return false; }
   setStatus('uploadFailed', false);
   // 电脑回的原因是中文的，英文界面只报状态码
   if (got.why === 'status') setError(got.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(got.error)) ? got.error : t('uploadStatus', got.status));
   else setError(t(got.why === 'stall' ? 'uploadStalled' : 'offlineUpload'));
+  return false;
 }
 $('up-cancel').onclick = () => sending?.cancel();
-$('up-retry').onclick = () => { if (kept && !uploading && !rec) void uploadAudio(kept.blob, kept.filename); };
+$('up-retry').onclick = () => { void uploadLeft({ all: true }); };
+window.addEventListener('online', () => { void uploadLeft(); });
+// 上次没传完的（含录到一半被收掉的）
+if (id) void takes.list(id).then(list => { for (const one of list) keep(one); window.takesReady = true; return uploadLeft(); }).catch(() => {});
 
 let opening = false;   // 正在问麦克风：再点不再开一路
 async function startRecording() {
@@ -292,23 +342,25 @@ async function startRecording() {
     void ctx.resume(); drawMeter();
   } catch { /* 音量条失败不影响录音 */ }
   rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 160000 } : {});
-  rec.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+  const kind = rec.mimeType || mime || 'audio/webm', ext = /mp4|m4a/i.test(kind) ? 'm4a' : /ogg/i.test(kind) ? 'ogg' : 'webm';
+  const take = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, filename = `配音-${stamp()}.${ext}`;
+  let count = 0;
+  const notKept = () => { if (sent.has(take)) return; unkept.add(take); setError(errorText); };   // 存不进设备：说清楚，录完传上去之前别关
+  const begun = own(take).then(() => takes.begin({ take, project: id, uid: chatUid(), filename, type: kind, at: Date.now() })).catch(notKept);
+  rec.ondataavailable = e => { if (e.data?.size) { chunks.push(e.data); void takes.chunk(take, count++, e.data).catch(notKept); } };
   rec.onerror = () => setError(t('recInterrupted'));
   rec.onstop = () => {
     if (activeAt) { elapsed += performance.now() - activeAt; activeAt = 0; }
     tickClock();
-    const type = rec?.mimeType || mime || 'audio/webm';
-    const blob = new Blob(chunks, { type });
+    const blob = new Blob(chunks, { type: kind });
     rec = null; chunks = [];
     stopAudioGraph();
     $('toggle').setAttribute('aria-label', t('startRec'));
     $('toggle').textContent = t('startRec');
     $('pause').hidden = true;
-    if (!blob.size) { $('toggle').disabled = false; setStatus('ready', false); setError(t('noAudio')); return; }
-    const ext = /mp4|m4a/i.test(type) ? 'm4a' : /ogg/i.test(type) ? 'ogg' : 'webm';
-    uploadAudio(blob, `配音-${stamp()}.${ext}`);
+    if (!blob.size) { unkept.delete(take); void begun.then(() => takes.drop(take)).catch(() => {}).then(() => disown(take)); $('toggle').disabled = false; setStatus('ready', false); setError(t('noAudio')); return; }
+    void uploadAudio(blob, filename, take);
   };
-  keep(null);
   rec.start(1000);
   timer = setInterval(tickClock, 250); tickClock();
   setStatus('recording', true);
@@ -369,6 +421,9 @@ function scriptStatus() {
   if (script.saving) return 'scriptSaving';
   if (script.saveFailed) return 'scriptSaveFail';
   if (isDirty()) return 'scriptDirty';
+  const d = heldDoc();
+  if (d?.conflict) return 'scriptMerge';
+  if (d?.dirty) return 'scriptHeld';
   if (script.from) return 'scriptSaved';
   return script.text.trim() ? 'scriptDraft' : 'scriptEmpty';
 }
@@ -396,8 +451,28 @@ function renderScript() {
   $('float').disabled = floating || opening || !script.loaded || script.partial || !!script.clash || !script.text.trim();
 }
 
+// 在猫窝外壳里打开、这段对话的稿子能离线改时：稿子先存进设备的待交箱，由它交给电脑（platform/web/outbox.js），这一页不自己存
+const SCRIPT_PATH = 'project/文案.txt';
+function outbox() {
+  try {
+    const box = window.top.catboxOutbox, chat = window.frameElement?.nodeId, uid = box && chat ? box.uidOf(chat) : '';
+    return uid ? { box, chat, uid } : null;
+  } catch { return null; }
+}
+const heldDoc = () => { const o = outbox(), path = script.from || (o && o.box.docs(o.uid)[0]?.path); return o && path ? o.box.doc(o.uid, path) : null; };
+const takeHeld = d => { Object.assign(script, { loaded: true, loadFailed: false, text: d.text, savedText: d.text, from: d.path, rev: '', partial: false, saveFailed: false }); };
+window.addEventListener('message', e => {
+  if (e.source !== window.parent || !['outbox', 'offline'].includes(e.data?.catbox)) return;
+  const d = heldDoc();
+  if (d && script.loaded && !isDirty() && !script.saving && !rec && document.activeElement !== $('script-body')) takeHeld(d);
+  renderScript();
+});
 async function loadScript() {
   if (!id || script.loading || isDirty() || script.saving || script.clash || rec) return;
+  const { text: had, rev: hadRev } = script;
+  const held = heldDoc(), box = outbox()?.box;
+  // 有没交的、等合并的，或正没网：用设备上这份，不拿旧缓存盖它
+  if (held && (held.dirty || held.conflict || box.offline)) { takeHeld(held); renderScript(); return; }
   script.loading = true;
   script.loadFailed = false;
   renderScript();
@@ -406,7 +481,11 @@ async function loadScript() {
     if (!r.ok) throw new Error();
     const j = await r.json();
     if (typeof j.text !== 'string' || typeof j.from !== 'string' || (!j.partial && typeof j.rev !== 'string')) throw new Error();
-    if (isDirty() || script.saving || (script.loaded && document.activeElement === $('script-body'))) return;
+    // 读的工夫里改过、存过、撞上冲突的，或者正在写、已经开录：读回来的是旧的，不要
+    if (isDirty() || script.saving || script.clash || script.text !== had || script.rev !== hadRev) return;
+    if (script.loaded && (rec || document.activeElement === $('script-body'))) return;
+    const o = outbox();
+    if (o && j.from && !j.partial) await o.box.adopt({ uid: o.uid, id: o.chat, path: j.from, name: '文案' }, j.text).catch(() => {});
     Object.assign(script, { loaded: true, text: j.text, savedText: j.text, from: j.from, rev: j.rev || '', partial: !!j.partial, saveFailed: false });
   } catch {
     if (!script.loaded) script.loadFailed = true;
@@ -416,13 +495,22 @@ async function loadScript() {
   }
 }
 
+// 浏览器给 keepalive 的请求限了 64 KB，超了直接发不出去：长稿照普通请求发
+const KEEPALIVE_MAX = 60000;
 async function writeScript(keepalive) {
   try {
     do {
-      const text = script.text;
+      const text = script.text, o = script.partial ? null : outbox();
+      if (o) {
+        const path = script.from || SCRIPT_PATH;
+        await o.box.edit({ uid: o.uid, id: o.chat, path, name: '文案' }, text, script.savedText);
+        Object.assign(script, { savedText: text, from: path });
+        continue;
+      }
+      const body = JSON.stringify({ id, text, from: script.from, base: script.rev, by: scriptBy, seq: ++scriptSeq });
       const r = await fetch(withBase('/edit/cut/script'), {
-        method: 'POST', keepalive, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
-        body: JSON.stringify({ id, text, from: script.from, base: script.rev, by: scriptBy, seq: ++scriptSeq }),
+        method: 'POST', keepalive: keepalive && new Blob([body]).size <= KEEPALIVE_MAX, headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+        body,
       });
       const j = await r.json();
       if (r.status === 409 && j.conflict) {
@@ -477,8 +565,15 @@ $('script-body').addEventListener('input', e => {
 function flushScripts() {
   if (isDirty()) void saveScript(true);
 }
+// 回到页面、恢复联网：切走时发的那次可能断在半路，等它有了结果，还有没存上的就再存一次；有冲突的等人选
+async function resaveScript() {
+  if (script.saving) await script.saving;
+  if (isDirty() && !script.clash) await saveScript();
+}
+window.addEventListener('online', () => { void resaveScript(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flushScripts();
+  else if (isDirty()) void resaveScript();
   else if (activeTab === 'script') void loadScript();
 });
 window.addEventListener('pagehide', flushScripts);
@@ -577,7 +672,7 @@ window.cupcatPause = () => {
   for (const a of document.querySelectorAll('audio')) a.pause();
 };
 window.addEventListener('beforeunload', e => {
-  if (rec || uploading || kept || isDirty() || script.saving) { e.preventDefault(); e.returnValue = ''; }
+  if (rec || uploading || left.length || isDirty() || script.saving) { e.preventDefault(); e.returnValue = ''; }
 });
 
 applyLang();

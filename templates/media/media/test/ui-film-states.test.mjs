@@ -21,8 +21,10 @@ async function open(t, answers, query = '&lang=zh') {
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
     const file = /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
     if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
-    req.resume();
-    const make = answers[url.pathname], got = make ? await make(url, req) : { code: 404 };
+    let rawBody = '';
+    if (req.method === 'POST') { for await (const c of req) rawBody += c; }
+    else req.resume();
+    const make = answers[url.pathname], got = make ? await make(url, req, rawBody) : { code: 404 };
     if (got === null) return req.socket.destroy();
     json(got.code ? {} : got, got.code || 200);
   });
@@ -89,6 +91,21 @@ test('英文界面：生成中、出好、失败、素材、上传、导出各�
   await until(`/Making the preview/.test(document.getElementById('note').textContent)`, '生成中');
   await until(`/Exporting/.test(document.getElementById('export').textContent)`, '导出中');
   assert.deepEqual(await left(), []);
+  // 响度没达标的几种说法
+  const detail = '实测 -17.0 LUFS / -0.2 dBTP，目标 -14±1 LUFS / ≤ -1 dBTP';
+  for (const [s, say] of [
+    [{ status: 'fixing', why: 'loud', detail, attempt: 1, maxAttempts: 2 }, /Sent to Agent.*1\/2/], [{ status: 'fixing', why: 'loudness', attempt: 2, maxAttempts: 2 }, /Sent to Agent.*2\/2/],
+    [{ status: 'running', progress: 1 }, null],
+  ]) {
+    exp = s;
+    if (say) await until(`${say}.test(document.getElementById('export-why').textContent)`, JSON.stringify(s)); else await until(`/Exporting 1%/.test(document.getElementById('export').textContent)`, '又在导');
+    assert.deepEqual(await left(), []);
+  }
+  for (const s of [{ status: 'failed', why: 'loud', detail }, { status: 'failed', why: 'loud', detail, exhausted: true, attempt: 2, maxAttempts: 2 }, { status: 'failed', why: 'loudness' }]) {
+    await ed.run(`paintExport(${JSON.stringify(s)})`);
+    await until(`/Loudness|loudness/.test(document.getElementById('export-why').textContent)`, JSON.stringify(s));
+    assert.deepEqual(await left(), []);
+  }
   stream = ready('k'); exp = { status: 'done', name: 'x.mp4', url: '/x.mp4' };
   await until(`/6 s/.test(document.getElementById('note').textContent) && /Save to phone/.test(document.getElementById('export').textContent)`, '出好了');
   assert.deepEqual(await left(), []);
@@ -99,4 +116,114 @@ test('英文界面：生成中、出好、失败、素材、上传、导出各�
   assert.deepEqual(await left(), []);
   assert.deepEqual(await ed.run(`[...document.querySelectorAll('#a-list .a-name')].map(n => n.textContent)`), ['预览', '素材']);
   assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth`), true);
+});
+
+test('未播放前：按视频真实比例撑开并挂上当前版本首帧封面，不塌成默认扁黑框', { skip }, async t => {
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ({ key: 'k', status: 'complete', available: true, mp4: true, mp4Url: '/k.mp4', poster: true, posterUrl: '/k-poster.jpg', segments: 1, duration: 31, width: 540, height: 720 }),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+  });
+  await until(`document.getElementById('v').src.endsWith('/k.mp4')`, '视频已就绪');
+  const box = await ed.run(`(() => { const v = document.getElementById('v'), r = v.getBoundingClientRect(); return { h: Math.round(r.height), w: Math.round(r.width), poster: v.getAttribute('poster'), preload: v.preload, ratio: v.style.aspectRatio }; })()`);
+  assert.equal(box.poster, '/k-poster.jpg', '未播放前使用当前预览的首帧图');
+  assert.equal(box.preload, 'metadata', 'MP4 预读元数据');
+  assert.equal(box.ratio, '540 / 720', '按真实画幅撑开');
+  assert.ok(box.h >= 400 && box.h <= 560, `竖屏 3:4 预览高度应合理撑满上方区域，实际 ${box.h}px`);
+});
+
+test('发布卡片：展示封面/空态、文案与标签编辑写回、外语平台联动英文标题、排期与平台状态，英文模式不剩中文且无横向溢出', { skip }, async t => {
+  const posts = [];
+  const whenMs = Date.now() + 5 * 3600 * 1000;
+  let deliverData = {
+    videos: [],
+    covers: [],
+    copy: [{ name: '标题', text: '样片标题' }, { name: '简介', text: '样片简介' }],
+    tags: ['日常', '科技'],
+    plan: { at: '', platforms: ['douyin', 'bilibili'] },
+  };
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ready('k'),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/deliver': (_u, req, raw) => {
+      if (req.method === 'POST') {
+        const body = JSON.parse(raw || '{}');
+        posts.push(body);
+        if ('title' in body) deliverData.copy[0] = { name: '标题', text: body.title };
+        if ('titleEn' in body) {
+          const hit = deliverData.copy.find(c => c.name === '英文标题');
+          if (hit) hit.text = body.titleEn;
+          else if (body.titleEn) deliverData.copy.splice(1, 0, { name: '英文标题', text: body.titleEn });
+        }
+        if ('tags' in body) deliverData.tags = body.tags;
+        if ('plan' in body) deliverData.plan = body.plan;
+        return { title: deliverData.copy[0]?.text || '', titleEn: deliverData.copy.find(c => c.name === '英文标题')?.text || '', tags: deliverData.tags, plan: deliverData.plan };
+      }
+      return deliverData;
+    },
+    '/api/edit/sessions': () => ({ sessions: [{ id: 'p:样片', title: '样片', scheduled: true, when: whenMs }] }),
+    '/api/calendar': () => ({ videos: [{ title: '样片', at: whenMs, scheduled: true, platforms: [{ p: 'douyin', at: whenMs, scheduled: true }, { p: 'bilibili', at: Date.now() - 3600 * 1000, scheduled: false }] }] }),
+  }, '&lang=zh');
+
+  await ed.run(`document.querySelector('#cards button[data-card="publish"]').click()`);
+  await until(`document.querySelector('#publish .p-input-title')?.value === '样片标题'`, '发布面板已加载');
+  assert.equal(await ed.run(`document.querySelector('#publish .p-none')?.textContent`), '还没有封面', '缺封面显示空白默认态');
+  assert.equal(await ed.run(`document.querySelector('#publish input[lang="en"]').parentElement.hidden`), true, '未选外语平台且无英文标题时隐藏英文标题框');
+  await until(`document.querySelectorAll('#publish .p-st-row').length === 2`, '展示各平台发布状态');
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#publish .p-st-row .p-st')].map(x => x.textContent)`), ['已定时', '已发出']);
+
+  // 勾选 TikTok 露出英文标题并编辑保存
+  await ed.run(`document.querySelector('#publish .p-plat[data-p="tiktok"]').click()`);
+  await until(`!document.querySelector('#publish input[lang="en"]').parentElement.hidden`, '勾选外语平台露出英文标题框');
+  await ed.run(`(() => { const i = document.querySelector('#publish input[lang="en"]'); i.value = 'Demo English Title'; i.dispatchEvent(new Event('change')); })()`);
+  await until(`document.querySelector('#publish .p-state').dataset.kind === 'saved'`, '保存成功提示');
+  assert.ok(posts.some(p => p.plan?.platforms?.includes('tiktok')), '平台改动已写回');
+  assert.ok(posts.some(p => p.titleEn === 'Demo English Title'), '英文标题已写回');
+
+  // 英文模式 + 有封面：检查无残留中文、无横向溢出、按钮不折行
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
+  deliverData = {
+    ...deliverData,
+    covers: [{ name: '竖版 3:4', url: tinyPng }, { name: '横版 16:9', url: tinyPng }],
+  };
+  const en = await open(t, {
+    '/edit/cut/stream': () => ready('k'),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/deliver': () => deliverData,
+    '/api/edit/sessions': () => ({ sessions: [{ id: 'p:样片', title: '样片', scheduled: true, when: whenMs }] }),
+    '/api/calendar': () => ({ videos: [{ title: '样片', at: whenMs, scheduled: true, platforms: [{ p: 'douyin', at: whenMs, scheduled: true }] }] }),
+  }, '&lang=en');
+  await en.ed.run(`document.querySelector('#cards button[data-card="publish"]').click()`);
+  await en.until(`document.querySelectorAll('#publish .p-cover').length === 2 && document.querySelectorAll('#publish .p-st-row').length === 1`, '英文模式封面与状态渲染完成');
+  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  assert.deepEqual(left, [], `英文模式发布页不应有残留中文: ${left.join(', ')}`);
+  assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
+  const wrapped = await en.ed.run(`[...document.querySelectorAll('#cards button, #publish button')].filter(b => b.offsetParent && b.getClientRects().length > 1).map(b => b.textContent)`);
+  assert.deepEqual(wrapped, [], `按钮不应折行: ${wrapped.join(', ')}`);
+});
+
+test('发布卡片：同名的另一条视频定了时，不当成这一条的；只有名字对得上又重名时不猜', { skip }, async t => {
+  const when = Date.now() + 36e5;
+  let sessions = [{ id: 'p:甲系列/样片', title: '样片', scheduled: true, when }, { id: 'p:样片', title: '样片', scheduled: false }];
+  let asked = 0;
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ready('k'), '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/deliver': () => ({ videos: [], covers: [], copy: [{ name: '标题', text: '样片' }], tags: [], plan: { at: '', platforms: [] } }),
+    '/api/edit/sessions': () => ({ sessions }),
+    '/api/calendar': () => { asked++; return { videos: [{ title: '样片', at: when, scheduled: true, platforms: [{ p: 'douyin', at: when, scheduled: true }] }] }; },
+  });
+  // 发布状态是面板画好以后另外读的：记下那一次，等它读完、画完再数
+  await ed.run('{ const real = loadPublishStatus; loadPublishStatus = box => (window.__status = real(box)); }');
+  const rows = async n => {
+    await ed.run('loadPublish()');
+    await until(`document.querySelector('#publish .p-input-title')`, '发布面板');
+    assert.ok(asked >= n);
+    await ed.run('window.__status');
+    return ed.run(`document.querySelectorAll('#publish .p-st-row').length`);
+  };
+  assert.equal(await rows(1), 0);
+  sessions = [{ id: 'v:1', title: '样片', scheduled: true, when }, { id: 'v:2', title: '样片', scheduled: true, when }];
+  assert.equal(await rows(2), 0);
+  sessions = [{ id: 'v:1', title: '样片', scheduled: true, when }];
+  await rows(3);
+  await until(`document.querySelectorAll('#publish .p-st-row').length === 1`, '只有一条同名的才认');
 });

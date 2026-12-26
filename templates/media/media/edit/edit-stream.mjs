@@ -20,7 +20,24 @@ async function remuxMp4(dir) {
   if (!(await exists(m3u8))) return false;
   try {
     const bin = process.env.VIBECUT_FFMPEG || process.env.FFMPEG || 'ffmpeg';
-    await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', m3u8, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-movflags', '+faststart', tmp], { timeout: 60000 }, e => e ? reject(e) : resolve()));
+    await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', m3u8, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-movflags', '+faststart', tmp], { timeout: 60000, windowsHide: true }, e => e ? reject(e) : resolve()));
+    await rename(tmp, out);
+    return true;
+  } catch {
+    await rm(tmp, { force: true }).catch(() => {});
+    return false;
+  }
+}
+// 抽一张首帧封面图（几十毫秒）：未播放前直接显示当前工程这一版的真实画面，避免黑屏塌缩
+async function makePoster(dir) {
+  const out = path.join(dir, 'poster.jpg'), tmp = path.join(dir, 'poster.tmp.jpg');
+  if (await exists(out)) return true;
+  const mp4 = path.join(dir, 'preview.mp4'), seg = path.join(dir, 'part-000000.ts');
+  const src = (await exists(mp4)) ? mp4 : (await exists(seg)) ? seg : '';
+  if (!src) return false;
+  try {
+    const bin = process.env.VIBECUT_FFMPEG || process.env.FFMPEG || 'ffmpeg';
+    await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', src, '-frames:v', '1', '-q:v', '4', tmp], { timeout: 15000, windowsHide: true }, e => e ? reject(e) : resolve()));
     await rename(tmp, out);
     return true;
   } catch {
@@ -46,7 +63,8 @@ export function createEditStream({ run = render } = {}) {
     let segments = 0;
     try { segments = ((await readFile(path.join(job.dir, 'index.m3u8'), 'utf8')).match(/#EXTINF:/g) || []).length; } catch { /* 还没出第一段 */ }
     const mp4 = await exists(path.join(job.dir, 'preview.mp4'));
-    return { key: job.key, status: job.status, message: job.message, available: segments > 0, mp4, segments, duration: job.duration, width: job.width, height: job.height };
+    const poster = await exists(path.join(job.dir, 'poster.jpg'));
+    return { key: job.key, status: job.status, message: job.message, available: segments > 0, mp4, poster, segments, duration: job.duration, width: job.width, height: job.height };
   }
   // 出完了的留最近几份，别的删掉
   async function prune(root) {
@@ -80,6 +98,7 @@ export function createEditStream({ run = render } = {}) {
       const done = JSON.parse(await readFile(path.join(dir, 'complete.json'), 'utf8'));
       if (done.key === key && (await readFile(path.join(dir, 'index.m3u8'), 'utf8')).includes('#EXT-X-ENDLIST')) {
         await remuxMp4(dir);
+        await makePoster(dir);
         job.status = 'complete'; job.message = '出好了';
         // 用上了就算新的，清缓存时排在前面
         const t = new Date(); await utimes(dir, t, t).catch(() => {});
@@ -93,6 +112,7 @@ export function createEditStream({ run = render } = {}) {
         job.status = 'rendering'; job.message = '正在出';
         await run({ p, dir, signal: AbortSignal.any([abort.signal, job.ctl.signal]), progress: f => { job.message = `正在出 ${Math.round(f * 100)}%`; } });
         await remuxMp4(dir);
+        await makePoster(dir);
         await writeFile(path.join(dir, 'complete.json'), JSON.stringify({ key }));
         job.status = 'complete'; job.message = '出好了';
         await prune(cacheOf(file));
@@ -104,12 +124,18 @@ export function createEditStream({ run = render } = {}) {
     });
     return view(job);
   }
-  // 取出好的段或封装好的 preview.mp4：file 是这个项目任一版本的工程文件（缓存在它旁边）
+  // 取出好的段、封装好的 preview.mp4 或首帧图 poster.jpg：file 是这个项目任一版本的工程文件（缓存在它旁边）
   async function serve(req, res, file, key, name) {
-    if (!/^[a-f0-9]{64}$/.test(key) || !/^(index\.m3u8|part-\d{6}\.ts|preview\.mp4)$/.test(name)) { res.writeHead(404); return res.end(); }
+    if (!/^[a-f0-9]{64}$/.test(key) || !/^(index\.m3u8|part-\d{6}\.ts|preview\.mp4|poster\.jpg)$/.test(name)) { res.writeHead(404); return res.end(); }
     const f = path.join(cacheOf(file), key, name);
     let info;
     try { info = await stat(f); } catch { res.writeHead(404); return res.end(); }
+    if (name === 'poster.jpg') {
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': info.size, 'Cache-Control': 'private, max-age=31536000, immutable' });
+      if (req.method === 'HEAD') return res.end();
+      await pipeline(createReadStream(f), res).catch(() => {});
+      return;
+    }
     if (name.endsWith('.m3u8')) {
       const data = Buffer.from((await readFile(f, 'utf8')).replace('#EXTM3U\n', '#EXTM3U\n#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\n'));
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Content-Length': data.length, 'Cache-Control': 'no-store' });

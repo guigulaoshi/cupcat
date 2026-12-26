@@ -13,7 +13,7 @@ const THEMES = {
 };
 const term = new Terminal({ fontFamily: 'Menlo, "PingFang SC", monospace', fontSize: phone ? 12 : 14, cursorBlink: !phone, scrollback: 8000, allowProposedApi: true, macOptionIsMeta: true, theme: dark ? THEMES.dark : THEMES.light });
 const box = document.getElementById('screen');
-term.open(box);
+term.open(box); term.element.translate = false;   // 终端里的内容不跟着界面语言换
 // 补屏的时候不往回送：重放的内容里有程序当时问终端的话，终端会再答一遍，送回去就成了多打出来的字
 let replaying = false;
 // 按键、滚轮、终端的应答攒几毫秒一起送，上一批送到了再送下一批：原来一个键一个请求，滚轮一滚几十个请求挤在一起，又慢又可能乱序

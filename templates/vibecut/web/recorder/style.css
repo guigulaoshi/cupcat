@@ -3,7 +3,8 @@
   color-scheme: light; font: 15px/1.55 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color: var(--ink); background: var(--paper); font-synthesis: none; -webkit-font-smoothing: antialiased; }
 :root[data-mode="dark"] { --paper: #16171c; --ink: #eceef2; --mute: #9da1ad; --line: #2c2f37; --edge: #474b56; --wash: #24262d; --honey-ink: #f5b92e; --screen: #08090c; color-scheme: dark; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); }
+/* 全屏铺进屏幕挖孔区时让开（--safe-* 由脚本照外壳发来的写，不全屏时是 0） */
+body { margin: 0; padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px); background: var(--paper); }
 main { max-width: 1180px; margin: auto; padding: 16px 20px 32px; }
 [hidden] { display: none !important; }
 button, select { font: inherit; color: var(--ink); }
@@ -27,7 +28,7 @@ button:disabled { opacity: .4; cursor: default; }
 .font-ctl { margin-left: auto; }
 
 /* 录的这一块（上面一排、取景框和提词、开始键）正好一屏，开始键总在窗口里；录好的列表在下面往下翻 */
-.studio { display: flex; flex-direction: column; height: calc(100vh - 32px); min-height: 420px; }
+.studio { display: flex; flex-direction: column; height: calc(100vh - 32px - var(--safe-top, 0px) - var(--safe-bottom, 0px)); min-height: 420px; }
 .studio > .toolbar, .studio > p, .studio > button { flex: none; }
 /* 取景框和提词：横版上下摆，竖版左右摆，占满中间剩下的高度 */
 .stage { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; container-type: inline-size; }

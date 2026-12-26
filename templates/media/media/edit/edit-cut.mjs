@@ -11,9 +11,9 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
-import { cleanDeliverables, FINAL_COVERS } from '../../../vibecut/engine/serve.mjs';
-import { createScriptFiles, scriptRev } from '../../../vibecut/src/script-file.mjs';
-import { findMainRoot } from '../common/paths.mjs';
+import { cleanDeliverables, cleanPlan, FINAL_COVERS, updateDeliverables } from '../../../vibecut/engine/serve.mjs';
+import { SCRIPT_FILES, createScriptFiles, findScript, scriptRev } from '../../../vibecut/src/script-file.mjs';
+import { findMainRoot, shortName } from '../common/paths.mjs';
 import { LOADING_CSS, loading, loadingInline } from '../common/loading.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -30,15 +30,19 @@ export const isMobileReq = (req, url) =>
 const PAGE_HEAD = '<script src="/edit/cut/web/boot.js"></script>';
 
 // 录音室是剪辑后台里自己写的那个（templates/vibecut/scripts/voice-recorder.mjs，固定 127.0.0.1:64979）：把它切到这个项目的目录，回带口令的地址。
-// 别的项目有没存完的录音时它不让切，报的话原样给页面。
+// 别的项目有没存完的录音时它不让切，报的话给页面（recorderSaid）。
 const RECORDER = path.resolve(here, '..', '..', 'vibecut', 'scripts', 'voice-recorder.mjs');
-const SCRIPT_FILES = ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'];
 const SCRIPT_MAX = 200000;
 const recorderOf = async () => RECORDER;
-const openRecorder = async dir => new Promise(async (done, fail) => execFile(process.execPath, [await recorderOf(dir), 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
-  const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
-  if (url) done(url); else if (/Cannot find module|ERR_MODULE_NOT_FOUND/.test(String(err || '') + (error?.message || ''))) fail(new Error('录音室没找到，请检查剪辑模板是否装好')); else fail(new Error((String(err || '').trim().split('\n').filter(l => /Error|错误|：/.test(l)).at(-1) || error?.message || '录音室没开起来').replace(/^.*Error:\s*/, '').slice(0, 200)));
-}));
+const openRecorder = async dir => {
+  const script = await recorderOf(dir);
+  return new Promise((done, fail) => execFile(process.execPath, [script, 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
+    const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
+    if (url) done(url); else if (/Cannot find module|ERR_MODULE_NOT_FOUND/.test(String(err || '') + (error?.message || ''))) fail(new Error('录音室没找到，请检查剪辑模板是否装好')); else fail(new Error((String(err || '').trim().split('\n').filter(l => /Error|错误|：/.test(l)).at(-1) || error?.message || '录音室没开起来').replace(/^.*Error:\s*/, '').slice(0, 200)));
+  }));
+};
+// 录音室没开成的那句话按界面语言给；没一个汉字的是程序的英文原文，不给
+const recorderSaid = (text, lang) => (lang === 'en' ? (/未保存的录音/.test(text) ? 'There is an unsaved recording. Save or delete the draft before switching projects' : 'The recording room didn’t open. Try again later') : /[㐀-鿿]/.test(text) ? text : '录音室没开起来');
 // 加进项目的文件：剪辑后台认的那几种，一个最大 8 GB
 const IMPORT_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.aac', '.png', '.jpg', '.jpeg', '.webp']);
 const IMPORT_MAX = 8 * 1024 ** 3;
@@ -97,7 +101,7 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
         for (const f of ['text', 'desc', 'description']) if (typeof d[f] === 'string') add(r.target ? `${r.target} ${f}` : f, d[f]);
       }
     }
-    return { dir: where.dir, covers, copy, views, tags };
+    return { dir: where.dir, covers, copy, views, tags, plan: cleanPlan(m.plan) };
   }
   // 项目目录里的一个文件（不许出目录、不许点开头的）
   async function inProject(dir, rel) {
@@ -108,6 +112,8 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
   // 字幕轨（role: captions）上的字，按时间连起来
   const captionText = p => p.tracks.filter(t => t.role === 'captions' && !t.hidden).flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
     .sort((a, b) => a.start - b.start).map(c => String(c.props?.text || '').trim()).filter(Boolean).join('\n');
+  // 下面两张手机页（剪辑预览、录音）全屏铺进屏幕挖孔区时按 --safe-* 让开（脚本照外壳发来的写，不全屏时是 0）：
+  // 顶上和两边 body 让，底下由最下面那块自己让；底色和页面不同的条两边伸到屏幕边。页面样式里不写中文注释，会跟着发给英文界面
   // 手机端「剪辑」页（/edit/cut/film）：预览播放器贴顶，操作栏紧随其后；「素材」列工程用的素材、能从手机导入
   const themeVars = tone => {
     const light = '--bg:#fff;--ink:#14151a;--mute:#7b7f8c;--line:#e7e8ec;--wash:#f4f5f7;--honey:#f5b92e;--honey-ink:#8a5600;--rec:#e5342b;--saved:#24724e;';
@@ -120,11 +126,11 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
   };
   const film = tone => `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title><script src="/lang-en.js"></script><script src="/lang.js"></script>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
-body{display:flex;flex-direction:column;height:100dvh}[hidden]{display:none!important}
+body{display:flex;flex-direction:column;height:100dvh;padding:var(--safe-top, 0px) var(--safe-right, 0px) 0 var(--safe-left, 0px)}[hidden]{display:none!important}
 #cards{display:flex;padding:4px 14px 0;border-bottom:1px solid var(--line);flex:none}
 #cards button{flex:1;border:0;border-bottom:2px solid transparent;background:none;color:var(--mute);font:inherit;font-size:14.5px;padding:8px 0;cursor:pointer;white-space:nowrap}
 #cards button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--honey);font-weight:600}
-#assets{flex:1;overflow:auto;min-height:0}
+#assets{flex:1;overflow:auto;min-height:0;padding-bottom:var(--safe-bottom, 0px)}
 .a-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
 .a-head span{color:var(--mute);font-size:13.5px}
 #import,#export{border:0;border-radius:99px;background:var(--honey);color:#14151a;font:inherit;font-size:13.5px;font-weight:600;padding:6px 14px;cursor:pointer;flex:none;white-space:nowrap}
@@ -141,18 +147,70 @@ body{display:flex;flex-direction:column;height:100dvh}[hidden]{display:none!impo
 .a-bar{height:3px;background:var(--line);margin-top:6px}.a-bar i{display:block;height:100%;background:var(--honey);width:0}
 .a-empty{padding:32px 16px;text-align:center;color:var(--mute)}
 body:not(.assets) #assets{display:none!important}
-body.assets .stage,body.assets .bar{display:none!important}
+body:not(.publish) #publish{display:none!important}
+body.assets .stage,body.assets .bar,body.publish .stage,body.publish .bar,body.publish #vtabs{display:none!important}
+#publish{flex:1;overflow-y:auto;overflow-x:hidden;min-height:0;padding:12px 16px calc(20px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)))}
+.p-state{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;margin-bottom:8px;font-size:12.5px;color:var(--mute)}
+.p-state[data-kind="saved"]{color:var(--saved)}.p-state[data-kind="err"]{color:var(--rec)}
+.p-sec{margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+.p-sec:last-child{margin-bottom:0;padding-bottom:0;border-bottom:0}
+.p-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px}
+.p-head h2{margin:0;font-size:13.5px;font-weight:600;color:var(--mute)}
+.p-none{margin:0;color:var(--mute);font-size:13.5px}
+.p-covers{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.p-cover{margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--wash);cursor:pointer;display:flex;flex-direction:column}
+.p-cover img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:var(--wash)}
+.p-cover figcaption{padding:6px 8px;font-size:12px;color:var(--mute);text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p-field{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.p-field:last-child{margin-bottom:0}
+.p-input{flex:1;min-width:0;width:100%;border:1px solid var(--line);border-radius:10px;background:var(--wash);color:var(--ink);font:inherit;font-size:14.5px;padding:9px 12px;outline:0}
+.p-input:focus{border-color:var(--honey);background:var(--bg)}
+.p-input-title{font-weight:600}
+.p-cp{flex:none;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:12.5px;padding:5px 12px;cursor:pointer;white-space:nowrap}
+.p-cp:active{opacity:.65}
+.p-cp[data-done="1"]{background:var(--honey);border-color:var(--honey);color:#14151a;font-weight:600}
+.p-block{position:relative;padding:10px 66px 10px 12px;border-radius:10px;background:var(--wash);margin-bottom:10px}
+.p-block h3{margin:0 0 3px;font-size:12.5px;font-weight:600;color:var(--mute)}
+.p-block p{margin:0;font-size:14px;white-space:pre-wrap;word-break:break-word;user-select:text}
+.p-block .p-cp{position:absolute;top:8px;right:8px}
+.p-tags{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.p-tag{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:4px 6px 4px 10px;border-radius:99px;border:1px solid var(--honey);background:var(--bg);font-size:13.5px}
+.p-tag-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p-tag-x{border:0;background:none;color:var(--mute);font:inherit;font-size:15px;line-height:1;padding:0 4px;cursor:pointer;white-space:nowrap}
+.p-tag-add{border:1px dashed var(--line);border-radius:99px;background:var(--wash);color:var(--ink);font:inherit;font-size:14px;padding:4px 12px;cursor:pointer;white-space:nowrap}
+.p-tag-input{width:120px;max-width:100%;border:1px solid var(--honey);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13.5px;padding:4px 10px;outline:0}
+.p-at-row{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.p-at{flex:1;min-width:0;border:1px solid var(--line);border-radius:10px;background:var(--wash);color:var(--ink);font:inherit;font-size:14px;padding:8px 10px}
+.p-platforms{display:flex;flex-wrap:wrap;gap:8px}
+.p-plat{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mute);font:inherit;font-size:13px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+.p-plat[aria-pressed="true"]{border-color:var(--honey);background:var(--honey);color:#14151a;font-weight:600}
+.p-plat:active{opacity:.7}
+.p-status{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--wash);display:flex;flex-direction:column;gap:8px}
+.p-left{margin:0;font-size:13px;color:var(--ink);font-weight:500}
+.p-st-row{display:flex;align-items:center;gap:8px;font-size:13px}
+.p-st-row b{font-weight:600;white-space:nowrap}
+.p-st-row time{flex:1;min-width:0;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.p-st{flex:none;padding:2px 8px;border-radius:99px;font-size:12px;background:var(--bg);border:1px solid var(--honey);color:var(--honey-ink);white-space:nowrap}
+.p-st.out{border-color:var(--saved);color:var(--saved)}
+#pub-viewer{inset:var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);margin:auto;padding:0;border:0;border-radius:12px;max-width:calc(100vw - 24px - var(--safe-left, 0px) - var(--safe-right, 0px));max-height:calc(100dvh - 40px - var(--safe-top, 0px) - var(--safe-bottom, 0px));background:var(--bg);color:var(--ink);overflow:hidden}
+#pub-viewer::backdrop{background:rgba(0,0,0,.72)}
+.pv-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.pv-head h3{margin:0;font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv-close{border:0;background:none;color:var(--ink);font-size:20px;line-height:1;padding:4px 8px;cursor:pointer;white-space:nowrap}
+.pv-body{padding:10px;display:flex;align-items:center;justify-content:center;background:#000}
+.pv-body img{display:block;max-width:100%;max-height:calc(100dvh - 110px - var(--safe-top, 0px) - var(--safe-bottom, 0px));object-fit:contain}
 #vtabs{display:flex;gap:8px;padding:10px 14px;overflow-x:auto;border-bottom:1px solid var(--line);flex:none}
 #vtabs button{flex:none;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--mute);font:inherit;font-size:13.5px;padding:5px 14px;cursor:pointer}
 #vtabs button[aria-selected="true"]{border-color:var(--honey);color:var(--honey-ink);font-weight:600}
-.stage{position:relative;display:flex;flex-direction:column;min-height:0;background:#000}
+.stage{position:relative;display:flex;flex-direction:column;min-height:0;background:#000;margin:0 calc(0px - var(--safe-right, 0px)) 0 calc(0px - var(--safe-left, 0px));padding:0 var(--safe-right, 0px) 0 var(--safe-left, 0px)}
 #buf{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.5);color:#fff;font-size:14px;text-align:center;padding:0 24px;pointer-events:none}
 #buf .cb-loading{min-height:0}#buf .cb-loading::before{width:40px;height:40px}
-video{display:block;width:100%;min-height:0;object-fit:contain;object-position:top center}
-video:fullscreen{object-position:center}
-.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex:none}
+video{display:block;width:100%;height:auto;max-height:calc(100dvh - 150px - var(--safe-top, 0px) - var(--safe-bottom, 0px));min-height:0;object-fit:contain;object-position:top center}
+video:fullscreen{max-height:none;object-position:center}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));border-top:1px solid var(--line);flex:none}
 #note{color:var(--mute);font-size:13.5px;min-width:0;flex:1}
-#export-why{margin:0;padding:0 16px calc(12px + env(safe-area-inset-bottom));color:var(--rec);font-size:13px;flex:none}body.assets #export-why{display:none}
+#export-why{margin:0;padding:0 16px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));color:var(--rec);font-size:13px;flex:none}body.assets #export-why,body.publish #export-why{display:none}
+#export-why.fixing,#export-why.warn{color:var(--honey-ink)}
 #note.click{color:var(--ink);cursor:pointer;text-decoration:underline}
 #reload{border:1px solid var(--line);border-radius:99px;background:var(--wash);color:var(--ink);font:inherit;font-size:13px;padding:5px 12px;cursor:pointer;flex:none}
 body.empty .stage,body.empty #vtabs{display:none!important}
@@ -161,19 +219,20 @@ body.empty .bar{flex:1;flex-direction:column;justify-content:center;border:0}
 body.empty #note{flex:none;text-align:center}
 ${LOADING_CSS}
 </style></head><body class="empty">
-<div id="cards" role="tablist"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button></div>
+<div id="cards" role="tablist"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button><button type="button" role="tab" data-card="publish" aria-selected="false">发布</button></div>
 <div id="vtabs" role="tablist" hidden></div>
 <div class="stage"><video id="v" playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span></div></div>
 <div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button><button id="export" type="button" hidden>导出高清版</button></div>
 <p id="export-why" role="status" hidden></p>
 <div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
+<div id="publish" role="tabpanel"></div>
 <script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
   // 手机录音页：上方切换提词稿与已录音频，文案工具靠着编辑区，录音和浮窗提词放在底部。
   const mobileAudio = (tone, lang = '') => {
     const en = lang === 'en';
     return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif}[hidden]{display:none!important}
-body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
+body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding:var(--safe-top, 0px) var(--safe-right, 0px) 0 var(--safe-left, 0px)}
 .head{padding:12px 16px 4px;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badge{font-size:12.5px;border-radius:99px;color:var(--mute);white-space:nowrap}.badge:not(:empty){padding:3px 10px}.recording .badge{background:var(--rec);color:#fff}
 .tabs{display:flex;gap:4px;margin:4px 14px 8px;padding:4px;border-radius:12px;background:var(--wash);flex:none;align-items:center}
@@ -193,9 +252,10 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
 .take{border-bottom:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}
 .take-top{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}.take-top b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.take-top span{color:var(--mute);flex:none}
 .take audio{width:100%;height:38px}.empty{margin:12px 0;color:var(--mute);font-size:13.5px}
-.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);padding:8px 14px calc(8px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);margin:0 calc(0px - var(--safe-right, 0px)) 0 calc(0px - var(--safe-left, 0px));padding:8px calc(14px + var(--safe-right, 0px)) calc(8px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) calc(14px + var(--safe-left, 0px));display:flex;flex-direction:column}
 .deck-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .deck-feedback:has(.badge:not(:empty),#up-retry:not([hidden])),.deck > #error,.deck > #progress{margin-bottom:6px}
+#error{white-space:pre-line}
 .deck-row{display:flex;align-items:center;gap:12px}
 .clock{font-size:18px;font-weight:600;font-feature-settings:"tnum";min-width:3.2em}
 #meter{flex:1;min-width:0;height:6px;border-radius:99px;background:var(--line)}
@@ -326,10 +386,10 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         await sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()] || (/\.(mp4|m4v)$/i.test(file) ? 'video/mp4' : /\.mov$/i.test(file) ? 'video/quicktime' : 'application/octet-stream'));
         return true;
       }
-      // 手机 App 的「成片」：能放的视频（Agent 加的视频标签、final/ 里的、drafts/ 第一层最近几个）、封面、文案，都是 JSON
+      // 手机 App 的「成片」与「发布」：能放的视频（Agent 加的视频标签、final/ 里的、drafts/ 第一层最近几个）、封面、文案、标签、排期，都是 JSON
       if (p === '/edit/cut/deliver' && req.method === 'GET') {
         const id = url.searchParams.get('id') || '', m = await manifest(id);
-        if (!m) { send(200, { videos: [], covers: [], copy: [], tags: [] }); return true; }
+        if (!m) { send(200, { videos: [], covers: [], copy: [], tags: [], plan: cleanPlan(null), missing: true }); return true; }
         const fileUrl = rel => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
         const VIDEO = /\.(mp4|m4v|mov)$/i, videos = [], seen = new Set();
         const add = (name, rel, at = 0) => { if (!seen.has(rel)) { seen.add(rel); videos.push({ name, url: fileUrl(rel), at }); } };
@@ -343,7 +403,23 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
           }
           for (const g of got.sort((a, b) => b.at - a.at).slice(0, most)) add(g.n.replace(VIDEO, ''), `${sub}/${g.n}`, Math.round(g.at));
         }
-        send(200, { videos, covers: m.covers.map(c => ({ name: c.name, url: fileUrl(c.path) })), copy: m.copy, tags: m.tags });
+        send(200, { videos, covers: m.covers.map(c => ({ name: c.name, url: fileUrl(c.path) })), copy: m.copy, tags: m.tags, plan: m.plan });
+        return true;
+      }
+      // 手机「发布」写回 project/deliverables.json：{ id, title?, titleEn?, tags?, plan? }，只改传入的字段
+      if (p === '/edit/cut/deliver' && req.method === 'POST') {
+        const got = await body();
+        if (!got || typeof got !== 'object') { send(400, { error: '读不懂' }); return true; }
+        const where = await dirFor(String(got.id || ''), { exact: true });
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
+        const want = {};
+        for (const k of ['title', 'titleEn', 'tags', 'plan']) if (k in got) want[k] = got[k];
+        // 清单里还没有文案、页面上显示的是发布记录里的：连着一起写进清单，免得改了标题别的就没了
+        const shown = await manifest(String(got.id));
+        const saved = await updateDeliverables(where.dir, want, { copy: shown?.copy, tags: shown?.tags }).catch(() => undefined);
+        if (saved?.conflict) { send(409, { error: '交付清单读不懂，没改' }); return true; }
+        if (!saved) { send(500, { error: '没存上' }); return true; }
+        send(200, saved);
         return true;
       }
       if (p === '/edit/cut/sheet' && req.method === 'GET') {
@@ -355,9 +431,18 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       // 右栏「工具」里的录像机（开成一个标签）：本机有目录的项目才有；手机端只留纯录音（不调摄像头、不跳 64979），桌面端照旧跳录音室页面
       if (p === '/edit/cut/recorder' && req.method === 'GET') {
         const where = await dirFor(url.searchParams.get('id') || '');
+        // 旧的短编号打开的：先换成精确编号，这一页后面的录音、存稿只认它
+        if (where?.id && where.id !== url.searchParams.get('id')) {
+          url.searchParams.set('id', where.id);
+          res.writeHead(302, { Location: url.search, 'Cache-Control': 'no-store' }); res.end();
+          return true;
+        }
         const rawLang = url.searchParams.get('lang');
         const lang = rawLang === 'en' ? 'en' : rawLang === 'zh' ? 'zh' : '';
-        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;color:#888}</style><p>${esc(text)}</p></html>`); };
+        const rawTone = url.searchParams.get('tone');
+        const initTone = rawTone === 'dark' || rawTone === 'light' ? ` data-tone="${rawTone}"` : '';
+        const bgCss = 'color-scheme:light dark;background:#fff;color:#6c7080}@media(prefers-color-scheme:dark){html:not([data-tone=light]),html:not([data-tone=light]) body{background:#16171c;color:#9a9cab}}html[data-tone=dark],html[data-tone=dark] body{background:#16171c;color:#9a9cab}html[data-tone=light],html[data-tone=light] body{background:#fff;color:#6c7080';
+        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"${initTone}><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;${bgCss}}</style><p>${esc(text)}</p><script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='tone'&&(e.data.tone==='dark'||e.data.tone==='light'))document.documentElement.dataset.tone=e.data.tone;});</script></html>`); };
         if (!where) { page(404, lang === 'en' ? 'No local project directory for this item' : '这一条本机没有项目目录'); return true; }
         if (isMobileReq(req, url)) {
           res.writeHead(200, {
@@ -371,7 +456,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
           return true;
         }
         let to;
-        try { to = await recorder(where.dir); } catch (e) { page(409, e.message); return true; }
+        try { to = await recorder(where.dir); } catch (e) { page(409, recorderSaid(e.message, lang)); return true; }
         // 白色还是深色跟着剪辑页走；浏览器里套在剪辑页框里的（embed=1、parent 是本机的剪辑页）一并带过去，录音室才报在不在录、听睡下叫醒
         const tone = url.searchParams.get('tone') === 'dark' ? 'dark' : 'light', q = new URLSearchParams({ tone });
         if (lang) q.set('lang', lang);
@@ -401,10 +486,10 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         if (!v || !streams) { send(200, { status: 'none' }); return true; }
         const got = await streams.status(v.file, { retry: url.searchParams.get('retry') === '1' });
         const base = got.key ? `/edit/cut/stream/${encodeURIComponent(id)}/${got.key}` : '';
-        send(200, base ? { ...got, url: `${base}/index.m3u8`, ...(got.mp4 ? { mp4Url: `${base}/preview.mp4` } : {}) } : got);
+        send(200, base ? { ...got, url: `${base}/index.m3u8`, ...(got.mp4 ? { mp4Url: `${base}/preview.mp4` } : {}), ...(got.poster ? { posterUrl: `${base}/poster.jpg` } : {}) } : got);
         return true;
       }
-      const piece = /^\/edit\/cut\/stream\/([^/]+)\/([a-f0-9]{64})\/(index\.m3u8|part-\d{6}\.ts|preview\.mp4)$/.exec(p);
+      const piece = /^\/edit\/cut\/stream\/([^/]+)\/([a-f0-9]{64})\/(index\.m3u8|part-\d{6}\.ts|preview\.mp4|poster\.jpg)$/.exec(p);
       if (piece && ['GET', 'HEAD'].includes(req.method)) {
         const vs = await versions(decodeURIComponent(piece[1]));
         if (!vs.length || !streams) { send(404, { error: '没有这个预览' }); return true; }
@@ -426,6 +511,11 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         if (req.method === 'GET') { send(200, await tools.exportStatus(url.searchParams.get('id') || '', url.searchParams.get('variant') || '')); return true; }
         if (req.method === 'POST') { const got = await body(); send(200, await tools.startExport(String(got?.id || ''), String(got?.variant || ''))); return true; }
       }
+      // 手机「音频预检」：1 秒纯音频混音实测整片响度与真峰值（不渲染画面）
+      if (p === '/edit/cut/audio-check' && req.method === 'GET' && tools?.audioCheck) {
+        send(200, await tools.audioCheck(url.searchParams.get('id') || '', url.searchParams.get('variant') || ''));
+        return true;
+      }
       // 手机网页的「成片」标签：放上面那个串流，没出完就边出边放
       if (p === '/edit/cut/film' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -438,18 +528,16 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         const id = url.searchParams.get('id') || '';
         const where = await dirFor(id);
         if (!where) { send(404, { error: '没有这个视频' }); return true; }
-        let text = '';
-        for (const rel of SCRIPT_FILES) {
-          try { text = await readFile(path.join(where.dir, rel), 'utf8'); }
-          catch (e) { if (e.code === 'ENOENT') continue; throw e; }
-          send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) });
+        const found = await findScript(where.dir);
+        if (found) {
+          const { text, from } = found;
+          send(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from, partial: true } : { text, from, rev: scriptRev(text) });
           return true;
         }
         // 剪辑工程里字幕轨（role: captions）的字
-        if (!text) {
-          const vs = await versions(id), v = vs.find(x => x.id === '') || vs[0];
-          try { if (v) text = captionText(fromOtio(JSON.parse(await readFile(v.file, 'utf8')))); } catch { text = ''; }
-        }
+        let text = '';
+        const vs = await versions(id), v = vs.find(x => x.id === '') || vs[0];
+        try { if (v) text = captionText(fromOtio(JSON.parse(await readFile(v.file, 'utf8')))); } catch { text = ''; }
         if (!text) {
           const hit = await vibecutFor(id);
           if (hit) {
@@ -466,7 +554,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       // 存回本项目文案文件；稿子在别处改过时让用户选择。
       if (p === '/edit/cut/script' && req.method === 'POST') {
         const got = await body();
-        const where = await dirFor(String(got?.id || ''));
+        const where = await dirFor(String(got?.id || ''), { exact: true });
         if (!where) { send(404, { error: '没有这个视频' }); return true; }
         const { text, from, seq, base, by } = got;
         if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) { send(400, { error: '稿子无效' }); return true; }
@@ -482,7 +570,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       }
       if (p.startsWith('/edit/cut/api/')) {
         const id = url.searchParams.get('id') || '';
-        const hit = await vibecutFor(id);
+        const hit = await vibecutFor(id, { exact: req.method !== 'GET' });
         if (!hit) { send(404, { error: '这一条在剪辑后台里还没有工程' }); return true; }
         const what = p.slice('/edit/cut/api/'.length);
         const variant = url.searchParams.get('variant') || '';
@@ -529,7 +617,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         // 加素材（拖进编辑器的文件）：文件先落在临时目录（带着原来的名字），交给剪辑后台导入——它自己拷进项目的 sources/、登记、存成新版本，这里不另留一份。
         // 有几个版本的：这个版本原来指着最新版本才跟着指到新版本；指着旧版本的不动它，素材进了项目但这个标签里看不到，照实说
         if (req.method === 'POST' && what === 'import') {
-          const name = path.basename(String(url.searchParams.get('name') || '')).replace(/[\x00-\x1f:\\]/g, '').trim();
+          const name = shortName(path.basename(String(url.searchParams.get('name') || '')).replace(/[\x00-\x1f:\\]/g, '').trim(), 200);
           if (!name || name.startsWith('.') || !IMPORT_EXT.has(path.extname(name).toLowerCase())) { req.resume(); send(400, { error: '这种文件加不进来' }); return true; }
           const tmp = await mkdtemp(path.join(tmpdir(), 'cupcat-import-')), file = path.join(tmp, name);
           try {
@@ -581,7 +669,9 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       await sendFile(req, res, file, TYPES[path.extname(file)] || 'application/octet-stream');
       return true;
     } catch (e) {
-      if (!res.headersSent) send(e.status === 409 ? 409 : e.status === 404 ? 404 : 502, { error: e.message });
+      const status = e?.status === 409 ? 409 : e?.status === 404 ? 404 : 502;
+      const msg = e?.status && typeof e.message === 'string' && e.message ? e.message : '剪辑服务暂时不可用，请稍后重试';
+      if (!res.headersSent) send(status, { error: msg });
       else res.end();
       return true;
     }

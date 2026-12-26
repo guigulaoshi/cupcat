@@ -240,6 +240,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
     const child = spawn(FF(), args, { stdio, signal, killSignal: 'SIGKILL' });
     child.err = '';
     let failure;
+    child.stderr.setEncoding('utf8');
     child.stderr.on('data', d => { child.err += d; });
     live.add(child); children.add(child);
     child.on('error', error => { failure = error; });

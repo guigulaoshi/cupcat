@@ -29,20 +29,21 @@ test('剪辑页左栏各条在干嘛：读 Claude 对话记录；屏幕上弹着
     res.end('{}');
   });
   await new Promise(r => fake.listen(0, '127.0.0.1', r));
-  const root = await mkdtemp(path.join(tmpdir(), 'phases-')), logs = path.join(root, 'logs');
-  await mkdir(logs, { recursive: true });
-  // 每条一个对话编号（Claude 的会话编号只有字母数字和横线）
-  const cli = id => `session-${Object.keys(rows).indexOf(id)}0000`;
-  for (const [id, r] of Object.entries(rows)) if (r.log) await writeFile(path.join(logs, `${cli(id)}.jsonl`), `${r.log.join('\n')}\n`);
-  const edit = {
-    termInfo: async () => ({ port: fake.address().port, token: 'f'.repeat(48) }),
-    resolve: async id => ({ cwd: root, command: rows[id].command || `claude --resume ${cli(id)}` }),
-    transcript: async c => path.join(logs, `${c}.jsonl`),
-  };
-  const chat = createEditChat({ edit, transcriptRoot: logs });
   let got;
-  await chat.handle({ req: { method: 'GET' }, url: new URL('http://x/api/edit/phases'), send: (s, v) => { got = v; }, body: async () => ({}) });
-  fake.close();
+  try {
+    const root = await mkdtemp(path.join(tmpdir(), 'phases-')), logs = path.join(root, 'logs');
+    await mkdir(logs, { recursive: true });
+    // 每条一个对话编号（Claude 的会话编号只有字母数字和横线）
+    const cli = id => `session-${Object.keys(rows).indexOf(id)}0000`;
+    for (const [id, r] of Object.entries(rows)) if (r.log) await writeFile(path.join(logs, `${cli(id)}.jsonl`), `${r.log.join('\n')}\n`);
+    const edit = {
+      termInfo: async () => ({ port: fake.address().port, token: 'f'.repeat(48) }),
+      resolve: async id => ({ cwd: root, command: rows[id].command || `claude --resume ${cli(id)}` }),
+      transcript: async c => path.join(logs, `${c}.jsonl`),
+    };
+    const chat = createEditChat({ edit, transcriptRoot: logs });
+    await chat.handle({ req: { method: 'GET' }, url: new URL('http://x/api/edit/phases'), send: (s, v) => { got = v; }, body: async () => ({}) });
+  } finally { fake.close(); }
   const brief = Object.fromEntries(Object.entries(got.phases).map(([id, p]) => [id, [p.phase, p.why]]));
   assert.deepEqual(brief, {
     'p:上传': ['wait', '跑命令 上传到 YouTube'],

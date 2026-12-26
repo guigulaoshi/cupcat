@@ -5,7 +5,8 @@ const LIVE = new Set(['desktop']);
 export function whereTo(nodes, self, message) {
   const mode = message?.mode, item = typeof message?.item === 'string' ? message.item : '';
   if (mode === 'edit' && item.startsWith('p:')) {
-    const n = nodes.find(x => x.parent === self && x.dir.endsWith(`/videos/${item.slice(2)}`));
+    // 下级视频（p:父/子）挂在父视频下面，不直接挂在自媒体下面
+    const n = nodes.find(x => x.id.startsWith(`${self}.`) && x.dir.endsWith(`/videos/${item.slice(2)}`));
     if (n) return { id: n.id, tab: '剪辑' };
   }
   const live = LIVE.has(mode) ? nodes.find(x => x.parent === self && x.template === 'live') : null;

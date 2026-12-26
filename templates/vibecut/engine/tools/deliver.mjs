@@ -5,13 +5,15 @@
 // 响度目标：交付清单 project/deliverables.json 的 loudness（{ lufs, tp, tolerance? }）优先，没写就取时间轴上用着的响度插件做的声音记下的参数；
 //   都没有就不导，要求先把响度做进工程。工程里本来就没有声音的不查响度。
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readDoc } from '../store.mjs';
 import { allItems } from '../core/model.mjs';
 import { audioClips, totalFrames } from '../core/render.mjs';
 import { children, works } from './plugins.mjs';
-import { evenSize, exportProject, STAMP_KEY, tmpFor } from './export.mjs';
+import { evenSize, exportProject, mediaFile, STAMP_KEY, tmpFor } from './export.mjs';
+import { mixSounds, RATE } from './mix.mjs';
 
 export const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/, LABELS = '剪辑版本.json', DELIVERABLES = 'deliverables.json';
 // 文件名里不能有的字换成减号
@@ -151,6 +153,47 @@ export function checkDelivery(p, rev, stamp, m, target) {
 
 const report = checks => checks.map(c => `  ${c.ok ? '过  ' : '不过'}  ${c.name}：${c.detail}`).join('\n');
 
+// 极速纯音频混音实测整片响度与真峰值（不渲染画面，复用 export 同款 mixSounds 混音链）
+export async function measureAudio(p, { file = id => mediaFile(p, id), signal } = {}) {
+  const clips = audioClips(p), seconds = totalFrames(p) / p.fps;
+  if (!clips.length || !seconds) return { lufs: NaN, tp: NaN, silent: true };
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-preflight-')), raw = path.join(dir, 'mix.f32');
+  works.add(dir);
+  try {
+    await mixSounds(clips, seconds, raw, { media: id => p.media[id], file, signal });
+    const { stderr } = await run(ffmpeg(), ['-hide_banner', '-nostats', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', raw, '-af', 'ebur128=peak=true', '-f', 'null', '-']);
+    const sum = stderr.slice(stderr.lastIndexOf('Summary')), num = re => { const m = re.exec(sum); return m ? Number(m[1]) : NaN; };
+    return { lufs: num(/I:\s+(-?[\d.]+) LUFS/), tp: num(/True peak:\s+Peak:\s+(-?[\d.]+) dBFS/), silent: false };
+  } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}); works.delete(dir); }
+}
+
+// 音频响度与真峰值预检：不渲染画面即可提前发现未做响度、响度偏离目标或混音真峰值超限
+export async function preflightAudio(doc, { project: givenProject = null, rev: givenRev = '' } = {}) {
+  const file = path.resolve(doc);
+  const loaded = givenProject ? { project: givenProject, rev: givenRev } : await readDoc(file);
+  const { project, rev } = loaded;
+  if (!audioClips(project).length) return { ok: true, silent: true, rev, lufs: NaN, tp: NaN, target: null, checks: [], why: '', detail: '', reason: '' };
+  let target;
+  try { target = await loudnessTarget(file, project); } catch (e) {
+    return { ok: false, silent: false, rev, lufs: NaN, tp: NaN, target: null, checks: [], why: 'loudness', detail: e.message, reason: e.message };
+  }
+  const { lufs, tp } = await measureAudio(project);
+  const lufsOk = Number.isFinite(lufs) && Math.abs(lufs - target.lufs) <= target.tolerance;
+  const tpOk = Number.isFinite(tp) && tp <= target.tp;
+  const checks = [
+    { name: '响度', ok: lufsOk, detail: `${Number.isFinite(lufs) ? lufs : '量不出'} LUFS，目标 ${target.lufs}±${target.tolerance}（${target.from}）` },
+    { name: '真峰值', ok: tpOk, detail: `${Number.isFinite(tp) ? tp : '量不出'} dBTP，上限 ${target.tp}` },
+  ];
+  const failed = checks.filter(c => !c.ok);
+  const detail = `实测 ${Number.isFinite(lufs) ? lufs.toFixed(1) : '?'} LUFS / ${Number.isFinite(tp) ? tp.toFixed(1) : '?'} dBTP，目标 ${target.lufs}±${target.tolerance} LUFS / ≤ ${target.tp} dBTP`;
+  return {
+    ok: failed.length === 0, silent: false, rev, lufs, tp, target, checks,
+    why: failed.length ? 'loud' : '',
+    detail,
+    reason: failed.length ? `交付检查没过，final 没换：${failed.map(c => `${c.name}（${c.detail}）`).join('；')}` : '',
+  };
+}
+
 // 交付：回 { out, rev, skipped, checks }；不过的抛错（原有的 final 不动）。log 打报告，progress(0～1) 报导出进度。
 export async function deliver(doc, { force = false, log = () => {}, progress = () => {} } = {}) {
   const file = path.resolve(doc), out = await finalPath(file);
@@ -159,7 +202,13 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
     const have = await readFinal(out).catch(() => null);
     if (have?.stamp === rev && whole(project, have.frames)) { log(`${out} 已经是工程当前版本（${rev}），跳过不重导`); return { out, rev, skipped: true, checks: [] }; }
   }
-  const target = audioClips(project).length ? await loudnessTarget(file, project) : null;
+  // 编码画面前先做 1 秒纯音频混音预检，响度/真峰值不过直接拦下，省掉整片视频渲染等待
+  const pre = await preflightAudio(file, { project, rev });
+  if (!pre.ok) {
+    if (pre.checks.length) log(`交付检查（${path.basename(out)}）\n${report(pre.checks)}`);
+    throw new Error(pre.reason);
+  }
+  const target = pre.target;
   const tmp = tmpFor(out);
   works.add(tmp);
   await mkdir(path.dirname(out), { recursive: true });

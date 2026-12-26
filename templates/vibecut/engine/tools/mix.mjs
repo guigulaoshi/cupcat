@@ -35,6 +35,7 @@ function openSound(a, media, file, { signal, stall }) {
   const child = spawn(process.env.VIBECUT_FFMPEG || 'ffmpeg', soundArgs(a, media, file), { stdio: ['ignore', 'pipe', 'pipe'], signal });
   children.add(child);
   let err = '', failure, buf = Buffer.alloc(0), over = false;
+  child.stderr.setEncoding('utf8');
   child.stderr.on('data', d => { err += d; });
   child.on('error', error => { failure = error; });
   const closed = new Promise(resolve => child.once('close', code => { children.delete(child); resolve(code); }));

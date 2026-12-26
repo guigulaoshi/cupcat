@@ -68,12 +68,21 @@ async function findPreviewVideo(projectDir) {
   return '';
 }
 
-function filmHtml(projectName, hasVideo, stream) {
+// 服务端拼的页面用哪种语言：网址的 ?lang= 先算，没有就看浏览器语言（zh 开头走中文，其余英文）
+const pageLang = (req, url) => { const q = url.searchParams.get('lang'); return q === 'zh' || q === 'en' ? q : /^\s*zh/i.test(req.headers['accept-language'] || '') ? 'zh' : 'en'; };
+// 网址没写语言的照本域记着的来；外壳换语言时换成那种语言重开这一页
+const LANG_SWITCH = `<script>(()=>{const go=l=>{if((l==='zh'||l==='en')&&l!==document.documentElement.lang.slice(0,2)){const u=new URL(location.href);u.searchParams.set('lang',l);location.replace(u)}};addEventListener('message',e=>{if(e.data&&e.data.catbox==='lang')go(e.data.lang)});try{if(!new URL(location.href).searchParams.get('lang'))go(localStorage.getItem('catbox.lang'))}catch{}})()</script>`;
+
+// 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
+const SAFE = `<script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='safe')for(const k of ['top','right','bottom','left'])document.documentElement.style.setProperty('--safe-'+k,(Number(e.data[k])||0)+'px')})</script>`;
+
+function filmHtml(projectName, hasVideo, stream, lang) {
+  const en = lang === 'en';
   const title = projectName.replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${title} · 预览</title><style>
-:root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:16px;font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:canvas;color:canvastext}
+  return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${title} · ${en ? 'Preview' : '预览'}</title><style>
+:root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px));font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:canvas;color:canvastext}
 video{max-width:100%;max-height:76dvh;border-radius:12px;background:#000}p{margin:0;opacity:.72}a{color:inherit}
-</style></head><body>${hasVideo ? `<video controls playsinline preload="metadata" src="${stream}"></video>` : `<p>暂无可预览成片，导出到 final/*.mp4 后刷新即可播放。</p>`}<p>${title}</p></body></html>`;
+</style></head><body>${hasVideo ? `<video controls playsinline preload="metadata" src="${stream}"></video>` : `<p>${en ? 'No finished video yet. Export one to final/*.mp4, then refresh to play it.' : '暂无可预览成片，导出到 final/*.mp4 后刷新即可播放。'}</p>`}<p translate="no">${title}</p>${LANG_SWITCH}${SAFE}</body></html>`;
 }
 
 export async function createStandaloneServer({ dir = process.cwd(), port = 4370, host = '127.0.0.1', multi = false } = {}) {
@@ -182,7 +191,8 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
 
     if (multi && !docFile && url.pathname !== '/api/health') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end('<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:90vh;opacity:.7">在 CatBox 里点开一个剪辑项目的「剪辑」页</body>');
+      const en = pageLang(req, url) === 'en';
+      res.end(`<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:90vh;opacity:.7">${en ? 'Open the Edit page of a video project in CatBox' : '在 CatBox 里点开一个剪辑项目的「剪辑」页'}${LANG_SWITCH}</body></html>`);
       return;
     }
 
@@ -196,7 +206,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     if (req.method === 'GET' && url.pathname === '/film') {
       const dir = dirOf(url), video = await findPreviewVideo(dir);
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.end(filmHtml(path.basename(dir), Boolean(video), multi ? `/stream?dir=${encodeURIComponent(dir)}` : '/stream'));
+      res.end(filmHtml(path.basename(dir), Boolean(video), multi ? `/stream?dir=${encodeURIComponent(dir)}` : '/stream', pageLang(req, url)));
       return;
     }
 
@@ -218,7 +228,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
       }
       if (range) res.writeHead(206, { 'Content-Type': 'video/mp4', 'Content-Length': range.stop - range.start + 1, 'Content-Range': `bytes ${range.start}-${range.stop}/${size}`, 'Accept-Ranges': 'bytes' });
       else res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': size, 'Accept-Ranges': 'bytes' });
-      pipeline(createReadStream(video, range ? { start: range.start, end: range.stop } : {}), res, () => {});
+      if (!res.destroyed) pipeline(createReadStream(video, range ? { start: range.start, end: range.stop } : {}), res, () => {});
       return;
     }
 
@@ -227,6 +237,10 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
       const recPort = rec.address()?.port;
       const qs = new URLSearchParams({ key: token });
       if (isPhone) qs.set('phone', '1');
+      for (const k of ['lang', 'tone']) {
+        const v = url.searchParams.get(k);
+        if (v) qs.set(k, v);
+      }
       res.writeHead(302, { Location: `http://127.0.0.1:${recPort}/?${qs}` });
       res.end();
       return;
@@ -235,7 +249,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     // 剪辑页的界面语言词典由 CupCat 底座提供；同在一个 CatBox 里就直接用，没有就给个空脚本
     if (req.method === 'GET' && (url.pathname === '/lang.js' || url.pathname === '/lang-en.js')) {
       const text = await readFile(path.join(appDir, '..', 'media', 'media', 'web', url.pathname.slice(1)), 'utf8').catch(() => '');   // templates/vibecut 旁边的 templates/media
-      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Catbox-Live': '1' });
       res.end(text);
       return;
     }

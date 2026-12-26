@@ -68,7 +68,7 @@ function sendRange(req, res, file, size, open = {}) {
   if (range && (range.start >= size || range.start > range.stop)) { res.writeHead(416, { 'Content-Range': `bytes */${size}`, ...open }); res.end(); return true; }
   if (range) res.writeHead(206, { 'Content-Type': type, 'Content-Length': range.stop - range.start + 1, 'Content-Range': `bytes ${range.start}-${range.stop}/${size}`, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...open });
   else res.writeHead(200, { 'Content-Type': type, 'Content-Length': size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...open });
-  pipeline(createReadStream(file, range ? { start: range.start, end: range.stop } : {}), res, () => {});
+  if (!res.destroyed) pipeline(createReadStream(file, range ? { start: range.start, end: range.stop } : {}), res, () => {});
   return true;
 }
 
@@ -106,7 +106,7 @@ export async function handleThumbs(req, res, url, allowed) {
   }
   if (res.destroyed || res.writableEnded) return true;
   res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=86400' });
-  pipeline(createReadStream(out), res, () => {});
+  if (!res.destroyed) pipeline(createReadStream(out), res, () => {});
   return true;
 }
 const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 24 }, (e, stdout) => e ? reject(e) : resolve(stdout)));
@@ -140,7 +140,7 @@ export async function handleWave(req, res, url, allowed) {
   }
   if (res.destroyed || res.writableEnded) return true;
   res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-cache' });
-  pipeline(createReadStream(out), res, () => {});
+  if (!res.destroyed) pipeline(createReadStream(out), res, () => {});
   return true;
 }
 // 边解边算（长录像不整段放进内存）；从素材第 0 秒算起（声音晚开头的前面补静音）。ffmpeg 的报错不接（坏文件报错多了会卡住）
@@ -308,6 +308,40 @@ async function finalState(doc, { file, info }) {
   finalStates.set(doc, { key, state });
   return state;
 }
+// 写回交付清单（project/deliverables.json）：只改传入的 title / titleEn / tags / plan，别的字段照留；同一份文件串行排队、原子替换。
+// 读不懂已有清单时返回 { conflict: true }，不覆盖原文件。
+// base：清单里还没有文案时拿来打底的 { copy, tags }（页面上显示的是别处来的，第一次改就一起写进来）
+export async function updateDeliverables(dir, want, base = null) {
+  const file = path.join(dir, 'project', 'deliverables.json');
+  return queued(file, async () => {
+    const text = await readFile(file, 'utf8').catch(e => (e.code === 'ENOENT' ? '{}' : Promise.reject(e)));
+    let raw;
+    try { raw = JSON.parse(text) || {}; } catch { return { conflict: true }; }
+    if (typeof raw !== 'object' || Array.isArray(raw)) return { conflict: true };
+    const have = cleanDeliverables(raw);
+    if (base && !have.copy.length && ['title', 'titleEn', 'tags'].some(k => k in want)) {
+      if (base.copy?.length) raw.copy = base.copy.map(({ name, text }) => ({ name, text }));
+      if (!have.tags.length && base.tags?.length) raw.tags = [...base.tags];
+    }
+    // 「标题」排第一、「英文标题」跟在它后面，别的文案照原样跟着
+    const setCopy = (name, value) => {
+      const clean = String(value ?? '').replace(/\s+/g, ' ').trim(), copy = Array.isArray(raw.copy) ? raw.copy : [];
+      const keep = n => copy.find(c => c?.name === n), rest = copy.filter(c => c?.name !== '标题' && c?.name !== '英文标题');
+      const next = { 标题: keep('标题'), 英文标题: keep('英文标题'), [name]: clean ? { name, text: clean } : null };
+      raw.copy = [next.标题, next.英文标题, ...rest].filter(Boolean);
+    };
+    if ('title' in want) setCopy('标题', want.title);
+    if ('titleEn' in want) setCopy('英文标题', want.titleEn);
+    if ('tags' in want) raw.tags = [...new Set((Array.isArray(want.tags) ? want.tags : []).map(t => String(t ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean))];
+    if ('plan' in want) raw.plan = cleanPlan(want.plan);
+    await mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    await writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');
+    await rename(tmp, file);
+    const named = n => (Array.isArray(raw.copy) ? raw.copy : []).find(c => c?.name === n)?.text || '';
+    return { title: named('标题'), titleEn: named('英文标题'), tags: raw.tags || [], plan: cleanPlan(raw.plan) };
+  });
+}
 export async function handleDeliver(req, res, url, allowed) {
   if (!['/vibecut/deliver', '/vibecut/cover', '/vibecut/final', '/vibecut/final/file'].includes(url.pathname)) return false;
   if (req.method !== 'GET' && !(req.method === 'PUT' && url.pathname === '/vibecut/deliver')) return false;
@@ -330,34 +364,10 @@ export async function handleDeliver(req, res, url, allowed) {
     let want;
     try { want = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return say(400, '读不懂'); }
     if (!want || typeof want !== 'object') return say(400, '读不懂');
-    const file = path.join(m.dir, 'project', 'deliverables.json');
-    // 清单在、但读不懂：不改（从空的写起会把封面、文案全丢掉）
-    const raw = await queued(file, async () => {
-      const text = await readFile(file, 'utf8').catch(e => (e.code === 'ENOENT' ? '{}' : Promise.reject(e)));
-      let raw;
-      try { raw = JSON.parse(text) || {}; } catch { return null; }
-      if (typeof raw !== 'object' || Array.isArray(raw)) return null;
-      // 「标题」排第一、「英文标题」跟在它后面，别的文案照原样跟着
-      const setCopy = (name, value) => {
-        const text = String(value ?? '').replace(/\s+/g, ' ').trim(), copy = Array.isArray(raw.copy) ? raw.copy : [];
-        const keep = n => copy.find(c => c?.name === n), rest = copy.filter(c => c?.name !== '标题' && c?.name !== '英文标题');
-        const next = { 标题: keep('标题'), 英文标题: keep('英文标题'), [name]: text ? { name, text } : null };
-        raw.copy = [next.标题, next.英文标题, ...rest].filter(Boolean);
-      };
-      if ('title' in want) setCopy('标题', want.title);
-      if ('titleEn' in want) setCopy('英文标题', want.titleEn);
-      if ('tags' in want) raw.tags = [...new Set((Array.isArray(want.tags) ? want.tags : []).map(t => String(t ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean))];
-      if ('plan' in want) raw.plan = cleanPlan(want.plan);
-      await mkdir(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${randomUUID()}.tmp`;
-      await writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');
-      await rename(tmp, file);
-      return raw;
-    }).catch(() => undefined);
-    if (raw === null) return say(409, '交付清单读不懂，没改');
-    if (!raw) return say(500, '没存上');
-    const named = n => (Array.isArray(raw.copy) ? raw.copy : []).find(c => c?.name === n)?.text || '';
-    return say(200, JSON.stringify({ title: named('标题'), titleEn: named('英文标题'), tags: raw.tags || [], plan: cleanPlan(raw.plan) }), 'application/json; charset=utf-8');
+    const saved = await updateDeliverables(m.dir, want).catch(() => undefined);
+    if (saved?.conflict) return say(409, '交付清单读不懂，没改');
+    if (!saved) return say(500, '没存上');
+    return say(200, JSON.stringify(saved), 'application/json; charset=utf-8');
   }
   if (url.pathname === '/vibecut/deliver') {
     const covers = m.covers.map((c, i) => ({ name: c.name, url: `/vibecut/cover?path=${encodeURIComponent(doc)}&i=${i}` }));

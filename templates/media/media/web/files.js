@@ -45,7 +45,7 @@
       const twist = el('button', 'twist'); twist.type = 'button'; twist.setAttribute('aria-label', open.has(r.rel) ? '收起' : '展开');
       if (r.has) { twist.dataset.open = open.has(r.rel) ? '1' : ''; twist.onclick = () => { if (open.has(r.rel)) open.delete(r.rel); else open.add(r.rel); void drawTree(); }; }
       else twist.disabled = true;
-      const name = el('button', 'label', r.name); name.type = 'button'; name.onclick = () => go(r.rel);
+      const name = el('button', 'label', r.name); name.translate = !r.rel && !id; name.type = 'button'; name.onclick = () => go(r.rel);
       row.append(twist, name); return row;
     }));
   }
@@ -56,13 +56,13 @@
     if (!got) { grid.replaceChildren(failBox(() => { grid.replaceChildren(spin()); void drawGrid(); })); return; }
     const cells = [];
     for (const d of got.dirs) {
-      const c = el('button', 'cell dir'); c.type = 'button'; c.dataset.name = d;
+      const c = el('button', 'cell dir'); c.translate = false; c.type = 'button'; c.dataset.name = d;
       const pic = el('span', 'pic'); pic.innerHTML = glyph('folder'); c.append(pic, el('span', 'fname', d));
       c.ondblclick = () => { open.add(current); go(join(current, d)); };
       cells.push(c);
     }
     for (const f of got.files) {
-      const c = el('div', 'cell'); c.dataset.name = f.name; c.dataset.kind = f.kind; c.title = `${f.name}\n${size(f.size)}`;
+      const c = el('div', 'cell'); c.translate = false; c.dataset.name = f.name; c.dataset.kind = f.kind; c.title = `${f.name}\n${size(f.size)}`;
       const pic = el('span', 'pic');
       if (f.kind === 'image' || f.kind === 'video') {
         const img = el('img'); img.loading = 'lazy'; img.alt = ''; img.src = `${api('thumb', join(current, f.name))}&at=${f.at}`;
@@ -79,7 +79,7 @@
   function go(rel) { current = rel; void drawTree(); void drawGrid(); }
 
   // 查看：整个窗口盖一层，左边是画面或播放器，右边是详情
-  const CODEC = { h264: 'H.264', hevc: 'HEVC (H.265)', prores: 'ProRes', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', mpeg4: 'MPEG-4', mjpeg: 'Motion JPEG', aac: 'AAC', mp3: 'MP3', opus: 'Opus', flac: 'FLAC', alac: 'ALAC', pcm_s16le: 'PCM 16 bit', pcm_s24le: 'PCM 24 bit', pcm_f32le: 'PCM 32 bit 浮点' };
+  const CODEC = { h264: 'H.264', hevc: 'HEVC (H.265)', prores: 'ProRes', av1: 'AV1', vp9: 'VP9', vp8: 'VP8', mpeg4: 'MPEG-4', mjpeg: 'Motion JPEG', aac: 'AAC', mp3: 'MP3', opus: 'Opus', flac: 'FLAC', alac: 'ALAC', pcm_s16le: 'PCM 16 bit', pcm_s24le: 'PCM 24 bit', pcm_f32le: 'PCM 32 bit float' };
   const WEB_IMAGE = /\.(jpe?g|png|webp|gif|bmp)$/i;
   const clock = sec => { const t = Math.round(sec), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), x = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${x}` : `${m}:${x}`; };
   const when = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
@@ -110,6 +110,7 @@
       stage.classList.add('photo'); stage.append(img);
     } else { const p = el('span', 'pic big'); p.innerHTML = glyph(f.kind); stage.append(p); }
     const name = el('h2', 'vname', f.name), table = el('dl', 'facts'), copy = el('button', 'copy-path', '拷贝路径'), where = el('p', 'where');
+    name.translate = false; where.translate = false;
     copy.type = 'button'; copy.disabled = true;
     side.append(name, table, where, copy);
     box.append(stage, side, shut);

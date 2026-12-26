@@ -39,6 +39,22 @@ test('贴图：只收图片，存到本机；上屏换掉原来那张；撤下�
   } finally { dj.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
+test('一张正在存、另一张刚上屏或撤下：后台清理不删正在存的那张', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-djb-')), dj = createDj({ dir });
+  try {
+    await dj.ready;
+    const a = await dj.put({ name: 'a.png', type: 'image/png', body: chunks(Buffer.alloc(9)) });
+    let go; const gate = new Promise(r => { go = r; });
+    const b = dj.put({ name: 'b.png', type: 'image/png', body: (async function* () { yield Buffer.alloc(9); await gate; yield Buffer.alloc(9); })() });
+    await until(async () => (await readdir(dir)).some(n => n.endsWith('.part')), '开始存');
+    await dj.play(a.id); dj.stop();
+    await until(async () => !(await readdir(dir)).some(n => n === a.url.slice(4)), '撤下的删掉了');
+    go();
+    const kept = (await b).url.slice(4);
+    assert.ok((await readdir(dir)).includes(kept));
+  } finally { dj.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
 test('服务：粘贴的图贴到前景、撤下、按范围给文件；搜索接口没有了；视频文件、音频不收', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-djs-'));
   const app = await createApp({ dataFile: path.join(dir, 's.json'),
@@ -138,4 +154,100 @@ test('图片链接：地址以图片扩展名结尾的才认；服务把图取�
     assert.equal(await dj.play(a.id), 'visual');
     await assert.rejects(dj.link('https://img.example/fake.png'), /这个链接不是图片/);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('刚贴好、还没上屏的那张：撤下或换掉屏上那张时不删；上过屏再换掉、撤下的才删', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-djf-')), dj = createDj({ dir });
+  const put = name => dj.put({ name, type: 'image/png', body: chunks(Buffer.alloc(9)) }), left = async () => (await readdir(dir)).sort();
+  try {
+    await dj.ready;
+    const a = await put('a.png'); await dj.play(a.id);
+    const b = await put('b.png'); dj.stop();
+    await until(async () => !(await left()).includes(a.url.slice(4)), '撤下的删掉了');
+    assert.deepEqual(await left(), [b.url.slice(4)]);
+    assert.equal(await dj.play(b.id), 'visual');
+    dj.stop();
+    await until(async () => !(await left()).length, '上过屏的撤下就删');
+  } finally { dj.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('图片链接防护：拦截本机与内网地址（防 SSRF），并限制流式体积不超过上限', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-dj-ssrf-'));
+  let called = 0;
+  const fetchImpl = async url => {
+    called++;
+    if (/too-big-header/.test(url)) return new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png', 'Content-Length': String(50 * 1024 * 1024) } });
+    if (/too-big-stream/.test(url)) {
+      const chunk = new Uint8Array(5 * 1024 * 1024);
+      let count = 0;
+      const stream = new ReadableStream({
+        pull(ctrl) {
+          if (++count <= 10) ctrl.enqueue(chunk);
+          else ctrl.close();
+        },
+      });
+      return new Response(stream, { headers: { 'Content-Type': 'image/png' } });
+    }
+    return new Response(Buffer.alloc(16, 1), { headers: { 'Content-Type': 'image/png' } });
+  };
+  const dj = createDj({ dir, fetchImpl });
+  try {
+    for (const bad of [
+      'http://127.0.0.1/a.png',
+      'http://localhost/a.png',
+      'http://[::1]/a.png',
+      'http://192.168.1.10/a.png',
+      'http://10.0.0.5/a.png',
+      'http://169.254.169.254/latest.png',
+    ]) {
+      await assert.rejects(dj.link(bad), /不允许访问本机或内网地址/, bad);
+    }
+    assert.equal(called, 0, '私网地址不发网络请求');
+    await assert.rejects(dj.link('https://img.example/too-big-header.png'), /图太大/);
+    await assert.rejects(dj.link('https://img.example/too-big-stream.png'), /图太大/);
+  } finally { dj.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('图片链接防护：域名解析到内网、跳转到内网、跳转打转、跳转地址写坏都拦下，不露原始报错', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-dj-dns-'));
+  const asked = [];
+  const to = l => new Response(null, { status: 302, headers: { Location: l } });
+  const fetchImpl = async url => {
+    asked.push(url);
+    if (/inward/.test(url)) return to('http://lan.example/a.png');
+    if (/loop/.test(url)) return to(url);
+    if (/broken/.test(url)) return to('http://[');
+    return new Response(Buffer.alloc(16, 1), { headers: { 'Content-Type': 'image/png' } });
+  };
+  const looked = [];
+  const lookupImpl = async h => { looked.push(h); return [{ address: h === 'lan.example' ? '192.168.1.5' : '93.184.216.34', family: 4 }]; };
+  const dj = createDj({ dir, fetchImpl, lookupImpl });
+  try {
+    await assert.rejects(dj.link('http://lan.example/a.png'), /不允许访问本机或内网地址/);
+    assert.deepEqual(asked, []);
+    await assert.rejects(dj.link('https://img.example/inward.png'), /不允许访问本机或内网地址/);
+    await assert.rejects(dj.link('https://img.example/loop.png'), /^Error: 这张图取不到$/);
+    await assert.rejects(dj.link('https://img.example/broken.png'), /^Error: 这张图取不到$/);
+    looked.length = 0;
+    assert.equal((await dj.link('http://[2606:4700::1111]/a.png')).kind, 'image');
+    assert.deepEqual(looked, [], '地址本身就是 IP，不去问域名');
+  } finally { dj.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('图片链接防护：只连校验过的 IP，不自己再解析一次', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-dj-pin-'));
+  const http = await import('node:http');
+  const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(Buffer.alloc(16, 1)); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  // 校验时报公网地址（文档专用网段，连不上）；真去连的要是另外解析的 localhost，就会取到本机这张图
+  const dj = createDj({ dir, lookupImpl: async () => [{ address: '192.0.2.1', family: 4 }], timeoutMs: 300 });
+  try {
+    await assert.rejects(dj.link(`http://localtest.me:${server.address().port}/a.png`), /这张图取不到/);
+  } finally { dj.close(); server.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('内网地址认得全：组播、绕回 IPv4 的 IPv6、旧式站内地址都算内网，公网的不算', async () => {
+  const { isPrivateHost } = await import('../live/dj.mjs');
+  for (const h of ['64:ff9b::7f00:1', '2002:7f00:1::', 'fec0::1', 'fe80::1%en0', 'ff02::1', 'fd00::1', '::1', '::', '[::ffff:7f00:1]', '::ffff:10.0.0.1', '224.0.0.1', '255.255.255.255', '100.64.0.1']) assert.equal(isPrivateHost(h), true, h);
+  for (const h of ['93.184.216.34', '2606:4700::1111', '::ffff:93.184.216.34', '100.128.0.1', 'img.example', 'fd.example']) assert.equal(isPrivateHost(h), false, h);
 });

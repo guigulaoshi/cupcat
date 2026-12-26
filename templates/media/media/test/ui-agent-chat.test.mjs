@@ -47,6 +47,12 @@ test('对话页：打开就是对话；打字回车送出、回答显示出来�
     await b.run(`[...document.querySelectorAll('.row.ask .opt')].find(x => x.textContent === '蓝').click()`);
     await wait(`[...document.querySelectorAll('.row.ai')].some(r => r.textContent === '答：{"红还是蓝？":"蓝"}')`, '答了接着干');
     assert.ok(await b.run(`document.querySelector('.row.ask').classList.contains('closed')`), '答过的收起来');
+    // 换成英文：页面自己的字换，聊天内容不动
+    await b.run(`postMessage({ catbox: 'lang', lang: 'en' }, '*')`);
+    await wait(`document.getElementById('stopit').getAttribute('aria-label') === 'Stop' && document.title === 'CupCat · Chat'`, '换成英文');
+    assert.deepEqual(await b.run(`[document.querySelector('.row.me .bubble').textContent, document.querySelector('.row.ask').textContent, document.getElementById('vendor').getAttribute('aria-label')]`), ['你好', '红还是蓝？ · answered', 'Provider']);
+    await b.run(`postMessage({ catbox: 'lang', lang: 'zh' }, '*')`);
+    await wait(`document.getElementById('stopit').getAttribute('aria-label') === '停'`, '换回中文');
     assert.equal(await b.run(`getComputedStyle(document.querySelector('.say .go')).display`), 'none', '电脑上没有发送键');
     // 厂商、模型、强度：输入框下面三个下拉，外面那一层（剪辑页）说能选哪些才出来；选了告诉外面那一层；旁边是额度进度条
     assert.equal(await b.run(`document.querySelector('.say .under').hidden`), true, '没说之前不出');

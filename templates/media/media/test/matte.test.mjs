@@ -11,7 +11,7 @@ import { until } from './until.mjs';
 function fakeSpawn() {
   const runs = [];
   const spawnImpl = (cmd, args) => {
-    const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stderr = new EventEmitter(); p.killed = false;
+    const p = new EventEmitter(); p.stdout = new EventEmitter(); p.stdout.setEncoding = () => {}; p.stderr = new EventEmitter(); p.killed = false;
     p.kill = () => { p.killed = true; queueMicrotask(() => p.emit('exit', 0)); };
     p.say = obj => p.stdout.emit('data', JSON.stringify(obj) + '\n');
     runs.push({ cmd, args, p }); return p;

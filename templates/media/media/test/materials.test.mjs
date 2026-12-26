@@ -1,11 +1,16 @@
-// 每条视频的「资料」页（edit/edit-materials.mjs）：资料清单从上下文的「资料」一节来，文档和图片从 sources/ 和 .catbox/docs/ 来，项目外面的不给
+// 每条视频的「资料」页（edit/edit-materials.mjs）：全项目自动扫描（加 .catbox/docs/），排除隐藏、缓存、衍生、下级对话、工程内部文件与音视频
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Writable } from 'node:stream';
 import { createEditMaterials, parseLinks } from '../edit/edit-materials.mjs';
+
+const PLATFORM_FILES = fileURLToPath(new URL('../../../../platform/core/files.mjs', import.meta.url));
 
 test('资料清单：只认「## 资料」那一节，每行拆成名称、地址、什么时候用', () => {
   const md = '# 某视频\n\n## 规范\n- 不算 — 这里 — 不是资料\n\n## 资料\n- 汇总 — `sources/汇总.md` — 写稿时看\n- 百科 — https://example.com/a — 核对事实\n- 只有名字\n\n## 别的\n- 也不算 — x — y\n';
@@ -17,35 +22,88 @@ test('资料清单：只认「## 资料」那一节，每行拆成名称、地�
   assert.deepEqual(parseLinks('## Materials\n- Wiki — https://example.com — facts\n'), [{ name: 'Wiki', where: 'https://example.com', when: 'facts' }]);
 });
 
-test('资料页：清单、文档、图片三块；视频不算资料；只给 sources/ 和 .catbox/docs/ 里的文档，项目外面的不给', async () => {
+test('资料页：全项目扫描分四块（文稿、清单、文档与附件、图片）；排除音视频、工程内部、隐藏、缓存、下级对话和项目外软链', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'mat-')), dir = path.join(root, 'p');
   const put = async (rel, text = 'x') => { await mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await writeFile(path.join(dir, rel), text); };
-  await put('AGENTS.md', '## 资料\n- 汇总 — `sources/汇总.md` — 写稿时看\n- 笔记 — `docs/笔记.md` — 查规矩\n- 网页 — https://example.com/a — 核对\n- 截图 — sources/screens/a.png — 对照\n');
-  await put('sources/汇总.md', '# 汇总\n正文');
-  await put('sources/screens/a.png'); await put('sources/screens/b.jpg'); await put('sources/boards/c.png');
-  await put('sources/原片.mov'); await put('sources/notes.txt', '纯文本');
-  await put('.catbox/docs/笔记.md', '笔记');
+  await put('AGENTS.md', '## 资料\n- 汇总 — `sources/汇总.md` — 写稿时看\n- 笔记 — `docs/笔记.md` — 查规矩\n- 大纲 — `project/文稿/大纲.md` — 定方向\n- 简报 — `sources/资料/简报.pdf` — 看卖点\n- 网页 — https://example.com/a — 核对\n- 截图 — drafts/沟通截图/a.png — 对照\n');
+  await put('project/文稿/大纲.md', '# 大纲\n第一段');
+  await put('project/文稿/.hidden.md', '隐藏');
+  await put('project/文案.txt', '口播词');
+  await put('备忘.md', '根上文稿');
+  await put('project/.cache/tmp.md', '缓存');
+  await put('project/剪辑.made/out.png', '衍生图');
+  await put('project/deliverables.json', '{}');
   await put('project/剪辑.otio', '{}');
+  await put('sources/汇总.md', '# 汇总\n正文');
+  await put('sources/资料/简报.pdf', '%PDF-1.4');
+  await put('sources/资料/表格.xlsx', 'xlsx');
+  await put('sources/screens/a.png'); await put('sources/screens/b.jpg'); await put('sources/boards/c.png');
+  await put('sources/原片.mov'); await put('sources/旁白.m4a'); await put('sources/notes.txt', '纯文本');
+  await put('drafts/沟通截图/a.png'); await put('drafts/字幕.srt', '1\n00:00:00,000 --> 00:00:01,000\n你好');
+  await put('.catbox/docs/笔记.md', '笔记');
+  await put('.catbox/chat.json', '{}');
+  await put('.env', 'SECRET=1');
+  // 下级对话目录：有自己的 .catbox/chat.json，不混进父对话
+  await put('英文版/.catbox/chat.json', '{}');
+  await put('英文版/project/文案.txt', 'en script');
+  await put('英文版/drafts/a.png', 'en img');
   await writeFile(path.join(root, 'outside.md'), '外面的');
   await symlink(path.join(root, 'outside.md'), path.join(dir, 'sources', '外链.md'));
+  await symlink(path.join(root, 'outside.md'), path.join(dir, 'project', '文稿', '外链.md'));
   const m = createEditMaterials({ dirFor: async id => (id === 'p:p' ? { dir } : null) });
   const d = await m.data('p:p');
+  assert.deepEqual(d.scripts.map(f => f.path), ['project/文稿/大纲.md', '备忘.md', 'project/文案.txt']);
   assert.deepEqual(d.links.map(l => [l.name, l.url || l.path || '', l.kind || '']), [
-    ['汇总', 'sources/汇总.md', 'doc'], ['笔记', '.catbox/docs/笔记.md', 'doc'], ['网页', 'https://example.com/a', ''], ['截图', 'sources/screens/a.png', 'image'],
+    ['汇总', 'sources/汇总.md', 'doc'], ['笔记', '.catbox/docs/笔记.md', 'doc'], ['大纲', 'project/文稿/大纲.md', 'doc'], ['简报', 'sources/资料/简报.pdf', 'pdf'], ['网页', 'https://example.com/a', ''], ['截图', 'drafts/沟通截图/a.png', 'image'],
   ]);
-  assert.deepEqual(d.docs.map(f => f.path).sort(), ['.catbox/docs/笔记.md', 'sources/notes.txt', 'sources/汇总.md'].sort(), '软链不跟');
-  assert.deepEqual(d.images, [{ dir: 'sources/boards', items: [{ path: 'sources/boards/c.png', name: 'c.png' }] }, { dir: 'sources/screens', items: [{ path: 'sources/screens/a.png', name: 'a.png' }, { path: 'sources/screens/b.jpg', name: 'b.jpg' }] }]);
+  assert.deepEqual(d.docs.map(f => [f.path, f.kind]), [
+    ['.catbox/docs/笔记.md', 'doc'],
+    ['drafts/字幕.srt', 'doc'],
+    ['sources/汇总.md', 'doc'],
+    ['sources/资料/表格.xlsx', 'file'],
+    ['sources/资料/简报.pdf', 'pdf'],
+    ['sources/notes.txt', 'doc'],
+  ], '文档、PDF、字幕和附件全列出来，排除工程内部、隐藏、下级对话和软链');
+  assert.deepEqual(d.images, [
+    { dir: 'drafts/沟通截图', items: [{ path: 'drafts/沟通截图/a.png', name: 'a.png' }] },
+    { dir: 'sources/boards', items: [{ path: 'sources/boards/c.png', name: 'c.png' }] },
+    { dir: 'sources/screens', items: [{ path: 'sources/screens/a.png', name: 'a.png' }, { path: 'sources/screens/b.jpg', name: 'b.jpg' }] },
+  ]);
+  assert.equal(await m.doc('p:p', 'project/文稿/大纲.md'), '# 大纲\n第一段');
+  assert.equal(await m.doc('p:p', 'project/文案.txt'), '口播词');
+  assert.equal(await m.doc('p:p', 'drafts/字幕.srt'), '1\n00:00:00,000 --> 00:00:01,000\n你好');
   assert.equal(await m.doc('p:p', 'sources/汇总.md'), '# 汇总\n正文');
   assert.equal(await m.doc('p:p', '.catbox/docs/笔记.md'), '笔记');
-  assert.equal(await m.doc('p:p', 'sources/外链.md'), null, '软链到项目外面的不给');
-  assert.equal(await m.doc('p:p', 'AGENTS.md'), null, '只给 sources/ 和 .catbox/docs/');
-  assert.equal(await m.doc('p:p', 'sources/../../outside.md'), null);
-  assert.equal(await m.doc('p:p', 'project/剪辑.otio'), null);
+  for (const bad of ['sources/外链.md', 'project/文稿/外链.md', 'project/文稿/.hidden.md', 'project/.cache/tmp.md', 'AGENTS.md', '.catbox/chat.json', '.env', 'sources/../../outside.md', 'project/剪辑.otio', 'project/deliverables.json', '英文版/project/文案.txt']) {
+    assert.equal(await m.doc('p:p', bad), null, `不给读 ${bad}`);
+  }
+  // /edit/materials/file：PDF 内联预览，其他附件安全下载，音视频和内部文件拒绝
+  const reqFile = async q => {
+    let status = 0, headers = {}, chunks = [];
+    const res = new Writable({ write(c, _e, cb) { chunks.push(c); cb(); } });
+    res.writeHead = (s, h) => { status = s; headers = h; };
+    await new Promise(resolve => {
+      res.on('finish', resolve);
+      m.handle({ req: { method: 'GET' }, res, url: new URL(`http://x${q}`), send: (s, body) => { status = s; chunks.push(Buffer.from(JSON.stringify(body))); resolve(); } });
+    });
+    return { status, headers, body: Buffer.concat(chunks).toString() };
+  };
+  const pdf = await reqFile('/edit/materials/file?id=p:p&path=sources/资料/简报.pdf');
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers['Content-Type'], 'application/pdf');
+  assert.match(pdf.headers['Content-Disposition'], /^inline;/);
+  const xlsx = await reqFile('/edit/materials/file?id=p:p&path=sources/资料/表格.xlsx');
+  assert.equal(xlsx.status, 200);
+  assert.equal(xlsx.headers['Content-Type'], 'application/octet-stream');
+  assert.match(xlsx.headers['Content-Disposition'], /^attachment;/);
+  assert.equal((await reqFile('/edit/materials/file?id=p:p&path=sources/原片.mov')).status, 404);
+  assert.equal((await reqFile('/edit/materials/file?id=p:p&path=.catbox/chat.json')).status, 404);
+  assert.equal((await reqFile('/edit/materials/file?id=p:p&path=英文版/project/文案.txt')).status, 404);
   assert.equal(await m.data('p:没有'), null);
-  // 什么都没收的视频：三块都空
+  // 什么都没收的视频：四块都空
   await mkdir(path.join(root, 'q'));
   const empty = await createEditMaterials({ dirFor: async () => ({ dir: path.join(root, 'q') }) }).data('p:q');
-  assert.deepEqual(empty, { links: [], docs: [], images: [] });
+  assert.deepEqual(empty, { scripts: [], links: [], docs: [], images: [] });
 });
 
 test('资料页：一个目录里文件再多也最多列 2000 个', async () => {
@@ -54,4 +112,40 @@ test('资料页：一个目录里文件再多也最多列 2000 个', async () =>
   await Promise.all(Array.from({ length: 2100 }, (_, i) => writeFile(path.join(dir, 'sources', `笔记${i}.md`), 'x')));
   const d = await createEditMaterials({ dirFor: async () => ({ dir }) }).data('p:x');
   assert.equal(d.docs.length, 2000);
+});
+
+test('资料页：钥匙和登录态不列、不给看、不给下载；一大堆图片和音视频不把后面的文稿挤没', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mat-many-'));
+  const put = async (rel, text = 'x') => { await mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await writeFile(path.join(dir, rel), text); };
+  const secret = ['cookies.json', 'token.json', 'sources/a.pem', 'id_rsa', 'client_secret_1.json', 'db.sqlite3', 'sources/.env.local', 'client_secret.txt', 'youtube-client.json', 'bili-live-open.json', 'sources/phone-key', 'tablet-key'];
+  for (const f of secret) await put(f);
+  await Promise.all(Array.from({ length: 2005 }, (_, i) => put(`drafts/frames/${i}.jpg`)));
+  await put('project/文稿/稿.md'); await put('sources/z.pdf');
+  const m = createEditMaterials({ dirFor: async () => ({ dir }) }), d = await m.data('p:p');
+  assert.deepEqual([d.scripts.map(f => f.path), d.docs.map(f => f.path), d.images[0].items.length, d.cut], [['project/文稿/稿.md'], ['sources/z.pdf'], 2000, true]);
+  for (const f of secret) {
+    assert.equal(await m.doc('p:p', f), null, f);
+    let code = 0;
+    await m.handle({ req: { method: 'GET' }, url: new URL(`http://x/edit/materials/file?id=p&path=${encodeURIComponent(f)}`), send: c => { code = c; }, res: null });
+    assert.equal(code, 404, f);
+  }
+});
+
+test('资料页：放得太深没列出来的说一声（cut），只有素材、下级对话和点开头的不算', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'mat-deep-')), deep = 'a/b/c/d/e';
+  const put = async rel => { await mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await writeFile(path.join(dir, rel), 'x'); };
+  const data = () => createEditMaterials({ dirFor: async () => ({ dir }) }).data('p:x');
+  await put(`${deep}/还列得到.md`); await put(`${deep}/f/原片.mov`); await put(`${deep}/f/.藏着.md`);
+  let d = await data();
+  assert.deepEqual([d.docs.map(f => f.path), d.cut], [[`${deep}/还列得到.md`], undefined]);
+  await put(`${deep}/f/太深.md`);
+  d = await data();
+  assert.deepEqual([d.docs.length, d.cut], [1, true]);
+});
+
+test('资料页挡钥匙的规矩跟平台「文件」页一样', { skip: !existsSync(PLATFORM_FILES) && '单独的仓库里没有平台' }, async () => {
+  const rule = async (file, name) => new RegExp(`^const ${name} = (.+);$`, 'm').exec(await readFile(file, 'utf8'))?.[1];
+  const want = await rule(PLATFORM_FILES, 'KEY_FILE');
+  assert.ok(want);
+  assert.equal(await rule(new URL('../edit/edit-materials.mjs', import.meta.url), 'SECRET'), want);
 });

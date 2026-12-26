@@ -59,6 +59,7 @@ function runIngest(records, { db, python, script, timeout, later, cancel }) {
     const job = spawn(python, [script, '--db', db, 'ingest', '--input', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '', late = false;
     const clock = later(() => { late = true; job.kill('SIGKILL'); }, timeout);
+    job.stdout.setEncoding('utf8'); job.stderr.setEncoding('utf8');
     job.stdout.on('data', d => { out += d; }); job.stderr.on('data', d => { err += d; });
     job.on('error', error => { cancel(clock); reject(error); });
     job.on('close', code => {

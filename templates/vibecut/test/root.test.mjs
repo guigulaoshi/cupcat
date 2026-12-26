@@ -15,5 +15,5 @@ test('在 CatBox 总仓库里找工作区：认用自媒体模板的那段对话
     await chat('c-我的视频', { id: 'media', template: 'media' });
     assert.equal(mediaChat(chats), path.join(chats, 'c-我的视频'));
     assert.equal(mediaChat(path.join(chats, '没有这个目录')), '');
-  } finally { await rm(chats, { recursive: true, force: true }); }
+  } finally { await rm(chats, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

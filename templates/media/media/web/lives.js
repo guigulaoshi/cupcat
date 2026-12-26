@@ -179,7 +179,7 @@ function clipList(rec) {
     const go = el('button', 'clipcut', clips.picked[n] ? '已交给剪辑' : '剪这条'); go.type = 'button'; go.disabled = !!clips.picked[n];
     go.onclick = async () => {
       go.disabled = true; go.textContent = '截原片…';
-      const r = await post(`/api/clips/${encodeURIComponent(rec.id)}/pick`, { n }).then(x => x.json()).catch(e => ({ error: e.message }));
+      const r = await post(`/api/clips/${encodeURIComponent(rec.id)}/pick`, { n }).then(x => x.json()).catch(() => ({ error: '没连上' }));
       if (r.project) { clips.picked[n] = r.project; go.textContent = '已交给剪辑'; window.webkit?.messageHandlers?.shell?.postMessage({ op: 'mode', mode: 'edit', item: r.project }); } else { go.disabled = false; go.textContent = '剪这条'; go.title = r.error || ''; }
     };
     card.append(go);

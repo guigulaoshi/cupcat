@@ -3,11 +3,12 @@ import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import https from 'node:https';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createApp, registries } from '../server.mjs';
 import { phoneTls } from '../edit/phone.mjs';
+import { lanCert, lanFetch } from './lan.mjs';
 import { remoteRules, REMOTE } from '../common/remote.mjs';
 import { newAddress, oldAddress } from '../platform/registry.mjs';
 
@@ -59,9 +60,49 @@ test('局域网入口的清单：平板只看面板和推送；手机只管剪�
   assert.equal(ok('tablet', 'POST', '/api/control'), true);
   assert.equal(ok('phone', 'POST', '/api/control'), false);
   assert.equal(ok('phone', 'GET', '/m/edit'), true);
+  // 手机剪辑页（film.js）用到的写接口都得放行
+  for (const p of ['deliver', 'export', 'assets']) assert.equal(ok('phone', 'POST', `/edit/cut/${p}`), true, p);
   assert.equal(ok('tablet', 'GET', '/m/edit'), false);
   // 终端只给手机钥匙；手机直播的 iPad 页没有了，/pad/ 下面谁都进不去
   assert.equal(ok('phone', 'GET', '/term/term'), true); assert.equal(ok('phone', 'GET', '/term/chat'), true); assert.equal(ok('phone', 'POST', '/term/api/agent/answer'), true); assert.equal(ok('tablet', 'POST', '/term/api/agent/send'), false); assert.equal(ok('tablet', 'GET', '/term/term'), false);
   for (const e of Object.keys(REMOTE)) for (const p of ['/pad/', '/pad/screen', '/pad/api/app', '/term/api/sessions']) assert.equal(ok(e, 'GET', p), false, `${e} ${p}`);
   assert.equal(ok('nope', 'GET', '/'), false);
+});
+
+test('局域网入口的页面引的脚本、样式和加载动画都取得到', async () => {
+  const ok = remoteRules();
+  for (const [entrance, file, at] of [['tablet', '../web/panel.html', '/'], ['phone', '../web/m-edit.html', '/m/edit'], ['phone', '../platform/agent/chat.html', '/term/chat'], ['phone', '../platform/term/term.html', '/term/term']]) {
+    const html = await readFile(new URL(file, import.meta.url), 'utf8');
+    const refs = [...html.matchAll(/<(?:script src|link rel="stylesheet" href)="([^"]+)"/g)].map(m => new URL(m[1], `http://x${at}`).pathname);
+    assert.ok(refs.length > 1, file);
+    for (const p of [...refs, new URL('loading.svg', `http://x${at.startsWith('/term/') ? at : '/'}`).pathname]) assert.equal(ok(entrance, 'GET', p), true, `${entrance} ${p}`);
+  }
+});
+
+test('从局域网入口改不了 Agent 的命令：手机钥匙、配过对的设备都回 403，设置不变；选 Agent 照样能存', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'remote-'));
+  const app = await createApp({ dataFile: path.join(dir, 's.json'), transcriber: { transcribe: async () => '', warm: async () => {}, close() {} }, statusImpl: async () => ({ speech: true }), tabletKey: TABLET, phoneKey: PHONE, phoneCert: await lanCert() });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  await new Promise(r => app.site.listen(0, '127.0.0.1', r));
+  const local = `http://127.0.0.1:${app.server.address().port}`, site = `https://127.0.0.1:${app.site.address().port}`;
+  const post = (url, body, headers = {}) => lanFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1', ...headers }, body: JSON.stringify(body) });
+  const settings = async () => (await fetch(`${local}/api/agents`)).json();
+  try {
+    const { links } = await (await post(`${local}/api/devices/pair`, {})).json();
+    const paired = await lanFetch(`${site}/p/${links[0].split('/p/')[1]}`);
+    const device = { Cookie: paired.headers.get('set-cookie').split(';')[0] }, phone = { Cookie: `cupcat_edit=${PHONE}` };
+    const before = await settings();
+    const changes = [{ overrides: { claude: 'evil' } }, { imageOverrides: { codex: 'evil' } }, { custom: [{ id: 'evil', command: 'evil' }], current: 'evil' }];
+    for (const [who, path, headers] of [['手机', '/api/agents', phone], ['设备', '/api/agents', device], ['设备', '/api/agents/save', device]]) {
+      for (const change of changes) {
+        const r = await post(site + path, change, headers);
+        assert.equal(r.status, 403, `${who} ${path} ${Object.keys(change)[0]}`);
+        assert.match((await r.json()).error, /只能在这台电脑上改命令/);
+      }
+    }
+    for (const p of ['/api/agents/try', '/api/agents/test']) assert.equal((await post(site + p, { id: 'claude', command: 'evil', prompt: 'x' }, device)).status, 403, p);
+    assert.deepEqual(await settings(), before);
+    assert.equal((await post(`${site}/api/agents`, { current: 'codex' }, phone)).status, 200);
+    assert.equal((await settings()).current, 'codex');
+  } finally { await app.close(); }
 });

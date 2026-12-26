@@ -36,6 +36,19 @@
   let loaded = false;
   const waiting = () => { if (loaded) return '没连上'; const d = el('span', 'cb-loading inline'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
   let backup = null, backupBusy = '', plats = null, connections = null, biliOpen = null, biliBusy = false;
+  // 平台开关：点了当场照改后的样子画，下一次点接着这份改；存的排队一个个发，发完照服务里的画；没存上的写在表头上面
+  let sending = Promise.resolve(), sends = 0, platsFailed = false, sure = null;   // sure：服务里确实存着的样子
+  const store = patch => {
+    sure ||= plats;
+    plats = { ...plats, ...patch, liveMode: { ...plats.liveMode, ...patch.liveMode } }; platsFailed = false;
+    const mine = ++sends;
+    draw();
+    return (sending = sending.then(async () => {
+      try { sure = await api('/api/platforms', patch); try { localStorage.setItem('cupcat-platforms', String(Date.now())); } catch { /* 忽略 */ } }
+      catch { platsFailed = true; sure = await api('/api/platforms').catch(() => sure); }
+      if (mine === sends) { plats = sure; sure = null; draw(); }
+    }));
+  };
 
   async function loadAll() {
     const [b, p, c, bo] = await Promise.all([
@@ -62,9 +75,9 @@
     const linked = google ? !!gPhotos?.connected && !gPhotos.error : d.authorized && !d.error;
     const connect = el('button', 'btn', backupBusy === 'connect' ? '去浏览器里授权' : linked && (gPhotos ? gPhotos.connected : d.photos) ? '重新连接' : '连接 Google');
     connect.type = 'button';
-    connect.onclick = async () => { backupBusy = 'connect'; draw(); await api('/api/backup/connect', {}).catch(() => {}); };
+    connect.onclick = async () => { backupBusy = 'connect'; draw(); try { await api('/api/backup/connect', {}); } catch { backupBusy = 'fail'; draw(); } };
     sec.append(
-      row('Google Photos', google ? linked ? '已连接' : gPhotos?.error || '没连接' : !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接', connect),
+      row('Google Photos', backupBusy === 'fail' ? '没连上' : google ? linked ? '已连接' : gPhotos?.error || '没连接' : !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接', connect),
       row('数据库和资料', '随 CatBox 每小时快照'),
     );
     return sec;
@@ -76,13 +89,8 @@
     if (!plats?.all) { sec.append(row('平台', waiting())); return sec; }
     const head = el('div', 'plathead');
     head.append(el('span', 'pname', ''), LIVE ? el('span', 'pcol plive', '直播') : el('span', 'pcol ppub', '发布'));
+    if (platsFailed) { const p = el('p', 'fail', '没存上'); p.setAttribute('role', 'alert'); sec.append(p); }
     sec.append(head);
-
-    const store = async patch => {
-      plats = await api('/api/platforms', patch).catch(() => plats);
-      try { localStorage.setItem('cupcat-platforms', String(Date.now())); } catch { /* 忽略 */ }
-      draw();
-    };
 
     for (const p of plats.all) {
       if (LIVE && !p.live) continue;

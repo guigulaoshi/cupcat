@@ -11,15 +11,16 @@ import { ingest, readState, readVideoRecords, stateRecord } from '../common/db.m
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { access, copyFile, link, mkdir, readdir, readFile, realpath, rename, stat, symlink, unlink } from 'node:fs/promises';
-import { constants, createWriteStream } from 'node:fs';
+import { constants, createWriteStream, realpathSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { makeThumb } from './edit-files.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
 import { sizeOf } from '../common/disk.mjs';
-import { findMainRoot, idOk, nameOk, nestedVideoDirs, projectKeyFromDir, projectKeyOk } from '../common/paths.mjs';
+import { findMainRoot, idOk, nameOk, nestedVideoDirs, projectKeyFromDir, projectKeyOk, shortName } from '../common/paths.mjs';
 import { cleanPlan } from '../../../vibecut/engine/serve.mjs';
 import { publicationIndex, publicationManifest, publicationState } from '../common/video-publication.mjs';
 import { LOADING_CSS, loading } from '../common/loading.mjs';
@@ -108,7 +109,7 @@ async function moveFree(src, dir, name) {
 }
 
 export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFile, ownFile, db = null, fetchImpl = fetch, sendFile, ffmpeg = 'ffmpeg',
-  catboxUrl = process.env.CATBOX_URL || 'http://127.0.0.1:4500',
+  catboxUrl = process.env.CATBOX_API || `http://127.0.0.1:${process.env.CATBOX_PORT || 4500}`,
   desktopDir = process.env.CUPCAT_DESKTOP_DIR || path.join(homedir(), 'Library/Application Support/Claude/claude-code-sessions'),
   transcriptRoot = path.join(homedir(), '.claude/projects'), trashDir = path.join(homedir(), '.Trash'), agentShell = async () => ({ start: '', resume: '' }), published = async () => [], now = () => Date.now(), contexts = null, uploadIdle = 120000 } = {}) {
   const videos = path.join(mainRoot, 'videos');
@@ -243,11 +244,12 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     for (const s of list.slice(from, from + want)) out.push({ ...s, thumb: !!(s.local && await pickThumb(homeOf(s))) || await hasKept(s), live: (back[s.id]?.agent || main) !== 'claude' || !!(back[s.id] || (!s.rel && mine.has(s.project)) || await sessionFor(s)) });
     return { sessions: out, next: from + want < list.length ? from + want : null };
   }
-  async function find(id) {
+  // 读取兼容旧的短编号和显示名（只对得上一条时）；exact 只认精确编号：删除和各种写入都用它，免得项目删掉以后落到下级同名的那条上
+  async function find(id, { exact: only = false } = {}) {
     if (!idOk(id)) return null;
     const locate = items => {
       const exact = items.find(x => x.id === id);
-      if (exact) return exact;
+      if (exact || only) return exact || null;
       const aliases = items.filter(x => x.local && (id === `p:${x.project}` || id === `p:${x.chatName}`));
       return aliases.length === 1 ? aliases[0] : null;
     };
@@ -281,9 +283,8 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 删掉一个本地项目（清单里右键「删除」）：videos/<名字> 整个挪进废纸篓（重名加时刻），还找得回来；
   // 这一条开着的终端先关掉，在这里新开的记录、接的对话记录也拿掉。只认本地项目（p:），已经发布的那几条不在本地，不删。
   async function remove(id) {
-    const item = await find(id);
+    const item = await find(id, { exact: true });
     if (!item?.local) throw new Error('只能删本地的项目');
-    id = item.id;
     const dir = homeOf(item), name = path.basename(dir);
     if (!(await stat(dir).then(s => s.isDirectory(), () => false))) throw new Error('本地没有这个项目');
     const t = await termInfo();
@@ -406,8 +407,8 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 终端服务问：这一条在哪个目录、开起来打什么命令。目录和命令都在这里定，不收网页送来的。
   // 找到了那段对话：回它原来的目录里接（目录没了就在项目目录或仓库主目录里接，按编号找得到）；两分钟内还有动静的不自动接。
   // 没找到：正在剪的在项目目录里用设置里选的 Agent（先试接着这个目录里上一次的聊，没聊过就新开）；已经发布的只把终端开在仓库主目录里。
-  async function resolve(id) {
-    const item = await find(id);
+  async function resolve(id, opts) {
+    const item = await find(id, opts);
     if (!item) return null;
     id = item.id;
     const home = item.local ? homeOf(item) : mainRoot;
@@ -488,9 +489,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 对话方式里 Claude 新开了一段（接不上原来那段、或者头一次开）：记下它，以后按它接
   async function setNative(id, agent, native, cwd) {
     if (!revivedStore || agent !== 'claude' || !/^[\w-]{8,80}$/.test(String(native || ''))) return false;
-    const item = await find(id);
-    if (!item) return false;
-    id = item.id;
+    if (!(await find(id, { exact: true }))) return false;
     const there = cwd && (await isDir(cwd)) ? { cwd } : {};
     await changeSession(id, had => (had?.cli === native ? had : { ...had, cli: native, ...there, mine: true, at: now() }));
     return true;
@@ -556,9 +555,8 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   }
   const grep = args => new Promise(done => execFile('/usr/bin/grep', args, { maxBuffer: 64 << 20, env: { LC_ALL: 'C' }, timeout: 120000 }, (_, text) => done(String(text || ''))));
   async function revive(id) {
-    const item = await find(id);
+    const item = await find(id, { exact: true });
     if (!item) return null;
-    id = item.id;
     if (await sessionFor(item)) return { found: true };
     const dirs = item.project ? [item.rel || item.project] : [];
     const also = matchProject(item.title, await videoNames());
@@ -582,7 +580,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     return { found: !!best };
   }
 
-  // 正在剪的那些的小图：按“哪张图、什么时候改的”存在运行目录里，原图换了才重做。图片用系统自带的 sips 缩到 160 像素，视频用 ffmpeg 取第一秒附近的一帧。
+  // 正在剪的那些的小图：按“哪张图、什么时候改的”存在运行目录里，原图换了才重做。图片用系统自带的 sips 缩到 160 像素，视频用 ffmpeg 取第一秒附近的一帧（edit-files.mjs 的 makeThumb）。
   // 已经发布的用平台上的封面（页面经 /api/accounts/cover 取），不走这里。
   // 每个项目另留一张按项目编号存的（projects/<项目>.jpg，下级视频用编号的哈希）：本地素材清掉以后（已备份、已预定或已发布）左栏照样有图
   const kept = item => {
@@ -602,8 +600,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     try { await access(out); } catch { made = false; }
     if (!made) {
       await mkdir(cacheDir, { recursive: true });
-      const [bin, args] = VIDEO.test(source) ? [ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', source, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]] : ['/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', source, '--out', out]];
-      await new Promise((done, fail) => execFile(bin, args, { timeout: 30000 }, error => (error ? fail(error) : done())));
+      await makeThumb(source, out, px, { ffmpeg });
     }
     if (!big && kept(item)) { await mkdir(path.dirname(kept(item)), { recursive: true }); await copyFile(out, kept(item)).catch(() => {}); }
     return out;
@@ -613,9 +610,10 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   // 按名字找剪辑后台里的项目（同名的取最新建的；已经发布的拿标题去对剪辑后台里的项目名）；找不到就没有审片页。
   let cache = { at: 0, base: '', projects: [] };
   // 这一条对应剪辑后台里哪个项目：{ origin, token, project }；剪辑后台没在跑、或没有对应的项目就是 null
-  async function vibecutFor(id) {
-    const item = await find(id);
-    if (!item || (item.rel && await sameName(item))) return null;
+  // exact（要往里写）：只认精确编号，也不拿标题去猜是哪个项目
+  async function vibecutFor(id, { exact = false } = {}) {
+    const item = await find(id, { exact });
+    if (!item || (exact && !item.project) || (item.rel && await sameName(item))) return null;
     let base = '';
     try { base = JSON.parse(await readFile(path.join(mainRoot, '.local/ai-cut/runtime.json'), 'utf8')).url || ''; } catch { return null; }
     if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(base)) return null;
@@ -700,10 +698,10 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       return true;
     }
     if (req.method === 'POST' && p === '/api/edit/upload') {
-      const where = idOk(id) ? await dirFor(id) : null;
+      const where = await dirFor(id, { exact: true });
       if (!where) { send(404, { error: '这一条在这台电脑上没有项目目录' }); return true; }
-      let name = path.basename(String(url.searchParams.get('name') || '')).replace(/[\x00-\x1f:\\]/g, '').trim();
-      if (!nameOk(name)) name = `上传-${stamp()}`;
+      let name = shortName(path.basename(String(url.searchParams.get('name') || '')).replace(/[\x00-\x1f:\\]/g, '').trim());
+      if (!nameOk(name)) name = `上传-${stamp()}${path.extname(name)}`;
       const dir = path.join(where.dir, 'sources');
       await mkdir(dir, { recursive: true });
       for (const n of await readdir(dir)) if (n.startsWith(PART)) { const f = path.join(dir, n), i = await stat(f).catch(() => null); if (i && Date.now() - i.mtimeMs > Math.max(PART_OLD, uploadIdle * 2)) await unlink(f).catch(() => {}); }
@@ -773,7 +771,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       return true;
     }
     if (p === '/api/edit/info') { const got = await info(id); send(got ? 200 : 404, got || { error: '清单里没有这一条' }); return true; }
-    if (p === '/api/edit/resolve') { const where = await resolve(id); send(where ? 200 : 404, where || { error: '清单里没有这一条' }); return true; }
+    if (p === '/api/edit/resolve') { const where = await resolve(id, { exact: true }); send(where ? 200 : 404, where || { error: '清单里没有这一条' }); return true; }
     if (p === '/api/edit/thumb') {
       const file = await thumb(id, url.searchParams.get('size') === 'big').catch(() => null);
       if (!file) { res.writeHead(404); res.end(); return true; }
@@ -797,17 +795,19 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
   const warm = () => { void sessions().catch(() => {}); };
 
   // 这一条在本机的项目目录（已经发布、本地删了的没有），和它在库里的发布记录
-  const dirFor = async id => {
-    const item = await find(id);
+  const dirFor = async (id, opts) => {
+    const item = await find(id, opts);
     if (!item?.local) return null;
-    return { dir: homeOf(item), records: async () => {
+    return { id: item.id, dir: homeOf(item), records: async () => {
       const projects = await withManifests(await editing());
       return publicationIndex(projects, records()).rows.get(item.id.slice(2)) || [];
     } };
   };
 
+  const realSync = p => { try { return realpathSync(p); } catch { return p; } };
   const idForDir = dir => {
-    const key = path.isAbsolute(dir) ? projectKeyFromDir(videos, dir) : '';
+    if (!path.isAbsolute(dir)) return '';
+    const key = projectKeyFromDir(videos, dir) || projectKeyFromDir(realSync(videos), realSync(dir));
     return key ? `p:${key}` : '';
   };
   return { mainRoot, page, find, resolve, revive, info, dirFor, idForDir, create, remove, plans, thumb, reviewUrl, vibecutFor, running, handle, warm, sessions, termInfo, transcript, setHandoff, setNative, ownAgent, setAgent, ownTunes, setTune, doneHandoff, parkedOf };

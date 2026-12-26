@@ -23,3 +23,11 @@ test('设置里的数据库：列表、只读查询、写不进去、慢查询�
   assert.match((await query(db, 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c', { timeout: 400 })).error, /停止/);
   assert.match((await query(path.join(tmpdir(), 'nope.sqlite3'), 'SELECT 1')).error, /还没有/);
 });
+
+test('一大批中文内容查出来每个字都完整', async () => {
+  const db = path.join(await mkdtemp(path.join(tmpdir(), 'dbb-')), 's.sqlite3'), body = '中文内容测试'.repeat(60);
+  await ingest([{ record_type: 'interaction', source: 'douyin', account_key: 'me', kind: 'live_chat', parent_external_id: 'x', body: '你好', occurred_at: '2026-12-06T14:00:00Z' }], { db });
+  const { rows } = await query(db, `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c LIMIT 900) SELECT '${body}' FROM c`);
+  assert.equal(rows.length, 900);
+  assert.equal(rows.filter(([v]) => v !== body).length, 0);
+});

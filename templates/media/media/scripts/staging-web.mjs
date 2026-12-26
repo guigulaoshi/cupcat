@@ -17,6 +17,8 @@ async function local(p) {
   return '';
 }
 http.createServer(async (req, res) => {
+  // 只收本机地址来的：别的网站把自己的域名解析到本机（DNS 重绑定）也读不到
+  if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(req.headers.host || '')) { res.writeHead(403); return res.end(); }
   const u = new URL(req.url, 'http://x'), mine = req.method === 'GET' ? await local(u.pathname) : '';
   if (mine) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(mine)], 'Cache-Control': 'no-store' }); return res.end(await readFile(mine)); }
   if (!['GET', 'HEAD'].includes(req.method)) { req.resume(); res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: '试用版只看不改' })); }

@@ -5,13 +5,13 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, utimes } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAgents } from '../platform/agent/agents.mjs';
+import { memorySetting } from '../common/settings.mjs';
 import { createAgentHandoff } from '../edit/agent-handoff.mjs';
 import { claudeTurns, codexTurns, handoffText } from '../platform/agent/handoff.mjs';
 
 // 不去问这台电脑上真装的 Codex、Antigravity 有哪些模型
 process.env.CUPCAT_FIND_MODELS = 'off';
 
-const memory = () => { let v = null; return { read: async d => v ?? d, write: async x => { v = structuredClone(x); } }; };
 const claudeLog = [
   { type: 'user', message: { role: 'user', content: '把开头三秒剪掉' } },
   { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ffmpeg -i a.mp4' } }, { type: 'tool_use', id: 't2', name: 'Edit', input: { file_path: '/v/改造/project/剪辑.otio' } }] } },
@@ -44,7 +44,7 @@ async function rig({ gone = false, sessions = null, snapshot = null, exec = fals
     await writeFile(path.join(codexRoot, 'rollout-3.jsonl'), JSON.stringify({ type: 'session_meta', payload: { cwd, id: 'th-sub-guardian', source: { subagent: { other: 'guardian' } } } }));
     for (const f of ['rollout-2.jsonl', 'rollout-3.jsonl']) await utimes(path.join(codexRoot, f), later, later);
   }
-  const agents = createAgents({ store: memory() });
+  const agents = createAgents({ store: memorySetting() });
   const did = [], handoffs = new Map(), store = {}, own = new Map(), tunes = new Map();
   const chat = {
     term: async (api, { id, body } = {}) => {
@@ -287,7 +287,7 @@ test('先选 Agent 再选模型：清单按 Agent 分组（Antigravity 里的 Cl
     chat.live = true;
     await assert.rejects(handoff.choose('p:改造', { agent: 'claude', model: 'gpt-9' }), /没有这个模型/);
     // 别家的：先记它的模型，再交接给它
-    agents.choices = async id => (id === 'antigravity' ? { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high'] }, { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['high'] }], efforts: [] } : (await createAgents({ store: memory() }).choices(id)));
+    agents.choices = async id => (id === 'antigravity' ? { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high'] }, { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['high'] }], efforts: [] } : (await createAgents({ store: memorySetting() }).choices(id)));
     const all = await handoff.catalog();
     assert.deepEqual(all.filter(m => m.agent === 'antigravity').map(m => [m.group, m.name]), [['Antigravity', 'Gemini 4 Neon'], ['Antigravity', 'Claude Opus 5.5']]);
     did.length = 0;
@@ -316,7 +316,7 @@ test('手动选的就是以后的默认：新开的跟它走；开着的、没�
     assert.deepEqual([d.id, d.tune.model, d.tune.effort], ['claude', 'sonnet', 'low'], '默认成了刚选的');
     assert.deepEqual([own.get('p:另一条'), tunes.get('p:另一条')?.claude], ['claude', { model: '', effort: '' }], '另一条钉在原来的默认上');
     // 再选别家：默认跟着换，已经钉住或自己选过的不动
-    agents.choices = async id => (id === 'antigravity' ? { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high'] }, { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['high'] }], efforts: [] } : (await createAgents({ store: memory() }).choices(id)));
+    agents.choices = async id => (id === 'antigravity' ? { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high'] }, { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['high'] }], efforts: [] } : (await createAgents({ store: memorySetting() }).choices(id)));
     await handoff.choose('p:改造', { agent: 'antigravity', model: 'gemini-4-neon', effort: 'high' });
     assert.equal((await agents.shell()).id, 'antigravity');
     assert.equal(own.get('p:另一条'), 'claude');

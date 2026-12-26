@@ -51,7 +51,10 @@ body.files { display: grid; grid-template-columns: minmax(180px, 26%) 1fr; heigh
 @media (prefers-reduced-motion: reduce) { .node .twist::before { transition: none; } }
 
 /* 资料：资料清单、文档、图片三块往下排；点文档换成阅读页，点图片看大图 */
-body.materials { height: auto; min-height: 100%; }
+/* 全屏铺进屏幕挖孔区时让开（--safe-* 由脚本照外壳发来的写，不全屏时是 0） */
+body.materials { box-sizing: border-box; height: auto; min-height: 100%; padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px); }
+/* 阅读页的顶条吸顶停在挖孔区下面：挖孔区那一条盖上底色，滚上去的字不从顶条上面露出来 */
+body.materials::before { content: ""; position: fixed; inset: 0 0 auto; z-index: 2; height: var(--safe-top, 0px); background: var(--paper); }
 .mat-list { max-width: 980px; margin: 0 auto; padding: 18px 20px 40px; }
 .mat-sec { margin-bottom: 26px; }
 .mat-sec h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; font-size: 15px; font-weight: 650; white-space: nowrap; }
@@ -77,10 +80,15 @@ button.mat-link:hover { border-color: var(--edge); background: var(--wash); }
 .mat-empty-title { color: var(--ink); font-size: 16px; font-weight: 600; }
 .mat-none { color: var(--mute); }
 .mat-reader { max-width: 860px; margin: 0 auto; padding: 0 20px 40px; }
-.mat-bar { position: sticky; top: 0; display: flex; align-items: center; gap: 12px; padding: 12px 0; background: var(--paper); border-bottom: 1px solid var(--line); z-index: 1; }
+.mat-bar { position: sticky; top: var(--safe-top, 0px); display: flex; align-items: center; gap: 12px; padding: 12px 0; background: var(--paper); border-bottom: 1px solid var(--line); z-index: 1; }
 .mat-back { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; white-space: nowrap; }
 .mat-back:hover { background: var(--wash); }
-.mat-bar b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mat-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mat-open { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); font-size: 12px; text-decoration: none; white-space: nowrap; }
+.mat-open:hover { background: var(--wash); }
+.mat-reader.pdf { max-width: none; height: calc(100vh - var(--safe-top, 0px) - var(--safe-bottom, 0px)); display: flex; flex-direction: column; padding-bottom: 0; }
+.mat-reader.pdf .mat-doc { flex: 1; padding-top: 0; display: flex; }
+.mat-pdf { flex: 1; width: 100%; height: 100%; border: 0; background: var(--wash); }
 .mat-doc { padding-top: 6px; line-height: 1.7; overflow-wrap: anywhere; }
 .mat-doc h2, .mat-doc h3, .mat-doc h4 { margin: 1.3em 0 .5em; line-height: 1.35; }
 .mat-doc h2 { font-size: 19px; } .mat-doc h3 { font-size: 16px; } .mat-doc h4, .mat-doc h5, .mat-doc h6 { font-size: 15px; }
@@ -92,11 +100,12 @@ button.mat-link:hover { border-color: var(--edge); background: var(--wash); }
 .mat-doc hr { border: 0; border-top: 1px solid var(--line); }
 .mat-plain { white-space: pre-wrap; font: inherit; }
 .mat-table { overflow: auto; }
+.mat-table td { min-width: 6em; }
 .mat-doc table { border-collapse: collapse; font-size: 14px; }
 .mat-doc th, .mat-doc td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .mat-doc th { background: var(--wash); white-space: nowrap; }
-.mat-zoom { position: fixed; inset: 0; z-index: 9; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 20px; background: rgba(0, 0, 0, .86); cursor: zoom-out; }
+.mat-zoom { position: fixed; inset: 0; z-index: 9; box-sizing: border-box; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0; display: grid; grid-template-rows: 1fr auto; place-items: center; padding: calc(20px + var(--safe-top, 0px)) calc(20px + var(--safe-right, 0px)) calc(20px + var(--safe-bottom, 0px)) calc(20px + var(--safe-left, 0px)); background: rgba(0, 0, 0, .86); cursor: zoom-out; }
 .mat-zoom:not([open]) { display: none; }
-.mat-zoom img { max-width: 100%; max-height: calc(100vh - 80px); object-fit: contain; }
+.mat-zoom img { max-width: 100%; max-height: calc(100vh - 80px - var(--safe-top, 0px) - var(--safe-bottom, 0px)); object-fit: contain; }
 .mat-zoom-name { margin: 8px 0 0; color: #ddd; font-size: 12px; }
 .mat-reader img.mat-img { display: block; max-width: min(100%, 420px); margin: 8px 0; border-radius: 8px; border: 1px solid var(--line, rgba(127,127,127,.25)); cursor: zoom-in; }

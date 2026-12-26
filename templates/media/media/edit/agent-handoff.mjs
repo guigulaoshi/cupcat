@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { claudeDefaultModel } from '../platform/agent/agents.mjs';
+import { changesCommand, claudeDefaultModel } from '../platform/agent/agents.mjs';
 import { createUsage } from '../platform/agent/usage.mjs';
 import { HISTORY_CHARS, LEVELS, NATIVE, RESUMABLE, after, backPrompt, claudeWork, codexWork, cut, handoffCommand, handoffPrompt, handoffText, itemsWork, latestCodex, transcript, work } from '../platform/agent/handoff.mjs';
 
@@ -65,7 +65,7 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
   const shellOf = async id => agents.shell(await edit.ownAgent(id), await edit.ownTunes(id));
   // 只换这一段对话的 Agent：回 { agent: 现在用的, moved: 交接了没有 }
   async function move(id, to) {
-    const item = await edit.find(id);
+    const item = await edit.find(id, { exact: true });
     if (!item) throw new Error('清单里没有这一条');
     if (!(await agents.names()).some(a => a.id === to)) throw new Error('没有这个 Agent');
     const before = await shellOf(id);
@@ -80,7 +80,7 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
   }
   // 只换这一段的模型、强度（Agent 不变）：记进库，收掉照原来那段接着开；回 { agent, tune }
   async function retune(id, want) {
-    if (!(await edit.find(id))) throw new Error('清单里没有这一条');
+    if (!(await edit.find(id, { exact: true }))) throw new Error('清单里没有这一条');
     const agent = (await shellOf(id)).id, { models } = await agents.choices(agent);
     const model = String(want.model || ''), known = models.find(m => m.id === model);
     if (model && models.length && !known) throw new Error('没有这个模型');
@@ -149,7 +149,7 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
   }
   // 选 Agent、模型、强度：同一个 Agent 的收掉照原来那段接着开；换了 Agent 的走交接（见 move）
   async function choose(id, want) {
-    if (!(await edit.find(id))) throw new Error('清单里没有这一条');
+    if (!(await edit.find(id, { exact: true }))) throw new Error('清单里没有这一条');
     const entry = (await catalog()).find(m => m.agent === want.agent && m.model === want.model);
     if (!entry) throw new Error('没有这个模型');
     const effort = entry.efforts.includes(want.effort) ? want.effort : '';
@@ -164,7 +164,7 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     await reopen(id, false);
     return { agent: entry.agent, model: entry.model, effort, moved: false };
   }
-  async function handle({ req, url, send, body }) {
+  async function handle({ req, url, send, body, remote = false, fromSite = false }) {
     // 对话页底下的 Agent 和模型按钮：GET ?id= 回能选的和这一段现在用的；POST { id, agent, model, effort } 换
     // tunes：这一段在各个 Agent 下选过的模型强度（换回那个 Agent 时照它）
     if (url.pathname === '/api/edit/model' && req.method === 'GET') {
@@ -186,7 +186,9 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     const answer = async run => { const j = (await body()) || {}; try { send(200, await run(j)); } catch (e) { send(400, { error: String(e.message || e).slice(0, 200) }); } return true; };
     if (url.pathname === '/api/edit/model' && req.method === 'POST') return answer(j => choose(String(j.id || ''), { agent: String(j.agent || ''), model: String(j.model || ''), effort: String(j.effort || '') }));
     if (url.pathname !== '/api/agents/save' || req.method !== 'POST') return false;
-    send(200, await save(await body()));
+    const patch = (await body()) || {};
+    if ((remote || fromSite) && changesCommand(patch)) { send(403, { error: '只能在这台电脑上改命令' }); return true; }
+    send(200, await save(patch));
     return true;
   }
   return { save, move, retune, choose, catalog, handle };

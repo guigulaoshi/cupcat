@@ -4,7 +4,8 @@
 :root[data-mode="dark"] { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-ink: #f5b92e; color-scheme: dark; }
 :root[data-mode="light"] { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey-ink: #b87c00; color-scheme: light; }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.5 -apple-system, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+/* 全屏铺进屏幕挖孔区时让开（--safe-* 由脚本照外壳发来的写，不全屏时是 0） */
+body { margin: 0; padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px); background: var(--paper); color: var(--ink); font: 14px/1.5 -apple-system, "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
 main { max-width: 860px; padding: 18px 22px 48px; display: grid; gap: 28px; }
@@ -14,6 +15,7 @@ h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
 .label { flex: 0 0 132px; color: var(--ink); white-space: nowrap; }
 html[lang=en] .label { flex: 0 0 156px; }
 .val { flex: 1; min-width: 0; color: var(--mute); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.fail { margin: 0 0 8px; color: #c0392b; font-size: 13px; }
 .btn { flex: none; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: none; font-size: 13px; white-space: nowrap; }
 .btn:hover { border-color: var(--mute); }
 .btn:disabled { opacity: .5; cursor: default; }

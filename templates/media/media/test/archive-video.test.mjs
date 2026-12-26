@@ -4,10 +4,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'archive-video.mjs');
 const run = (args, env) => new Promise(resolve => execFile(process.execPath, [script, ...args], { env: { ...process.env, ...env } }, (e, stdout, stderr) => resolve({ code: e ? e.code : 0, out: stdout + stderr })));
@@ -146,4 +146,96 @@ test('批量收摊：下级未核验或有未保存录音时，整批视频和�
   assert.match(blocked.out, /分集.*尚未结束的录音/);
   assert.ok(existsSync(render));
   assert.ok(existsSync(draft));
+});
+
+// 假的 Google：换掉命令进程里的 fetch，Drive、Photos 收到的文件记在一个 JSON 里，跨进程接着用；不连网
+const FAKE_GOOGLE = `
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const at = process.env.FAKE_GOOGLE, read = () => existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')) : { drive: [], photos: [], patched: 0, puts: 0 };
+const save = s => writeFileSync(at, JSON.stringify(s)), json = (b, h = {}) => new Response(JSON.stringify(b), { headers: { 'Content-Type': 'application/json', ...h } });
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(String(input)), s = read(), method = init.method || 'GET';
+  if (url.hostname === 'photoslibrary.googleapis.com') {
+    if (url.pathname.endsWith('/albums')) return json(method === 'POST' ? { id: 'album', title: '网红' } : { albums: [{ id: 'album', title: '网红' }] });
+    if (url.pathname.endsWith('/uploads')) return new Response('', { headers: { 'x-goog-upload-url': 'https://up.test/photos' } });
+    if (url.pathname.endsWith('mediaItems:search')) return json({ mediaItems: s.photos });
+    if (url.pathname.endsWith('mediaItems:batchCreate')) {
+      const one = JSON.parse(init.body).newMediaItems[0], item = { id: 'm' + s.photos.length, filename: one.simpleMediaItem.fileName, description: one.description, productUrl: 'https://photos.test/m', mediaMetadata: { video: { status: 'READY' } } };
+      s.photos.push(item); save(s);
+      return json({ newMediaItemResults: [{ status: { message: 'Success' }, mediaItem: item }] });
+    }
+  }
+  if (url.href === 'https://up.test/photos') return new Response('token');
+  if (url.hostname === 'up.test') {
+    if (++s.puts === Number(process.env.FAKE_FAIL_PUT)) { save(s); return new Response('', { status: 403 }); }
+    const buf = Buffer.from(init.body), info = { md5Checksum: createHash('md5').update(buf).digest('hex'), size: String(buf.length) };
+    const id = url.searchParams.get('id'), old = s.drive.find(f => f.id === id);
+    if (old) { Object.assign(old, info); s.patched++; } else s.drive.push({ id: 'd' + s.drive.length, name: url.searchParams.get('name'), ...info });
+    save(s);
+    return json(old || s.drive.at(-1));
+  }
+  if (url.pathname.startsWith('/upload/')) {
+    const q = method === 'PATCH' ? { id: url.pathname.split('/').at(-1) } : { name: JSON.parse(init.body).name };
+    return new Response('', { headers: { location: 'https://up.test/drive?' + new URLSearchParams(q) } });
+  }
+  if (method === 'POST') return json({ id: 'folder' });
+  return json({ files: url.searchParams.get('q').includes("mimeType != ") ? s.drive : [{ id: 'folder' }] });
+};`;
+async function withGoogle(top, env) {
+  const hook = path.join(top, 'fake-google.mjs'), state = path.join(top, 'google.json');
+  await writeFile(hook, FAKE_GOOGLE);
+  await mkdir(env.CUPCAT_SECRETS, { recursive: true });
+  await writeFile(path.join(env.CUPCAT_SECRETS, 'drive-token.json'), JSON.stringify({ refresh_token: 'r', access_token: 'a', expires_at: Date.now() + 3600e3,
+    scope: 'https://www.googleapis.com/auth/photoslibrary.appendonly https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata' }));
+  return { env: { ...env, FAKE_GOOGLE: state, NODE_OPTIONS: `--import=${pathToFileURL(hook).href}` }, google: async () => JSON.parse(await readFile(state, 'utf8')) };
+}
+
+test('归档撞名：拼出来同名的两份原片都留在 Drive，传到一半断了重跑也不盖、不重传', async t => {
+  const { video, env: base } = await setup(t), { env, google } = await withGoogle(path.dirname(video), base);
+  await rm(path.join(video, 'sources', '口播.mov')); await rm(path.join(video, 'final', '新品开箱.mp4'));
+  await mkdir(path.join(video, 'sources', '手机'));
+  const files = [path.join(video, 'sources', '手机', 'a.mov'), path.join(video, 'sources', '手机-a.mov')];
+  await writeFile(files[0], '第一份'); await writeFile(files[1], '另一份内容');
+  const broken = await run([video], { ...env, FAKE_FAIL_PUT: '2' });
+  assert.equal(broken.code, 2, broken.out);
+  for (const f of files) assert.ok(existsSync(f), '没传完一个都不删');
+  assert.equal((await google()).drive.length, 1);
+  const again = await run([video], env);
+  assert.equal(again.code, 0, again.out);
+  const { drive, patched } = await google();
+  assert.equal(patched, 0);
+  assert.deepEqual(drive.map(f => Number(f.size)).sort((a, b) => a - b), [Buffer.byteLength('第一份'), Buffer.byteLength('另一份内容')]);
+  assert.equal(new Set(drive.map(f => f.name)).size, 2);
+  for (const f of files) assert.ok(!existsSync(f));
+});
+
+test('草稿里的原片和成片：drafts/**/sources 传 Drive、drafts/**/final 传 Photos，核验完才删；其余草稿直接删', async t => {
+  const { video, env: base } = await setup(t), { env, google } = await withGoogle(path.dirname(video), base);
+  const source = path.join(video, 'drafts', '英文版', 'sources', '原片.mov'), final = path.join(video, 'drafts', '英文版', 'final', '成片.mp4'), draft = path.join(video, 'drafts', '英文版', '试.mp4');
+  for (const f of [source, final]) await mkdir(path.dirname(f), { recursive: true });
+  for (const f of [source, final, draft]) await writeFile(f, path.basename(f));
+  const dry = await run([video, '--dry'], env);
+  assert.match(dry.out, /传 Drive 再删 drafts\/英文版\/sources\/原片\.mov/);
+  assert.match(dry.out, /传 Photos 再删 drafts\/英文版\/final\/成片\.mp4/);
+  assert.match(dry.out, /直接删（草稿或插件产物） drafts\/英文版\/试\.mp4/);
+  const real = await run([video], env);
+  assert.equal(real.code, 0, real.out);
+  const got = await google();
+  assert.ok(got.drive.some(f => f.name === 'drafts-英文版-sources-原片.mov'));
+  assert.ok(got.photos.some(f => f.filename === '新品开箱-drafts-英文版-final-成片.mp4'));
+  for (const f of [source, final, draft]) assert.ok(!existsSync(f));
+});
+
+test('预览列出缓存目录里会一起删掉的视频，不列不会删的隐藏目录和下级视频', async t => {
+  const { video, env } = await setup(t);
+  for (const d of ['project/.cache/预览', 'sources/缓存', '.隐藏', '下级/.catbox', '下级/.cache']) await mkdir(path.join(video, d), { recursive: true });
+  await writeFile(path.join(video, '下级', '.catbox', 'chat.json'), '{}');
+  for (const f of ['project/.cache/预览/低清.mp4', 'sources/缓存/中间.mov', '.隐藏/留着.mp4', '下级/.cache/下级.mp4']) await writeFile(path.join(video, f), 'v');
+  const dry = await run([video, '--dry'], env);
+  assert.equal(dry.code, 0, dry.out);
+  assert.match(dry.out, /直接删（缓存目录） project\/\.cache\/预览\/低清\.mp4/);
+  assert.match(dry.out, /直接删（缓存目录） sources\/缓存\/中间\.mov/);
+  assert.doesNotMatch(dry.out, /留着\.mp4|下级\.mp4/);
+  assert.ok(existsSync(path.join(video, 'project/.cache/预览/低清.mp4')));
 });

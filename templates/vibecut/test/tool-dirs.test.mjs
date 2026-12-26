@@ -32,7 +32,7 @@ test('CatBox 总目录取最外层带 platform/tools.json 的：工作树里跑�
     assert.equal(catboxRoot(path.join(wt, 'templates', 'vibecut', 'scripts')), cb);
     assert.equal(catboxRoot(path.join(cb, 'templates', 'vibecut')), cb);
     assert.equal(catboxRoot(path.join(dir, 'ws')), '');
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('找工具：tools/ 下有用 tools/，没有看旧目录，都没有在 CatBox 里落到 tools/、不在落到旧目录', () => {
@@ -48,7 +48,7 @@ test('找工具：tools/ 下有用 tools/，没有看旧目录，都没有在 Ca
     assert.equal(at('fish-s2/model'), path.join(cb, 'tools', 'fish-s2', 'model'));
     assert.equal(at('silero-vad/v.jit', ''), path.join(ws, '.local', 'ai-cut', 'models', 'v.jit'));
     assert.equal(at('deepfilternet3', ''), path.join(ws, '.local', 'audio-tools', 'deepfilternet3'));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('旧目录名照清单换：torch、venv、ai-cut/models、media/models、cover-matting', () => {
@@ -70,7 +70,7 @@ test('往 tools/ 装东西前补上 tool.json（平台按它列工具），已�
     assert.equal(readFileSync(path.join(cb, 'tools', 'demucs', 'tool.json'), 'utf8'), '{"name":"自己写的"}');
     markTool(path.join(ws, '.local', 'audio-tools', 'x', 'y'), { root: cb });
     assert.equal(existsSync(path.join(ws, '.local', 'audio-tools', 'x', 'tool.json')), false);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('Python 那份（tool_dirs.py）和 JS 同一套规则', () => {
@@ -104,12 +104,12 @@ print(json.dumps(out))`;
       old: path.join(ws, '.local', 'ai-cut', 'models', 'v.jit'),
     });
     assert.equal(JSON.parse(readFileSync(path.join(cb, 'tools', 'fish-s2', 'tool.json'), 'utf8')).name, TOOL_DIRS['fish-s2'].name);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
-test('降噪脚本在 CatBox 的工作树里认主目录 tools/deepfilternet3，缺了报这个位置，不新建 .local', () => {
+test('降噪脚本在 CatBox 的工作树里认主目录 tools/deepfilternet3，缺了报这个位置，不新建 .local', t => {
   const [cmd, ...pre] = python();
-  if (spawnSync(cmd, [...pre, '-c', 'import fcntl'], { encoding: 'utf8' }).status !== 0) return; // 降噪脚本只在有 fcntl 的系统上跑
+  if (spawnSync(cmd, [...pre, '-c', 'import fcntl'], { encoding: 'utf8' }).status !== 0) return t.skip('降噪脚本只在有 fcntl 的系统上跑');
   const { dir, cb, wt } = fake();
   try {
     const vc = path.join(wt, 'templates', 'vibecut');
@@ -121,7 +121,7 @@ test('降噪脚本在 CatBox 的工作树里认主目录 tools/deepfilternet3，
     assert.match(df.stderr, new RegExp(`${path.join(cb, 'tools', 'deepfilternet3').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`), '假的 deep-filter 哈希不对，报出的是主目录 tools/ 那份');
     run('fix_wind_breath.py');
     for (const d of [cb, wt]) assert.equal(existsSync(path.join(d, '.local')), false, `${d} 下不新建 .local`);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('登记表和模型清单里的工具路径都走 ${tool:…} / tool，写的工具名都在 tool-dirs.json 里', () => {

@@ -72,6 +72,7 @@ export function cutPlan(live, from, to) {
 const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
   const p = spawn(cmd, args, { stdio: ['ignore', 'ignore', 'pipe'], ...opts });
   let err = '';
+  p.stderr.setEncoding('utf8');
   p.stderr.on('data', d => { err = (err + d).slice(-2000); });
   const kill = opts.timeout ? setTimeout(() => p.kill('SIGTERM'), opts.timeout) : null;
   p.on('error', e => { if (kill) clearTimeout(kill); reject(new Error(e.code === 'ENOENT' ? `没找到 ${path.basename(cmd)}，先装上` : '录像没处理成，稍后再试')); });
@@ -174,7 +175,7 @@ export function createClips({ mainRoot, skillsDir, getLive, ask, createProject, 
     const file = path.join(live.recordDir, name), st = await stat(file).catch(() => null);
     if (!st?.isFile()) { res.writeHead(404); res.end(); return; }
     const type = VIDEO_TYPES[path.extname(name).toLowerCase()] || 'application/octet-stream';
-    const pipe = opts => { const s = createReadStream(file, opts); s.on('error', () => { if (!res.headersSent) res.writeHead(404); res.end(); }); res.on('close', () => s.destroy()); s.pipe(res); };
+    const pipe = opts => { if (res.destroyed) return; const s = createReadStream(file, opts); s.on('error', () => { if (!res.headersSent) res.writeHead(404); res.end(); }); res.on('close', () => s.destroy()); s.pipe(res); };
     const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
     if (!m) { res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes' }); pipe(); return; }
     let a = m[1] === '' ? st.size - Number(m[2]) : Number(m[1]), b = m[1] !== '' && m[2] !== '' ? Number(m[2]) : st.size - 1;

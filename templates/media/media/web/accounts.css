@@ -1,5 +1,5 @@
 /* 账号页：顶栏用 studio.css 的；顶部一排平台标签，下方汇总（三联概览卡 + 每期视频列表/日历）或平台后台网页 */
-body.accounts { height: 100vh; overflow: hidden; }
+body.accounts { height: 100vh; overflow: hidden; padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px); }   /* 全屏铺进屏幕挖孔区时让开（--safe-* 由脚本照外壳发来的写，不全屏时是 0） */
 .acctabs { flex: none; display: flex; align-items: stretch; gap: 22px; flex-wrap: wrap; margin: 0; padding: 0; box-shadow: inset 0 -1px 0 var(--line); }
 .acctabs button { display: flex; align-items: center; gap: 7px; padding: 2px 0 8px; border: 0; border-radius: 0; border-bottom: 2.5px solid transparent; background: transparent; font-size: 15px; color: var(--mute); white-space: nowrap; }
 .acctabs button img { width: 18px; height: 18px; border-radius: 5px; }
@@ -160,7 +160,7 @@ html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
 /* 深色模式下蜂蜜黄徽章文字保持高对比度 */
 :root[data-mode="dark"] .vhead .vtotal, :root[data-mode="dark"] .vhead .pending, :root[data-mode="dark"] .schedtag { background: var(--honey-wash); color: #f5b92e; }
 /* 手机端「数据」页紧凑竖排适配 */
-@media (max-width: 760px) {
+@media (max-width: 820px) {
   .acc { padding: 8px 14px 0; }
   .acctabs { margin: 0; gap: 16px; }
   .col.right { padding-right: 0; }

@@ -118,6 +118,7 @@ export function createAgentHost({ runtimeDir, drivers = DRIVERS, tune = {}, onNa
     if (req.method === 'GET' && p === '/api/agent/image') {
       const file = await imageIn(String(url.searchParams.get('path') || ''), [cwds.get(id), HOME_DIR]);
       if (!file) { send(404, { error: '没有这张图' }); return true; }
+      if (res.destroyed) return true;
       const stream = createReadStream(file);
       stream.on('error', () => { if (!res.headersSent) send(404, { error: '没有这张图' }); else res.destroy(); });
       res.on('close', () => stream.destroy());

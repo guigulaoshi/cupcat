@@ -21,6 +21,7 @@ export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spaw
     const p = child = spawnImpl(python, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     set({ running: true, error: '', fps: 0, at: now() });
     let buf = '';
+    p.stdout.setEncoding('utf8');
     p.stdout.on('data', chunk => {
       buf += chunk; const lines = buf.split('\n'); buf = lines.pop();
       for (const line of lines) {

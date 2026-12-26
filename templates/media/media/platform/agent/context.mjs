@@ -21,15 +21,15 @@ export function createContexts({ store, own = async () => [], root }) {
     return { own: mine, extra, files: [...new Set([...mine, ...extra])] };
   }
   async function change(id, { add, remove } = {}) {
-    const book = await all(), now = new Set(book[id] || []);
-    if (add) {
-      const f = rel(abs(String(add)));
-      if (!existsSync(abs(f))) throw Object.assign(new Error(`没有这个文件：${add}`), { status: 400 });
-      now.add(f);
-    }
-    if (remove) { now.delete(rel(abs(String(remove)))); now.delete(String(remove)); }
-    if (now.size) book[id] = [...now]; else delete book[id];
-    await store.write(book);
+    const f = add ? rel(abs(String(add))) : '';
+    if (f && !existsSync(abs(f))) throw Object.assign(new Error(`没有这个文件：${add}`), { status: 400 });
+    await store.update(saved => {
+      const book = saved || {}, now = new Set(book[id] || []);
+      if (f) now.add(f);
+      if (remove) { now.delete(rel(abs(String(remove)))); now.delete(String(remove)); }
+      if (now.size) book[id] = [...now]; else delete book[id];
+      return book;
+    }, {});
     return list(id);
   }
   const note = async id => contextNote((await list(id)).files);

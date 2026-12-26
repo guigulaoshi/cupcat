@@ -42,6 +42,22 @@ async function inventory(dir) {
   return videos;
 }
 
+// clean() 会整个删掉的缓存目录里的视频：不备份，只在预览里列出来（走法跟 clean() 的 caches 一样）
+async function cachedVideos(dir) {
+  const out = [];
+  async function walk(p, rel, inCache) {
+    for (const n of (await optionalRead(p)).sort()) {
+      const q = path.join(p, n), at = rel ? `${rel}/${n}` : n, st = await lstat(q).catch(() => null);
+      if (!st || st.isSymbolicLink()) continue;
+      if (st.isDirectory()) {
+        if (inCache || (!isChat(q) && (CACHE.has(n) || !n.startsWith('.')))) await walk(q, at, inCache || CACHE.has(n));
+      } else if (inCache && st.isFile() && VIDEO.test(n)) out.push({ rel: at, size: st.size });
+    }
+  }
+  await walk(dir, '', false);
+  return out;
+}
+
 async function checkDrafts(dir, project) {
   const at = path.join(dir, 'project', '.cache', 'recording', 'sessions');
   const drafts = [];
@@ -81,23 +97,30 @@ async function plan(dir) {
   const project = (!batch && process.env.CATBOX_CHAT_NAME) || chat.name || path.basename(dir);
   await checkDrafts(dir, project);
   const videos = await inventory(dir);
-  const under = (f, top) => f.rel.split('/')[0] === top;
   const real = p => { try { return realpathSync(p); } catch { return path.resolve(p); } };
   const videosRoot = path.join(real(findMainRoot()), 'videos'), key = projectKeyFromDir(videosRoot, real(dir));
-  // 备份分工：只有 final/ 里的成片传 Google Photos 相册「网红」；草稿和插件产物直接删；其余录屏、原片和剪辑素材一律传 Google Drive。
-  const remake = f => under(f, 'drafts') || /^project\/(?:.*\/)?[^/]+\.made\//.test(f.rel);
-  const sendPhotos = videos.filter(f => under(f, 'final'));
-  const sendDrive = videos.filter(f => !remake(f) && !under(f, 'final'));
+  // 备份分工：final/ 里的成片传 Google Photos 相册「网红」；草稿和插件产物直接删；其余录屏、原片和剪辑素材一律传 Google Drive。
+  // drafts/ 下面别的版本自带的 sources/、final/ 跟最外层的一样是原片和成片，不当草稿（两种都套着的看最外面那层）。
+  const kindOf = ({ rel }) => {
+    const [top, ...rest] = rel.split('/').slice(0, -1);
+    if (top === 'final') return 'photos';
+    if (top === 'drafts') return { sources: 'drive', final: 'photos' }[rest.find(d => d === 'sources' || d === 'final')] || '';
+    return /^project\/(?:.*\/)?[^/]+\.made\//.test(rel) ? '' : 'drive';
+  };
+  const sendPhotos = videos.filter(f => kindOf(f) === 'photos');
+  const sendDrive = videos.filter(f => kindOf(f) === 'drive');
 
   return { dir, project, key, videos, sendPhotos, sendDrive };
 }
 
-function describe({ project, videos, sendPhotos, sendDrive }) {
+async function describe({ dir, project, videos, sendPhotos, sendDrive }) {
   console.log(`「${project}」：${videos.length} 个视频 ${mb(videos.reduce((n, f) => n + f.size, 0))}；成片传 Photos ${sendPhotos.length} 个，素材传 Drive ${sendDrive.length} 个，核验完全部删掉`);
   for (const f of videos) {
     const how = sendPhotos.includes(f) ? '传 Photos 再删' : sendDrive.includes(f) ? '传 Drive 再删' : '直接删（草稿或插件产物）';
     console.log(`  ${how} ${f.rel}（${mb(f.size)}）`);
   }
+  // 单项目没有视频时什么都不做，缓存也不动
+  if (batch || videos.length) for (const f of await cachedVideos(dir)) console.log(`  直接删（缓存目录） ${f.rel}（${mb(f.size)}）`);
 }
 
 async function run() {
@@ -107,7 +130,7 @@ async function run() {
     for (const { project, videos } of plans) if (videos.length) blocked(`「${project}」还有本地视频，收摊核验后项目有变化`);
     return;
   }
-  for (const p of plans) describe(p);
+  for (const p of plans) await describe(p);
   if (dry) return;
   if (!batch && !plans[0].videos.length) { console.log('本地没有视频文件，什么都不做'); return; }
   const needPhotos = plans.some(p => p.sendPhotos.length), needDrive = plans.some(p => p.sendDrive.length);

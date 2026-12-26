@@ -107,6 +107,8 @@ function cupcatPanel() {
     draw();
   }
   const seg = (items, on, pick) => { const box = el('div', 'setseg'); for (const [k, text] of items) { const b = el('button', '', text); b.type = 'button'; b.setAttribute('aria-pressed', String(k === on)); b.onclick = () => pick(k); box.append(b); } return box; };
+  // 点了没存上：写一句，不当没发生
+  const failNote = (text = '没存上') => { const p = el('p', 'tryerr', text); p.setAttribute('role', 'alert'); return p; };
   const row = (label, ...right) => { const r = el('div', 'setrow'); r.append(el('span', 'setlabel', label), ...right); return r; };
   // 这一页的东西还在读：转一个蜂蜜色的圈（/loading.css）；inline 是一行值的位置上的小圈。读失败写「没连上」，不画成「没有」
   const loading = inline => { const d = el(inline ? 'span' : 'div', inline ? 'cb-loading inline' : 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
@@ -138,7 +140,7 @@ function cupcatPanel() {
     return rows;
   }
   // 局域网入口（https 4322）：默认关；要用手机剪辑、平板、配对的设备从局域网连进来时打开（/api/lan）。在 CatBox 里手机经 CatBox 连进来，一般用不着
-  let lanState = null;
+  let lanState = null, lanFailed = '';
   let lanAsk = null;
   const loadLan = () => lanAsk ||= api('/api/lan').then(d => { lanState = d && !d.error ? d : false; if (tab === 'general') draw(); }).catch(() => { lanState = false; if (tab === 'general') draw(); }).finally(() => { lanAsk = null; });
   function lanRows() {
@@ -146,9 +148,10 @@ function cupcatPanel() {
     if (!lanState) { void loadLan(); return [row('局域网入口', loading(true))]; }
     return [row('局域网入口', seg([['off', '关'], ['on', '开']], lanState.on ? 'on' : 'off', async v => {
       const d = await api('/api/lan', { on: v === 'on' }).catch(() => null);
-      if (d) lanState = d;
+      lanFailed = !d ? '没存上' : d.error || '';
+      if (d && !d.error) lanState = d;
       draw();
-    }))];
+    })), ...(lanFailed ? [failNote(lanFailed)] : [])];
   }
   // 其他设备：经 Tailscale 或局域网连进来的手机、平板、别的电脑（platform/devices.mjs），权限和本机一样。「配对」给一个十分钟内有效、用一次就作废的地址；只在本机管
   let devs = null, pairLinks = [];
@@ -173,10 +176,10 @@ function cupcatPanel() {
     if (backup.failed) { backup = null; return [row('Google Photos', el('span', 'setval', '没连上'))]; }
     const d = backup.auth || {}, linked = d.authorized && !d.error;
     const connect = el('button', '', backupBusy === 'connect' ? '去浏览器里授权' : linked && d.photos ? '重新连接' : '连接 Google'); connect.type = 'button';
-    connect.onclick = async () => { backupBusy = 'connect'; draw(); await api('/api/backup/connect', {}).catch(() => {}); };
+    connect.onclick = async () => { backupBusy = 'connect'; draw(); const r = await api('/api/backup/connect', {}).catch(() => null); if (!r?.ok) { backupBusy = 'fail'; draw(); } };
     const tools = (...b) => { const t = el('div', 'atools'); t.append(...b); return t; };
     return [
-      row('Google Photos', el('span', 'setval', !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接'), tools(connect)),
+      row('Google Photos', el('span', 'setval', backupBusy === 'fail' ? '没连上' : !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接'), tools(connect)),
       row('数据库和资料', el('span', 'setval', '随 CatBox 每小时快照')),
     ];
   }
@@ -187,6 +190,21 @@ function cupcatPanel() {
   // platsAsking：正在读；platsTried：进这一页后读过一回了（读完还是没有全量清单的，不再一遍遍重读，离开再进来再读）
   let plats = window.CUPCAT_PLATFORMS || null, platformsChanged = false, biliOpen = null, biliOpenBusy = false, platsAsking = false, platsTried = false;
   const loadBiliOpen = () => api('/api/bili-open').then(d => { biliOpen = d; if (tab === 'platforms') draw(); }).catch(() => { biliOpen = false; });
+  // 开关点了当场照改后的样子画，下一次点接着这份改；存的排队一个个发，发完照服务里的画；没存上的写在表头上面
+  let sending = Promise.resolve(), sends = 0, platsFailed = false, sure = null;   // sure：服务里确实存着的样子
+  const store = patch => {
+    sure ||= plats;
+    plats = { ...plats, ...patch, liveMode: { ...plats.liveMode, ...patch.liveMode } }; platsFailed = false;
+    const mine = ++sends;
+    draw();
+    return (sending = sending.then(async () => {
+      let now = await api('/api/platforms', patch).catch(() => null);
+      if (now?.all) { platformsChanged = true; try { localStorage.setItem('cupcat-platforms', String(Date.now())); } catch { /* 别的页就等下次打开 */ } }
+      else { platsFailed = true; now = await api('/api/platforms').catch(() => null); }
+      if (now?.all) sure = now;
+      if (mine === sends) { plats = sure; sure = null; draw(); }
+    }));
+  };
   const FIELDS = [['name', '显示名'], ['handle', '账号'], ['uid', '编号']];
   function platformList() {
     if (!plats?.all) {
@@ -201,13 +219,7 @@ function cupcatPanel() {
     }
     const head = el('div', 'setrow platrow plathead');
     head.append(el('span', 'platname'), el('span', 'platcol platlive', '直播'), el('span', 'platcol', '发布'));
-    const out = [head];
-    const store = async patch => {
-      plats = await api('/api/platforms', patch).catch(() => plats);
-      platformsChanged = true;
-      try { localStorage.setItem('cupcat-platforms', String(Date.now())); } catch { /* 别的页就等下次打开 */ }
-      draw();
-    };
+    const out = [...(platsFailed ? [failNote()] : []), head];
     // 平台账号信息只读展示，不手工输入
     const ro = (value, wide = false) => {
       const s = el('span', wide ? 'setval platwide' : 'setval', value || '—');
@@ -655,8 +667,8 @@ function cupcatPanel() {
   const DB_COLS = [['work_log', 'metrics', 'platform_reads', 'crawl_checkpoints'], ['works', 'accounts'], ['posts', 'conversations'], ['comments', 'messages', 'live_events'], ['people', 'lives'], ['app_records', 'app_state', 'app_logs', 'schema_meta']];
   function dbMap() {
     const NS = 'http://www.w3.org/2000/svg', W = 236, GAP = 70, ROW = 19, VGAP = 26, NOTE = 16, PER = 17;
-    // 说明按字数折行（一行大约 PER 个汉字）
-    const fold = t => { const out = []; let line = '', n = 0; for (const ch of t || '') { const w = /[\x00-\x7f]/.test(ch) ? 0.55 : 1; if (n + w > PER) { out.push(line); line = ''; n = 0; } line += ch; n += w; } if (line) out.push(line); return out; };
+    // 说明按字数折行（一行大约 PER 个汉字），英文单词不拆开
+    const fold = t => { const out = []; let line = '', n = 0; for (const word of (t || '').match(/[!-~]+|[^!-~]/gu) || []) { const w = [...word].reduce((sum, ch) => sum + (/[\x00-\x7f]/.test(ch) ? 0.55 : 1), 0); if (n + w > PER && line) { out.push(line.trimEnd()); line = ''; n = 0; if (word === ' ') continue; } line += word; n += w; } if (line) out.push(line); return out; };
     const svgEl = (tag, attrs = {}, text) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (text != null) n.textContent = text; return n; };
     const byName = new Map((dbData.tables || []).filter(t => t.type === 'table').map(t => [t.name, t]));
     const cols = DB_COLS.map(c => c.filter(n => byName.has(n)));
@@ -664,7 +676,7 @@ function cupcatPanel() {
     const keys = new Set(DB_LINKS.flatMap(([a, ac, b, bc]) => [`${a}.${ac}`, `${b}.${bc}`]));
     const box = new Map();
     let height = 0;
-    cols.forEach((names, i) => { let y = 0; for (const n of names) { const note = fold(DB_NOTES[n]), head = 30 + note.length * NOTE + (note.length ? 6 : 0), h = head + byName.get(n).columns.length * ROW + 8; box.set(n, { x: i * (W + GAP), y, h, head, note }); y += h + VGAP; } height = Math.max(height, y); });
+    cols.forEach((names, i) => { let y = 0; for (const n of names) { const note = fold(window.cupcatT?.(DB_NOTES[n]) ?? DB_NOTES[n]), head = 30 + note.length * NOTE + (note.length ? 6 : 0), h = head + byName.get(n).columns.length * ROW + 8; box.set(n, { x: i * (W + GAP), y, h, head, note }); y += h + VGAP; } height = Math.max(height, y); });
     const width = cols.length * (W + GAP) - GAP;
     const svg = svgEl('svg', { class: 'dbmap', viewBox: `-2 -2 ${width + 4} ${height + 4}`, width: width + 4, role: 'img', 'aria-label': '表的关系图' });
     const rowY = (n, c) => { const b = box.get(n), i = byName.get(n).columns.findIndex(x => x.name === c); return b.y + b.head + i * ROW + ROW / 2 + 2; };
@@ -813,12 +825,14 @@ function cupcatPanel() {
   }
 
   // 各 Tab 自己的设置：清单里这个部分的每一项一行，几个选项一排，点了就存（/api/prefs）
+  let prefsFailed = false;
   function prefRows(part) {
-    return prefList.filter(p => p.part === part).map(p => row(p.label, seg(p.options, p.value, async v => {
+    return [...(prefsFailed ? [failNote()] : []), ...prefList.filter(p => p.part === part).map(p => row(p.label, seg(p.options, p.value, async v => {
       const d = await api('/api/prefs', { part, key: p.key, value: v }).catch(() => null);
+      prefsFailed = !d?.list;
       if (d?.list) prefList = d.list;
       draw();
-    })));
+    })))];
   }
 
   // 日志：app_logs 表最近 300 条，新的在上面；可以只看出错的

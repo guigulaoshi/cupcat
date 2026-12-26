@@ -32,6 +32,7 @@ function run(db, data, timeout = TIMEOUT) {
     let out = '', done = false;
     const end = m => { if (!done) { done = true; clearTimeout(timer); resolve(m); } };
     const timer = setTimeout(() => { job.kill('SIGKILL'); end({ error: `查询超过 ${timeout / 1000} 秒，已停止` }); }, timeout);
+    job.stdout.setEncoding('utf8');
     job.stdout.on('data', d => { out += d; });
     job.on('error', e => end({ error: e.message }));
     job.on('close', () => { try { end(JSON.parse(out)); } catch { end({ error: '查询没有结果' }); } });

@@ -224,3 +224,14 @@ test('认视频：库这会儿读不出来就不认、不写，认好的分组�
   await version(old);
   assert.equal(await count(), 2);
 });
+
+test('写不进数据库：只回一句，英文原因不给页面看', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'acc-')), was = console.error, logged = [];
+  await writeFile(path.join(root, 'bad.sqlite3'), '不是数据库'.repeat(200));
+  const { accounts } = await setup({ db: path.join(root, 'bad.sqlite3') });
+  let got;
+  console.error = (...a) => logged.push(a.join(' '));
+  try { await accounts.handle({ req: { method: 'POST' }, res: {}, url: new URL('/api/problems/dismiss', 'http://127.0.0.1'), send: (status, value) => { got = { status, value }; }, body: async () => ({ id: 'douyin:login', at: 5 }) }); } finally { console.error = was; }
+  assert.deepEqual(got, { status: 500, value: { error: '写数据库没成' } });
+  assert.ok(logged.some(l => l.includes('写数据库没成')), '原因在日志里');
+});

@@ -83,10 +83,11 @@ test('锁不会一直锁着：占着锁的进程被杀掉，没人续期，过�
   const { file } = await seed('死锁');
   const code = `import { hold } from ${JSON.stringify(path.join(BEE, 'store.mjs'))}; await hold(${JSON.stringify(file)}, 'agent', { lease: 400, renew: 100 }); console.log('held'); setInterval(() => {}, 1000);`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise(r => child.stdout.once('data', r));
-  assert.equal((await lockState(file)).who, 'agent');
-  child.kill('SIGKILL');
-  await new Promise(r => child.once('exit', r));
+  const gone = new Promise(r => child.once('exit', r));
+  try {
+    await Promise.race([new Promise(r => child.stdout.once('data', r)), gone.then(() => { throw new Error('占锁的进程没占上就退了'); })]);
+    assert.equal((await lockState(file)).who, 'agent');
+  } finally { child.kill('SIGKILL'); await gone; }
   const last = (await lockState(file))?.until;
   assert.equal(await lockState(file, last + 1), null);
   await until(async () => (await lockState(file)) === null, '没人续期，租约到期锁自己解开');
@@ -429,9 +430,10 @@ test('波形服务：坏文件报错很多也很快回（不卡住），好文�
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   try {
     const ask = f => fetch(`http://127.0.0.1:${server.address().port}/vibecut/wave?path=${encodeURIComponent(f)}`).then(r => r.arrayBuffer().then(b => [r.status, b.byteLength]));
-    const t0 = Date.now(), [, n] = await ask(bad);
+    const t0 = Date.now(), [status, n] = await ask(bad);
     assert.ok(Date.now() - t0 < 8000, `坏文件等了 ${Date.now() - t0} 毫秒`);
-    assert.ok(n >= 0);
+    assert.equal(status, 200, '认得出的那些照样给波形');
+    assert.ok(n > 0 && n <= 3000, `坏文件的波形有 ${n} 格，不会比好文件长`);
     assert.deepEqual(await ask(good), [200, 3000]);
   } finally { server.close(); }
 });

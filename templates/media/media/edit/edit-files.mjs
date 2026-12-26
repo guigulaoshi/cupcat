@@ -9,12 +9,26 @@ import path from 'node:path';
 
 export const IMAGE = /\.(jpe?g|png|webp|gif|heic|heif|tiff?|bmp)$/i;
 export const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
-const AUDIO = /\.(wav|m4a|mp3|aac|flac|ogg)$/i, TEXT = /\.(txt|md|json|srt|vtt|otio|html|css|js|mjs|csv)$/i;
-const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp',
+export const AUDIO = /\.(wav|m4a|mp3|aac|flac|ogg)$/i;
+const TEXT = /\.(txt|md|json|srt|vtt|otio|html|css|js|mjs|csv)$/i;
+const MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp', '.pdf': 'application/pdf',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo',
   '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.mp3': 'audio/mpeg', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg' };
 export const kindOf = name => (IMAGE.test(name) ? 'image' : VIDEO.test(name) ? 'video' : AUDIO.test(name) ? 'audio' : TEXT.test(name) ? 'text' : 'other');
 const byName = (a, b) => a.localeCompare(b, 'zh-Hans-CN', { numeric: true });
+
+const run = (bin, args) => new Promise((ok, fail) => execFile(bin, args, { timeout: 30000 }, e => (e ? fail(e) : ok())));
+const draw = async (src, out, px, ffmpeg) => {
+  if (VIDEO.test(src)) {
+    try { await run(ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); if (!(await stat(out)).size) throw new Error('空的'); }
+    catch { await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); }
+  } else await run('/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', src, '--out', out]);
+};
+// 做一张小图存到 out：先做到临时文件、做完再改名，做到一半的、超时被杀的不会被当成做好的小图。make：测试换掉真的做法
+export async function makeThumb(src, out, px, { ffmpeg = 'ffmpeg', make = draw } = {}) {
+  const tmp = `${out.slice(0, -4)}.${randomBytes(4).toString('hex')}.tmp.jpg`;
+  try { await make(src, tmp, px, ffmpeg); await rename(tmp, out); } finally { await rm(tmp, { force: true }); }
+}
 
 export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', make = null, probe = null, sendFile }) {
   // 项目里的这个路径（相对项目目录，空是项目目录本身）：解开软链后还在项目目录里才给
@@ -53,14 +67,7 @@ export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe =
   let running = 0; const waiting = [];
   const slot = () => (running < 2 ? (running++, Promise.resolve()) : new Promise(r => waiting.push(r)));
   const done = () => { const next = waiting.shift(); if (next) next(); else running--; };
-  const run = (bin, args) => new Promise((ok, fail) => execFile(bin, args, { timeout: 30000 }, e => (e ? fail(e) : ok())));
   const read = (bin, args) => new Promise((ok, fail) => execFile(bin, args, { timeout: 15000, maxBuffer: 4 << 20 }, (e, out) => (e ? fail(e) : ok(String(out)))));
-  const makeThumb = make || (async (src, out, px) => {
-    if (VIDEO.test(src)) {
-      try { await run(ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); if (!(await stat(out)).size) throw new Error('空的'); }
-      catch { await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); }
-    } else await run('/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', src, '--out', out]);
-  });
   // 详情里的画面、声音参数：视频音频问 ffprobe，图片问 sips（HEIC 这类 ffprobe 读不准）
   const probeMedia = probe || (async (file, kind) => {
     if (kind === 'image') {
@@ -96,11 +103,9 @@ export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe =
     if (await access(out).then(() => true, () => false)) return out;
     await slot();
     try {
-      // 先做到临时文件、做完再改名：做到一半的、超时被杀的不会被当成做好的小图
       if (!(await access(out).then(() => true, () => false))) {
         await mkdir(cacheDir, { recursive: true });
-        const tmp = `${out.slice(0, -4)}.${randomBytes(4).toString('hex')}.tmp.jpg`;
-        try { await makeThumb(at.full, tmp, px); await rename(tmp, out); } finally { await rm(tmp, { force: true }); }
+        await makeThumb(at.full, out, px, { ffmpeg, ...(make && { make }) });
       }
       return out;
     } catch { return null; } finally { done(); }

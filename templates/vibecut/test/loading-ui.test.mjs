@@ -64,7 +64,7 @@ test('剪辑页：工程读到之前整页转圈，发布栏读清单时转圈�
   } finally {
     await page.close();
     await app.close();
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -104,7 +104,7 @@ test('录像页：录好的和稿子读到之前转圈、条数先空着，读�
     await page.close();
     await new Promise(r => server.close(r));
     server.closeAllConnections?.();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -140,7 +140,7 @@ test('录像页：收到外壳 shown=false 时立即释放麦克风，shown=true
     await page.close();
     await new Promise(r => server.close(r));
     server.closeAllConnections?.();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -180,7 +180,7 @@ test('录像页：摄像头转 90° 时取景框横竖跟着对调，再转回�
     await page.close();
     await new Promise(r => server.close(r));
     server.closeAllConnections?.();
-    await rm(root, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -235,7 +235,7 @@ test('录像页的稿子：没读到之前不能写、能重试；在别处改�
     await saved;
     assert.equal(await readFile(file, 'utf8'), '我的');
   } finally {
-    await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true });
+    await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -264,7 +264,7 @@ test('录像页：怎么转、转完重置，画面都整个在框里；存不�
     assert.equal(await page.isHidden('#retry'), true);
     await page.waitForFunction(() => !document.getElementById('start').disabled);
   } finally {
-    await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true });
+    await page.close(); await new Promise(r => { server.close(r); server.closeAllConnections?.(); }); await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -305,5 +305,5 @@ test('录音：中途有一块写不进浏览器缓存，等一会儿补上，�
     await page.waitForFunction(() => window.__puts >= 4);
     for (const end = Date.now() + 8000; new Set(sent).size < 3 && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
     assert.deepEqual([...new Set(sent)].slice(0, 3), [0, 1, 2], '一块不缺、按顺序');
-  } finally { await page.close(); app.closeAllConnections?.(); await new Promise(r => app.close(r)); await rm(dir, { recursive: true, force: true }); }
+  } finally { await page.close(); app.closeAllConnections?.(); await new Promise(r => app.close(r)); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

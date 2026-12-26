@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const SUMS = ['list', 'calendar'];
 const API = new Set(window.CUPCAT_PLATFORMS?.api || []);
 const deck = window.webkit?.messageHandlers?.accounts;   // 应用里才有：告诉应用选的哪个平台、后台网页盖在哪儿（appShell、setTone 在 topbar.js）
-const mobileLite = !deck && window.matchMedia?.('(max-width: 760px)').matches;
+const mobileLite = !deck && window.matchMedia?.('(max-width: 820px)').matches;
 const ALL_TABS = [['list', '列表'], ['calendar', '日历'], ['douyin', '抖音'], ['weixin', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站'], ['youtube', 'YouTube'], ['tiktok', 'TikTok']]
   // 设置「平台」里发布关掉的平台不出标签（/platforms.js）
   .filter(([k]) => SUMS.includes(k) || !window.CUPCAT_PLATFORMS || window.CUPCAT_PLATFORMS.publish.includes(k));   // 没有微博标签：微博和英文平台一样用 Chrome

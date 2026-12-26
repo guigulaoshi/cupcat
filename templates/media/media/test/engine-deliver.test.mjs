@@ -191,3 +191,31 @@ test('交付规则：成片名照版本名（剪辑版本.json，没起名用版
     assert.deepEqual(failed({ tp: -0.5 }), ['真峰值']);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test('纯音频响度预检（cli check-audio）：不渲染画面即可测出未做响度、偏离目标或达标', { skip }, async () => {
+  const { root, home, doc, clip } = await project();
+  try {
+    let r = await cli('check-audio', doc, '--json');
+    assert.equal(r.code, 1);
+    let j = JSON.parse(r.out);
+    assert.equal(j.ok, false);
+    assert.equal(j.why, 'loudness');
+
+    await ok('run', doc, 'loudness', clip, '--lufs', '-16', '--tp', '-1.5');
+    r = await cli('check-audio', doc, '--json');
+    assert.equal(r.code, 0, r.err);
+    j = JSON.parse(r.out);
+    assert.equal(j.ok, true);
+    assert.ok(Number.isFinite(j.lufs) && Math.abs(j.lufs - (-16)) <= 1);
+    assert.ok(Number.isFinite(j.tp) && j.tp <= -1.5);
+
+    // 人为给清单设一个达不到的目标：check-audio 立即拦截并给出实测数值
+    await writeFile(path.join(home, 'project', 'deliverables.json'), JSON.stringify({ revision: 1, loudness: { lufs: -30, tp: -1 } }));
+    r = await cli('check-audio', doc, '--json');
+    assert.equal(r.code, 1);
+    j = JSON.parse(r.out);
+    assert.equal(j.ok, false);
+    assert.equal(j.why, 'loud');
+    assert.match(j.detail, /实测 .* LUFS.*目标 -30±1 LUFS/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

@@ -23,7 +23,7 @@ function audit(text) {
     const r = spawnSync(python, [script, file], { encoding: 'utf8' });
     assert.notEqual(r.status, 2, r.stderr);
     return JSON.parse(r.stdout);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 }
 
 test('手机可读性：行内 \\r样式名 换成那个样式的字号再查（小字样式被拦下）', () => {

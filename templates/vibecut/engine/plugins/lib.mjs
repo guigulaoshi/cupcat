@@ -7,6 +7,7 @@ import { findMainRoot } from '../core/root.mjs';
 // 宿主从标准输入给的 { input, work, params, models, fps, range?, … }
 export async function read() {
   let text = '';
+  process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) text += chunk;
   return JSON.parse(text);
 }

@@ -16,7 +16,7 @@ import { readJson, writeJson } from '../agent/jsonfile.mjs';
 import { createAgentHost } from '../agent/host.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const FILES = { '/term': ['term.html', 'text/html; charset=utf-8'], '/chat': ['../agent/chat.html', 'text/html; charset=utf-8'], '/chat.js': ['../agent/chat.js', 'text/javascript; charset=utf-8'], '/chat.css': ['../agent/chat.css', 'text/css; charset=utf-8'], '/term.js': ['term.js', 'text/javascript; charset=utf-8'], '/term.css': ['term.css', 'text/css; charset=utf-8'], '/vendor/xterm.js': ['vendor/xterm.js', 'text/javascript; charset=utf-8'], '/vendor/xterm.css': ['vendor/xterm.css', 'text/css; charset=utf-8'], '/loading.svg': ['../../web/loading.svg', 'image/svg+xml'] };
+const FILES = { '/term': ['term.html', 'text/html; charset=utf-8'], '/chat': ['../agent/chat.html', 'text/html; charset=utf-8'], '/chat.js': ['../agent/chat.js', 'text/javascript; charset=utf-8'], '/chat.css': ['../agent/chat.css', 'text/css; charset=utf-8'], '/term.js': ['term.js', 'text/javascript; charset=utf-8'], '/term.css': ['term.css', 'text/css; charset=utf-8'], '/vendor/xterm.js': ['vendor/xterm.js', 'text/javascript; charset=utf-8'], '/vendor/xterm.css': ['vendor/xterm.css', 'text/css; charset=utf-8'], '/loading.svg': ['../../web/loading.svg', 'image/svg+xml'], '/lang.js': ['../../web/lang.js', 'text/javascript; charset=utf-8'], '/lang-en.js': ['../../web/lang-en.js', 'text/javascript; charset=utf-8'] };
 // 每个会话留最近这么多输出，窗口重新接上时补屏
 const KEEP = 400000;
 // 会话是点开才开的，开了就一直留着它的命令行进程（每次重新接都要把几百兆的对话重读一遍，慢）。

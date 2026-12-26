@@ -12,7 +12,7 @@ const here = new URLSearchParams(location.search);
 const id = here.get('id') || '';
 let variant = here.get('variant') || '';
 // turn：换一次版本加一；回话晚到、已经换了版本的不要
-let turn = 0, exportState = null;
+let turn = 0, exportState = null, audioHint = '', audioCheckedKey = '';
 let key = '', timer = 0, fallbackLoaded = false, preferMp4 = false;
 // want：用户按了播放、还想看（暂停或切走就不想了）；stalled：播放器在等数据；rewind：刚换上新视频，开播前回到开头；making：电脑正在生成时的进度那句
 let want = false, stalled = false, rewind = false, making = '';
@@ -26,7 +26,8 @@ const TRIES = 6;
 // 换上一个新视频：记着回到开头（at 是断了重接的，回到那里）；用户已经按过播放就接着放
 function setSrc(src, at = 0) {
   rewind = !at; back = at; stalled = want;
-  // 还没有视频时不给控件：安卓会把播放键画成坏图
+  // 还没有视频时不给控件：安卓会把播放键画成坏图；MP4 只预读元数据即可拿到真实时长和首帧
+  v.preload = /\.m3u8(?:$|\?)/i.test(src) ? 'none' : 'metadata';
   v.controls = true;
   v.src = src;
   if (want) v.play().catch(() => {});
@@ -113,9 +114,11 @@ async function loadVariants() {
       if (x.label || x.id) b.setAttribute('translate', 'no');
       b.onclick = () => {
         if (x.id === variant) return;
-        turn++; exportState = null; exportBtn.hidden = true;
+        turn++; exportState = null; audioHint = ''; audioCheckedKey = ''; exportBtn.hidden = true;
         variant = x.id; key = ''; fallbackLoaded = false; preferMp4 = false; back = 0; tries = 0; making = '';
-        away(); v.removeAttribute('src'); v.controls = false; v.load();
+        away(); v.removeAttribute('src'); v.controls = false; v.style.aspectRatio = '';
+        if (id) v.poster = withBase(`/api/edit/thumb?id=${encodeURIComponent(id)}&size=big`); else v.removeAttribute('poster');
+        v.load();
         for (const btn of vtabs.querySelectorAll('button')) btn.setAttribute('aria-selected', String(btn === b));
         note.replaceChildren(spinner()); note.classList.remove('click'); note.onclick = null;   // 等电脑回话：转小圈，不写字
         tick(false);
@@ -180,6 +183,11 @@ async function tick(retry) {
     return;
   }
   v.hidden = false; document.body.classList.remove('empty');
+  if (s.width && s.height) v.style.aspectRatio = `${s.width} / ${s.height}`;
+  if (s.posterUrl) {
+    const nextPoster = withBase(s.posterUrl);
+    if (v.getAttribute('poster') !== nextPoster) v.poster = nextPoster;
+  }
   // 出好了一律放 MP4（能随便拖）；还在出的只有苹果的浏览器先用 HLS 边出边放，正放着的不中途换
   const pick = s.mp4 && s.mp4Url && key !== `${s.key}:hls` ? { src: withBase(s.mp4Url), tag: `${s.key}:mp4` }
     : (canHls || (anyHls && s.status === 'complete')) && !preferMp4 && s.available && s.url ? { src: withBase(s.url), tag: `${s.key}:hls` } : null;
@@ -192,6 +200,7 @@ async function tick(retry) {
   if (s.status === 'complete') {
     const res = s.width && s.height ? ` · ${Math.min(s.width, s.height)}p 预览` : '';
     note.textContent = `${fmtDur(s.duration)}${res}`;
+    if (s.key && s.key !== audioCheckedKey) void runAudioCheck(s.key);
   } else {
     const seg = canHls && s.segments ? ` · 已出 ${s.segments * 2} 秒` : '';
     note.textContent = `电脑正在生成预览 · ${s.message || '排队中'}${seg}`;
@@ -199,12 +208,14 @@ async function tick(retry) {
   schedule(s.status === 'complete' ? 6000 : 2000);
 }
 
-// —— 两张卡片：预览、素材 ——
+// —— 三张卡片：预览、素材、发布 ——
 const cards = document.getElementById('cards');
 function showCard(which) {
   document.body.classList.toggle('assets', which === 'assets');
+  document.body.classList.toggle('publish', which === 'publish');
   for (const b of cards.querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.card === which));
   if (which === 'assets') { away(); void loadAssets(); }
+  if (which === 'publish') { away(); void loadPublish(); }
 }
 for (const b of cards.querySelectorAll('button')) b.onclick = () => showCard(b.dataset.card);
 
@@ -302,20 +313,79 @@ pickInput.onchange = () => {
 
 // —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器下载） ——
 const exportBtn = document.getElementById('export');
-let exportTimer = 0;
+let exportTimer = 0, savingExport = false;
+const EXPORT_SAVED_KEY = 'cupcat.savedExports';
+const exportSig = s => (s?.url ? `${s.url}|${s.size || 0}|${s.mtime || 0}` : '');
+const readSavedExports = () => { try { const j = JSON.parse(localStorage.getItem(EXPORT_SAVED_KEY) || '{}'); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
+const isSavedExport = s => { const k = exportSig(s); return !!k && readSavedExports()[s.url] === k; };
+const markSavedExport = s => {
+  const k = exportSig(s);
+  if (!k) return;
+  try {
+    const map = readSavedExports();
+    map[s.url] = k;
+    const keys = Object.keys(map);
+    if (keys.length > 60) delete map[keys[0]];
+    localStorage.setItem(EXPORT_SAVED_KEY, JSON.stringify(map));
+  } catch { /* 隐私模式忽略 */ }
+};
 // 导出没成的原因（cut-tools.mjs 给的编号）写在底下那行
 const EXPORT_WHY = {
   loudness: '还没做响度，先让 Agent 在工程里做好响度再导', loud: '响度没达到目标，让 Agent 调好再导',
   changed: '导出的时候工程改了，重新导一次', interrupted: '上次导到一半断了，重新导一次', failed: '导出没成，再试一次；还不行就让 Agent 看看', offline: '没连上电脑',
 };
 const exportNote = document.getElementById('export-why');
-function sayExport(why) { exportNote.textContent = why ? EXPORT_WHY[why] || EXPORT_WHY.failed : ''; exportNote.hidden = !why; }
+function setExportNote(text, mode = '') {
+  exportNote.textContent = text || '';
+  exportNote.classList.toggle('fixing', mode === 'fixing');
+  exportNote.classList.toggle('warn', mode === 'warn');
+  exportNote.hidden = !text;
+}
+function sayExport(why, s = null) {
+  if (!why) {
+    if (audioHint && (!s || s.status === 'idle' || s.status === 'stale')) setExportNote(audioHint, 'warn');
+    else setExportNote('');
+    return;
+  }
+  if (s?.status === 'fixing') {
+    const label = why === 'loudness' ? '工程尚未做好响度' : '响度未达标';
+    const d = s.detail ? `（${s.detail}）` : '';
+    const times = s.attempt && s.maxAttempts ? `（第 ${s.attempt}/${s.maxAttempts} 次）` : '';
+    setExportNote(`${label}${d}，已自动交给 Agent 调整并重导${times}`, 'fixing');
+    return;
+  }
+  if (s?.exhausted) {
+    const d = s.detail ? `（${s.detail}）` : '';
+    setExportNote(`已自动请 Agent 调整 ${s.attempt || s.maxAttempts || 2} 次仍未达标${d}，请到对话里查看`, '');
+    return;
+  }
+  const base = EXPORT_WHY[why] || EXPORT_WHY.failed;
+  setExportNote(s?.detail && (why === 'loud' || why === 'loudness') ? `${base}（${s.detail}）` : base, '');
+}
 function paintExport(s) {
   exportState = s;
   exportBtn.hidden = !s || s.status === 'none';
-  exportBtn.disabled = s?.status === 'running';
-  exportBtn.textContent = s?.status === 'running' ? `导出中 ${s.progress || 0}%` : s?.status === 'done' ? '存到手机' : s?.status === 'failed' ? '导出没成，重试' : s?.status === 'stale' ? '重新导出高清版' : '导出高清版';
-  sayExport(s?.status === 'failed' ? s.why || 'failed' : '');
+  exportBtn.disabled = savingExport || s?.status === 'running' || s?.status === 'fixing';
+  exportBtn.textContent = s?.status === 'running' ? `导出中 ${s.progress || 0}%`
+    : s?.status === 'fixing' ? 'Agent 调整响度中…'
+    : s?.status === 'done' ? (isSavedExport(s) ? '再存一次' : '存到手机')
+    : s?.status === 'failed' ? '导出没成，重试'
+    : s?.status === 'stale' ? '重新导出高清版'
+    : '导出高清版';
+  if (s?.status === 'done') audioHint = '';
+  sayExport(s?.status === 'fixing' ? (s.why || 'loud') : s?.status === 'failed' ? (s.why || 'failed') : '', s);
+}
+async function runAudioCheck(streamKey) {
+  if (!id) return;
+  audioCheckedKey = streamKey;
+  const at = turn;
+  let got = null;
+  try { const r = await fetch(withBase(`/edit/cut/audio-check?${new URLSearchParams({ id, variant })}`)); if (r.ok) got = await r.json(); } catch { /* 预检失败不打扰预览 */ }
+  if (at !== turn || !got || got.status === 'none') return;
+  if (got.ok) { audioHint = ''; if (exportState && (exportState.status === 'idle' || exportState.status === 'stale')) setExportNote(''); return; }
+  const head = got.why === 'loudness' ? '音频预检：工程尚未做好响度' : `音频预检未达标（${got.detail || '响度或真峰值超限'}）`;
+  audioHint = `${head}，点「导出高清版」将自动请 Agent 调整并导出`;
+  if (exportState && (exportState.status === 'idle' || exportState.status === 'stale')) setExportNote(audioHint, 'warn');
 }
 async function exportCheck() {
   clearTimeout(exportTimer);
@@ -326,11 +396,17 @@ async function exportCheck() {
   if (at !== turn) return;
   clearTimeout(exportTimer);
   if (got) paintExport(got);
-  if (exportState?.status === 'running') exportTimer = setTimeout(exportCheck, 2000);
+  if (exportState?.status === 'running' || exportState?.status === 'fixing') exportTimer = setTimeout(exportCheck, 2000);
 }
 exportBtn.onclick = async () => {
   if (exportState?.status === 'done' && exportState.url) {
+    if (savingExport) return;
+    savingExport = true;
+    exportBtn.disabled = true;
+    markSavedExport(exportState);
     const a = el('a'); a.href = withBase(`${exportState.url}?download=1`); a.download = exportState.name || ''; document.body.append(a); a.click(); a.remove();
+    paintExport(exportState);
+    setTimeout(() => { savingExport = false; if (exportState) paintExport(exportState); }, 1500);
     return;
   }
   exportBtn.disabled = true;
@@ -347,3 +423,306 @@ exportBtn.onclick = async () => {
 void loadVariants();
 void tick(false);
 void exportCheck();
+
+// —— 发布：封面、标题/英文标题/其他文案、标签、排期与各平台发布状态（读写 project/deliverables.json，与电脑端「发布」一致） ——
+const publishPane = document.getElementById('publish');
+const PLAN_NAMES = [['douyin', '抖音'], ['wechat', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站'], ['youtube', 'YouTube'], ['x', 'X'], ['tiktok', 'TikTok']];
+const STATUS_NAMES = { douyin: '抖音', weixin: '视频号', wechat: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok', weibo: '微博', x: 'X' };
+const localStamp = iso => {
+  const d = new Date(iso), p = n => String(n).padStart(2, '0');
+  return iso && Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` : '';
+};
+const foreignOn = platforms => platforms.includes('tiktok') || platforms.includes('x');
+let pubQueue = Promise.resolve(), pubTurn = 0;
+
+function makeCopyBtn(getText, label = '复制') {
+  const b = el('button', 'p-cp', label);
+  b.type = 'button';
+  b.onclick = () => {
+    const val = typeof getText === 'function' ? getText() : getText;
+    if (!val) return;
+    const done = () => {
+      b.dataset.done = '1'; b.textContent = '已复制';
+      clearTimeout(b._t);
+      b._t = setTimeout(() => { delete b.dataset.done; b.textContent = label; }, 1500);
+    };
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(val).then(done, () => {});
+    else done();
+  };
+  return b;
+}
+
+function openCoverViewer(src, name) {
+  document.getElementById('pub-viewer')?.close();
+  const dialog = el('dialog');
+  dialog.id = 'pub-viewer';
+  dialog.setAttribute('aria-label', '封面');
+  const head = el('div', 'pv-head'), h3 = el('h3', '', name || '');
+  if (name) h3.setAttribute('translate', 'no');
+  const close = el('button', 'pv-close', '×');
+  close.type = 'button'; close.setAttribute('aria-label', '关掉');
+  head.append(h3, close);
+  const body = el('div', 'pv-body'), img = el('img');
+  img.src = src; img.alt = name || '';
+  body.append(img);
+  dialog.append(head, body);
+  close.onclick = () => dialog.close();
+  dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  close.blur();
+}
+
+async function loadPublishStatus(box) {
+  if (!id) return;
+  const projectName = id.startsWith('p:') ? id.slice(2).split('/').pop() || '' : '';
+  const get = u => fetch(withBase(u), { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null);
+  const [sr, cr] = await Promise.all([get('/api/edit/sessions?offset=0&limit=200'), get('/api/calendar')]);
+  if (!box.isConnected) return;
+  // 先按编号认；清单里没有这个编号才按名字认，重名的不猜
+  const all = sr?.sessions || [], exact = all.find(x => x.id === id), named = projectName ? all.filter(x => x.title === projectName) : [];
+  const s = exact || (named.length === 1 ? named[0] : null);
+  if (!s?.scheduled) {
+    box.hidden = true;
+    return;
+  }
+  const cal = cr?.videos || [];
+  const sameTitle = v => !!(v.title && s.title && (v.title === s.title || v.title.includes(s.title) || s.title.includes(v.title)));
+  const byTime = cal.filter(v => v.at === s.when);
+  const hit = byTime.filter(sameTitle);
+  const got = hit.length ? hit : byTime.length === 1 ? byTime : cal.filter(v => v.scheduled && sameTitle(v));
+  const seen = new Map();
+  for (const v of got) for (const p of v.platforms || []) if (!seen.has(p.p) || p.at > seen.get(p.p).at) seen.set(p.p, { p: p.p, at: p.at || 0, on: !!p.scheduled });
+  const at = Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
+  if (!at && !seen.size) { box.hidden = true; return; }
+  const clock = d => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const ms = at - Date.now(), hours = Math.round(ms / 36e5);
+  const left = el('p', 'p-left');
+  const d0 = new Date(at), year = d0.getFullYear() !== new Date().getFullYear() ? `${d0.getFullYear()} 年 ` : '';
+  const togo = ms <= 0 ? '已经到点' : hours < 48 ? `还有 ${Math.max(1, hours)} 小时` : `还有 ${Math.round(ms / 864e5)} 天`;
+  if (at) left.textContent = `定在 ${year}${d0.getMonth() + 1} 月 ${d0.getDate()} 日 周${'日一二三四五六'[d0.getDay()]} ${clock(d0)} · ${togo}`;
+  const rows = [...seen.values()].map(({ p, at: t, on }) => {
+    const row = el('div', 'p-st-row'), d = new Date(t), out = !on && t && t <= Date.now();
+    const st = el('span', `p-st${out ? ' out' : ''}`, out ? '已发出' : '已定时');
+    const timeEl = el('time', '', t ? (t === at ? clock(d) : `${d.getMonth() + 1} 月 ${d.getDate()} 日 ${clock(d)}`) : '');
+    row.append(el('b', '', STATUS_NAMES[p] || p), timeEl, st);
+    return row;
+  });
+  box.replaceChildren(...(at ? [left] : []), ...rows);
+  box.hidden = false;
+}
+
+async function loadPublish() {
+  if (!id || !publishPane) return;
+  const at = ++pubTurn;
+  publishPane.replaceChildren(el('div', 'cb-loading'));
+  await pubQueue;
+  let m = null;
+  try {
+    const r = await fetch(withBase(`/edit/cut/deliver?id=${encodeURIComponent(id)}`), { cache: 'no-store' });
+    if (r.ok) m = await r.json();
+  } catch { /* 连不上 */ }
+  if (at !== pubTurn) return;
+  if (!m) {
+    const box = el('div', 'a-empty', '读不到发布信息');
+    const again = el('button', 'a-act', '重试');
+    again.type = 'button'; again.onclick = () => void loadPublish();
+    box.append(again);
+    publishPane.replaceChildren(box);
+    return;
+  }
+
+  const stateRow = el('div', 'p-state');
+  stateRow.setAttribute('role', 'status');
+  stateRow.setAttribute('aria-live', 'polite');
+  let savedTimer = 0;
+  const setState = (text, kind = '') => {
+    clearTimeout(savedTimer);
+    stateRow.textContent = text;
+    if (kind) stateRow.dataset.kind = kind; else delete stateRow.dataset.kind;
+    if (kind === 'saved') savedTimer = setTimeout(() => { if (stateRow.dataset.kind === 'saved') { stateRow.textContent = ''; delete stateRow.dataset.kind; } }, 2000);
+  };
+
+  const covers = Array.isArray(m.covers) ? m.covers : [];
+  const copy = Array.isArray(m.copy) ? m.copy : [];
+  const tags = [...(Array.isArray(m.tags) ? m.tags : [])];
+  let title = copy.find(c => c.name === '标题')?.text || '';
+  let titleEn = copy.find(c => c.name === '英文标题')?.text || '';
+  const extraCopy = copy.filter(c => c.name !== '标题' && c.name !== '英文标题');
+  const plan = {
+    at: m.plan?.at || '',
+    platforms: [...(Array.isArray(m.plan?.platforms) ? m.plan.platforms : PLAN_NAMES.map(([p]) => p).filter(p => p !== 'tiktok' && p !== 'x'))],
+  };
+
+  const saveDeliver = patch => {
+    setState('正在保存…');
+    pubQueue = pubQueue.then(async () => {
+      const r = await fetch(withBase('/edit/cut/deliver'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+        body: JSON.stringify({ id, ...patch }),
+      });
+      if (!r.ok) throw new Error(String(r.status));
+      setState('已保存', 'saved');
+    }).catch(() => setState('没存上', 'err'));
+    return pubQueue;
+  };
+
+  // 1. 封面
+  const secCovers = el('section', 'p-sec');
+  const headCovers = el('div', 'p-head');
+  headCovers.append(el('h2', '', '封面'));
+  secCovers.append(headCovers);
+  if (covers.length) {
+    const grid = el('div', 'p-covers');
+    for (const c of covers) {
+      const fig = el('figure', 'p-cover');
+      const img = el('img');
+      const src = withBase(c.url);
+      img.src = src; img.alt = c.name || ''; img.loading = 'lazy'; img.decoding = 'async';
+      img.onerror = () => fig.remove();
+      const cap = el('figcaption', '', c.name || '');
+      cap.setAttribute('translate', 'no');
+      fig.append(img, cap);
+      fig.onclick = () => openCoverViewer(src, c.name || '');
+      grid.append(fig);
+    }
+    secCovers.append(grid);
+  } else {
+    secCovers.append(el('p', 'p-none', '还没有封面'));
+  }
+
+  // 2. 发布文案（标题、外语平台英文标题、其余配文、标签）
+  const secCopy = el('section', 'p-sec');
+  const headCopy = el('div', 'p-head');
+  headCopy.append(el('h2', '', '发布文案'));
+  secCopy.append(headCopy);
+
+  const titleRow = el('div', 'p-field');
+  const titleInput = el('input', 'p-input p-input-title');
+  titleInput.type = 'text'; titleInput.placeholder = '标题'; titleInput.setAttribute('aria-label', '标题');
+  titleInput.setAttribute('translate', 'no'); titleInput.value = title;
+  titleInput.addEventListener('change', () => {
+    const val = titleInput.value.replace(/\s+/g, ' ').trim();
+    titleInput.value = val;
+    if (val !== title) { title = val; void saveDeliver({ title }); }
+  });
+  titleInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); titleInput.blur(); } });
+  titleRow.append(titleInput, makeCopyBtn(() => titleInput.value.trim()));
+  secCopy.append(titleRow);
+
+  const enRow = el('div', 'p-field');
+  const enInput = el('input', 'p-input');
+  enInput.type = 'text'; enInput.placeholder = 'English title'; enInput.setAttribute('aria-label', '英文标题');
+  enInput.lang = 'en'; enInput.setAttribute('translate', 'no'); enInput.value = titleEn;
+  const syncEnVisible = () => { enRow.hidden = !foreignOn(plan.platforms) && !titleEn; };
+  syncEnVisible();
+  enInput.addEventListener('change', () => {
+    const val = enInput.value.replace(/\s+/g, ' ').trim();
+    enInput.value = val;
+    if (val !== titleEn) { titleEn = val; syncEnVisible(); void saveDeliver({ titleEn }); }
+  });
+  enInput.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); enInput.blur(); } });
+  enRow.append(enInput, makeCopyBtn(() => enInput.value.trim()));
+  secCopy.append(enRow);
+
+  for (const item of extraCopy) {
+    const block = el('div', 'p-block');
+    const h3 = el('h3', '', item.name || '');
+    h3.setAttribute('translate', 'no');
+    const bodyP = el('p', '', item.text || '');
+    bodyP.setAttribute('translate', 'no');
+    block.append(h3, bodyP, makeCopyBtn(item.text || ''));
+    secCopy.append(block);
+  }
+
+  const tagHead = el('div', 'p-head');
+  tagHead.style.marginTop = '12px';
+  tagHead.append(el('h2', '', '标签'), makeCopyBtn(() => tags.join(' '), '复制标签'));
+  secCopy.append(tagHead);
+
+  const tagRow = el('div', 'p-tags');
+  const drawTags = () => {
+    const add = el('button', 'p-tag-add', '+');
+    add.type = 'button'; add.title = '加标签'; add.setAttribute('aria-label', '加标签');
+    add.onclick = () => {
+      const box = el('input', 'p-tag-input');
+      box.type = 'text'; box.setAttribute('aria-label', '新标签');
+      let done = false;
+      const finish = keep => {
+        if (done) return;
+        done = true;
+        const val = box.value.replace(/^#/, '').replace(/\s+/g, ' ').trim();
+        if (keep && val && !tags.includes(val)) { tags.push(val); void saveDeliver({ tags }); }
+        drawTags();
+      };
+      box.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') { e.preventDefault(); finish(true); tagRow.querySelector('.p-tag-add')?.click(); }
+        if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      });
+      box.addEventListener('blur', () => finish(true));
+      add.replaceWith(box);
+      box.focus();
+    };
+    tagRow.replaceChildren(...tags.map(t => {
+      const chip = el('span', 'p-tag');
+      const txt = el('span', 'p-tag-text', t);
+      txt.setAttribute('translate', 'no');
+      const x = el('button', 'p-tag-x', '×');
+      x.type = 'button'; x.title = '删掉这个标签'; x.setAttribute('aria-label', '删掉这个标签');
+      x.onclick = () => { tags.splice(tags.indexOf(t), 1); void saveDeliver({ tags }); drawTags(); };
+      chip.append(txt, x);
+      return chip;
+    }), add);
+  };
+  drawTags();
+  secCopy.append(tagRow);
+
+  // 3. 排期与各平台发布状态
+  const secPlan = el('section', 'p-sec');
+  const headPlan = el('div', 'p-head');
+  headPlan.append(el('h2', '', '排期'));
+  secPlan.append(headPlan);
+
+  const atRow = el('div', 'p-at-row');
+  const when = el('input', 'p-at');
+  when.type = 'datetime-local'; when.setAttribute('aria-label', '定时');
+  when.value = localStamp(plan.at);
+  const clearAt = el('button', 'p-cp', '清空');
+  clearAt.type = 'button'; clearAt.hidden = !plan.at;
+  when.addEventListener('change', () => {
+    const t = when.value ? new Date(when.value) : null;
+    const nextAt = t && Number.isFinite(t.getTime()) ? t.toISOString() : '';
+    clearAt.hidden = !nextAt;
+    if (nextAt !== plan.at) { plan.at = nextAt; void saveDeliver({ plan }); }
+  });
+  clearAt.onclick = () => {
+    when.value = ''; clearAt.hidden = true;
+    if (plan.at) { plan.at = ''; void saveDeliver({ plan }); }
+  };
+  atRow.append(when, clearAt);
+
+  const picks = el('div', 'p-platforms');
+  picks.setAttribute('role', 'group'); picks.setAttribute('aria-label', '发到哪些平台');
+  for (const [p, name] of PLAN_NAMES) {
+    const b = el('button', 'p-plat', name);
+    b.type = 'button'; b.dataset.p = p;
+    b.setAttribute('aria-pressed', String(plan.platforms.includes(p)));
+    b.onclick = () => {
+      const on = !plan.platforms.includes(p);
+      plan.platforms = PLAN_NAMES.map(([x]) => x).filter(x => (x === p ? on : plan.platforms.includes(x)));
+      b.setAttribute('aria-pressed', String(on));
+      syncEnVisible();
+      void saveDeliver({ plan });
+    };
+    picks.append(b);
+  }
+  const statusBox = el('div', 'p-status');
+  statusBox.hidden = true;
+  secPlan.append(atRow, picks, statusBox);
+
+  publishPane.replaceChildren(stateRow, secCovers, secCopy, secPlan);
+  void loadPublishStatus(statusBox);
+}

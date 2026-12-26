@@ -4,8 +4,9 @@
 // 试用版的 CatBox 应用和测试用 CUPCAT_CONTROL_PORT（0 是让系统挑一个空端口）、CUPCAT_CONTROL_FILE 换一个端口和文件，免得撞上正式版。
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
+import { mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { renameRetrySync } from '../lib/portable.mjs';
 import { CONTROL_DIR, logError } from './paths.mjs';
 
 export function startControl(handle) {
@@ -28,10 +29,21 @@ export function startControl(handle) {
       send(out && out.error ? 400 : 200, out);
     });
   });
+  // collect 读多个平台可能超过 Node 默认 5 分钟 requestTimeout，禁掉服务端整请求超时
+  server.requestTimeout = 0;
   // 端口被占着（另一个自媒体开着）：这一次就没有 Agent 接口
   server.on('error', e => logError(`Agent 接口开不了（端口 ${port}）`, e));
   server.listen(port, '127.0.0.1', () => {
-    try { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, JSON.stringify({ port: server.address().port, token }), { mode: 0o600 }); chmodSync(file, 0o600); } catch (e) { logError(`写不了 Agent 接口的口令文件 ${file}`, e); }
+    const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(tmp, JSON.stringify({ port: server.address().port, token }), { mode: 0o600 });
+      chmodSync(tmp, 0o600);
+      renameRetrySync(tmp, file);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      logError(`写不了 Agent 接口的口令文件 ${file}`, e);
+    }
   });
   return server;
 }

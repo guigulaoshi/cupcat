@@ -189,21 +189,24 @@ test('收 Agent 时连它开的子进程一起收；上次留下的进程（记�
   const { writeFile } = await import('node:fs/promises');
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
   const { s } = await open('claude');
-  s.send('CHILD');
-  await until(() => s.phase === 'done', '开了子进程');
-  const pid = Number(lastAi(s).split(':')[1]);
-  assert.ok(alive(pid));
-  s.close();
+  let pid;
+  try {
+    s.send('CHILD');
+    await until(() => s.phase === 'done', '开了子进程');
+    pid = Number(lastAi(s).split(':')[1]);
+    assert.ok(alive(pid));
+  } finally { s.close(); }
   await until(() => !alive(pid), '子进程跟着收了');
   // 上次留下的：一个还活着的 sleep 记在本子上；另一个编号的命令对不上，不动
   const left = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
   const other = spawn('sleep', ['60'], { detached: true, stdio: 'ignore' });
-  const book = path.join(await dir(), 'agent-pids.json');
-  await writeFile(book, JSON.stringify({ [left.pid]: { cmd: 'sleep' }, [other.pid]: { cmd: 'codex' } }));
-  assert.equal(reapStale(book), 1);
-  await until(() => !alive(left.pid), '收掉了');
-  assert.ok(alive(other.pid), '对不上的不动');
-  process.kill(other.pid, 'SIGKILL');
+  try {
+    const book = path.join(await dir(), 'agent-pids.json');
+    await writeFile(book, JSON.stringify({ [left.pid]: { cmd: 'sleep' }, [other.pid]: { cmd: 'codex' } }));
+    assert.equal(reapStale(book), 1);
+    await until(() => !alive(left.pid), '收掉了');
+    assert.ok(alive(other.pid), '对不上的不动');
+  } finally { for (const c of [left, other]) c.kill('SIGKILL'); }
 });
 
 test('命令行比测过的旧：开对话时说一句该升级了（每个 Agent 只查一次）；新的不说', async () => {

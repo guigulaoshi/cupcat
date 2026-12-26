@@ -122,7 +122,9 @@ test('变速 20 倍（浏览器放不了）的片段：照样放得过去、放�
   await page.key('Space');
   await until('vibecut.playhead >= 20');
   await page.key('Space');
+  assert.equal(await page.run('vibecut.rate'), 0, '停住了');
   await page.key('Space');
+  assert.ok(await page.run('vibecut.rate') > 0, '又放起来了');
   await until('vibecut.playhead >= 40');
   await page.key('Space');
 });

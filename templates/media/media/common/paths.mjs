@@ -73,6 +73,13 @@ export const secretsFor = (...rels) => { for (const r of rels) secret(r); return
 
 // 项目名就是 videos/ 下的目录名：不能空、不能带斜杠冒号、不能点开头（挡住 .. 和隐藏目录）
 export const nameOk = name => typeof name === 'string' && name.length > 0 && name.length <= 120 && !/[\/\\:\x00-\x1f]/.test(name) && !name.startsWith('.') && name === name.trim();
+// 收进来的文件名太长就截短主名，扩展名留着（后面靠它认是什么文件）
+export function shortName(name, max = 120) {
+  const ext = path.extname(name).length <= 16 ? path.extname(name) : '';
+  if (name.length <= max) return name;
+  // 末尾正好切在一个双码元的字（表情这类）中间，剩下的半个去掉
+  return `${name.slice(0, max - ext.length).replace(/[\ud800-\udbff]$/, '').trimEnd()}${ext}`;
+}
 // 本地项目以 videos/ 下的相对路径为编号，路径分隔符固定用 /。
 export const projectKeyOk = key => typeof key === 'string' && key.split('/').length <= 4 && key.split('/').every(nameOk);
 export const projectKeyFromDir = (videos, dir) => {

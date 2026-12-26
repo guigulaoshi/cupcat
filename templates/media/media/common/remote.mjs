@@ -5,12 +5,12 @@
 // extra：别的部分登记的一类文件（直播的人偶图这种按名字认的），由入口那边交进来，不在这里抄一份。
 export const REMOTE = {
   tablet: {
-    get: ['/', '/panel.js', '/panel.css', '/lang-en.js', '/lang.js', '/gift.js', '/gift.css', '/api/events'],
+    get: ['/', '/panel.js', '/panel.css', '/loading.css', '/loading.svg', '/lang-en.js', '/lang.js', '/gift.js', '/gift.css', '/api/events'],
     post: ['/api/control'],
   },
   phone: {
-    get: [/^\/m\/edit$/, /^\/m-edit\.(js|css)$/, /^\/settings\.(js|css)$/, /^\/icon\.svg$/, /^\/m-edit\.webmanifest$/, /^\/api\/edit\/(sessions|thumb|files|chat)$/, /^\/api\/accounts\/(cover|stats)$/, /^\/api\/calendar$/, /^\/api\/agents$/, /^\/edit\/cut\//, /^\/api\/phone\/term$/, /^\/term\/(term|term\.js|term\.css|vendor\/xterm\.(js|css)|api\/out|chat|chat\.js|chat\.css|api\/agent\/stream)$/],
-    post: [/^\/api\/edit\/(sessions|revive|upload|say|key|restart)$/, /^\/edit\/cut\/api\/(save|pin)$/, /^\/edit\/cut\/(script|shoot)$/, /^\/api\/agents$/, /^\/term\/api\/(open|in|resize|close|file|mode|agent\/(send|answer|stop))$/],
+    get: [/^\/m\/edit$/, /^\/m-edit\.(js|css)$/, /^\/settings\.(js|css)$/, /^\/lang(-en)?\.js$/, /^\/loading\.(css|svg)$/, /^\/icon\.svg$/, /^\/m-edit\.webmanifest$/, /^\/api\/edit\/(sessions|thumb|files|chat)$/, /^\/api\/accounts\/(cover|stats)$/, /^\/api\/calendar$/, /^\/api\/agents$/, /^\/edit\/cut\//, /^\/api\/phone\/term$/, /^\/term\/(term|term\.js|term\.css|vendor\/xterm\.(js|css)|api\/out|chat|chat\.js|chat\.css|lang\.js|lang-en\.js|loading\.svg|api\/agent\/stream)$/],
+    post: [/^\/api\/edit\/(sessions|revive|upload|say|key|restart)$/, /^\/edit\/cut\/api\/(save|pin)$/, /^\/edit\/cut\/(script|shoot|deliver|export|assets)$/, /^\/api\/agents$/, /^\/term\/api\/(open|in|resize|close|file|mode|agent\/(send|answer|stop))$/],
   },
 };
 

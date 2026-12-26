@@ -267,6 +267,8 @@ window.addEventListener('message', e => {
   if (e.source !== window.parent) return;
   if (embedParent && e.origin !== embedParent && e.origin !== location.origin) return;
   if (e.data?.catbox === 'tone') applyRecorderTone(e.data.tone);
+  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
+  if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
   if (e.data?.catbox === 'lang' && (e.data.lang === 'en' || e.data.lang === 'zh')) {
     lang = e.data.lang;
     store(LANG_KEY, lang);
@@ -536,7 +538,10 @@ function framedStream() {
   const out = c.captureStream(30); for (const tr of media.getAudioTracks()) out.addTrack(tr);
   return { stream: out, stop: () => { on = false; out.getVideoTracks().forEach(tr => tr.stop()); } };
 }
-function release() {
+// 告诉外壳正在录：切走时别停画（竖版录像靠页面合成画面）
+const working = on => { try { if (window.top !== window) window.top.postMessage({ catbox: 'working', on }, '*'); } catch { /* 不在外壳里 */ } };
+function release({ keepWorking = false } = {}) {
+  if (!keepWorking) working(false);
   clearInterval(timer); document.body.classList.remove('recording'); lockPrompt(false);
   tall?.stop(); tall = null; stream = null;
 }
@@ -613,7 +618,7 @@ function saveScript(keepalive = false) {
 }
 $('prompt-text').addEventListener('input', () => { scriptEdits++; fitPrompt(); clearTimeout(scriptTimer); scriptTimer = setTimeout(saveScript, 600); });
 // 页面要关了：不排队，直接发（带 keepalive，浏览器只许 64KB 以内；更长的靠停手就存和关窗口前的存）
-window.addEventListener('pagehide', () => { const text = $('prompt-text').value; if (scriptReady && !clash && scriptDirty() && new Blob([text]).size < 60000) void sendScript(text, true).catch(() => {}); });
+window.addEventListener('pagehide', () => { working(false); const text = $('prompt-text').value; if (scriptReady && !clash && scriptDirty() && new Blob([text]).size < 60000) void sendScript(text, true).catch(() => {}); });
 // 回 false＝稿子没存上，自媒体就不关这个标签（红字留在上面）
 window.cupcatSleep = () => { closeMedia(); return saveScript().then(() => { closeMedia(); return !scriptDirty(); }); };
 window.cupcatWake = () => { void openMedia(); if (!activeSession && !pendingFinish && document.activeElement !== $('prompt-text')) loadScript(); };
@@ -801,14 +806,36 @@ $('start').onclick = async () => {
       }
       writes.then(() => pump(id)).catch(e => { setStorage('storageCached'); error(t('errChunkSave', e.message)); });
     };
-    recorder.onstop = async () => { if (activeAt) { elapsed += performance.now() - activeAt; activeAt = 0; } clock(); release(); $('pause').disabled = true; $('stop').disabled = true; pendingFinish = true; await finish(); paint(); if (document.hidden) closeMedia(); };
-    recorder.onerror = () => { error(t('errRecInterrupted')); };
-    media.getAudioTracks()[0].onended = () => { if (recorder.state !== 'inactive') recorder.stop(); };
-    if (video) media.getVideoTracks()[0].onended = () => { if (recorder.state !== 'inactive') error(t('errCamLost')); };
+    let stopped = false;
+    const handleStop = async () => {
+      if (stopped) return;
+      stopped = true;
+      if (activeAt) { elapsed += performance.now() - activeAt; activeAt = 0; }
+      clock();
+      release({ keepWorking: true });
+      $('pause').disabled = true; $('stop').disabled = true; pendingFinish = true;
+      try {
+        await finish();
+      } finally {
+        working(false);
+        paint();
+        if (document.hidden) closeMedia();
+      }
+    };
+    recorder.onstop = handleStop;
+    recorder.onerror = () => {
+      error(t('errRecInterrupted'));
+      if (recorder?.state === 'inactive') void handleStop();
+      else setTimeout(() => { if (!stopped && (!recorder || recorder.state === 'inactive')) void handleStop(); }, 500);
+    };
+    const audioTrack = media.getAudioTracks()[0];
+    if (audioTrack) audioTrack.onended = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+    const videoTrack = video ? media.getVideoTracks()[0] : null;
+    if (videoTrack) videoTrack.onended = () => { if (recorder && recorder.state !== 'inactive') error(t('errCamLost')); };
     recorder.start(1000); activeAt = performance.now();
     timer = setInterval(() => { clock(); if (activeSession) pump(activeSession.id).catch(() => {}); }, 500);
     paint(); lockPrompt(true);
-    setStatus(video ? 'statusRecVideo' : 'statusRecAudio'); setStorage(''); $('pause').textContent = t('pause'); $('pause').disabled = false; $('stop').disabled = false; document.body.classList.add('recording');
+    setStatus(video ? 'statusRecVideo' : 'statusRecAudio'); setStorage(''); $('pause').textContent = t('pause'); $('pause').disabled = false; $('stop').disabled = false; document.body.classList.add('recording'); working(true);
   } catch (e) {
     release(); setStatus('statusNotStarted'); error(e.message);
     if (activeSession) { await api('/api/sessions/' + activeSession.id, { method: 'DELETE' }).catch(() => {}); activeSession = null; }
@@ -816,10 +843,11 @@ $('start').onclick = async () => {
   }
 };
 $('pause').onclick = () => {
-  if (recorder.state === 'recording') { recorder.pause(); elapsed += performance.now() - activeAt; activeAt = 0; $('pause').textContent = t('resume'); setStatus('statusPaused'); document.body.classList.remove('recording'); }
-  else if (recorder.state === 'paused') { recorder.resume(); activeAt = performance.now(); $('pause').textContent = t('pause'); setStatus(recorder.stream.getVideoTracks().length ? 'statusRecVideo' : 'statusRecAudio'); document.body.classList.add('recording'); } clock();
+  if (!recorder || recorder.state === 'inactive') return;
+  if (recorder.state === 'recording') { recorder.pause(); elapsed += performance.now() - activeAt; activeAt = 0; $('pause').textContent = t('resume'); setStatus('statusPaused'); document.body.classList.remove('recording'); working(false); }
+  else if (recorder.state === 'paused') { recorder.resume(); activeAt = performance.now(); $('pause').textContent = t('pause'); setStatus(recorder.stream.getVideoTracks().length ? 'statusRecVideo' : 'statusRecAudio'); document.body.classList.add('recording'); working(true); } clock();
 };
-$('stop').onclick = () => { $('stop').disabled = true; $('pause').disabled = true; recorder.stop(); };
+$('stop').onclick = () => { if (!recorder || recorder.state === 'inactive') return; $('stop').disabled = true; $('pause').disabled = true; recorder.stop(); };
 $('retry').onclick = finish;
 window.addEventListener('beforeunload', event => { if (activeSession || pendingFinish) { event.preventDefault(); event.returnValue = ''; } });
 applyLangText();

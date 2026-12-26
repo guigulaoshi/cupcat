@@ -163,3 +163,16 @@ test('Agent 设置页安全：远端来源不能改命令、不能调 /try 或 /
   assert.equal((await callRemote('/api/agents/try', { kind: 'chat', prompt: 'hi' })).status, 403);
   assert.equal((await callRemote('/api/agents/test', { id: 'claude' })).status, 403);
 });
+
+test('同时存两样设置，都留着', async () => {
+  const store = memorySetting(), agents = createAgents({ store, models: async () => ({}) });
+  await Promise.all([agents.save({ current: 'codex' }), agents.save({ tune: { claude: { model: 'opus', effort: 'high' } } })]);
+  assert.equal(store.value.current, 'codex');
+  assert.equal(store.value.tune.claude.model, 'opus');
+});
+
+test('命令行吐一大段中文（分好多块来），读到的每个字都完整', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'agent-split-')), file = path.join(dir, 'long.mjs');
+  await writeFile(file, `process.stdout.write('好'.repeat(200000));`);
+  assert.equal((await runAgentCommand(`${process.execPath} ${file}`, '')).replaceAll('好', ''), '');
+});

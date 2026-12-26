@@ -6,16 +6,16 @@ import { mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createAgents } from '../platform/agent/agents.mjs';
+import { memorySetting } from '../common/settings.mjs';
 import { createEditProjects } from '../edit/edit-projects.mjs';
 
 process.env.CUPCAT_FIND_MODELS = 'off';
-const memory = () => { let v = null; return { read: async d => v ?? d, write: async x => { v = structuredClone(x); } }; };
 
 test('两段对话各用各的 Agent：开终端照这一段选的（全自动开关照带），没选的跟默认；交接收尾、换默认都不冲掉', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sess-agent-')));
   const repo = path.join(root, 'repo');
   for (const n of ['甲', '乙']) { await mkdir(path.join(repo, 'videos', n, 'sources'), { recursive: true }); await writeFile(path.join(repo, 'videos', n, 'sources', 'a.mp4'), 'x'); }
-  const agents = createAgents({ store: memory() });
+  const agents = createAgents({ store: memorySetting() });
   await agents.save({ current: 'codex' });
   const edit = createEditProjects({ mainRoot: repo, cacheDir: path.join(root, 'cache'), ownFile: path.join(root, 'own.json'), desktopDir: path.join(root, 'none'), transcriptRoot: path.join(root, 'none'), agentShell: (want, own) => agents.shell(want, own) });
   await edit.create('甲'); await edit.create('乙');
@@ -49,9 +49,9 @@ test('对话里 Claude 新开了一段（原来那段没了）：记下它的编
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'sess-native-')));
   const repo = path.join(root, 'repo');
   await mkdir(path.join(repo, 'videos', '甲', 'sources'), { recursive: true }); await writeFile(path.join(repo, 'videos', '甲', 'sources', 'a.mp4'), 'x');
-  const agents = createAgents({ store: memory() });
+  const agents = createAgents({ store: memorySetting() });
   await agents.save({ current: 'claude' });
-  const edit = createEditProjects({ mainRoot: repo, cacheDir: path.join(root, 'cache'), ownFile: path.join(root, 'own.json'), desktopDir: path.join(root, 'none'), transcriptRoot: path.join(root, 'none'), agentShell: (want, own) => agents.shell(want, own), revivedStore: memory() });
+  const edit = createEditProjects({ mainRoot: repo, cacheDir: path.join(root, 'cache'), ownFile: path.join(root, 'own.json'), desktopDir: path.join(root, 'none'), transcriptRoot: path.join(root, 'none'), agentShell: (want, own) => agents.shell(want, own), revivedStore: memorySetting() });
   await edit.create('甲');
   await edit.setTune('p:甲', 'claude', { model: 'opus', effort: 'high' });
   assert.equal(await edit.setNative('p:甲', 'codex', 'th-12345678'), false);

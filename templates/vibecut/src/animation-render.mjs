@@ -41,7 +41,7 @@ export async function renderAnimation({projectDir,clip,start,duration,fps,width,
   if(!ready)throw Error('动画源未提供逐帧重编排接口');
   await mkdir(resolve(output,'..'),{recursive:true});
   ff=spawn(process.env.AICUT_FFMPEG||'ffmpeg',['-v','error','-y','-framerate',String(fps),'-f','image2pipe','-c:v','png','-i','-','-frames:v',String(frames),'-an','-c:v','libvpx-vp9','-pix_fmt','yuva420p','-b:v','0','-crf','25','-deadline','good','-cpu-used','5','-row-mt','1','-auto-alt-ref','0',output],{stdio:['pipe','ignore','pipe']});
-  ff.stderr.on('data',b=>stderr=(stderr+b).slice(-1500));ff.stdin.on('error',()=>{});
+  ff.stderr.setEncoding('utf8');ff.stderr.on('data',b=>stderr=(stderr+b).slice(-1500));ff.stdin.on('error',()=>{});
   const done=once(ff,'close');done.catch(()=>{});
   for(let frame=0;frame<frames;frame++){
    if(signal?.aborted)throw Error('已取消');

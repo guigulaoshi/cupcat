@@ -20,7 +20,7 @@ test('cli run 不带插件编号：说要给插件编号，不去锁工程', asy
     assert.match(r.stderr, /要给插件编号/);
     assert.equal(r.status, 1);
     assert.deepEqual((await readdir(dir)).filter(f => f !== '示例.otio'), [], '没留下锁文件');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('下模型下到一半断了：写了一半的文件关掉、删掉', { skip: process.platform === 'win32' && '数打开的文件只在 mac / Linux 上看' }, async () => {
@@ -34,7 +34,7 @@ test('下模型下到一半断了：写了一半的文件关掉、删掉', { ski
     for (let i = 0; i < 5; i++) await assert.rejects(ensureModel('demo', { list, get: async () => ({ ok: true, body }) }), /网断了/);
     assert.ok(fds() <= before, `打开的文件没关：之前 ${before}，之后 ${fds()}`);
     assert.deepEqual(await readdir(dir), [], '.part 删掉了');
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('VIBECUT_CHROME 指到不能跑的文件：openPage 报一句起不来，进程不崩', async () => {
@@ -46,7 +46,7 @@ test('VIBECUT_CHROME 指到不能跑的文件：openPage 报一句起不来，�
     const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30000, env: { ...process.env, VIBECUT_CHROME: fake } });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^REJECTED .*起不来/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
 test('cli do - 从标准输入读一批操作：照做并存进工程', async () => {
@@ -59,5 +59,5 @@ test('cli do - 从标准输入读一批操作：照做并存进工程', async ()
     const r = spawnSync(process.execPath, [cli, 'do', file, '-'], { input: JSON.stringify(ops), encoding: 'utf8', timeout: 30000 });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /"results"/);
-  } finally { await rm(dir, { recursive: true, force: true }); }
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

@@ -7,7 +7,7 @@ import { checkDeps, missingHint } from '../compat/deps.mjs';
 import { IS_WIN } from '../engine/tools/portable.mjs';
 
 const made = [];
-after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 // 假的命令：Windows 上找命令按 PATHEXT 认扩展名，真的 ffmpeg 也叫 ffmpeg.exe
 const exe = n => (IS_WIN ? `${n}.exe` : n);
 const binDir = names => { const d = mkdtempSync(path.join(tmpdir(), 'deps-')); made.push(d); for (const n of names) { writeFileSync(path.join(d, exe(n)), '#!/bin/sh\n'); chmodSync(path.join(d, exe(n)), 0o755); } return d; };

@@ -49,3 +49,23 @@ test('录屏素材传 Drive：按 MD5 和大小核验，同名一致跳过重传
   assert.equal(r2.already, true);
   assert.equal(uploads, 1);
 });
+
+test('传 Drive 同名不同内容：新建一份带短哈希的，不动旧的；刚传的立刻算已有，重跑按内容认', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-bk-clash-')), md5 = x => createHash('md5').update(x).digest('hex');
+  const file = async (name, text) => { const f = path.join(dir, name); await writeFile(f, text); return f; };
+  const a = await file('a.mov', '甲'), b = await file('b.mov', '乙乙'), sent = [];
+  const drive = { upload: async (f, parent, name, opts) => { assert.ok(!opts?.existing, '不许覆盖'); const text = f === a ? '甲' : '乙乙'; sent.push(name); return { id: `n${sent.length}`, md5: md5(text), size: Buffer.byteLength(text) }; } };
+  const existing = [{ id: 'old', name: 'x.mov', md5Checksum: md5('旧'), size: '3' }], send = f => toDrive({ drive, file: f, folder: ['视频'], name: 'x.mov', parentId: 'p', existing });
+  const one = await send(a), two = await send(b);
+  assert.deepEqual([one.name, two.name], [`x-${md5('甲').slice(0, 8)}.mov`, `x-${md5('乙乙').slice(0, 8)}.mov`]);
+  assert.deepEqual(existing[0], { id: 'old', name: 'x.mov', md5Checksum: md5('旧'), size: '3' });
+  assert.equal(existing.length, 3);
+  assert.deepEqual([(await send(a)).id, (await send(b)).id], [one.id, two.id]);
+  assert.equal(sent.length, 2);
+  // Drive 允许重名：几个同名的里有一个内容一致就用它
+  existing.unshift({ id: 'other', name: one.name, md5Checksum: 'x', size: '1' });
+  assert.equal((await send(a)).id, one.id);
+  // MD5 一样大小不一样的不算
+  const odd = await toDrive({ drive, file: a, folder: ['视频'], name: 'y.mov', parentId: 'p', existing: [{ id: 'bad', name: 'y.mov', md5Checksum: md5('甲'), size: '99' }] });
+  assert.equal(odd.already, false);
+});

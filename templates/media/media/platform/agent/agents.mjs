@@ -63,6 +63,7 @@ export async function findModels({ codexCache = path.join(homedir(), '.codex', '
     const settle = v => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
     const child = spawn(agy, ['models'], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: `${process.env.PATH || ''}:/opt/homebrew/bin:/usr/local/bin` } });
     const timer = setTimeout(() => { child.kill(); settle(''); }, 8000);
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', d => { got += d; });
     child.on('error', () => settle(''));
     child.on('exit', code => { if (code !== 0) settle(''); else setTimeout(() => settle(got), 300); });
@@ -142,6 +143,7 @@ export function runAgentCommand(command, prompt, { timeoutMs = 360e3, cwd = tmpd
     let out = '', err = '', settled = false;
     const finish = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); fn(value); };
     const timer = setTimeout(() => { job.kill(); finish(reject, new Error(`${Math.round(timeoutMs / 60e3)} 分钟没答`)); }, timeoutMs);
+    job.stdout.setEncoding('utf8'); job.stderr.setEncoding('utf8');
     job.stdout.on('data', d => { if (out.length < MAX_OUTPUT) out += d; });
     job.stderr.on('data', d => { err = (err + d).slice(-2000); });
     job.on('error', e => finish(reject, new Error(e.code === 'ENOENT' ? `找不到命令 ${argv[0]}` : e.message)));
@@ -177,6 +179,8 @@ export const IMAGE_MODELS = {
 };
 // 模型清单查齐了留 10 分钟；有一家没查到的，一分钟后再查
 const MODELS_MS = 600000, MODELS_RETRY_MS = 60000;
+// 这份改动动不动命令（命令在这台电脑上跑，只收本机来的改动）
+export const changesCommand = value => ['overrides', 'imageOverrides', 'custom'].some(k => value?.[k] !== undefined);
 // workDir：一次性的活在哪个目录跑（用的一方给，默认临时目录）
 export function createAgents({ store, workDir = tmpdir(), runner = (command, prompt, opts = {}) => runAgentCommand(command, prompt, { cwd: workDir, ...opts }), tryDir = path.join(tmpdir(), 'cupcat-agent-tries'), models = process.env.CUPCAT_FIND_MODELS === 'off' ? async () => ({}) : findModels } = {}) {
   // 正在查的那一次大家共用，不各查各的
@@ -189,7 +193,8 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
     const found = await finding;
     return Object.fromEntries(Object.entries(TUNES).map(([id, t]) => [id, t.models || !found[id] ? t : { ...t, models: found[id] }]));
   };
-  const read = async () => (await store.read(null)) || { current: 'claude', overrides: {}, custom: [] };
+  const blank = () => ({ current: 'claude', overrides: {}, custom: [] });
+  const read = async () => (await store.read(null)) || blank();
   const listOf = cfg => [...BUILTIN_AGENTS.map(a => ({ ...a, builtin: true, defaultCommand: withTune(a.command, a.id, cfg.tune?.[a.id]), command: withTune(cfg.overrides?.[a.id] || a.command, a.id, cfg.tune?.[a.id]) })), ...(cfg.custom || []).map(a => ({ ...a, builtin: false }))];
   const current = async () => { const cfg = await read(), list = listOf(cfg); return list.find(a => a.id === cfg.current) || list[0]; };
   const ask = async prompt => runner((await current()).command, prompt);
@@ -234,7 +239,7 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
     return cfg;
   }
   // 存设置：回设置页用的样子
-  async function save(value) { const cfg = merge(await read(), value || {}); await store.write(cfg); return await view(cfg); }
+  async function save(value) { return await view(await store.update(cfg => merge(cfg || blank(), value || {}), null)); }
   // 照这些改动存了以后，剪辑页终端会用的 Agent 和命令（不存）
   async function preview(value) { const cfg = merge(structuredClone(await read()), value || {}), list = listOf(cfg), a = list.find(x => x.id === cfg.current) || list[0]; return shellOf(a, cfg.tune?.[a.id]); }
 
@@ -244,9 +249,7 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
     if (url.pathname === '/api/agents' && req.method === 'GET') { return reply(200, await view(await read(), url.searchParams.get('chat') || '')); }
     if (url.pathname === '/api/agents' && req.method === 'POST') {
       const value = (await body()) || {};
-      if (isRemote && (value.overrides !== undefined || value.imageOverrides !== undefined || value.custom !== undefined)) {
-        return reply(403, { error: '只能在这台电脑上改命令' });
-      }
+      if (isRemote && changesCommand(value)) return reply(403, { error: '只能在这台电脑上改命令' });
       return reply(200, await save(value));
     }
     // 设置页改了还没保存：照这些改动算出来给它看，不存

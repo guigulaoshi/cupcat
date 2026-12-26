@@ -10,15 +10,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { allItems } from '../../../vibecut/engine/core/model.mjs';
-import { revOf } from '../../../vibecut/engine/store.mjs';
-import { finalPath, readFinal, whole } from '../../../vibecut/engine/tools/deliver.mjs';
+import { lockState, revOf } from '../../../vibecut/engine/store.mjs';
+import { finalPath, preflightAudio, readFinal, whole } from '../../../vibecut/engine/tools/deliver.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const CUT_CLI = path.resolve(here, '..', '..', '..', 'vibecut', 'engine', 'tools', 'cli.mjs');
 const IMAGES = /\.(png|jpe?g|webp|gif|bmp|heic)$/i;
 const localPath = url => (url?.startsWith('file:') ? fileURLToPath(url) : url?.startsWith('/') || /^[A-Za-z]:[\\/]/.test(url || '') ? url : null);
 
-export function createCutTools({ dirFor, versions, node = process.execPath, cli = CUT_CLI, addMedia = null, log = () => {} }) {
+export function createCutTools({ dirFor, versions, node = process.execPath, cli = CUT_CLI, addMedia = null, preflight = preflightAudio, sendToChat = null, chatBusy = async () => false, maxAutoFix = 2, fixPollMs = 3000, fixSettleMs = 30000, fixTimeoutMs = 10 * 60 * 1000, log = () => {} }) {
   const pick = (vs, variant) => vs.find(x => x.id === variant) || vs.find(x => x.id === '') || vs[0];
   const fileUrl = (id, rel) => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split(/[\\/]/).map(encodeURIComponent).join('/')}`;
 
@@ -49,7 +49,7 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
 
   // 手机传进 sources/ 的几个文件加进每一版的素材表
   async function add(id, names) {
-    const where = await dirFor(id), vs = await versions(id);
+    const where = await dirFor(id, { exact: true }), vs = await versions(id, { exact: true });
     if (!where || !vs.length) return null;
     const dir = path.join(where.dir, 'sources'), files = [];
     for (const n of names) {
@@ -63,16 +63,92 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     return { added: files.length };
   }
 
-  // 导出：一版一个任务（工程文件 → { status, progress, error }）
+  // 导出：一版一个任务（工程文件 → { status, progress, why, detail, attempt, maxAttempts, exhausted }）
   const jobs = new Map();
+  // 防死循环：记录同一工程文件自动派给 Agent 调响度的次数
+  const fixAttempts = new Map();
+  // 正在等 Agent 改完工程的轮询定时器（服务关闭时统一清理）
+  const fixTimers = new Map();
+  let closed = false;
+  // 音频预检缓存：按工程文件与 deliverables.json 的修改时间+大小缓存，同一版本只测一次
+  const audioChecks = new Map();
+
+  function clearFixTimer(file) {
+    const t = fixTimers.get(file);
+    if (t) { clearTimeout(t); fixTimers.delete(file); }
+  }
+
   // 成片放哪照剪辑命令行的交付规则（deliver.mjs 的 finalPath），两边一样
-  async function target(id, variant) {
-    const vs = await versions(id), v = pick(vs, variant), where = await dirFor(id);
+  async function target(id, variant, opts) {
+    const vs = await versions(id, opts), v = pick(vs, variant), where = await dirFor(id, opts);
     if (!v || !where) return null;
     const out = await finalPath(v.file).catch(() => null);
     if (!out) return null;
-    return { v, out, rel: path.relative(path.dirname(path.dirname(v.file)), out).split(path.sep).join('/') };
+    return { v, where, out, rel: path.relative(path.dirname(path.dirname(v.file)), out).split(path.sep).join('/') };
   }
+
+  // 响度看的两份文件（工程、交付清单）现在是哪一版：哪份动了都会变；工程读不到回空
+  async function audioKey(file) {
+    const at = f => stat(f).then(s => `${s.mtimeMs}:${s.size}`, () => '');
+    const [doc, list] = await Promise.all([at(file), at(path.join(path.dirname(file), 'deliverables.json'))]);
+    return doc && `${doc}|${list || 'none'}`;
+  }
+
+  async function audioCheck(id, variant = '') {
+    const t = await target(id, variant);
+    if (!t) return { status: 'none' };
+    const cacheKey = await audioKey(t.v.file);
+    if (!cacheKey) return { status: 'none' };
+    const cached = audioChecks.get(t.v.file);
+    if (cached?.key === cacheKey) return cached.result;
+    try {
+      const r = await preflight(t.v.file);
+      const result = {
+        status: r.ok ? 'ok' : 'warn',
+        ok: !!r.ok,
+        silent: !!r.silent,
+        why: r.why || '',
+        detail: shownDetail(r),
+        lufs: Number.isFinite(r.lufs) ? Math.round(r.lufs * 10) / 10 : null,
+        tp: Number.isFinite(r.tp) ? Math.round(r.tp * 10) / 10 : null,
+        target: r.target || null,
+      };
+      audioChecks.set(t.v.file, { key: cacheKey, result });
+      return result;
+    } catch {
+      return { status: 'none' };
+    }
+  }
+
+  // 给页面看的只有量出来的数（界面有对应的英文句式）；命令行的原话只写进给 Agent 的话
+  const shownDetail = pre => (pre?.why === 'loud' ? pre.detail || '' : '');
+
+  function buildFixPrompt(t, why, detail, pre, attempt) {
+    const measured = pre && Number.isFinite(pre.lufs)
+      ? `实测整片混音：${pre.lufs.toFixed(1)} LUFS，真峰值 ${Number.isFinite(pre.tp) ? pre.tp.toFixed(1) : '?'} dBTP`
+      : '';
+    const goal = pre?.target
+      ? `目标：${pre.target.lufs}±${pre.target.tolerance} LUFS，真峰值上限 ${pre.target.tp} dBTP（来源：${pre.target.from}）`
+      : '目标：按剪辑规范做好响度并留出真峰值余量（默认约 -14 LUFS、真峰值 ≤ -1 dBTP）';
+    const cause = why === 'loudness'
+      ? '当前工程尚未设置响度目标或仍使用未记录目标的旧响度做法。'
+      : '当前工程整片混音响度或真峰值未达标（叠完音效/配乐后真峰值易超限）。';
+    return [
+      `剪辑页导出高清版时音频响度未达标，自动派给你调整（第 ${attempt}/${maxAutoFix} 次）：`,
+      `- 工程文件：${t.v.file}`,
+      `- 原因：${cause}${detail ? `（${detail}）` : ''}`,
+      ...(measured ? [`- ${measured}`] : []),
+      `- ${goal}`,
+      `请直接调整工程里的响度/混音电平或真峰值余量（改完用 \`node "${cli}" check-audio "${t.v.file}"\` 复测，达标为止）。工程保存且达标后，剪辑页会自动重新触发高清版导出，无需用户手动转述。`,
+    ].join('\n');
+  }
+
+  function parseDetail(said) {
+    const lufs = /响度（([^）]+)）/.exec(said)?.[1];
+    const tp = /真峰值（([^）]+)）/.exec(said)?.[1];
+    return [lufs ? `响度 ${lufs}` : '', tp ? `真峰值 ${tp}` : ''].filter(Boolean).join('；');
+  }
+
   // 成片里记的工程版本：按文件的修改时间和大小缓存（状态问得勤，不每次起 ffprobe）
   const finals = new Map();
   async function finalOf(file, info) {
@@ -85,45 +161,160 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
   // 正在导的在项目的缓存目录里留个记号，导完拿掉；服务停了再起来，看记号还在就知道上次导到一半断了
   const markOf = t => path.join(path.dirname(t.v.file), '.cache', `导出-${path.basename(t.v.file, '.otio')}.json`);
   const parse = text => { try { return fromOtio(JSON.parse(text)); } catch { return null; } };
+
+  async function tryAutoFix(id, variant, t, job, why, said) {
+    const file = t.v.file;
+    const tries = fixAttempts.get(file) || 0;
+    let pre = null;
+    try { pre = await preflight(file); } catch { /* 下面回退到 stderr 解析 */ }
+    const detail = shownDetail(pre), told = pre?.detail || parseDetail(said);
+    if (!sendToChat) {
+      job.status = 'failed'; job.why = why;
+      if (detail) job.detail = detail;
+      return;
+    }
+    if (tries >= maxAutoFix) {
+      job.status = 'failed'; job.why = why; job.exhausted = true; job.attempt = tries; job.maxAttempts = maxAutoFix;
+      if (detail) job.detail = detail;
+      log(`剪辑：导出 ${t.rel} 自动调整已达上限（${tries}/${maxAutoFix}），停止自动重试`);
+      return;
+    }
+    const before = await audioKey(file);
+    const attempt = tries + 1;
+    const prompt = buildFixPrompt(t, why, told, pre, attempt);
+    let sent = false;
+    try {
+      sent = !!(await sendToChat({ id, dir: t.where.dir, file, variant, why, detail, attempt, maxAttempts: maxAutoFix, text: prompt }));
+    } catch (e) {
+      log(`剪辑：自动通知 Agent 调响度失败：${e.message}`);
+    }
+    // 再派时那段对话正好在忙：接着等，下一轮再派；头一次就派不出去才算没成
+    if (!sent) {
+      if (job.status === 'fixing') return false;
+      job.status = 'failed'; job.why = why;
+      if (detail) job.detail = detail;
+      return false;
+    }
+    fixAttempts.set(file, attempt);
+    job.status = 'fixing';
+    job.why = why;
+    job.detail = detail;
+    job.attempt = attempt;
+    job.maxAttempts = maxAutoFix;
+    job.startedAt = Date.now();
+    log(`剪辑：导出 ${t.rel} 响度未达标，已自动交给 Agent 调整（第 ${attempt}/${maxAutoFix} 次）`);
+    waitForFix(id, variant, t, job, why, before);
+    return true;
+  }
+
+  // 等 Agent 改完：工程或交付清单动了、锁也松了就先量一遍，达标才重导（Agent 常分几步存）；
+  // 没达标接着等，那段对话停下来、文件也有 fixSettleMs 没再动，才算这次没改成，再派一次
+  function waitForFix(id, variant, t, job, why, before) {
+    const file = t.v.file;
+    let seen = before, changedAt = 0;
+    clearFixTimer(file);
+    const again = () => { const timer = setTimeout(() => void look().catch(e => { log(`剪辑：看 ${t.rel} 调好没有时出错：${e.message}`); if (mine()) again(); }), fixPollMs); timer.unref?.(); fixTimers.set(file, timer); };
+    const mine = () => !closed && jobs.get(file) === job && job.status === 'fixing';
+    const look = async () => {
+      if (!mine()) return;
+      if (Date.now() - job.startedAt > fixTimeoutMs) {
+        clearFixTimer(file);
+        job.status = 'failed'; job.why = why; job.exhausted = true;
+        log(`剪辑：等待 Agent 调整 ${t.rel} 超时，停止自动重试`);
+        return;
+      }
+      const key = await audioKey(file);
+      if (!key || await lockState(file).catch(() => null)) { if (mine()) again(); return; }
+      if (key !== seen) {
+        const pre = await preflight(file).catch(() => null);
+        if (!mine()) return;
+        if (pre?.ok) {
+          clearFixTimer(file);
+          log(`剪辑：${t.rel} 响度调好了，自动重新导出`);
+          void startExport(id, variant, { autoRetry: true });
+          return;
+        }
+        // 正写到一半读不出来的下一轮再量
+        if (pre) { seen = key; changedAt = Date.now(); }
+      } else if (changedAt && Date.now() - changedAt >= fixSettleMs && !(await chatBusy({ id, dir: t.where.dir }).catch(() => false))) {
+        if (!mine() || await tryAutoFix(id, variant, t, job, why, '')) return;
+      }
+      if (mine()) again();
+    };
+    again();
+  }
+
   async function exportStatus(id, variant = '') {
     const t = await target(id, variant);
     if (!t) return { status: 'none' };
     const job = jobs.get(t.v.file);
     if (job?.status === 'running') return { status: 'running', progress: job.progress };
+    if (job?.status === 'fixing') {
+      return {
+        status: 'fixing',
+        why: job.why,
+        ...(job.detail ? { detail: job.detail } : {}),
+        attempt: job.attempt,
+        maxAttempts: job.maxAttempts,
+      };
+    }
     const [text, out] = await Promise.all([readFile(t.v.file, 'utf8').catch(() => null), stat(t.out).catch(() => null)]);
     const made = out && text != null ? await finalOf(t.out, out) : null, p = made?.stamp && made.stamp === revOf(text) ? parse(text) : null;
-    if (p && whole(p, made.frames)) { await rm(markOf(t), { force: true }).catch(() => {}); return { status: 'done', name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) }; }   // 已经有对得上的成片：上次断没断都不用再说
-    if (job?.status === 'failed') return { status: 'failed', why: job.why };
+    if (p && whole(p, made.frames)) { await rm(markOf(t), { force: true }).catch(() => {}); return { status: 'done', name: path.basename(t.out), size: out.size, mtime: Math.round(out.mtimeMs), url: fileUrl(id, t.rel) }; }   // 已经有对得上的成片：上次断没断都不用再说
+    if (job?.status === 'failed') {
+      return {
+        status: 'failed',
+        why: job.why,
+        ...(job.detail ? { detail: job.detail } : {}),
+        ...(job.exhausted ? { exhausted: true, attempt: job.attempt, maxAttempts: job.maxAttempts } : {}),
+      };
+    }
     if (!job && await stat(markOf(t)).then(() => true, () => false)) return { status: 'failed', why: 'interrupted' };
     return { status: out ? 'stale' : 'idle', ...(out ? { name: path.basename(t.out), size: out.size, url: fileUrl(id, t.rel) } : {}) };
   }
-  async function startExport(id, variant = '') {
-    const t = await target(id, variant);
+
+  async function startExport(id, variant = '', { autoRetry = false } = {}) {
+    const t = await target(id, variant, { exact: true });
     if (!t) return { status: 'none' };
     if (jobs.get(t.v.file)?.status === 'running') return exportStatus(id, variant);
+    clearFixTimer(t.v.file);
+    if (!autoRetry) fixAttempts.delete(t.v.file);
     const job = { status: 'running', progress: 0, why: '' }, mark = markOf(t);
     jobs.set(t.v.file, job);
     await mkdir(path.dirname(mark), { recursive: true }).then(() => writeFile(mark, JSON.stringify({ at: Date.now() }))).catch(() => {});
-    log(`剪辑：手机要导出 ${t.rel}`);
+    log(`剪辑：${autoRetry ? '自动重新导出' : '手机要导出'} ${t.rel}`);
     const child = spawn(node, [cli, 'deliver', t.v.file], { stdio: ['ignore', 'ignore', 'pipe'] });
     let tail = '';
+    child.stderr.setEncoding('utf8');
     child.stderr.on('data', d => {
-      const s = String(d); tail = (tail + s).slice(-2000);
-      const m = [...s.matchAll(/(\d{1,3})%/g)].pop();
+      tail = (tail + d).slice(-2000);
+      const m = [...d.matchAll(/(\d{1,3})%/g)].pop();
       if (m) job.progress = Math.min(99, Number(m[1]));
     });
     const over = () => rm(mark, { force: true }).catch(() => {});
     child.on('close', code => {
       void over();
-      if (code === 0) { job.status = 'done'; job.progress = 100; log(`剪辑：导好了 ${t.rel}`); return; }
+      if (code === 0) {
+        fixAttempts.delete(t.v.file);
+        audioChecks.delete(t.v.file);
+        job.status = 'done'; job.progress = 100;
+        log(`剪辑：导好了 ${t.rel}`);
+        return;
+      }
       const said = tail.replace(/\r?\d{1,3}%/g, '').trim();
-      job.why = /没做响度|旧做法|统一成一个|loudness 要写成/.test(said) ? 'loudness' : /导出期间没改工程/.test(said) ? 'changed' : /没换：.*响度|真峰值（/.test(said) ? 'loud' : 'failed';
-      job.status = 'failed';
+      const why = /没做响度|旧做法|统一成一个|loudness 要写成/.test(said) ? 'loudness' : /导出期间没改工程/.test(said) ? 'changed' : /没换：.*响度|真峰值（/.test(said) ? 'loud' : 'failed';
       log(`剪辑：导出 ${t.rel} 没成：${said.split('\n').filter(Boolean).pop() || `退出码 ${code}`}`);
+      if (why === 'loudness' || why === 'loud') {
+        void tryAutoFix(id, variant, t, job, why, said);
+        return;
+      }
+      job.why = why;
+      job.status = 'failed';
     });
     child.on('error', e => { void over(); job.status = 'failed'; job.why = 'failed'; log(`剪辑：导出 ${t.rel} 起不来：${e.message}`); });
     return { status: 'running', progress: 0 };
   }
-  const exporting = () => [...jobs.values()].some(j => j.status === 'running');
-  return { media, add, exportStatus, startExport, exporting };
+  const exporting = () => [...jobs.values()].some(j => j.status === 'running' || j.status === 'fixing');
+  const close = () => { closed = true; for (const f of [...fixTimers.keys()]) clearFixTimer(f); };
+  return { media, add, audioCheck, exportStatus, startExport, exporting, close };
 }

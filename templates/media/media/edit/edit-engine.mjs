@@ -134,6 +134,8 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     if (!(await exists(file))) {
       // 不许建（测试里）就当没有，右栏还用 FableCut
       if (!creating) return null;
+      // 新建也是写：只认精确编号，免得项目删掉以后，旧页面拿着旧编号给下级同名的那条建工程
+      if ((await dirFor(id, { exact: true }))?.dir !== where.dir) return null;
       await mkdir(dir, { recursive: true });
       await first(dir, path.basename(home));
     }
@@ -146,8 +148,8 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     return { file, url: `/vibecut/?file=${encodeURIComponent(file)}`, versions };
   }
   // 只读：这一条现有的几个版本（不建工程），id 是文件名中间那段（剪辑.otio 是空的，剪辑.en.otio 是 en）；手机「成片」、录音室用
-  async function versions(id) {
-    const where = await dirFor(id);
+  async function versions(id, opts) {
+    const where = await dirFor(id, opts);
     const home = where ? await realpath(where.dir).catch(() => null) : null;
     if (!home) return [];
     const dir = path.join(home, 'project');

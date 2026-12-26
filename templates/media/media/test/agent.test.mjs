@@ -1,9 +1,11 @@
 // Agent 对话：三种驱动（Claude stream-json、Codex app-server、ACP）对假 Agent 跑一遍；再经终端服务从打开、说话、回答到换成终端走一遍。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { createSession } from '../platform/agent/session.mjs';
 import { createClaudeDriver } from '../platform/agent/drivers/claude.mjs';
 import { createTerm } from '../term/term-server.mjs';
@@ -265,7 +267,8 @@ test('上下文：节点自己的那份（存在才算）加叠上去的几份�
   assert.deepEqual((await ctx.change('p:改造', { add: path.join(root, 'ctx', '旅游.md') })).files, ['ctx/改造.md', 'ctx/旅游.md'], '绝对路径也记成相对的');
   await assert.rejects(ctx.change('p:改造', { add: 'ctx/不存在.md' }), /没有这个文件/);
   assert.deepEqual((await ctx.change('p:改造', { remove: 'ctx/旅游.md' })).extra, []);
-  await ctx.change('p:改造', { add: 'ctx/旅游.md' });
+  await Promise.all([ctx.change('p:改造', { add: 'ctx/旅游.md' }), ctx.change('p:别的', { add: 'ctx/改造.md' })]);
+  assert.deepEqual((await ctx.list('p:别的')).extra, ['ctx/改造.md'], '同时改两段的，都留着');
   const notes = await ctx.note('p:改造');
   assert.match(notes, /- ctx\/改造\.md\n- ctx\/旅游\.md$/);
   assert.equal(contextNote([]), '');
@@ -295,21 +298,20 @@ test('上下文：节点自己的那份（存在才算）加叠上去的几份�
 });
 
 test('上下文在真服务里也认得出仓库根（不传 root 时自己找）', async () => {
-  const { createEditPart } = await import('../edit/part.mjs');
-  const { createBus } = await import('../platform/bus.mjs');
-  const part = createEditPart({ db: null, localDir: await mkdtemp(path.join(tmpdir(), 'edit-part-')), agents: { shell: async () => ({}) }, sendFile: () => {}, bus: createBus() });
-  const send = (s, b) => { got = { s, b }; };
-  let got = null;
-  // 拿本机真有的一个项目（有它自己的约定文件才会去拼路径）
-  const { findMainRoot } = await import('../common/paths.mjs');
-  const { readdir } = await import('node:fs/promises');
-  const { existsSync } = await import('node:fs');
-  const root = findMainRoot(), vids = await readdir(path.join(root, 'videos')).catch(() => []);
-  const own = n => ['.catbox/AGENTS.md', 'AGENTS.md'].map(f => `videos/${n}/${f}`).filter(f => existsSync(path.join(root, f)));
-  const name = vids.find(n => own(n).length);
-  if (!name) return;
-  await part.handle({ req: { method: 'GET', headers: {} }, url: new URL(`http://127.0.0.1/api/contexts?id=${encodeURIComponent(`p:${name}`)}`), send, body: async () => ({}) });
-  assert.equal(got.s, 200, JSON.stringify(got.b));
-  assert.deepEqual(got.b.own, own(name));
-  part.close?.();
+  // 临时搭一段自媒体对话（.catbox/chat.json 写着模板），下面一个带约定文件的项目（有 .catbox/ 和 project/ 才算在剪的）
+  const chat = await realpath(await mkdtemp(path.join(tmpdir(), 'media-chat-'))), video = path.join(chat, 'videos', '甲');
+  await mkdir(path.join(chat, '.catbox')); await writeFile(path.join(chat, '.catbox', 'chat.json'), JSON.stringify({ id: 'media-test', template: 'media' }));
+  for (const d of ['.catbox', 'project']) await mkdir(path.join(video, d), { recursive: true });
+  for (const f of ['AGENTS.md', '.catbox/AGENTS.md']) await writeFile(path.join(video, f), '# 甲\n');
+  // 主目录按当前目录找、找到就记住：另起一个进程，从项目目录里跑，不给覆盖变量
+  const at = f => JSON.stringify(new URL(f, import.meta.url).href), clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'CUPCAT_MAIN_ROOT'));
+  const code = `
+    import { createEditPart } from ${at('../edit/part.mjs')};
+    import { createBus } from ${at('../platform/bus.mjs')};
+    const part = createEditPart({ db: null, localDir: process.env.EDIT_LOCAL, agents: { shell: async () => ({}) }, sendFile: () => {}, bus: createBus() });
+    await part.handle({ req: { method: 'GET', headers: {} }, url: new URL('http://127.0.0.1/api/contexts?id=' + encodeURIComponent('p:甲')), send: (s, b) => process.stdout.write(JSON.stringify([s, b.own])), body: async () => ({}) });
+    process.exit(0);`;
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', code], { cwd: video, timeout: 30000,
+    env: { ...clean, EDIT_LOCAL: path.join(chat, 'local'), CUPCAT_SECRETS: path.join(chat, 'secrets'), CUPCAT_DESKTOP_DIR: 'off', CUPCAT_BACKGROUND: 'off', CUPCAT_EDIT_WRITE: 'off', CUPCAT_FIND_MODELS: 'off' } });
+  assert.deepEqual(JSON.parse(stdout), [200, ['videos/甲/.catbox/AGENTS.md', 'videos/甲/AGENTS.md']]);
 });

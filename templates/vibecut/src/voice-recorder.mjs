@@ -6,7 +6,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { createScriptFiles, scriptRev } from './script-file.mjs';
+import { SCRIPT_FILES, createScriptFiles, findScript, scriptRev } from './script-file.mjs';
 
 const web = fileURLToPath(new URL('../web/recorder/', import.meta.url));
 const mimeExt = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'video/webm': 'webm', 'video/mp4': 'mp4' };
@@ -14,8 +14,7 @@ const mimeExt = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 
 const TAKE = /^(配音-.*\.(webm|m4a|ogg)|口播-.*\.(webm|mp4))$/;
 const isVideo = name => name.startsWith('口播-');
 const audioMime = name => isVideo(name) ? (name.endsWith('.mp4') ? 'video/mp4' : 'video/webm') : name.endsWith('.webm') ? 'audio/webm' : name.endsWith('.ogg') ? 'audio/ogg' : 'audio/mp4';
-// 提词用的稿子：作品里的 文案.txt / 口播稿.txt
-const SCRIPTS = ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'], SCRIPT_MAX = 200000;
+const SCRIPT_MAX = 200000;
 const exists = async file => access(file).then(() => true, () => false);
 const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
 const fault = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -34,6 +33,7 @@ async function body(req, limit = 16 * 1024 * 1024) {
 function run(binary, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(binary, args, { stdio: ['ignore', 'pipe', 'pipe'] }); let out = '', err = '';
+    child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     child.stdout.on('data', chunk => { out += chunk; }); child.stderr.on('data', chunk => { err = (err + chunk).slice(-4000); });
     child.on('error', reject); child.on('close', code => { if (code === 0) resolve(out); else { console.error(`录音处理出错：${err.trim()}`); reject(fault('这段录音处理不了', 422)); } });
   });
@@ -42,6 +42,7 @@ export async function analyseAudio(file) {
   const peaks = []; let samples = 0, peak = 0, inBin = 0, tail = Buffer.alloc(0);
   await new Promise((resolve, reject) => {
     const child = spawn(process.env.FFMPEG || 'ffmpeg', ['-v', 'error', '-i', file, '-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 'f32le', 'pipe:1'], { stdio: ['ignore', 'pipe', 'pipe'] }); let err = '';
+    child.stderr.setEncoding('utf8');
     child.stderr.on('data', chunk => { err = (err + chunk).slice(-2000); });
     child.stdout.on('data', chunk => {
       const data = Buffer.concat([tail, chunk]), usable = data.length - data.length % 4;
@@ -187,14 +188,14 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
       }
       if (req.method === 'GET' && url.pathname === '/api/script') {
         // 原样给（不修剪），提词器改完整份写回去；太长的只给前面一段，标 partial，提词器就不让改，免得写回去把后面截掉
-        for (const rel of SCRIPTS) { const text = await readFile(path.join(root, rel), 'utf8').catch(() => ''); if (text.trim()) return reply(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from: rel, partial: true } : { text, from: rel, rev: scriptRev(text) }); }
-        return reply(200, { text: '', from: '', rev: '' });
+        const { text, from } = await findScript(root) || { text: '', from: '' };
+        return reply(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from, partial: true } : { text, from, rev: scriptRev(text) });
       }
       // 提词器里改了稿子：存回读出来的那个文件（不是这几个之一就存 project/文案.txt）；稿子在别处改过的不盖，回 409 让人选（script-file.mjs）
       if (req.method === 'POST' && url.pathname === '/api/script') {
         const { text, from, seq, base, by } = JSON.parse((await body(req, 4 * SCRIPT_MAX + 4096)).toString());
         if (typeof text !== 'string' || text.length > SCRIPT_MAX || !Number.isFinite(seq)) throw fault('稿子无效');
-        const rel = SCRIPTS.includes(from) ? from : SCRIPTS[0], file = path.join(root, rel);
+        const rel = SCRIPT_FILES.includes(from) ? from : SCRIPT_FILES[0], file = path.join(root, rel);
         const got = await serial('script', () => scripts.save(file, { text, base: String(base || ''), by: String(by || ''), seq }));
         return reply(got.conflict ? 409 : 200, { ...got, from: rel });
       }

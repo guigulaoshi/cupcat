@@ -175,7 +175,7 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
   const close = () => { clearInterval(timer); timer = null; };
   async function handle({ req, url, send, body }) {
     if (url.pathname !== '/edit/cut/shoot' || req.method !== 'POST') return false;
-    const where = await dirFor(String((await body())?.id || ''));
+    const where = await dirFor(String((await body())?.id || ''), { exact: true });
     if (!where) { send(404, { error: '没有这个视频' }); return true; }
     send(200, { ok: true, at: await markShow(where.dir, now()) });
     return true;

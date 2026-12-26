@@ -33,24 +33,33 @@ export const photosRecord = (project, note, r) => ({ record_type: 'video_record'
   data: { album: r.album, album_id: r.albumId, media_item_id: r.id, media_item_url: r.url, file: { name: r.name, source: r.source, size: r.size, sha256: r.sha256 },
     already: r.already, deduped: r.deduped || undefined, verification: r.verification, error: r.error || undefined } });
 
-// 一个视频素材传进 Google Drive 文件夹（按 MD5 与大小核验；同名且一致则跳过不重传）。
+// 一个视频素材传进 Google Drive 文件夹（按 MD5 与大小核验）。同名里 MD5 和大小都一致的直接复用；
+// 名字被别的内容占着就新建一份、名字带短哈希，不覆盖旧文件。传完的补进 existing，同一批后面的看得到。
 export async function toDrive({ drive, file, folder, name = '', parentId = '', existing = null, log = () => {} }) {
   const abs = path.resolve(file), size = (await stat(abs)).size, md5 = await hash(abs, 'md5');
   const as = name || path.basename(abs), folderPath = folder.join('/');
   const pid = parentId || await drive.folder(folder, { deep: true });
   const folderUrl = `https://drive.google.com/drive/folders/${pid}`;
   const list = existing || await drive.files(pid);
-  const old = list.find(f => f.name === as) || null;
-  log(`备份 ${as} → Google Drive「${folderPath}」`);
-  if (old && old.md5Checksum === md5 && Number(old.size) === size) {
-    log('Drive 里已经有这一个且校验一致，没再传。');
-    return { status: 'verified', already: true, id: old.id, name: as, size, md5, folder: folderPath, folderId: pid, folderUrl, source: abs };
+  const ext = path.extname(as), base = as.slice(0, as.length - ext.length);
+  let to = as, same;
+  for (let i = 0; ; i++) {
+    if (i) to = `${base}-${md5.slice(0, 8)}${i > 1 ? `-${i}` : ''}${ext}`;
+    const named = list.filter(f => f.name === to);
+    same = named.find(f => f.md5Checksum === md5 && Number(f.size) === size);
+    if (same || !named.length) break;
   }
-  const up = await drive.upload(abs, pid, as, { existing: old });
+  log(`备份 ${to} → Google Drive「${folderPath}」`);
+  if (same) {
+    log('Drive 里已经有这一个且校验一致，没再传。');
+    return { status: 'verified', already: true, id: same.id, name: to, size, md5, folder: folderPath, folderId: pid, folderUrl, source: abs };
+  }
+  const up = await drive.upload(abs, pid, to);
+  list.push({ id: up.id, name: to, md5Checksum: up.md5, size: String(up.size) });
   const ok = up.md5 === md5 && Number(up.size) === size;
   const error = ok ? '' : `MD5 或大小校验不一致（本地 ${size}/${md5}，远端 ${up.size}/${up.md5}）`;
   log(ok ? '传好了，MD5 和大小校验通过。' : `还没核验完：${error}`);
-  return { status: ok ? 'verified' : 'uploaded', already: false, id: up.id, name: as, size, md5, folder: folderPath, folderId: pid, folderUrl, source: abs, ...(error ? { error } : {}) };
+  return { status: ok ? 'verified' : 'uploaded', already: false, id: up.id, name: to, size, md5, folder: folderPath, folderId: pid, folderUrl, source: abs, ...(error ? { error } : {}) };
 }
 
 // 备份记录（自媒体数据库 work_log，kind=backup，target=drive）

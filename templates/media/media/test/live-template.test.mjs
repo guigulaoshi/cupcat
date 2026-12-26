@@ -91,6 +91,10 @@ test('页面叫换页：直播去自媒体下面的「直播」对话，数据�
   assert.deepEqual(whereTo(nodes, 'media', { mode: 'desktop', open: 'settings' }), { id: 'media.直播', tab: '设置' }, '直播页里点设置，去直播对话自己的设置');
   assert.deepEqual(whereTo(nodes.filter(n => n.id !== 'media.直播'), 'media', { mode: 'desktop', open: 'settings' }), { id: 'media', tab: '设置' });
   assert.deepEqual(whereTo(nodes, 'media', { mode: 'edit', item: 'p:某片' }), { id: 'media.某片', tab: '剪辑' });
+  const deep = [...nodes, { id: 'media.某片.花絮', parent: 'media.某片', dir: `${nodes.find(n => n.id === 'media.某片').dir}/花絮`, template: 'vibecut' }];
+  assert.deepEqual(whereTo(deep, 'media', { mode: 'edit', item: 'p:某片/花絮' }), { id: 'media.某片.花絮', tab: '剪辑' }, '下级视频也去得了');
+  assert.equal(whereTo(deep, 'media', { mode: 'edit', item: 'p:花絮' }), null);
+  assert.equal(whereTo(deep, 'medi', { mode: 'edit', item: 'p:某片' }), null, '编号要在自媒体下面');
   assert.equal(whereTo(nodes.filter(n => n.template !== 'live' || n.parent !== 'media'), 'media', { mode: 'desktop' }), null, '没建直播对话就不跳');
   for (const mode of ['nope', 'mobile']) assert.equal(whereTo(nodes, 'media', { mode }), null, mode);
 });
