@@ -316,6 +316,7 @@ body.front.clear #plate-text::after { content: attr(data-text); position: absolu
   background: linear-gradient(105deg, transparent 42%, rgb(255 255 255 / .55) 47%, rgb(255 255 255 / .98) 50%, rgb(255 255 255 / .55) 53%, transparent 58%) 100% 0 / 250% 100% no-repeat;
   -webkit-background-clip: text; background-clip: text; animation: plate-shine 3s ease-in-out infinite; }
 @keyframes plate-shine { 0% { background-position: 100% 0; } 40%, 100% { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { body.front.clear #plate-text::after { animation: none; background: none; } }
 
 /* ———— 上屏的用户名按平台上色，所有特效都一样：小红书红、B站浅蓝、视频号黄、抖音黑；不上平台图标，只上用户名；
    勾了不写用户名就写“网友”，“网友”也是那个平台的颜色 ————

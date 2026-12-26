@@ -174,9 +174,14 @@
   const fmtDate = at => new Date(at).toLocaleDateString(dateLocale(), { month: 'numeric', day: 'numeric' });
   const section = (title, count) => { const s = el('section', 'mat-sec'), h = el('h2', null, title); if (count != null) h.append(el('span', 'mat-count', String(count))); s.append(h); return s; };
   async function draw() {
-    const r = await fetch(`/edit/materials/data?${new URLSearchParams(project)}`, { cache: 'no-store' }).catch(() => null);
-    // 没有这条视频（404）是空的；只有连不上、服务出错才算读失败
-    const d = r?.ok ? await r.json().catch(() => null) : r?.status === 404 ? { links: [], docs: [], images: [] } : null;
+    let d;
+    if (!project.dir && !project.id) {
+      d = { scripts: [], links: [], docs: [], images: [] };
+    } else {
+      const r = await fetch(`/edit/materials/data?${new URLSearchParams(project)}`, { cache: 'no-store' }).catch(() => null);
+      // 没有这条视频（404）是空的；只有连不上、服务出错才算读失败
+      d = r?.ok ? await r.json().catch(() => null) : r?.status === 404 ? { links: [], docs: [], images: [] } : null;
+    }
     const list = $('list'), out = [];
     if (!d) {
       if (!listed) { const f = el('div', 'cb-fail'), b = el('button', null, '重试'); b.type = 'button'; b.onclick = () => { list.replaceChildren(spinner()); draw(); }; f.append(el('span', null, '没连上'), b); list.replaceChildren(f); }

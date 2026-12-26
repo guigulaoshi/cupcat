@@ -10,6 +10,7 @@
 .bar > .warn { order: 98; } .bar > .gear.refresh { order: 99; }
 .gear.refresh.spin svg { animation: cupcat-spin .6s linear infinite; }
 @keyframes cupcat-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .gear.refresh.spin svg { animation: none; } }
 /* 设置里一页的东西还在读：一个转着的圈 */
 .gear svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* 整页设置：顶栏下面全盖住（top 由 settings.js 按顶栏下沿算）；左边一栏分类，右边是这一类的设置 */

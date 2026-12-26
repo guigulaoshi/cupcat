@@ -5,12 +5,13 @@
   --song: "Songti SC", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", serif; --sans: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; overflow: hidden; }   /* 整页只有一屏，不滚动；要滚的只有各栏里面的列表 */
-body { display: flex; flex-direction: column; background: var(--paper); color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+/* 全屏铺进屏幕挖孔区时让开（--safe-* 由脚本照外壳发来的写，不全屏时是 0） */
+body { display: flex; flex-direction: column; padding: max(env(safe-area-inset-top, 0px), var(--safe-top, 0px)) max(env(safe-area-inset-right, 0px), var(--safe-right, 0px)) max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) max(env(safe-area-inset-left, 0px), var(--safe-left, 0px)); background: var(--paper); color: var(--ink); font: 15px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* 顶上一条通栏，三栏都不通顶：
    左边是自媒体的名字，右边紧跟着是 Agent 现在在干什么。三栏都从这条下面开始。 */
-.bar { flex: none; display: flex; align-items: center; gap: 28px; padding: 16px 32px 4px; min-width: 0; position: relative; }
+.bar { flex: none; display: flex; align-items: center; gap: 28px; padding: 16px calc(32px + var(--safe-exit, 0px)) 4px 32px; min-width: 0; position: relative; }
 /* 标题栏右上角的齿轮：点开一张设置卡片，放不用直播中随手调的东西（比如背后用哪个 Agent）。 */
 /* 摄像头控制台里“抠像 RVM / 苹果”那一行：开关占中间，后面一小段状态字 */
 .matterow { grid-template-columns: 5.2em auto 1fr; }
@@ -259,6 +260,7 @@ body.resizing-rows { cursor: row-resize; user-select: none; -webkit-user-select:
 .agent.idle i { visibility: hidden; }   /* 没在直播时不写字，圆点也不出；位置留着，右边的东西不跟着跳 */
 .agent.busy { color: var(--ink); }
 .agent.busy i { background: var(--honey); animation: pulse 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .agent.busy i { animation: none; } }
 /* 预览保持 9:16；宽度取“这一栏的宽”和“剩下的高度放得下的宽”里小的那个——栏拖宽了它跟着变大，但不会大到把下面的平台、摄像头开关挤出这一屏。
    --under 是预览以外这一栏和页面上下要占的高度。 */
 .screen { position: relative; flex: none; align-self: center; width: min(100%, calc((100vh - var(--under, 548px)) * 9 / 16)); min-width: 120px; aspect-ratio: 9 / 16; border-radius: 18px; overflow: hidden; background: #000; }

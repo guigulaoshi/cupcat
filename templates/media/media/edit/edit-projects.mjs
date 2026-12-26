@@ -16,6 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { strayNetPath } from '../lib/portable.mjs';
 import { makeThumb } from './edit-files.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
@@ -804,10 +805,10 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     } };
   };
 
-  const realSync = p => { try { return realpathSync(p); } catch { return p; } };
+  const realSync = p => { try { return realpathSync.native(p); } catch { return p; } };
   const idForDir = dir => {
     if (!path.isAbsolute(dir)) return '';
-    const key = projectKeyFromDir(videos, dir) || projectKeyFromDir(realSync(videos), realSync(dir));
+    const key = projectKeyFromDir(videos, dir) || (strayNetPath(dir, [videos]) ? '' : projectKeyFromDir(realSync(videos), realSync(dir)));
     return key ? `p:${key}` : '';
   };
   return { mainRoot, page, find, resolve, revive, info, dirFor, idForDir, create, remove, plans, thumb, reviewUrl, vibecutFor, running, handle, warm, sessions, termInfo, transcript, setHandoff, setNative, ownAgent, setAgent, ownTunes, setTune, doneHandoff, parkedOf };

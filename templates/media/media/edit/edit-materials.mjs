@@ -81,10 +81,16 @@ export function parseLinks(text) {
 }
 
 export function createEditMaterials({ dirFor, idForDir = () => '' }) {
-  async function rootOf(id) {
+  async function rootOf(id, dir = '') {
     const where = await dirFor(id);
-    if (!where?.dir) return null;
-    try { return await realpath(where.dir); } catch { return null; }
+    if (where?.dir) {
+      try { return await realpath(where.dir); } catch { return null; }
+    }
+    if (!dir || !id) return null;
+    const real = await realpath(dir).catch(() => null);
+    if (!real || !idForDir(real)) return null;
+    const s = await stat(real).catch(() => null);
+    return s?.isDirectory() ? real : null;
   }
   // 项目里的这个相对路径：解开软链后还在项目里才算
   async function within(root, rel) {
@@ -146,8 +152,8 @@ export function createEditMaterials({ dirFor, idForDir = () => '' }) {
     }
     return {};
   }
-  async function data(id) {
-    const root = await rootOf(id);
+  async function data(id, dir = '') {
+    const root = await rootOf(id, dir);
     if (!root) return null;
     const context = await readAgents(root);
     const links = [];
@@ -172,8 +178,8 @@ export function createEditMaterials({ dirFor, idForDir = () => '' }) {
     const images = [...groups].sort((a, b) => byName(a[0], b[0])).map(([dir, items]) => ({ dir, items }));
     return { scripts, links, docs, images, ...(here.cut || notes.cut ? { cut: true } : {}) };
   }
-  async function resolveSafeFile(id, rel) {
-    const root = await rootOf(id);
+  async function resolveSafeFile(id, rel, dir = '') {
+    const root = await rootOf(id, dir);
     if (!root || !relAllowed(rel)) return null;
     const full = await within(root, rel);
     if (!full) return null;
@@ -184,28 +190,29 @@ export function createEditMaterials({ dirFor, idForDir = () => '' }) {
     return { full, rel: realRel, stat: s };
   }
   // 一篇文本类文稿/文档的原文
-  async function doc(id, rel) {
-    const got = await resolveSafeFile(id, rel);
+  async function doc(id, rel, dir = '') {
+    const got = await resolveSafeFile(id, rel, dir);
     if (!got || !TEXT_DOC.test(got.rel) || got.stat.size > DOC_MAX) return null;
     return readFile(got.full, 'utf8');
   }
   async function handle({ req, url, send, res }) {
     if (!['GET', 'HEAD'].includes(req.method) || !url.pathname.startsWith('/edit/materials/')) return false;
-    const id = url.searchParams.has('dir') ? idForDir(url.searchParams.get('dir')) : url.searchParams.get('id') || '';
+    const rawDir = url.searchParams.has('dir') ? url.searchParams.get('dir') || '' : '';
+    const id = url.searchParams.has('dir') ? idForDir(rawDir) : url.searchParams.get('id') || '';
     if (url.pathname === '/edit/materials/data') {
-      const got = await data(id);
+      const got = await data(id, rawDir);
       if (!got) send(404, { error: '没有这条视频' }); else send(200, { ...got, id });
       return true;
     }
     if (url.pathname === '/edit/materials/doc') {
-      const text = await doc(id, url.searchParams.get('path') || '');
+      const text = await doc(id, url.searchParams.get('path') || '', rawDir);
       if (text == null) { send(404, { error: '没有这篇文档' }); return true; }
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.end(text);
       return true;
     }
     if (url.pathname === '/edit/materials/file') {
-      const got = await resolveSafeFile(id, url.searchParams.get('path') || '');
+      const got = await resolveSafeFile(id, url.searchParams.get('path') || '', rawDir);
       if (!got || VIDEO.test(got.rel) || AUDIO.test(got.rel)) { send(404, { error: '没有这个文件' }); return true; }
       const download = url.searchParams.get('download') === '1';
       const isPdf = PDF.test(got.rel) && !download;

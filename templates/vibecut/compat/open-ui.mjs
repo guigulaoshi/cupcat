@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkDeps, missingHint } from './deps.mjs';
 
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const real = p => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+const real = p => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // 'free' = 没人听；对象 = 有服务（剪辑服务会带 ok/mode/dir）

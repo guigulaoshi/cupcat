@@ -32,7 +32,7 @@ export function readFableCut({ project, revision, db = defaultDb() }) {
     const doc = JSON.parse(rev.document);
     const files = new Map(base.prepare('select id, file from assets where project = ?').all(row.id).map(a => [a.id, a.file]));
     const missing = [];
-    const p = fromFableCut(doc, { name: row.name, fileOf: id => { const f = files.get(id); if (!f) { missing.push(id); return null; } try { return realpathSync(f); } catch { return f; } } });
+    const p = fromFableCut(doc, { name: row.name, fileOf: id => { const f = files.get(id); if (!f) { missing.push(id); return null; } try { return realpathSync.native(f); } catch { return f; } } });
     return { project: p, source: { id: row.id, name: row.name, revision: number, clips: (doc.clips || []).length, missing } };
   } finally { base.close(); }
 }

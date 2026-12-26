@@ -15,7 +15,7 @@ import { writeDoc } from './engine/store.mjs';
 import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from './engine/serve.mjs';
 import { createRecorderServer } from './src/voice-recorder.mjs';
 import { withToolPath } from './compat/deps.mjs';
-import { IS_WIN } from './engine/tools/portable.mjs';
+import { IS_WIN, strayNetPath } from './engine/tools/portable.mjs';
 
 withToolPath();
 
@@ -73,8 +73,8 @@ const pageLang = (req, url) => { const q = url.searchParams.get('lang'); return 
 // 网址没写语言的照本域记着的来；外壳换语言时换成那种语言重开这一页
 const LANG_SWITCH = `<script>(()=>{const go=l=>{if((l==='zh'||l==='en')&&l!==document.documentElement.lang.slice(0,2)){const u=new URL(location.href);u.searchParams.set('lang',l);location.replace(u)}};addEventListener('message',e=>{if(e.data&&e.data.catbox==='lang')go(e.data.lang)});try{if(!new URL(location.href).searchParams.get('lang'))go(localStorage.getItem('catbox.lang'))}catch{}})()</script>`;
 
-// 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
-const SAFE = `<script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='safe')for(const k of ['top','right','bottom','left'])document.documentElement.style.setProperty('--safe-'+k,(Number(e.data[k])||0)+'px')})</script>`;
+// 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left, exit }（像素，不全屏时全是 0；exit 是右上角退出钮占的宽）：写成 --safe-*，样式照着让开
+const SAFE = `<script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='safe')for(const k of ['top','right','bottom','left','exit'])document.documentElement.style.setProperty('--safe-'+k,(Number(e.data[k])||0)+'px')})</script>`;
 
 function filmHtml(projectName, hasVideo, stream, lang) {
   const en = lang === 'en';
@@ -93,7 +93,8 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
   const opened = new Map(); // 项目目录 → 工程文件
   if (!multi) opened.set(projectDir, docFile);
   // 只认具体对话目录（含 .catbox/chat.json），拒绝把顶层 chats/（只有 AGENTS.md 和 .catbox/ 里的清单）当项目打开
-  const isCatboxProject = d => existsSync(path.join(d, '.catbox', 'chat.json'));
+  // 网络路径不去碰（光看一眼就会连那台主机），已经打开的项目除外
+  const isCatboxProject = d => !strayNetPath(path.resolve(d), [...opened.keys()]) && existsSync(path.join(d, '.catbox', 'chat.json'));
   async function openProject(d) {
     const dir = path.resolve(d);
     const doc = await ensureDoc(dir);
@@ -130,12 +131,17 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
   const dirOf = url => { const d = url.searchParams.get('dir') || ''; return d && opened.has(path.resolve(d)) ? path.resolve(d) : projectDir; };
 
   const allowedDoc = async file => {
+    if (strayNetPath(path.resolve(file), [...opened.keys(), ...openedReal.keys()])) return false;
     const resolved = await realpath(path.resolve(file)).catch(() => path.resolve(file));
     const owner = ownerOf(resolved);
     return [...opened.values()].includes(resolved) || Boolean(owner && same(resolved).startsWith(same(path.join(owner, 'project') + path.sep)) && resolved.endsWith('.otio'));
   };
 
+  // 开着的工程里引用的素材（照工程里写的）
+  const mediaIn = async () => (await Promise.all([...opened.values()].map(doc => readFile(doc, 'utf8').then(t => [...mediaPaths(fromOtio(JSON.parse(t)))], () => []).catch(() => [])))).flat();
   const allowedMedia = async file => {
+    // 素材可以放在网络盘上：工程里引用了的照放，别的网络路径不去碰
+    if (strayNetPath(path.resolve(file)) && strayNetPath(path.resolve(file), [...opened.keys(), ...openedReal.keys(), ...await mediaIn()])) return false;
     const resolved = await realpath(path.resolve(file)).catch(() => '');
     if (!resolved) return false;
     if (ownerOf(resolved)) return true;
@@ -160,6 +166,8 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     });
   });
   async function route(req, res) {
+    // 在 CatBox 里用（--multi）：只许本机的页面嵌，别的网站嵌进去就能骗人点；独立用时不设，各家 Agent 的预览栏来源不一
+    if (multi) res.setHeader('Content-Security-Policy', "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*");
     if (!fromHere(req)) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('只给本机用'); return; }
     let url;
     try { url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`); }

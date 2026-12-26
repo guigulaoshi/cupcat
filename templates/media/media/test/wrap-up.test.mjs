@@ -12,7 +12,11 @@ const cli = path.resolve(import.meta.dirname, '../bin/wrap-up.mjs');
 
 async function setup(t) {
   const home = await mkdtemp(path.join(tmpdir(), 'wrap-up-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  let server;
+  t.after(async () => {
+    if (server) { server.closeAllConnections(); server.close(); }
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
   const root = 'media.collection';
   const nodes = [
     { id: 'media', dir: home, template: 'media', name: '自媒体' },
@@ -29,7 +33,7 @@ async function setup(t) {
   }
   const events = [], expected = nodes.slice(1).map(n => n.id);
   let phase = '', queued;
-  const server = createServer(async (req, res) => {
+  server = createServer(async (req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/api/tree') return res.end(JSON.stringify({ chats: home, nodes: nodes.map(n => n.id === root ? { ...n, phase } : n) }));
     if (req.url.startsWith('/api/runs?')) return res.end(JSON.stringify({ runs: [{ id: 'rjob', up: true }] }));
@@ -48,7 +52,6 @@ async function setup(t) {
     res.end('{}');
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  t.after(() => { server.closeAllConnections(); server.close(); });
   const env = { ...process.env, CATBOX_API: `http://127.0.0.1:${server.address().port}`, CATBOX_EDIT_ID: 'media',
     CUPCAT_MAIN_ROOT: home, CUPCAT_SECRETS: path.join(home, 'secrets'), INTERACTION_STORE_DB: path.join(home, 'db.sqlite3'), CATBOX_CONNECTIONS: '0' };
   const run = (args, extra = {}) => new Promise(resolve => execFile(process.execPath, [cli, ...args], { env: { ...env, ...extra } }, (error, stdout, stderr) => resolve({ code: error?.code ?? 0, output: stdout + stderr })));

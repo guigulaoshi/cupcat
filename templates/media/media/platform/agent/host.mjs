@@ -7,6 +7,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readJson, writeJson } from './jsonfile.mjs';
+import { strayNetPath } from './portable.mjs';
 import { createSession, DRIVERS } from './session.mjs';
 import { agentEnv } from './proc.mjs';
 
@@ -33,6 +34,7 @@ const HOME_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 export async function imageIn(want, roots) {
   if (want.startsWith('file://')) { try { want = fileURLToPath(want); } catch { return ''; } }
   if (!path.isAbsolute(want) || !IMAGE_TYPES[path.extname(want).toLowerCase()]) return '';
+  if (strayNetPath(want, roots)) return '';
   const real = await realpath(want).catch(() => '');
   if (!real || !(await stat(real).catch(() => null))?.isFile()) return '';
   for (const r of roots.filter(Boolean)) { const top = await realpath(r).catch(() => ''); if (top && (real === top || real.startsWith(top + path.sep))) return real; }

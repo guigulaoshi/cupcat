@@ -267,8 +267,8 @@ window.addEventListener('message', e => {
   if (e.source !== window.parent) return;
   if (embedParent && e.origin !== embedParent && e.origin !== location.origin) return;
   if (e.data?.catbox === 'tone') applyRecorderTone(e.data.tone);
-  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
-  if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
+  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left, exit }（像素，不全屏时全是 0；exit 是右上角退出钮占的宽）：写成 --safe-*，样式照着让开
+  if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left', 'exit']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
   if (e.data?.catbox === 'lang' && (e.data.lang === 'en' || e.data.lang === 'zh')) {
     lang = e.data.lang;
     store(LANG_KEY, lang);

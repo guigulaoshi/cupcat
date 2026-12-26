@@ -27,7 +27,7 @@ export function configureLayout(root,config){
  const file=join(root,'layout.json');
  if(existsSync(file)){
   const old=JSON.parse(readFileSync(file,'utf8'));
-  const samePath=(a,b)=>{if(resolve(a)===resolve(b))return true;if(!existsSync(a)||!existsSync(b))return false;const x=statSync(a),y=statSync(b);return (x.ino!==0&&x.dev===y.dev&&x.ino===y.ino)||realpathSync(a)===realpathSync(b);};
+  const samePath=(a,b)=>{if(resolve(a)===resolve(b))return true;if(!existsSync(a)||!existsSync(b))return false;const x=statSync(a),y=statSync(b);return (x.ino!==0&&x.dev===y.dev&&x.ino===y.ino)||realpathSync.native(a)===realpathSync.native(b);};
   if(Object.keys(desired).some(k=>k==='projectsRoot'?!samePath(old[k],desired[k]):old[k]!==desired[k]))throw new Error('工作区已绑定其他项目目录。请先迁移已有文件，或选择新的 data_dir；不会自动搬动媒体。');
   return;
  }

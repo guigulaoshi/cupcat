@@ -2,7 +2,7 @@
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, symlink, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -148,4 +148,33 @@ test('资料页挡钥匙的规矩跟平台「文件」页一样', { skip: !exist
   const want = await rule(PLATFORM_FILES, 'KEY_FILE');
   assert.ok(want);
   assert.equal(await rule(new URL('../edit/edit-materials.mjs', import.meta.url), 'SECRET'), want);
+});
+
+test('资料页：刚新建尚无工程/素材的合法目录传 ?dir= 返回 200 空资料，不存在或越权目录依然 404', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'mat-newdir-')));
+  try {
+    const videos = path.join(root, 'videos'), fresh = path.join(videos, '刚新建'), outside = path.join(root, 'outside');
+    await mkdir(fresh, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    await symlink(outside, path.join(videos, '外链目录'));
+    const idForDir = dir => {
+      if (!dir || !path.isAbsolute(dir)) return '';
+      const rel = path.relative(videos, dir).split(path.sep).join('/');
+      return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? `p:${rel}` : '';
+    };
+    const m = createEditMaterials({ dirFor: async () => null, idForDir });
+    const get = async q => {
+      let status = 0, body = null;
+      await m.handle({ req: { method: 'GET' }, url: new URL(`http://x${q}`), send: (s, b) => { status = s; body = b; }, res: null });
+      return { status, body };
+    };
+    const ok = await get(`/edit/materials/data?dir=${encodeURIComponent(fresh)}`);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(ok.body, { scripts: [], links: [], docs: [], images: [], id: 'p:刚新建' });
+    assert.equal((await get(`/edit/materials/data?dir=${encodeURIComponent(path.join(videos, '不存在'))}`)).status, 404);
+    assert.equal((await get(`/edit/materials/data?dir=${encodeURIComponent(outside)}`)).status, 404);
+    assert.equal((await get(`/edit/materials/data?dir=${encodeURIComponent(path.join(videos, '外链目录'))}`)).status, 404);
+  } finally {
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });

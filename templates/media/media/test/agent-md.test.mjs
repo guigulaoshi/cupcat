@@ -16,3 +16,22 @@ test('对话页 Markdown：像表格一行、下面没有分隔行的，当普�
   assert.equal(md('开头\n|a|b|\n结尾'), '<p>开头</p><p>|a|b|<br>结尾</p>');
   assert.match(md('|a|b|\n|---|---|\n|1|2|'), /^<table>/, '真表格照样画成表格');
 });
+
+test('对话页 Markdown：嵌套占位符完整展开，原始 NUL 不串位，图片 alt 不塞入 HTML 标签', () => {
+  assert.equal(
+    md('[`foo`](https://example.com)'),
+    '<p><a href="https://example.com" target="_blank" rel="noreferrer"><code>foo</code></a></p>',
+  );
+  assert.equal(
+    md('**[`foo`](https://example.com)**'),
+    '<p><strong><a href="https://example.com" target="_blank" rel="noreferrer"><code>foo</code></a></strong></p>',
+  );
+  assert.equal(
+    md('前\x000\x00中 `code` \x001\x00后'),
+    '<p>前0中 <code>code</code> 1后</p>',
+  );
+  assert.equal(
+    md('![`shot.png`](/tmp/shot.png)'),
+    '<p><img class="pic" src="api/agent/image?id=x&path=%2Ftmp%2Fshot.png" alt="shot.png" loading="lazy"></p>',
+  );
+});

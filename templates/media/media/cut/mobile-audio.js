@@ -202,8 +202,8 @@ function applyTone(t) {
 window.addEventListener('message', e => {
   if (window.parent !== window && e.source !== window.parent) return;
   if (e.data?.catbox === 'tone' && (e.data.tone === 'dark' || e.data.tone === 'light')) applyTone(e.data.tone);
-  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
-  if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
+  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left, exit }（像素，不全屏时全是 0；exit 是右上角退出钮占的宽）：写成 --safe-*，样式照着让开
+  if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left', 'exit']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
   const l = e.data?.catbox === 'lang' && e.data.lang;
   if (l === 'en' || l === 'zh') {
     lang = l;

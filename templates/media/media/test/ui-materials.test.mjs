@@ -121,3 +121,20 @@ test('断网：设备上有离线缓存的照样打开存着的 PDF，没有的�
     await p.until(`/b\\.pdf/.test(document.querySelector('#doc iframe.mat-pdf')?.getAttribute('src') || '')`, '有离线缓存：交给它');
   });
 });
+
+test('无 id/dir 参数时直接渲染空态，不发无效 404 请求', { skip: NO_CHROME }, async () => {
+  let dataHits = 0;
+  const server = http.createServer(async (req, res) => {
+    const p = new URL(req.url, 'http://x').pathname, send = (type, body) => { res.writeHead(200, { 'Content-Type': type }); res.end(body); };
+    if (p === '/edit/materials/data') { dataHits++; res.writeHead(404); return res.end(); }
+    return send({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[path.extname(p)] || 'text/plain', await readFile(path.join(web, path.basename(p))).catch(() => ''));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  let ed;
+  try {
+    ed = await browser();
+    await ed.open(`http://127.0.0.1:${server.address().port}/materials.html?lang=zh`, 900, 700, `!!document.querySelector('.mat-empty')`);
+    assert.equal(await ed.run(`document.querySelector('.mat-empty-title')?.textContent`), '还没有收集资料');
+    assert.equal(dataHits, 0, '未带 id 或 dir 时不应请求 /edit/materials/data');
+  } finally { await ed?.close(); server.closeAllConnections(); server.close(); }
+});

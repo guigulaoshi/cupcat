@@ -15,7 +15,7 @@ button:disabled { opacity: .4; cursor: default; }
 :focus-visible { outline: 2px solid var(--honey); outline-offset: 2px; }
 
 /* 上面一排：横版 / 竖版、摄像头开关、选摄像头、旋转与构图缩放、选麦克风、提词字号 */
-.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; padding-right: var(--safe-exit, 0px); }
 .seg { display: flex; padding: 3px; border-radius: 99px; background: var(--wash); }
 .seg button { border: 0; background: none; min-height: 30px; padding: 4px 16px; color: var(--mute); }
 .seg button[aria-checked="true"] { background: var(--paper); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgb(0 0 0 / .12); }

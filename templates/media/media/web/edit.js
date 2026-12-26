@@ -438,7 +438,7 @@ let sig = '', phases = {};
 // 这一条左边画成哪样：干完了的看你看没看过，没看过的也是在等你
 const shown = id => { const st = phases[id]; return st?.phase === 'done' ? (id !== pick && st.out > (seen[id] || 0) ? 'ask' : '') : st?.phase || ''; };
 // 清单要不要重画：只看画出来的样子变没变（终端每出一个字时间都变，不能拿它比，不然一直重画、流光一直从头扫）
-const drawn = () => JSON.stringify([items.map(x => [x.id, x.title, x.thumb, x.cover, x.pub, x.scheduled, x.publishing]), pick, naming, Object.keys(phases).sort().map(id => [id, shown(id), phases[id].why])]);
+const drawn = () => JSON.stringify([items.map(x => [x.id, x.title, x.thumb, x.cover, x.pub, x.scheduled, x.publishing]), pick, naming, listed, listFailed, Object.keys(phases).sort().map(id => [id, shown(id), phases[id].why])]);
 // 各条在干嘛问得勤一些（只问开着终端的那几条，服务那边记录没变就不重读）
 async function poll() {
   const j = await fetch('/api/edit/phases').then(r => (r.ok ? r.json() : null)).catch(() => null);

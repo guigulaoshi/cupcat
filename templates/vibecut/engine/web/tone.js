@@ -32,8 +32,8 @@ try { for (const k of Object.keys(localStorage)) if (k.startsWith('beeedit')) { 
   const pick = () => host() || saved() || (mq?.matches ? 'dark' : 'light');
   window.catboxTone = window.cupcatTone = paint;
   addEventListener('message', e => { if (e.data?.catbox === 'tone') paint(e.data.tone || pick()); });
-  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left }（像素，不全屏时全是 0）：写成 --safe-*，样式照着让开
-  addEventListener('message', e => { if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`); });
+  // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left, exit }（像素，不全屏时全是 0；exit 是右上角退出钮占的宽）：写成 --safe-*，样式照着让开
+  addEventListener('message', e => { if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left', 'exit']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`); });
   addEventListener('storage', e => { if (!inShell() && (e.key === KEY || e.key === 'cupcat-studio-mode') && e.newValue) paint(e.newValue); });
   mq?.addEventListener?.('change', () => paint(pick()));
   try { new BroadcastChannel('catbox-theme').onmessage = () => setTimeout(() => paint(pick()), 80); } catch { /* 忽略 */ }

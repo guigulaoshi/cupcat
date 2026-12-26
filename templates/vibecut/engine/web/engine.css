@@ -31,6 +31,7 @@ body.splitting iframe, body.splitting video { pointer-events: none; }
 
 /* 侧栏页签（两栏全部在右；三栏时素材/发布在左、字幕/属性在右）与右上角布局切换图标 */
 #side-head, #left-tabs { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); min-width: 0; }
+#side-head { padding-right: calc(8px + var(--safe-exit, 0px)); }
 #side-tabs { display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #side-tabs::-webkit-scrollbar { display: none; }
 #side-tabs button[data-tab], #left-tabs button[data-tab] { flex: none; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--dim); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
@@ -337,3 +338,18 @@ body[data-locked] .tb:is([data-action=undo], [data-action=redo], [data-action=sp
 #no-video { margin: 0; min-height: calc(100vh - var(--safe-top, 0px) - var(--safe-bottom, 0px)); min-height: calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; color: var(--dim); font-size: 15px; text-align: center; }
 #no-video > p { margin: 0; }
 #no-video .pub-status { width: min(360px, 100%); margin: 0; text-align: left; color: var(--text); }
+
+/* 窄屏（手机或未带 Mobile UA 的窄窗口）：预览在上、侧栏在下，不把右侧栏裁切出视口 */
+@media (max-width: 640px) {
+  body.vibecut { grid-template-rows: minmax(0, 1fr) 5px 40px var(--bottom, minmax(160px, 34%)); }
+  #workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(140px, 46%) minmax(0, 1fr); }
+  body[data-layout="three"] #workspace { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(100px, 28%) minmax(130px, 36%) minmax(100px, 36%); }
+  #split, #split-left, #layout-switch { display: none; }
+  #side-head { padding-right: 8px; }
+  #side { border-top: 1px solid var(--line); }
+  #left-pane { border-bottom: 1px solid var(--line); }
+  #transport::after { width: 0; }
+  #toolbar { overflow-x: auto; scrollbar-width: none; gap: 4px; }
+  #toolbar::-webkit-scrollbar { display: none; }
+  .tb-group { flex: none; }
+}

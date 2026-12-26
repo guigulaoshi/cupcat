@@ -15,16 +15,20 @@ const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&
 const inline = s => {
   const slots = [];
   const hold = html => `\x00${slots.push(html) - 1}\x00`;
-  return esc(s)
+  let out = esc(s.replace(/\x00/g, ''))
     .replace(/`([^`]+)`/g, (_, c) => hold(`<code>${c}</code>`))
     // 本机图片（file:// 或绝对路径，Agent 写成图片或链接都算）：直接显示，经终端服务的 api/agent/image 取
-    .replace(/!?\[([^\]]*)\]\(((?:file:\/\/)?\/[^)\s]+?\.(?:png|jpe?g|webp|gif))\)/gi, (_, alt, at) => {
+    .replace(/!?\[([^\]]*)\]\(((?:file:\/\/)?\/[^)\s\x00]+?\.(?:png|jpe?g|webp|gif))\)/gi, (_, alt, at) => {
       const raw = at.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
-      return hold(`<img class="pic" src="api/agent/image${q}&path=${encodeURIComponent(raw)}" alt="${alt}" loading="lazy">`);
+      const altText = alt.replace(/\x00(\d+)\x00/g, (_, i) => (slots[Number(i)] ?? '').replace(/<\/?code>/g, ''));
+      return hold(`<img class="pic" src="api/agent/image${q}&path=${encodeURIComponent(raw)}" alt="${altText}" loading="lazy">`);
     })
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noreferrer">${label}</a>`))
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\x00(\d+)\x00/g, (_, i) => slots[Number(i)]);
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s\x00]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noreferrer">${label}</a>`))
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  for (let n = 0; n < 10 && /\x00\d+\x00/.test(out); n++) {
+    out = out.replace(/\x00(\d+)\x00/g, (_, i) => slots[Number(i)] ?? '');
+  }
+  return out;
 };
 function md(text) {
   const lines = String(text).split('\n'), out = [];

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const tplDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const real = p => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+const real = p => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const PAGE = '数据';
 const DEFAULT_PORT = Number(process.env.CUPCAT_PORT) || 4319;

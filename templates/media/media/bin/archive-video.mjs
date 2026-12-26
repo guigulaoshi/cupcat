@@ -97,7 +97,7 @@ async function plan(dir) {
   const project = (!batch && process.env.CATBOX_CHAT_NAME) || chat.name || path.basename(dir);
   await checkDrafts(dir, project);
   const videos = await inventory(dir);
-  const real = p => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+  const real = p => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
   const videosRoot = path.join(real(findMainRoot()), 'videos'), key = projectKeyFromDir(videosRoot, real(dir));
   // 备份分工：final/ 里的成片传 Google Photos 相册「网红」；草稿和插件产物直接删；其余录屏、原片和剪辑素材一律传 Google Drive。
   // drafts/ 下面别的版本自带的 sources/、final/ 跟最外层的一样是原片和成片，不当草稿（两种都套着的看最外面那层）。

@@ -110,6 +110,11 @@ test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个
     assert.equal((await fetch(`${base}/open?dir=${encodeURIComponent(plain)}`, { redirect: 'manual' })).status, 400);
     assert.equal((await fetch(`${base}/open?dir=${encodeURIComponent(rootOnly)}`, { redirect: 'manual' })).status, 400);
     assert.equal((await fetch(`${base}/open?dir=a`, { redirect: 'manual' })).status, 400);
+    // 只许本机的页面嵌；网络路径当场拒绝、不去连那台主机（192.0.2.0/24 是保留地址，在 Windows 上去连它要等好几秒才超时）
+    assert.match(idle.headers.get('content-security-policy') || '', /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
+    const at = performance.now(), far = encodeURIComponent('//192.0.2.34/s');
+    assert.equal((await fetch(`${base}/open?dir=${far}`, { redirect: 'manual' })).status, 400);
+    assert.ok(performance.now() - at < 2000, '去连那台主机了');
     // 开 a，再开 b：各自建好工程，跳到各自的剪辑页；两份工程都能读
     for (const d of [a, b]) {
       const r = await fetch(`${base}/open?dir=${encodeURIComponent(d)}`, { redirect: 'manual' });
@@ -119,6 +124,9 @@ test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个
       assert.ok(await readFile(doc, 'utf8'));
     }
     for (const d of [a, b]) assert.equal((await fetch(`${base}/vibecut/doc?path=${encodeURIComponent(path.join(d, 'project', '剪辑.otio'))}`)).status, 200, d);
+    const at2 = performance.now();
+    for (const p of ['doc', 'file']) assert.equal((await fetch(`${base}/vibecut/${p}?path=${far}%2Fx.otio`)).status, 404, p);
+    assert.ok(performance.now() - at2 < 2000, '去连那台主机了');
     // 软链越界到项目外的文件以及 .local 下的敏感文件都不给读
     const outside = path.join(top, 'outside.mp4');
     await wf(outside, 'secret');

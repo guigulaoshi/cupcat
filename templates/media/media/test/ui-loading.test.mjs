@@ -71,10 +71,12 @@ test('等数据转圈、读失败写「没连上」：数据、直播记录、�
     await b.run('__release()');
     await until(`!document.querySelector('#root .cb-loading')`, '设置读到了圈要没');
 
-    // 剪辑页清单：先转圈；读失败写没连上
+    // 剪辑页清单：先转圈；poll 先回来后空清单放行也要收起转圈；读失败写没连上
     await visit('/edit', '^/api/edit/sessions$', 'hold', `!!document.querySelector('#editlist .cb-loading')`);
     await waiting(b, 1);
     assert.ok(await b.run(`!document.querySelector('#editlist .edsec')`), '清单没回来不先画分组');
+    await b.run('__release()');
+    await until(`!document.querySelector('#editlist .cb-loading')`, '空项目清单读到了（poll 先回）圈也要没');
     await visit('/edit', '^/api/edit/sessions$', 'fail', `!!document.querySelector('#editlist .cb-fail')`);
 
     // 资料：先转圈；读失败不说「还没有收集资料」
