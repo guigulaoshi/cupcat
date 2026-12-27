@@ -3,10 +3,10 @@
 //   每次读平台后台的结果存在数据库 platform_reads（读不到时拿上一次的粉丝数用）；cacheDir 里是 covers/（代取的封面）。
 // - 认同一个视频：交给 Agent（ask），对照表在数据库：一组是 works 里的一支作品，帖子 posts.work_id 指向它。
 // - 接口都在 handle() 里，处理了就回 true；只在本机入口给（server.mjs 里挂在本机入口后面）。
-import { svcPort } from '../lib/portable.mjs';
+import { renameRetry, svcPort } from '../lib/portable.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, unlink } from 'node:fs/promises';
+import { mkdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { groupRecord, ingest, platformReadRecord, readGroupsDb, readPlatformReads, readState, readVideos, stateRecord, toRecords } from '../common/db.mjs';
@@ -182,7 +182,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
         const args = ['-s', '-f', '-m', '20', '--proto', '=https', '--max-filesize', '8000000', '-o', `${file}.tmp`, '-A', COVER_AGENT, '--', at.href];
         const ok = await new Promise(done => execFile('curl', args, err => done(!err)));
         if (!ok) { await unlink(`${file}.tmp`).catch(() => {}); return null; }
-        try { await rename(`${file}.tmp`, file); return await readFile(file); } catch { await unlink(`${file}.tmp`).catch(() => {}); return null; }
+        try { await renameRetry(`${file}.tmp`, file); return await readFile(file); } catch { await unlink(`${file}.tmp`).catch(() => {}); return null; }
       })().finally(() => coverJobs.delete(file)));
     }
     return coverJobs.get(file);

@@ -2,7 +2,7 @@
 // 不给 --doc 就用示例工程：每次启动在系统临时目录重新生成示例.otio，素材画面上写着素材名和时间（做过的素材直接用）。界面上改的、命令行（tools/cli.mjs）改的都是这同一个文件。
 // 用法：node engine/tools/dev.mjs [--port 4399] [--doc 某个.otio]；打开它打印出来的地址（给了 --doc 改的就是那个文件）
 import http from 'node:http';
-import { readFile, writeFile, mkdir, stat, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import os from 'node:os';
@@ -13,6 +13,7 @@ import { solid } from './media.mjs';
 import { openPage } from './chrome.mjs';
 import { createProject, makeItem } from '../core/model.mjs';
 import { toOtioString, fromOtio } from '../core/otio.mjs';
+import { renameRetry } from './portable.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), web = path.join(here, '..', '..', 'web');
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
@@ -49,7 +50,7 @@ async function counted(page, dir, { name, bg, hz, seconds }) {
   }
   ff.stdin.end();
   await done;
-  await rename(part, file);
+  await renameRetry(part, file);
   return file;
 }
 

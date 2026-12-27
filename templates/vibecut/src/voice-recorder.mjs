@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { svcPort, tagResponse } from '../engine/tools/portable.mjs';
+import { renameRetry, svcPort, tagResponse } from '../engine/tools/portable.mjs';
 import { createReadStream } from 'node:fs';
 import { readFile, mkdir, open, rename, readdir, stat, lstat, access, writeFile, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -24,7 +24,7 @@ async function atomicJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
   await writeFile(temp, JSON.stringify(value), { mode: 0o600 });
-  await rename(temp, file);
+  await renameRetry(temp, file);
 }
 async function body(req, limit = 16 * 1024 * 1024) {
   const buffers = []; let size = 0;
@@ -217,7 +217,7 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
           const s = await session(id); if (s.finished) throw fault('这条录音已保存', 409); if (!Number.isSafeInteger(index) || index > s.nextIndex) throw fault('录音分块顺序不正确', 409);
           const file = path.join(s.dir, `${String(index).padStart(10, '0')}.chunk`);
           if (index < s.nextIndex) { if (digest(await readFile(file)) !== digest(data)) throw fault('重复分块内容不一致', 409); }
-          else { const temp = `${file}.tmp`, handle = await open(temp, 'w'); try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); } await rename(temp, file); }
+          else { const temp = `${file}.tmp`, handle = await open(temp, 'w'); try { await handle.writeFile(data); await handle.sync(); } finally { await handle.close(); } await renameRetry(temp, file); }
           return { nextIndex: Math.max(s.nextIndex, index + 1) };
         }));
       }

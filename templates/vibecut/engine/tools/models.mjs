@@ -5,11 +5,12 @@
 // path 是相对仓库主目录的路径（工作树共用主目录那份），写绝对路径也行。
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { readFile, stat, mkdir, rename, rm, chmod } from 'node:fs/promises';
+import { readFile, stat, mkdir, rm, chmod } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { findMainRoot } from '../core/root.mjs';
 import { toolPath, markTool } from './tool-dirs.mjs';
+import { renameRetry } from './portable.mjs';
 
 const LIST = fileURLToPath(new URL('../models.json', import.meta.url));
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -80,7 +81,7 @@ export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}
     if (size !== m.size) throw new Error(`大小不对（下到 ${size}，清单上是 ${m.size}）`);
     if (hash.digest('hex') !== m.sha256) throw new Error('sha256 对不上');
     if (m.executable) await chmod(part, 0o755);
-    await rename(part, file);
+    await renameRetry(part, file);
   } catch (e) {
     // 下到一半断了：先关掉写了一半的文件（不然文件一直开着，Windows 上还删不掉），再删
     if (out && !out.closed) await new Promise(r => { out.once('close', r); out.destroy(); });

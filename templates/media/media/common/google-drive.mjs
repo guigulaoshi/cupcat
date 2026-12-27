@@ -7,10 +7,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { catboxConnections, catboxGoogleToken, catboxSettingsUrl, googleScope, usesCatboxConnections } from './catbox-connections.mjs';
-import { svcPort } from '../lib/portable.mjs';
+import { renameRetry, svcPort } from '../lib/portable.mjs';
 
 export const PHOTOS_SCOPES = ['https://www.googleapis.com/auth/photoslibrary.appendonly', 'https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata'];
 const SCOPES = ['https://www.googleapis.com/auth/drive', ...PHOTOS_SCOPES];
@@ -39,7 +39,7 @@ export function createDrive({ dir, redirect = `http://127.0.0.1:${svcPort(4319)}
     await mkdir(dir, { recursive: true });
     const tmp = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
     await writeFile(tmp, JSON.stringify(t, null, 2), { mode: 0o600 });
-    await rename(tmp, tokenFile);
+    await renameRetry(tmp, tokenFile);
   }
   async function status() {
     if (platformMode) {

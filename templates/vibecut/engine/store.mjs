@@ -2,10 +2,11 @@
 // 版本（rev）是文件内容的指纹：写的时候带上读到时的版本，文件中途被别人改过就不写（StaleError），重新读了再做，不覆盖对方的改动。
 // 锁是带期限的租约，记在工程旁边的 <工程>.lock：Agent 的命令在跑时不停续期，结束后留一秒左右；没人续期就自己过期，进程死了也不会一直锁着。
 // 界面不占锁；锁着的时候界面的写入被拒（LockedError），Agent 的写入照常。
-import { readFile, writeFile, rename, unlink, open, stat } from 'node:fs/promises';
+import { readFile, writeFile, unlink, open, stat } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { fromOtio, toOtioString } from './core/otio.mjs';
 import { validate } from './core/schema.mjs';
+import { renameRetry } from './tools/portable.mjs';
 
 // 租约一次续多久、多久续一次、命令结束后还留多久（毫秒；最后这个测试里用 VIBECUT_GRACE_MS 调短）
 export const LEASE_MS = 10000, RENEW_MS = 2500, GRACE_MS = Number(process.env.VIBECUT_GRACE_MS) || 1000;
@@ -74,7 +75,7 @@ async function dead(gate) {
 async function replaceFile(file, text) {
   const part = `${file}.${randomUUID().slice(0, 8)}.part`;
   await writeFile(part, text);
-  await rename(part, file);
+  await renameRetry(part, file);
 }
 
 // 写：rev 是读到时的版本（新建文件给 null）；who 是谁在写（'ui' 被锁挡住，别的不挡）。回 { rev }

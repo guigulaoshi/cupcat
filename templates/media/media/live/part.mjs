@@ -1,7 +1,7 @@
 // 直播部分：电脑直播台（信息流、上屏、OBS、推流、DJ 台、特效、抠像、朗读、转写主播说的话）、直播画面、直播记录和「提取口播」。
 // 给别的部分登记一件事：历次直播的列表（live.lives，日历用）；一场播完发事件 live.finished。开新剪辑项目、往项目会话里送话经剪辑部分登记的接口。
 // 这里的代码是从服务入口原样挪过来的，逻辑没改。
-import { readFile, writeFile, mkdir, rename, readdir, stat } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { freshState, setRoom, ingestAudience, ingestHost, view, feed, flyable, PLATFORMS, clean } from './room.mjs';
 import { createTranscriber, speechStatus } from './local.mjs';
@@ -23,6 +23,7 @@ import { webFont, FONTS } from '../common/fonts.mjs';
 import { setting } from '../common/settings.mjs';
 import { readProfile, normalizeProfile } from '../common/profile.mjs';
 import { runtime, nameOk, secret } from '../common/paths.mjs';
+import { renameRetry } from '../lib/portable.mjs';
 
 // 话题没有默认的：主播自己写了、或从信息流挑了一条上屏，画面上才有字。
 export const STALE_SOURCE = 15000, ONLINE_HOLD = 15000, PUPPET = /^\/puppet\/[a-zA-Z_]{1,40}\.png$/, LOGO = /^\/logo\/(douyin|bilibili|xiaohongshu|weixin|youtube|tiktok)\.png$/;
@@ -203,7 +204,7 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
     const data = JSON.stringify({ ...rest, hostStack: stack.hostTexts() });
     const wanted = JSON.stringify(settings);
     if (wanted !== settingsSaved) { settingsSaved = wanted; void Promise.resolve(studioStore.write(settings)).catch(() => { settingsSaved = ''; }); }
-    persisting = persisting.catch(() => {}).then(async () => { await mkdir(path.dirname(dataFile), { recursive: true }); await writeFile(`${dataFile}.tmp`, data, { mode: 0o600 }); await rename(`${dataFile}.tmp`, dataFile); });
+    persisting = persisting.catch(() => {}).then(async () => { await mkdir(path.dirname(dataFile), { recursive: true }); await writeFile(`${dataFile}.tmp`, data, { mode: 0o600 }); await renameRetry(`${dataFile}.tmp`, dataFile); });
     // 写不进去记一笔，别成了没人接的拒绝（会让整个服务退出）
     persisting.catch(e => console.error('直播现场缓存没写进去：', e.message));
   }

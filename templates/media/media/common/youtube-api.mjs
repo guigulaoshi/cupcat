@@ -6,10 +6,10 @@
 // - 只要两项只读权限：youtube.readonly（频道订阅数、作品列表和每条的播放、点赞、评论）、yt-analytics.readonly（近 28 天的观看次数、观看时长、涨粉）。
 // - 读出来的样子和网页读数脚本（collect-youtube.js、videos-youtube.js）的一样：{ fans, period, top, stats, videos: [{ id: 'youtube:编号', dur, title, alt, cover, at, scheduled, play, like, comment }] }。
 import { createHash, randomBytes } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { catboxConnections, catboxGoogleToken, catboxSettingsUrl, googleScope, usesCatboxConnections } from './catbox-connections.mjs';
-import { svcPort } from '../lib/portable.mjs';
+import { renameRetry, svcPort } from '../lib/portable.mjs';
 
 const SCOPES = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth', TOKEN = 'https://oauth2.googleapis.com/token';
@@ -45,7 +45,7 @@ export function createYoutubeApi({ dir, redirect = `http://127.0.0.1:${svcPort(4
     await mkdir(dir, { recursive: true });
     const tmp = `${tokenFile}.${randomBytes(4).toString('hex')}.tmp`;
     await writeFile(tmp, JSON.stringify(t, null, 2), { mode: 0o600 });
-    await rename(tmp, tokenFile);
+    await renameRetry(tmp, tokenFile);
   }
   async function status() {
     if (platformMode) {

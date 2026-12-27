@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { fromOtio } from './core/otio.mjs';
 import { writeDoc, lockState, revOf, StaleError, LockedError } from './store.mjs';
 import { finalPath, readFinal, whole } from './tools/deliver.mjs';
+import { renameRetry } from './tools/portable.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -337,7 +338,7 @@ export async function updateDeliverables(dir, want, base = null) {
     await mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');
-    await rename(tmp, file);
+    await renameRetry(tmp, file);
     const named = n => (Array.isArray(raw.copy) ? raw.copy : []).find(c => c?.name === n)?.text || '';
     return { title: named('标题'), titleEn: named('英文标题'), tags: cleanDeliverables(raw).tags, plan: cleanPlan(raw.plan) };
   });

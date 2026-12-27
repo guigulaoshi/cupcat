@@ -1,9 +1,9 @@
 // 提词稿存回文件（录像页 voice-recorder.mjs、手机录音页 media/edit/edit-cut.mjs 共用）：读的时候带上版本，存的时候核对。
 // 稿子在别处改过（Agent、另一台设备）就不盖，把现在的内容和版本交回去让人选；同一页接连发的几次按序号只认最新的。
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { withFileLock } from '../engine/tools/portable.mjs';
+import { renameRetry, withFileLock } from '../engine/tools/portable.mjs';
 
 // 稿子可能放的几处，按先后；都没有时存成第一个
 export const SCRIPT_FILES = ['project/文案.txt', '文案.txt', '口播稿.txt', 'project/口播稿.txt'];
@@ -33,7 +33,7 @@ export function createScriptFiles() {
       if (now !== text) {
         await mkdir(path.dirname(file), { recursive: true });
         const temp = `${file}.${randomUUID()}.tmp`;
-        try { await writeFile(temp, text); await rename(temp, file); } finally { await rm(temp, { force: true }); }
+        try { await writeFile(temp, text); await renameRetry(temp, file); } finally { await rm(temp, { force: true }); }
       }
       last.set(file, { by, rev: scriptRev(text), seq });
       return { ok: true, rev: scriptRev(text) };

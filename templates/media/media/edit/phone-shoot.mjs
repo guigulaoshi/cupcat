@@ -8,9 +8,10 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { copyFile, link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { nestedVideoDirs } from '../common/paths.mjs';
+import { renameRetry } from '../lib/portable.mjs';
 
 const WINDOW = 3 * 3600e3, MAX_DURATION = 12 * 3600e3, SETTLE = 60e3, KEEP = 500, MAX_AGE = 30 * 86400e3;
 const CAMERA_DIRS = ['/sdcard/DCIM/Camera'];
@@ -35,7 +36,7 @@ export function markShow(dir, at = Date.now()) {
     const temp = `${file}.${process.pid}.tmp`;
     try {
       await writeFile(temp, JSON.stringify({ shows: shows.slice(-KEEP) }, null, 2) + '\n');
-      await rename(temp, file);
+      await renameRetry(temp, file);
     } finally { await rm(temp, { force: true }); }
     return at;
   });
@@ -105,7 +106,7 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
     try {
       await mkdir(path.dirname(stateFile), { recursive: true });
       await writeFile(`${stateFile}.tmp`, JSON.stringify({ done: [...done].filter(k => now() - Number(k.split('|').at(-1)) <= MAX_AGE) }) + '\n');
-      await rename(`${stateFile}.tmp`, stateFile);
+      await renameRetry(`${stateFile}.tmp`, stateFile);
     } catch (e) { log(`手机素材：处理记录没存上（${e.message}）`); }
   };
   const projects = async () => {

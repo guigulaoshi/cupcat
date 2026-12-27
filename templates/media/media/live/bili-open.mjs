@@ -1,9 +1,10 @@
 // B站直播开放平台（open-live.bilibili.com）官方长连客户端：收弹幕、礼物、醒目留言（SC）、大航海、点赞。
 // 凭据（accessKeyId、accessKeySecret、appId、主播身份码 code）只存在本机钥匙目录的 bili-live-open.json（common/paths.mjs 的 secret，0600，不进 Git、不进快照），绝不回传给页面或写日志。
 import { createHash, createHmac, randomUUID } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { inflateSync, brotliDecompressSync } from 'node:zlib';
 import path from 'node:path';
+import { renameRetry } from '../lib/portable.mjs';
 
 const API_HOST = 'https://live-open.biliapi.com';
 const OP_HEARTBEAT = 2, OP_HEARTBEAT_REPLY = 3, OP_MESSAGE = 5, OP_AUTH = 7, OP_AUTH_REPLY = 8;
@@ -159,7 +160,7 @@ export function createBiliOpen({
       await mkdir(path.dirname(file), { recursive: true });
       const tmp = `${file}.${randomUUID()}.tmp`;
       await writeFile(tmp, JSON.stringify(cfg, null, 2) + '\n', { mode: 0o600 });
-      await rename(tmp, file);
+      await renameRetry(tmp, file);
     }
     onStatus(status());
     return status();
