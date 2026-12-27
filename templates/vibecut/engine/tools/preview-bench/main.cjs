@@ -3,14 +3,16 @@
 const { app, BrowserWindow } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const { pathToFileURL } = require('node:url');
+const args = require('./args.cjs');
 
-const [video, out] = process.argv.slice(-2).filter(a => !a.startsWith('-') && a !== __filename);
 process.on('uncaughtException', e => { console.error(e); app.exit(1); });
 app.dock?.hide();
 app.whenReady().then(async () => {
+  const { video, out } = args(process.argv);
   const win = new BrowserWindow({ show: false, width: 1280, height: 800, webPreferences: { offscreen: true, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' } });
   win.webContents.setFrameRate(60);
-  await win.loadFile(path.join(__dirname, 'page.html'), { query: { video: 'file://' + path.resolve(video) } });
+  await win.loadFile(path.join(__dirname, 'page.html'), { query: { video: pathToFileURL(video).href } });
   const result = await win.webContents.executeJavaScript('bench()');
   const text = JSON.stringify(result, null, 2);
   if (out) fs.writeFileSync(out, text);

@@ -82,9 +82,16 @@ def camera():
 def video():
     import cv2
     cap = cv2.VideoCapture(a.file); fps = cap.get(cv2.CAP_PROP_FPS) or 30
+    misses = 0
     while True:
         ok, f = cap.read()
-        if not ok: cap.set(cv2.CAP_PROP_POS_FRAMES, 0); continue
+        if not ok:
+            misses += 1
+            if misses > 1:   # 回到开头还是读不出：路径错了或解不了，别空转
+                print(json.dumps({'error': f'这个视频读不出画面：{a.file}'}, ensure_ascii=False), flush=True)
+                os._exit(1)
+            cap.set(cv2.CAP_PROP_POS_FRAMES, 0); continue
+        misses = 0
         put(cv2.cvtColor(f, cv2.COLOR_BGR2BGRA)); time.sleep(1 / fps)
 
 if a.file: threading.Thread(target=video, daemon=True).start(); keep = None

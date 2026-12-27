@@ -39,7 +39,8 @@ export async function listRecordings(dir) {
 export async function prune(dir, { maxBytes = REC.maxBytes, keep = '' } = {}) {
   const files = await listRecordings(dir), gone = [];
   let total = files.reduce((n, f) => n + f.bytes, 0);
-  if (!(await readJson(path.join(dir, MARKER), null))) return { total, gone };
+  const mark = await readJson(path.join(dir, MARKER), null);
+  if (!mark || mark.foreign) return { total, gone };
   for (const f of files) {
     if (total <= maxBytes) break;
     if (f.name === keep) continue;
@@ -59,9 +60,15 @@ export function createRecorder({ obs, dir, limits = {}, pid = process.pid } = {}
     const before = (await request('GetRecordDirectory').catch(() => ({}))).recordDirectory || '';
     const saved = await readJson(marker, null);
     // 上次没换回去就重启了：标记里记的才是真正原来的目录，别拿自己的目录盖掉它
-    await writeJson(marker, { restoreTo: (await samePath(before, dir)) ? saved?.restoreTo || '' : before, owner: pid }, { mode: 0o644 });
+    // 头一回用这个目录时里面已经有别的视频（配到了「影片」之类）：记下来，这个目录永远只录不删
+    const foreign = saved ? !!saved.foreign : (await listRecordings(dir)).length > 0;
+    await writeJson(marker, { restoreTo: (await samePath(before, dir)) ? saved?.restoreTo || '' : before, owner: pid, ...(foreign ? { foreign } : {}) }, { mode: 0o644 });
     await request('SetRecordDirectory', { recordDirectory: dir });
-    await request('StartRecord');
+    try { await request('StartRecord'); } catch (error) {
+      // 没开录成：录像目录马上换回去，不然主播之后手动录的会落在这里、过后被清掉
+      if (before && !(await samePath(before, dir))) await request('SetRecordDirectory', { recordDirectory: before }).catch(() => {});
+      throw error;
+    }
     ours = true; note = '';
   }
   async function stop(active) {

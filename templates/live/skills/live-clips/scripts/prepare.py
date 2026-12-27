@@ -87,10 +87,13 @@ def main_root():
 
 
 def load_live(want):
+    # 换了端口另装的一套猫窝，模板服务端口整体平移
+    offset = os.environ.get('CATBOX_SVC_OFFSET') or int(os.environ.get('CATBOX_PORT') or 4500) - 4500
+    base = f"http://127.0.0.1:{os.environ.get('CUPCAT_PORT') or 4319 + int(offset)}"
     try:
-        lst = json.load(urllib.request.urlopen('http://127.0.0.1:4319/api/lives', timeout=5))['lives']
+        lst = json.load(urllib.request.urlopen(f'{base}/api/lives', timeout=5))['lives']
         lid = want or next(l['id'] for l in lst if not l.get('live'))
-        return json.load(urllib.request.urlopen(f'http://127.0.0.1:4319/api/lives/{lid}', timeout=30))
+        return json.load(urllib.request.urlopen(f'{base}/api/lives/{lid}', timeout=30))
     except Exception:
         # 服务没开：直接读自媒体数据库
         skill = os.path.normpath(os.path.join(HERE, '..', '..', '..', '..', 'media', 'media'))

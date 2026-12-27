@@ -6,21 +6,21 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
-import { IS_MAC, IS_WIN, python } from '../lib/portable.mjs';
+import { IS_MAC, IS_WIN, python, svcPort } from '../lib/portable.mjs';
 import { findMainRoot } from '../common/paths.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 
-const pick = list => list.find(p => p && existsSync(path.join(p, 'scripts', 'start.sh'))) || '';
+const pick = list => list.find(p => p && existsSync(path.join(p, 'scripts', 'start.mjs'))) || '';
 export const SKILL = pick([env.CUPCAT_SKILL, path.resolve(here, '..')]);
 export const EXTENSION = SKILL ? path.join(SKILL, 'extension') : '';
 export const APP_DIR = here;
 
-// 自媒体服务的地址（页面、评论、语音、读数都送到这里）：CUPCAT_URL；测试用它指到别的服务
-export const BASE = (env.CUPCAT_URL || 'http://127.0.0.1:4319').replace(/\/+$/, '');
+// 自媒体服务的地址（页面、评论、语音、读数都送到这里）：CUPCAT_URL（测试用它指到别的服务），没设按 CUPCAT_PORT
+export const BASE = (env.CUPCAT_URL || `http://127.0.0.1:${env.CUPCAT_PORT || svcPort(4319, env)}`).replace(/\/+$/, '');
 
-// 测试用（CUPCAT_TEST=1）：不防休眠、不给网页焦点、不自己去平台后台读数
+// 测试用（CUPCAT_TEST=1）：不防休眠、不给网页焦点
 export const TESTING = env.CUPCAT_TEST === '1';
 let partition = 'persist:logins';
 export const webPartition = () => partition;

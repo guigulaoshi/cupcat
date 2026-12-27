@@ -150,7 +150,7 @@ export function createSession({ id, agent, options = {}, drivers = DRIVERS, onNa
         // 重起的时候又换了一次：再重起一次
         if (laterTune) { laterTune = false; return swap(); }
         if (queue.length) flush();
-      }, e => { swapping = null; say(`换模型强度后起不来：${e.message || e}`); driver?.close(); setPhase('gone', plain(e.message || e)); });
+      }, e => { swapping = null; const left = queue.splice(0); say(`换模型强度后起不来：${e.message || e}${left.length ? `；这几句没送出去：${left.join(' / ')}` : ''}`); driver?.close(); setPhase('gone', plain(e.message || e)); });
     old?.close();
     return swapping;
   }
@@ -188,7 +188,8 @@ export function createSession({ id, agent, options = {}, drivers = DRIVERS, onNa
       setPhase('idle');
       broadcast(snapshot());
       if (options.prompt) this.send(options.prompt);
-      if (queue.length) flush();
+      // 开场白这一轮还在跑（ACP）：排着的话等这一轮完了再送
+      if (queue.length && !(driver.kind === 'acp' && (phase === 'run' || phase === 'ask'))) flush();
     },
     send(text) {
       text = String(text || '').trim();

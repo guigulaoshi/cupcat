@@ -73,6 +73,7 @@ test('上屏页面横屏：话题在右边一栏、三套特效都是；名牌�
       assert.ok(q.below && q.bottom <= (theme === 'board' ? 35 : 45), `竖屏 ${theme}：后一条在前一条下面、不压到人脸，小讲堂写在黑板上（黑板下沿 35%）：${JSON.stringify(q)}`);
     }
     await b.run(`showStack([])`);
+    await b.hold();
     await b.run(`show('主播听说你上了成都必夺榜，是真的吗', 'douyin')`);
     const tall = await settle(() => b.run(topic), t => t && !t.wide && t.left < .2 && t.bottom < .5, 5000);
     assert.ok(!tall.wide && tall.left < .2 && tall.bottom < .5, `竖屏照旧话题在上面：${JSON.stringify(tall)}`);

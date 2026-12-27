@@ -70,9 +70,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
     console.error('Usage: node check-review-audio.mjs <剪辑.otio|revision.json>');
     process.exitCode = 2;
   } else {
-    const saved = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-    const duplicates = duplicateReviewAudio(saved);
-    console.log(JSON.stringify({ passed: duplicates.length === 0, duplicates, note: 'Configuration check only; does not replace listening or detect different files containing the same recording.' }, null, 2));
-    process.exitCode = duplicates.length ? 1 : 0;
+    try {
+      const duplicates = duplicateReviewAudio(JSON.parse(readFileSync(process.argv[2], 'utf8')));
+      console.log(JSON.stringify({ passed: duplicates.length === 0, duplicates, note: 'Configuration check only; does not replace listening or detect different files containing the same recording.' }, null, 2));
+      process.exitCode = duplicates.length ? 1 : 0;
+    } catch (error) {
+      // 读不了跟「发现重复」分开
+      console.error(`读不了 ${process.argv[2]}：${error.message}`);
+      process.exitCode = 2;
+    }
   }
 }

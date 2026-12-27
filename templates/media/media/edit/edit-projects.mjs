@@ -112,7 +112,7 @@ async function moveFree(src, dir, name) {
 export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFile, ownFile, db = null, fetchImpl = fetch, sendFile, ffmpeg = 'ffmpeg',
   catboxUrl = process.env.CATBOX_API || `http://127.0.0.1:${process.env.CATBOX_PORT || 4500}`,
   desktopDir = process.env.CUPCAT_DESKTOP_DIR || path.join(homedir(), 'Library/Application Support/Claude/claude-code-sessions'),
-  transcriptRoot = path.join(homedir(), '.claude/projects'), trashDir = path.join(homedir(), '.Trash'), agentShell = async () => ({ start: '', resume: '' }), published = async () => [], now = () => Date.now(), contexts = null, uploadIdle = 120000 } = {}) {
+  transcriptRoot = path.join((process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')), 'projects'), trashDir = path.join(homedir(), '.Trash'), agentShell = async () => ({ start: '', resume: '' }), published = async () => [], now = () => Date.now(), contexts = null, uploadIdle = 120000 } = {}) {
   const videos = path.join(mainRoot, 'videos');
   const uploads = new Map();   // 手机给每次上传编的号 → { stop } 正在传；{ file } 刚传完（十分钟内还能说不要）
   const isDir = d => stat(d).then(i => i.isDirectory(), () => false);
@@ -266,7 +266,8 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
 
   // 新开一个（清单最上面的「新开」）：在 videos/ 下建标准项目目录（sources / drafts / project / final），名字就是项目名（中文命名，见 .catbox/docs/创作档案.md）
   const ownNames = async () => new Set((await readOwn()).map(o => o.name));
-  async function create(raw) {
+  // from：发起新建时选着的那一条，新项目沿用它的 Agent、模型和强度；没带（手机上的「新开」）沿用自媒体这段对话的
+  async function create(raw, from = '') {
     const name = String(raw ?? '').trim();
     if (!nameOk(name)) throw new Error('项目名不能为空，不能带斜杠、冒号，不能点开头');
     try {
@@ -275,8 +276,14 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       }
     } catch { throw new Error('建不了这个目录'); }
     await changeOwn(list => (list.some(o => o.name === name) ? list : [...list, { name, at: now() }]));
-    // 新开的项目没有旧对话可找：不显示「复活」，记一笔，直接用设置里选的 Agent 在项目目录里开一段新的；以后再点开接着这一段聊
-    await changeSession(`p:${name}`, had => had || { fresh: true, at: now() });
+    // 新开的项目没有旧对话可找：不显示「复活」，记一笔，在项目目录里开一段新的；以后再点开接着这一段聊
+    let origin = from ? mineOf((await revived())[from]) : {};
+    if (!origin.agent) {
+      const src = from ? await find(from, { exact: true }) : null;
+      const s = await agentShell(undefined, origin.tunes, src?.local ? homeOf(src) : mainRoot);
+      if (s.id) origin = { agent: s.id, ...(s.tune?.model || s.tune?.effort ? { tunes: { ...origin.tunes, [s.id]: { model: s.tune.model || '', effort: s.tune.effort || '' } } } : {}) };
+    }
+    await changeSession(`p:${name}`, had => had || { fresh: true, at: now(), ...origin });
     invalidateWhole();
     return { id: `p:${name}` };
   }
@@ -360,7 +367,9 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     const stamp = `${info.size}:${Math.round(info.mtimeMs)}`, had = seen[file];
     // 文件没变不重数；变了也不马上重数——在聊的对话记录几秒就变一次、有的四五百兆，一段对话在做哪个项目半天内不会变
     if (had?.v === FOCUS && (had.stamp === stamp || now() - (had.at || 0) < 6 * 3600e3)) return had.project;
-    const out = await new Promise(done => execFile('/usr/bin/grep', ['-aoE', 'videos/[^"\\\\ ]+/', file], { maxBuffer: 256 << 20, env: { LC_ALL: 'C' }, timeout: 60000 }, (_, text) => done(String(text || ''))));
+    const out = await new Promise(done => execFile('/usr/bin/grep', ['-aoE', 'videos/[^"\\\\ ]+/', file], { maxBuffer: 256 << 20, env: { LC_ALL: 'C' }, timeout: 60000 }, (err, text) => done(err && err.code !== 1 ? null : String(text || ''))));
+    // 超时、出错（1 是一处没找到）数出来的不全：不记，下次重数
+    if (out === null) return had?.project || '';
     const counts = new Map(); let total = 0;
     for (const hit of out.split(/\n|(?=videos\/)/)) {
       const parts = hit.startsWith('videos/') ? hit.slice(7).split('/').slice(0, -1) : [];
@@ -413,7 +422,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (!item) return null;
     id = item.id;
     const home = item.local ? homeOf(item) : mainRoot;
-    const had = (await revived())[id], agent = await agentShell(had?.agent, had?.tunes);
+    const had = (await revived())[id], agent = await agentShell(had?.agent, had?.tunes, home);
     // spec：对话方式（platform/agent/host.mjs）用的同一件事——哪个 Agent、接哪段、模型强度；command 是终端里打的那条
     // 对话方式用的；自己改过命令的就只给终端命令（对话方式起的是驱动认得的那条命令）
     // notes：这一条带的上下文（platform/agent/context.mjs），对话方式放进系统说明
@@ -543,7 +552,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (!item) return null;
     id = item.id;
     const dir = item.local ? homeOf(item) : '';
-    const own = (await revived())[id], agent = await agentShell(own?.agent, own?.tunes), claude = (agent.id || 'claude') === 'claude';
+    const own = (await revived())[id], agent = await agentShell(own?.agent, own?.tunes, dir || mainRoot), claude = (agent.id || 'claude') === 'claude';
     let cli = '', cwd = '';
     if (claude) {
       const s = await sessionFor(item), back = (await revived())[id];
@@ -672,7 +681,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       try {
         const r = await fetchImpl(`http://127.0.0.1:${t.port}/api/sessions`, { headers: { Authorization: `Bearer ${t.token}` }, signal: AbortSignal.timeout(1500) });
         if (r.ok) {
-          up = true;
+          up = out.term = true;
           for (const x of (await r.json()).sessions || []) {
             if (x?.id) out.set(x.id, Math.max(out.get(x.id) || 0, x.outAt || 0));
           }
@@ -684,7 +693,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
 
   // 自媒体服务这边的接口（只在本机入口给）：清单（一页一页）、新开、小图、终端服务来问的“在哪个目录、打什么命令”，
   // 和两个“现查地址再跳过去”——终端服务和剪辑后台的地址都带口令，不写进网页。
-  // 终端服务还没起来时回一张空白页，两秒后自己再试（它由应用带起来，见 scripts/start.sh）；这一条没有审片页就一直是空白页。
+  // 终端服务还没起来时回一张空白页，两秒后自己再试（它由应用带起来，见 scripts/start.mjs）；这一条没有审片页就一直是空白页。
   async function handle({ req, res, url, send, body }) {
     const p = url.pathname, id = url.searchParams.get('id') ?? '', tone = url.searchParams.get('tone') === 'dark' ? 'dark' : 'light';
     // 手机上传素材、录音（见 phone.mjs）：原样写进这个项目的 sources/；
@@ -751,13 +760,13 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       return true;
     }
     if (req.method === 'POST' && p === '/api/edit/sessions') {
-      try { send(200, await create((await body()).name)); } catch (e) { send(400, { error: e.message }); }
+      try { const j = await body(); send(200, await create(j.name, String(j.from || ''))); } catch (e) { send(400, { error: e.message }); }
       return true;
     }
     if (req.method !== 'GET') return false;
     if (p === '/api/edit/sessions') {
       const [got, on] = await Promise.all([page(url.searchParams.get('offset'), url.searchParams.get('limit')), running()]);
-      send(200, { sessions: got.sessions.map(s => ({ id: s.id, title: s.title, at: s.at, local: s.local, ...(s.rel ? { rel: s.rel } : {}), pub: s.pub, scheduled: !!s.scheduled, publishing: !!s.publishing, when: s.when || 0, thumb: s.thumb, cover: s.cover || '', on: !!on?.has(s.id), out: on?.get(s.id) || 0, busy: !!on?.has(s.id) && now() - (on.get(s.id) || 0) < 8000, live: s.live })), next: got.next, term: !!on });
+      send(200, { sessions: got.sessions.map(s => ({ id: s.id, title: s.title, at: s.at, local: s.local, ...(s.rel ? { rel: s.rel } : {}), pub: s.pub, scheduled: !!s.scheduled, publishing: !!s.publishing, when: s.when || 0, thumb: s.thumb, cover: s.cover || '', on: !!on?.has(s.id), out: on?.get(s.id) || 0, busy: !!on?.has(s.id) && now() - (on.get(s.id) || 0) < 8000, live: s.live })), next: got.next, term: !!on?.term });
       return true;
     }
     // 这个项目里有哪些文件（手机上看、下载用）：原片 sources/、待审 drafts/（只看第一层）、成品 final/
@@ -783,7 +792,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     // 别的网站不能借这两个地址替人进门
     if (req.headers['sec-fetch-site'] === 'cross-site' || !idOk(id)) { send(403, { error: '只能从自媒体的剪辑页打开' }); return true; }
     let to = null, retry = false;
-    if (p === '/edit/term') { const t = (await running()) ? await termInfo() : null; retry = !t; if (t) to = `/term/term?${new URLSearchParams({ id, tone })}`; }
+    if (p === '/edit/term') { const t = (await running())?.term ? await termInfo() : null; retry = !t; if (t) to = `/term/term?${new URLSearchParams({ id, tone })}`; }
     else to = await reviewUrl(id, tone);
     if (to) { res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(); return true; }
     res.writeHead(retry ? 503 : 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });

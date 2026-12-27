@@ -115,7 +115,7 @@ export async function readTail(file, end, want = CHUNK) {
       const start = Math.max(0, end - want), buf = Buffer.alloc(end - start);
       await fh.read(buf, 0, buf.length, start);
       let skip = 0;
-      if (start > 0) { skip = buf.indexOf(10) + 1; if (skip <= 0) { if (want >= CHUNK_MAX) return { lines: [], from: start, size }; want *= 2; continue; } }
+      if (start > 0) { skip = buf.indexOf(10) + 1; if (skip <= 0 || skip >= buf.length) { if (want >= CHUNK_MAX) return { lines: [], from: start, size }; want *= 2; continue; } }
       return { lines: buf.subarray(skip).toString('utf8').split('\n').filter(Boolean), from: start + skip, size };
     }
   } finally { await fh.close(); }

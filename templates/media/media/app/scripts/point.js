@@ -5,4 +5,4 @@ e.scrollIntoView({ block: 'center', inline: 'center' });
 await new Promise(r => setTimeout(r, 150));
 const r = e.getBoundingClientRect(); let x = r.left + r.width / 2, y = r.top + r.height / 2;
 for (let w = e.ownerDocument.defaultView; w && w !== window.top && w.frameElement; w = w.parent) { const f = w.frameElement.getBoundingClientRect(); x += f.left; y += f.top; }
-return { x, y, name: (e.getAttribute('aria-label') || e.innerText || e.value || '').trim().slice(0, 60) };
+return { x, y, name: (e.getAttribute('aria-label') || e.innerText || (e.type === 'password' ? '' : e.value) || '').trim().slice(0, 60) };

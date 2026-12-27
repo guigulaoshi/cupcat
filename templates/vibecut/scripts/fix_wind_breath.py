@@ -139,6 +139,9 @@ def process(a):
             raise SystemExit(f'拒绝覆盖已有文件：{p}')
     if out == inp:
         raise SystemExit('输出不能等于输入')
+    if out == rep:
+        raise SystemExit('输出和报告不能是同一个文件')
+    out.parent.mkdir(parents=True, exist_ok=True)
     src48 = work / 'input-48k-mono.wav'
     run(['ffmpeg', '-v', 'error', '-y', '-i', str(inp), '-map', '0:a:0', '-ar', str(SR), '-ac', '1', '-c:a', 'pcm_f32le', str(src48)])
     raw = load(src48); n0 = len(raw)

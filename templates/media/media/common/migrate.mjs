@@ -1,5 +1,5 @@
 // 改名前的本机数据换成新名字：旧的在、新的不在才挪（数据目录、库文件、直播记录、库里作品的旧键名），挪过以后什么都不做。
-// 服务起来前跑：scripts/start.sh 调 `node common/migrate.mjs <项目目录>`，server.mjs 启动时也调一次（直接跑 server.mjs 的时候）。
+// 服务起来前跑：scripts/start.mjs 调一次，server.mjs 启动时也调一次（直接跑 server.mjs 的时候）。
 // 这里是全仓唯一还写着旧名字的地方：不认旧名字就找不到以前的数据。
 import { existsSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

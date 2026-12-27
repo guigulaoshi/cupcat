@@ -25,10 +25,12 @@ window.cupcatShown = async () => {
   let next; try { next = (await (await fetch('/api/lives')).json()).lives || []; } catch { return; }
   if (JSON.stringify(next) !== JSON.stringify(lives)) loadList(); else if (lives.find(l => l.id === pick)?.live) loadDetail();
 };
+addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on) void window.cupcatShown(); });   // 猫窝右栏里切回这一页
 async function loadList() {
   let next; try { const r = await fetch('/api/lives'); if (!r.ok) throw new Error(); next = (await r.json()).lives || []; } catch {
     // 读失败：列过的照旧留着；还没列过就说一声没连上（不说「还没有直播记录」），点「重试」再读
     if (!listed) { $('livelist').replaceChildren(...[$('pageslot')].filter(Boolean), failBox(() => { $('livelist').replaceChildren(...[$('pageslot')].filter(Boolean), spinner()); loadList(); })); $('livedetail').replaceChildren(); $('livefeed').replaceChildren(); }
+    else again();
     return;
   }
   lives = next; listed = true;
@@ -47,15 +49,23 @@ async function loadList() {
   await loadDetail();
 }
 
+// 正在播的一场这次没读成：过一会儿接着读，页面不就此停住
+function again() {
+  if (lives.find(l => l.id === pick)?.live && !covered) { clearTimeout(timer); timer = setTimeout(loadList, 10000); }
+}
+
 async function loadDetail() {
   clearTimeout(timer);
   const box = $('livedetail');
   // 一场都没有时信息流空着
   if (!pick) { box.replaceChildren(); $('livefeed').replaceChildren(); return; }
-  let rec; try { const r = await fetch(`/api/lives/${encodeURIComponent(pick)}`); if (!r.ok) throw new Error(); rec = await r.json(); } catch { rec = null; }
+  const id = pick;
+  let rec; try { const r = await fetch(`/api/lives/${encodeURIComponent(id)}`); if (!r.ok) throw new Error(); rec = await r.json(); } catch { rec = null; }
+  // 等的时候换了一场：晚到的不盖掉现在这一场
+  if (id !== pick) return;
   // 读失败：中栏还在转圈（头一次读）就换成没连上，右栏空着；读到过的照旧留着
   if (rec && !rec.summary) { if (box.querySelector(':scope > .cb-loading')) { box.replaceChildren(); $('livefeed').replaceChildren(); } return; }
-  if (!rec) { if (box.querySelector(':scope > .cb-loading')) { box.replaceChildren(failBox(() => { box.replaceChildren(spinner()); loadDetail(); })); $('livefeed').replaceChildren(); } return; }
+  if (!rec) { if (box.querySelector(':scope > .cb-loading')) { box.replaceChildren(failBox(() => { box.replaceChildren(spinner()); loadDetail(); })); $('livefeed').replaceChildren(); } else again(); return; }
   const s = rec.summary;
   // 中栏上面不写日期和起止时间，左栏选中的就是这一场
   const nums = el('div', 'lstats');
@@ -108,7 +118,8 @@ function crowdChart(rec) {
 // 不自动播放；点候选的时间、在这个标签里点人数图，录像跳到那一刻。同一场刷新时不重建播放器。
 let shown = null, made = null;
 function player(rec) {
-  if (made?.dataset.id === rec.id) return made;
+  // 当时还没有录像的空壳不算数：录像到了要建播放器
+  if (made?.dataset.id === rec.id && made.childElementCount) return made;
   const wrap = made = el('div', 'lplayer'); wrap.dataset.id = rec.id;
   const list = rec.recordings || [];
   if (!list.length) return wrap;
@@ -146,7 +157,11 @@ let clips = { id: '', state: 'idle', candidates: [], picked: {} }, clipTimer = 0
 const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify(body || {}) });
 async function loadClips(rec) {
   clearTimeout(clipTimer);
-  let j; try { j = await (await fetch(`/api/clips/${encodeURIComponent(rec.id)}`)).json(); } catch { return; }
+  let j; try { j = await (await fetch(`/api/clips/${encodeURIComponent(rec.id)}`)).json(); } catch {
+    // 正在提取时一次没问到：接着问
+    if (clips.id === rec.id && rec.id === pick && ['preparing', 'judging'].includes(clips.state)) clipTimer = setTimeout(() => loadClips(rec), 4000);
+    return;
+  }
   if (rec.id !== pick) return;
   const was = JSON.stringify(clips);
   clips = { id: rec.id, state: j.state || 'idle', error: j.error || '', candidates: j.candidates || [], picked: j.picked || {}, live: !!rec.live, has: !!(rec.recordings || []).length };

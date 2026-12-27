@@ -12,7 +12,7 @@ export function whenText(ms, now = Date.now()) {
 
 const KINDS = [
   ['limit', /usage limit|hit your (usage )?limit|limit reached|quota|resource_?exhausted|out of credits|credit balance|insufficient_quota|usageLimitExceeded/i],
-  ['auth', /\b401\b|unauthori[sz]ed|not logged in|log ?in (again|required)|please (run )?\/?login|invalid (api )?key|authentication|oauth token|token (has )?expired|session expired|sign in/i],
+  ['auth', /\b401\b|unauthori[sz]ed|not logged in|log ?in (again|required)|please (run )?\/?login|invalid (api )?key|authentication|oauth token|token (has )?expired|session expired|\bsign in\b/i],
   ['model', /model[^.\n]{0,40}(not (found|available|supported)|does not exist|unsupported|no access|not allowed)|(invalid|unknown|unsupported) model|model_not_found/i],
   ['busy', /\b(429|529|503)\b|rate.?limit|too many requests|overloaded|server (is )?busy|capacity/i],
   ['net', /ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|socket hang up|fetch failed|network (error|is unreachable)/i],

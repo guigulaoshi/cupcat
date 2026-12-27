@@ -239,3 +239,13 @@ test('预览列出缓存目录里会一起删掉的视频，不列不会删的�
   assert.doesNotMatch(dry.out, /留着\.mp4|下级\.mp4/);
   assert.ok(existsSync(path.join(video, 'project/.cache/预览/低清.mp4')));
 });
+
+test('在别的对话里归档另一个视频目录：不冠上当前对话的名字', async t => {
+  const { video, env } = await setup(t);
+  await writeFile(path.join(video, '.catbox', 'chat.json'), '{"id":"b"}');
+  await mkdir(path.join(video, 'project', '.cache', 'recording', 'sessions', 's'), { recursive: true });
+  await writeFile(path.join(video, 'project', '.cache', 'recording', 'sessions', 's', 'session.json'), '{}');
+  const r = await run([video, '--dry'], { ...env, CATBOX_EDIT_ID: 'a', CATBOX_CHAT_NAME: '另一段对话' });
+  assert.match(r.out, /「新品开箱」/);
+  assert.doesNotMatch(r.out, /另一段对话/);
+});

@@ -67,3 +67,9 @@ test('读数不打得太勤：走接口的平台一轮只问一回接口，读�
   const notes = await vm.runInNewContext(xhs, { document: page, window: win, innerHeight: 800, getComputedStyle: () => ({ overflowY: 'visible' }), setTimeout: fast, Promise, Date, Math, Map });
   assert.deepEqual(JSON.parse(JSON.stringify(notes.map(v => [v.title, v.play, v.dur, !!v.rejected]))), [['某条笔记标题', 1218, 62, true], ['另一条', 5, 30, false]]);
 });
+
+test('小红书首页读粉丝：数在字段名上面的版式，不把下一项「获赞与收藏」的数当粉丝数', async () => {
+  const body = ['8', '关注数', '1.2万', '粉丝数', '3.4万', '获赞与收藏', '笔记数据总览'].join('\n');
+  const got = await vm.runInNewContext(`(() => {\n${await script('collect-common')}\n${await script('collect-xiaohongshu')}\nreturn grab(); })()`, { document: { body: { innerText: body }, querySelectorAll: () => [] }, setTimeout, Promise, Date, Math, Map });
+  assert.equal(got.fans, 12000);
+});

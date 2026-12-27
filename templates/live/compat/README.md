@@ -16,5 +16,5 @@ node <本技能目录>/compat/open-ui.mjs <自媒体对话目录>
 | 豆包 PC | 没测 | `~/Library/Application Support/Doubao/Default/.doubao/agent_mode/workspace/.user_skills/live`（「工作」模式，文件太多不加载，带依赖的要去掉 `node_modules`） | 跑 `compat/open-ui.mjs` 后用 `present_files` 交付网址，对话里出一张卡片，用户点了才在右栏打开 | — |
 | Codex | 没测 | `~/.codex/skills/live` | 跑 `compat/open-ui.mjs` 后回话末尾写一行可点的网址，它会变成 Web preview 卡片，提醒用户点开在右边（右栏常是空白新标签，别说已经打开了） | — |
 | Antigravity | 没测 | `~/.gemini/skills/live` | 跑 `compat/open-ui.mjs` 后交给 Browser Previewer 子代理开在右边（会问一次是否允许），别用 `open` 弹系统浏览器 | — |
-| WorkBuddy | 没测 | `~/.workbuddy/skills/live`（放一份不带 node_modules 的） | 跑 `compat/open-ui.mjs` 后照它打印的命令用后台任务起服务，开在右边自带的浏览器栏 | — |
+| WorkBuddy | 没测 | `~/.workbuddy/skills/live`（放一份不带 node_modules 的） | 跑 `compat/open-ui.mjs`（它自己在后台起服务并打印网址），把网址开在右边自带的浏览器栏 | — |
 <!-- compat:end -->

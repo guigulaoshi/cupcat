@@ -91,7 +91,7 @@
   const seen = new Map(), queue = [];   // seen：礼物编号 → 已经排过的档
   let playing = null;
   function play(gift, freezeAt = null) {
-    const tier = TIERS[gift.tier] || TIERS[1], name = gift.author.length > 12 ? `${gift.author.slice(0, 11)}…` : gift.author;
+    const tier = TIERS[gift.tier] || TIERS[1], chars = Array.from(gift.author), name = chars.length > 12 ? `${chars.slice(0, 11).join('')}…` : gift.author;
     const canvas = document.createElement('canvas'); canvas.className = 'fx';
     const box = puppetOk ? el('pbox', puppet(tier.face)) : null;
     // 排版（人和字都要放在显眼的位置）：话题区是横的就左右分栏，字在左、人在右，各自放到最大；是竖的（Chrome 侧边栏那种窄条）就字在上、人在下。

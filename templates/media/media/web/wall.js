@@ -258,7 +258,7 @@ function showStack(items) {
     added.push(b);
     return b;
   });
-  if (anim && !blocks.some(b => b.body === anim.body)) anim = null;
+  if (anim && !blocks.some(b => b.body === anim.body)) { anim = null; decoding++; }   // 停掉：星空是画在另一张画布上的，不停还会把撤下的话拼出来
   topic.replaceChildren(...blocks.map(b => b.node));
   fit();   // 照最终的字定字号，乱跳的字和它一样宽
   if (!backdrop || !added.length) return;
@@ -501,11 +501,13 @@ function along(item) {
 // —— 贴图（见 dj.mjs）：服务说现在贴的是哪张图，前景层照着放；换图、撤下都是旧的淡出 0.45 秒、新的淡入。——
 const stickerBox = document.getElementById('sticker-media');
 let stickerKey = '';
+addEventListener('resize', () => { for (const img of stickerBox.querySelectorAll('img')) img.fit?.(); });
 const credit = t => [t.by, t.license].filter(Boolean).join(' · ');
 // 图放大或缩小到正好放进那一块（整张放下、不裁；小图也放大，免得一张缩略图在画面上只有指甲盖大），画面一变重新算。
 function fill(img) {
   const size = () => { const box = img.parentElement?.getBoundingClientRect(); if (!box || !img.naturalWidth) return; const k = Math.min(box.width / img.naturalWidth, box.height / img.naturalHeight); img.style.width = `${img.naturalWidth * k}px`; img.style.height = `${img.naturalHeight * k}px`; };
-  if (img.complete) size(); img.addEventListener('load', size); addEventListener('resize', size);
+  img.fit = size;
+  if (img.complete) size(); img.addEventListener('load', size);
   return img;
 }
 // YouTube 视频（能放、能拖进度）：贴图那一块里放 YouTube 官方的嵌入播放器（youtube-nocookie，不下载视频），

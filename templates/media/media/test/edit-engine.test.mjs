@@ -149,6 +149,11 @@ test('剪辑页的工程接口：只认各项目的 project/剪辑.otio 和它�
     assert.equal(await code(`/vibecut/file?path=${encodeURIComponent(realMedia)}`), 200);
     assert.equal(await code(`/vibecut/file?path=${encodeURIComponent(path.join(real, '别处.txt'))}`), 404);
     assert.equal(await code('/vibecut/'), 200);
+    // 对话目录经过软链登记的（videos 外面那一段是软链）照样认；videos 里面的软链还是不认
+    const alias = path.join(await mkdtemp(path.join(tmpdir(), 'edit-alias-')), 'root');
+    await symlink(real, alias, 'junction');
+    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(alias, 'videos', '项目甲', 'project', DOC_NAME))}`), 200);
+    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(alias, 'videos', '项目乙', 'project', '..', '剪辑.otio'))}`), 404);
   } finally { server.close(); }
 });
 

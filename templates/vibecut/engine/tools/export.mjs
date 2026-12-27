@@ -108,13 +108,14 @@ const frameTimes = new Map();
 async function timesOf(file, signal) {
   const s = await stat(file).catch(() => null), key = `${file}\n${s?.size}\n${s?.mtimeMs}`;
   if (!frameTimes.has(key)) {
+    // 这一次探测几处导出共用，不带某一处的取消信号：一处取消不能连累别处
     const read = async () => {
       const rate = x => { const [n, d] = String(x || '').split('/').map(Number); return d ? n / d : 0; };
-      const v = JSON.parse(await run(FP(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate,avg_frame_rate', '-of', 'json', file], { signal })).streams?.[0];
+      const v = JSON.parse(await run(FP(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=r_frame_rate,avg_frame_rate', '-of', 'json', file])).streams?.[0];
       const fps = rate(v?.r_frame_rate), mean = rate(v?.avg_frame_rate);
       if (!fps || !mean || Math.abs(fps - mean) / fps < 0.001) return null;
-      const rows = (await run(FP(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', file], { signal })).split('\n').map(l => l.split(','));
-      const base = Number(JSON.parse(await run(FP(), ['-v', 'error', '-show_entries', 'format=start_time', '-of', 'json', file], { signal })).format?.start_time) || 0;
+      const rows = (await run(FP(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', file])).split('\n').map(l => l.split(','));
+      const base = Number(JSON.parse(await run(FP(), ['-v', 'error', '-show_entries', 'format=start_time', '-of', 'json', file])).format?.start_time) || 0;
       return { step: 1 / mean, frames: rows.filter(r => Number.isFinite(parseFloat(r[0]))).map(r => ({ at: parseFloat(r[0]) - base, key: String(r[1]).includes('K') })).sort((a, b) => a.at - b.at) };
     };
     const got = read();
@@ -223,6 +224,15 @@ export function captionList(clips, texts, blank, fps, { from = 0, to = Infinity 
 const TRIES = 3;
 const tail = err => err.trim().split('\n').slice(-3).join(' ');
 const within = (promise, ms, what) => { let timer; return Promise.race([promise, new Promise((_, no) => { timer = setTimeout(() => no(Object.assign(new Error(what), { stuck: true })), ms); })]).finally(() => clearTimeout(timer)); };
+
+// 预览的清单（m3u8）ffmpeg 每出一段就写成 .tmp 再改名换上。Windows 上清单正被人读着（手机边出边看）时改名会失败，ffmpeg 只记一句就过去了：
+// 换上的那份缺后面几段和「结束」标记，播放器和下一步封装都会当成直播一直等。出完把留下的那份换上，还是没写完整就算没导成
+export async function settleList(out) {
+  const left = `${out}.tmp`;
+  // 一直有人读着就一直改不了名（读的常常就是这个进程自己）：直接把内容写进去，读着也写得进
+  if (await stat(left).then(() => true, () => false)) await rename(left, out).catch(async () => { await writeFile(out, await readFile(left)); await rm(left, { force: true }); });
+  if (!(await readFile(out, 'utf8')).includes('#EXT-X-ENDLIST')) throw new Error('导出失败：播放清单没写完整');
+}
 
 // 导出：progress(0～1) 跟着报；rev 是工程版本（正式导出要给，写进成片）；回成片路径。
 // 一截画面 stall 毫秒没出新画面就停掉，从断的那一帧接着重做这一截，最多做 TRIES 遍；编码收尾时 stall 毫秒没往文件里写东西就报错。
@@ -342,6 +352,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
       break;
     }
     if (to !== out) await rename(to, out);
+    if (preview) await settleList(out);
     progress(1);
     return out;
   } finally {

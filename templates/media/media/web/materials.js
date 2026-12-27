@@ -15,60 +15,16 @@
   const docUrl = rel => `/edit/materials/doc?${new URLSearchParams({ ...project, path: rel })}`;
   const fileUrl = (rel, download = false) => `/edit/materials/file?${new URLSearchParams({ ...project, path: rel, ...(download ? { download: '1' } : {}) })}`;
 
-  // —— Markdown：先整段转义，再认标题、列表、表格、代码块、引用和行内的粗体、代码、链接 ——
-  const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const safeHref = u => esc(u.replace(/&amp;/g, '&'));
-  // 文档里的图（![说明](相对路径)）按文档所在目录找，从项目里取；跳不出项目
+  // —— Markdown 排版用共用的 md.js；文档里的图（![说明](相对路径)）按文档所在目录找，从项目里取；跳不出项目 ——
+  const esc = window.cupcatEsc;
   let base = '';
   const under = rel => { const out = []; for (const p of `${base}/${rel}`.split('/')) { if (p === '..') { if (!out.pop()) return ''; } else if (p && p !== '.') out.push(p); } return out.join('/'); };
   const img = (alt, src) => {
-    if (/^https?:\/\//.test(src)) return `<a href="${safeHref(src)}" target="_blank" rel="noopener">${alt || src}</a>`;
-    const rel = under(src.replace(/&amp;/g, '&'));
+    if (/^https?:\/\//.test(src)) return `<a href="${esc(window.cupcatUnesc(src))}" target="_blank" rel="noopener">${alt || src}</a>`;
+    const rel = under(window.cupcatUnesc(src));
     return rel ? `<img class="mat-img" src="${esc(big(rel))}" alt="${alt}" data-path="${esc(rel)}" loading="lazy">` : alt;
   };
-  // 每一样认出来就先收起来换成记号，后面几样不会再到它里面去替换；最后把记号换回来
-  function inline(s) {
-    const held = [], hold = html => `\u0000${held.push(html) - 1}\u0000`;
-    let out = esc(s.replaceAll('\u0000', ''))
-    .replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`))
-    .replace(/!\[([^\]]*)\]\(([^)\s\u0000]+)\)/g, (_, alt, src) => hold(img(alt, src)))
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s\u0000]+)\)/g, (_, text, href) => hold(`<a href="${safeHref(href)}" target="_blank" rel="noopener">${text}</a>`))
-    .replace(/(^|[\s(（])(https?:\/\/[^\s\u0000<)），。、；：！？》】」』“”‘’]+)/g, (_, lead, href) => lead + hold(`<a href="${safeHref(href)}" target="_blank" rel="noopener">${href}</a>`))
-    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
-    while (/\u0000\d+\u0000/.test(out)) out = out.replace(/\u0000(\d+)\u0000/g, (_, n) => held[n]);
-    return out;
-  }
-  function markdown(text) {
-    const lines = text.replace(/\r/g, '').split('\n'), out = [];
-    let i = 0;
-    const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
-    while (i < lines.length) {
-      const l = lines[i];
-      if (/^```/.test(l)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`); continue; }
-      const h = l.match(/^(#{1,6})\s+(.*)$/);
-      if (h) { const n = Math.min(h[1].length + 1, 6); out.push(`<h${n}>${inline(h[2])}</h${n}>`); i++; continue; }
-      if (/^\s*\|.*\|\s*$/.test(l) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] || '')) {
-        const head = cells(l); i += 2; const rows = [];
-        while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
-        out.push(`<div class="mat-table"><table><thead><tr>${head.map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
-        continue;
-      }
-      if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
-        const ordered = /^\s*\d+\./.test(l), items = [];
-        while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ''));
-        out.push(`<${ordered ? 'ol' : 'ul'}>${items.map(t => `<li>${inline(t)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`);
-        continue;
-      }
-      if (/^>\s?/.test(l)) { const buf = []; while (i < lines.length && /^>\s?/.test(lines[i])) buf.push(lines[i++].replace(/^>\s?/, '')); out.push(`<blockquote>${inline(buf.join(' '))}</blockquote>`); continue; }
-      if (/^\s*$/.test(l)) { i++; continue; }
-      if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { out.push('<hr>'); i++; continue; }
-      const buf = [];
-      while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i])) buf.push(lines[i++]);
-      if (!buf.length) buf.push(lines[i++]);
-      out.push(`<p>${buf.map(inline).join('<br>')}</p>`);
-    }
-    return out.join('\n');
-  }
+  const markdown = text => window.cupcatMarkdown(text, { img });
 
   // —— 读文档 / 预览 PDF ——
   let docSeq = 0;
@@ -102,7 +58,8 @@
   // 安卓的网页组件画不了 PDF
   const noPdf = /Android/i.test(navigator.userAgent);
   async function download(rel, name) {
-    if (await there(rel) === 'ok') { const a = el('a'); a.href = fileUrl(rel, true); a.target = '_blank'; a.rel = 'noopener'; a.click(); return; }
+    const got = await there(rel, hasKept() ? AbortSignal.timeout(5000) : undefined);
+    if (got === 'ok' || (got === 'off' && hasKept())) { const a = el('a'); a.href = fileUrl(rel, true); a.target = '_blank'; a.rel = 'noopener'; a.click(); return; }
     docSeq++; $('reader').classList.remove('pdf'); $('doc-name').textContent = name || rel; $('doc-open').hidden = true;
     cant(); $('list').hidden = true; $('reader').hidden = false;
   }
@@ -259,5 +216,6 @@
   }
   addEventListener('cupcatlang', () => { if (!$('list').hidden && listed) void draw(); });
   addEventListener('focus', () => { if (!$('list').hidden) void draw(); });
+  addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on && !$('list').hidden) void draw(); });   // 猫窝右栏里切回这一页不会有 focus
   void draw();
 })();

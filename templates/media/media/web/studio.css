@@ -687,7 +687,15 @@ body.dropping, body.dropping * { cursor: grabbing !important; user-select: none;
 .drops div.swap.over { outline-color: #f5b92e; outline-style: solid; background: rgb(245 185 46 / .82); color: #2b1f00; }
 /* 上过屏的人：名字垫蜂蜜色的底，他们后面可能还有问题，再说话时一眼找得到 */
 .who .aired { padding: 0 6px; border-radius: 6px; background: var(--honey, #f5b92e); color: #2b1f00; box-shadow: none; }
-@media (max-width: 640px) { .stage { order: -1; } }
+/* 窄屏（右栏里打开也是）：一栏从上往下排，各块按内容高、整页能滚；预览在最上面。第一行不能再是固定的 1fr，不然预览被挤成 0 高 */
+@media (max-width: 640px) {
+  main, body.wide-studio main { grid-template-columns: 1fr; grid-template-rows: none; grid-auto-rows: max-content; overflow-y: auto; }
+  body.wide-studio .widebox, body.wide-studio .ops, body.wide-studio .stage, body.wide-studio .feed { grid-column: 1; grid-row: auto; }
+  body.wide-studio .widebox { order: -2; }
+  .stage { order: -1; }
+  .ops { overflow: visible; }
+  .feed { height: 70vh; }
+}
 
 /* 网页框常去的地方（web/places.js）：一排小按钮，自己加的和默认的一样，最后一个「＋」 */
 .places { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }

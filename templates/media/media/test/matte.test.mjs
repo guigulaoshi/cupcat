@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
+import { venvPython } from '../lib/portable.mjs';
 import { createMatte } from '../live/matte.mjs';
 import { until } from './until.mjs';
 
@@ -21,7 +22,7 @@ function fakeSpawn() {
 async function setup() {
   const dir = await mkdtemp(path.join(tmpdir(), 'matte-'));
   await mkdir(path.join(dir, 'venv', 'bin'), { recursive: true }); await mkdir(path.join(dir, 'dl', 'rvm'), { recursive: true });
-  await writeFile(path.join(dir, 'venv', 'bin', 'python'), ''); await writeFile(path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), ''); await writeFile(path.join(dir, 'matte.py'), '');
+  await mkdir(path.dirname(venvPython(path.join(dir, 'venv'))), { recursive: true }); await writeFile(venvPython(path.join(dir, 'venv')), ''); await writeFile(path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), ''); await writeFile(path.join(dir, 'matte.py'), '');
   return dir;
 }
 // 手动的定时：记下要隔多久做什么，测试说放才放
@@ -91,4 +92,16 @@ test('自动取景量人在哪（抠像后人要铺满画面、下边接住画�
   const box = personBox(pngAlpha(png));
   assert.deepEqual(box, { left: .25, right: .75, top: .2, bottom: 1 });
   assert.deepEqual(personBox(pngAlpha(png), true), { left: .25, right: .75, top: 0, bottom: .8 }, '上下反着的图（Syphon）翻回来');
+});
+
+test('抠像器起不来（只发 error）：记成没在跑、过一会儿再试，不让服务退出', async () => {
+  const dir = await setup(), f = fakeSpawn(), timers = manualTimers();
+  const matte = createMatte({ dir, script: path.join(dir, 'matte.py'), spawnImpl: f.spawnImpl, later: timers.later, cancel: timers.cancel });
+  matte.use({ id: 'cam' });
+  await until(() => f.runs.length === 1, '起进程');
+  f.runs[0].p.emit('error', new Error('EACCES'));
+  assert.equal(matte.status().running, false);
+  assert.equal(timers.due.length, 1);
+  matte.close();
+  await rm(dir, { recursive: true, force: true });
 });

@@ -19,7 +19,8 @@
       "status": "untested"
     },
     "workbuddy": {
-      "status": "untested"
+      "status": "untested",
+      "open": "跑 `compat/open-ui.mjs`（它自己在后台起服务并打印网址），把网址开在右边自带的浏览器栏"
     }
   }
 }

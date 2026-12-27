@@ -45,7 +45,12 @@ test('出串流：剪辑工程出成 HLS，出完记下；同一版直接用，�
     const first = await streams.status(versions[0].file);
     assert.ok(['queued', 'rendering'].includes(first.status));
     assert.match(first.key, /^[a-f0-9]{64}$/);
+    // 边出边读清单（手机就是这么看的）：Windows 上正读着时 ffmpeg 换不上新清单，出完也要补上
+    const list = path.join(versions[0].file, '..', '.cache', 'mobile-stream', first.key, 'index.m3u8');
+    let watching = true;
+    const watchers = Array.from({ length: 4 }, async () => { while (watching) { await readFile(list).catch(() => {}); await new Promise(r => setImmediate(r)); } });
     const done = await until(() => streams.status(versions[0].file), s => s.status !== 'queued' && s.status !== 'rendering');
+    watching = false; await Promise.all(watchers);
     assert.equal(done.status, 'complete', done.message);
     assert.equal(done.key, first.key); assert.equal(done.duration, 3); assert.ok(done.segments >= 2, String(done.segments));
     assert.equal(done.mp4, true, '同步封装出 faststart MP4 给不支持原生 HLS 的手机端播');

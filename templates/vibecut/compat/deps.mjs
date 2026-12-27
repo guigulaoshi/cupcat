@@ -56,6 +56,7 @@ export function missingHint({ brew, winget, items, platform = process.platform }
     '  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"',
     `装好后你再跑：brew install ${pkgs}。`,
   );
+  if (lack.includes('chrome')) lines.push(`Chrome 另装：${isWin ? '让用户从 https://www.google.com/chrome/ 装（或确认 Edge 没被卸掉）' : brew ? '你直接跑：brew install --cask google-chrome' : '让用户从 https://www.google.com/chrome/ 下载安装'}。`);
   lines.push('没装好之前剪辑页能打开，但放素材、导出会失败；别绕开这一步，也别说已经剪好了。');
   return lines.join('\n');
 }

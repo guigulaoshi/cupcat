@@ -13,7 +13,7 @@ test('只看不改：POST、PUT、DELETE 一律 403，页面照给', { timeout: 
     await new Promise((ok, no) => { p.stdout.once('data', ok); p.once('exit', no); });
     const at = `http://127.0.0.1:${port}`;
     for (const method of ['POST', 'PUT', 'DELETE']) {
-      const r = await fetch(`${at}/api/agents/save`, { method, headers: { 'X-Cupcat': '1' } });
+      const r = await fetch(`${at}/api/agents`, { method, headers: { 'X-Cupcat': '1' } });
       assert.equal(r.status, 403, method);
       assert.ok((await r.json()).error);
     }

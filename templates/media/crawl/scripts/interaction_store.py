@@ -28,6 +28,18 @@ except ImportError:  # pragma: no cover - Python 3.9+ ships zoneinfo
     ZoneInfo = None  # type: ignore[assignment]
 
 
+def _has_tzdata() -> bool:
+    """Windows 的 Python 不带时区数据，要另装 tzdata（install.mjs 会装）。"""
+    try:
+        ZoneInfo("UTC")
+        return True
+    except Exception:
+        return False
+
+
+HAS_TZDATA = _has_tzdata()
+
+
 SCHEMA_VERSION = 2
 SENSITIVE_KEY_PARTS = (
     "authorization",
@@ -133,8 +145,12 @@ def connect(db_path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 5000")
     if not readonly:
-        connection.execute("PRAGMA journal_mode = WAL")
-        migrate(connection)
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            migrate(connection)
+        except BaseException:
+            connection.close()  # 没迁成就放开库文件：不关的话 Windows 上这个文件一直被占着
+            raise
     return connection
 
 
@@ -483,6 +499,8 @@ def parse_timestamp(value: Any, tz_name: str | None = None) -> tuple[str | None,
             try:
                 parsed = parsed.replace(tzinfo=ZoneInfo(tz_name))
             except Exception as exc:
+                if not HAS_TZDATA:
+                    raise ValueError("这台电脑的 Python 没有时区数据，先跑一次：py -3 -m pip install --user tzdata") from exc
                 raise ValueError(f"invalid timezone: {tz_name}") from exc
         else:
             parsed = parsed.astimezone()
@@ -648,7 +666,7 @@ def upsert_post(connection: sqlite3.Connection, record: dict[str, Any], seen_at:
 
 def upsert_live(connection: sqlite3.Connection, record: dict[str, Any], seen_at: str, first_seen: str | None = None) -> str:
     external_id = clean_string(record.get("external_id"), required=True, field="external_id")
-    started_at, _ = parse_timestamp(record.get("published_at"))
+    started_at, _ = parse_timestamp(record.get("published_at"), clean_string(record.get("timezone")))
     title = clean_string(record.get("title"))
     metadata = json_text(record.get("metadata"))
     existing = connection.execute("SELECT * FROM lives WHERE external_id = ?", (external_id,)).fetchone()
@@ -714,12 +732,12 @@ def upsert_conversation(connection: sqlite3.Connection, record: dict[str, Any], 
         if not isinstance(message, dict):
             continue
         speaker = message.get("direction") or ("out" if message.get("speaker") == "我" else "in")
-        occurred_at, precision = parse_timestamp(message.get("occurred_at")) if message.get("occurred_at") else (None, "unknown")
+        occurred_at, precision = parse_timestamp(message.get("occurred_at"), clean_string(record.get("timezone"))) if message.get("occurred_at") else (None, "unknown")
         extra = {k: v for k, v in message.items() if k not in MESSAGE_DROP}
         if put_message(connection, conversation, {
             "external_id": clean_string(message.get("id")),
             "seq": seq,
-            "direction": "out" if speaker == "out" else "in",
+            "direction": "out" if speaker in ("out", "outgoing") else "in",
             "body": clean_string(message.get("text")) or clean_string(message.get("body")),
             "kind": clean_string(message.get("type")) or "text",
             "occurred_at": occurred_at,

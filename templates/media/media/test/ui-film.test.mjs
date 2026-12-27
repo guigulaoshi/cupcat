@@ -218,9 +218,14 @@ test('从手机导入：卡住时能取消，取消后接着传下一个；一�
     // 两个一起选：每行都有取消，都在屏幕里、不挤出去
     await choose(files);
     await until(`${rows}.length === 2 && ${rows}[0].innerText.includes('正在上传')`, '两行，第一个在传');
+    // 每行写大小，列表上面一行写总进度（第几个、一共多少）
+    assert.match(await ed.run(`${rows}[0].querySelector('.a-detail').textContent`), /MB/);
+    assert.match(await ed.run(`${rows}[1].querySelector('.a-detail').textContent`), /^\d+ KB$/);
+    assert.match(await ed.run(`document.querySelector('.a-upsum').hidden ? '' : document.querySelector('.a-upsum').textContent`), /^第 1\/2 个 · 共 \d+%/);
     assert.equal(await ed.run(`${rows}.every(r => { const b = [...r.querySelectorAll('button')].find(x => !x.hidden && x.textContent === '取消').getBoundingClientRect(); return b.width > 0 && b.right <= innerWidth; })`), true);
     await press('取消');
     await until(`${rows}.length === 0`, '取消了卡住的，第二个传完');
+    assert.equal(await ed.run(`document.querySelector('.a-upsum').hidden`), true, '传完了总进度收起');
     assert.deepEqual(dropped, ['卡住.mp4']); assert.deepEqual(added, ['第二个.mp4']);
     // 没有进度：自己报出来，点重试传上
     await ed.run(`window.sendFile.limits.stall = 1000`);

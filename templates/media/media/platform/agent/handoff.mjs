@@ -99,6 +99,8 @@ export function transcript(turns, from, limit) {
   const said = turns.map(t => `**${t.who === 'me' ? '我' : from}**：${t.text}`);
   let body = '', kept = 0;
   for (let i = said.length - 1; i >= 0 && body.length + said[i].length < limit; i--) { body = `${said[i]}\n\n${body}`; kept++; }
+  // 最近那一条自己就超了：留它的末尾，不能整段没了
+  if (!kept && said.length) { body = `…${said.at(-1).slice(-(limit - 1))}`; kept = 1; }
   return { text: body.trim(), kept };
 }
 // 工作账：改过的文件、跑过的命令（失败的标出来），各留最近的一些
@@ -132,7 +134,7 @@ export function handoffText({ from, to, project, cwd, turns, files = [], command
 }
 
 // 一个目录里最近的 Codex 对话：~/.codex/sessions/年/月/日/rollout-*.jsonl，开头 session_meta 的 cwd 对得上的里头最新的
-export async function latestCodex(cwd, root = path.join(homedir(), '.codex', 'sessions')) {
+export async function latestCodex(cwd, root = path.join((process.env.CODEX_HOME || path.join(homedir(), '.codex')), 'sessions')) {
   const files = [];
   const walk = async (d, depth) => {
     for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) {

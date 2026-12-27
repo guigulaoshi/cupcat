@@ -696,7 +696,7 @@ export const OPS = {
     }
     if (c.kind === 'video' ? !m.video : !m.audio) fail('素材类型不对，无法替换');
     const shift = offsetOf(p, c.media) - offsetOf(p, media), from = c.in + shift;
-    if (from < 0 || from + (c.freeze ? 1 : Math.ceil(c.duration * c.speed)) > m.duration) fail('这个版本不够长');
+    if (from < 0 || from + (c.freeze ? 1 : Math.round(c.duration * c.speed)) > m.duration) fail('这个版本不够长');
     c.media = media; c.in = from;
     if (c.props.sound && offsetOf(p, c.props.sound) !== offsetOf(p, media)) delete c.props.sound;
     if (Array.isArray(c.props.beats)) c.props.beats = c.props.beats.map(b => b + shift).filter(b => b >= 0);
@@ -708,9 +708,13 @@ export const OPS = {
     for (const id of ids) {
       const m = p.media[id] || fail(`素材 ${id} 不在素材表里`);
       if (allItems(p).some(c => c.media === id || c.props.sound === id)) fail(`素材 ${m.name || id} 还在用`);
-      for (const x of Object.values(p.media)) {
+      // 去掉的是原素材（没有来处）：从它做出来的第一个顶上，别的改记成从那一个做的，还算同一个素材的几个版本
+      let heir = null;
+      for (const [k, x] of Object.entries(p.media)) {
         if (x.from !== id) continue;
-        if (m.from) { x.from = m.from; x.offset = (x.offset || 0) + (m.offset || 0); } else { delete x.from; delete x.offset; }
+        if (m.from) { x.from = m.from; x.offset = (x.offset || 0) + (m.offset || 0); }
+        else if (!heir) { heir = { id: k, offset: x.offset || 0 }; delete x.from; delete x.offset; }
+        else { x.from = heir.id; x.offset = (x.offset || 0) - heir.offset; }
       }
       delete p.media[id];
     }

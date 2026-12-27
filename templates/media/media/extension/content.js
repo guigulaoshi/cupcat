@@ -96,7 +96,7 @@
     const answer = await send('source', { room: { id: roomId(), title: roomTitle() }, reader, visible: !document.hidden, ...(self.webkit?.messageHandlers?.cupcat ? { app: true } : {}), audio: audioState, ...(count != null ? { online: count } : {}), stage: self.cupcatStage?.(), messages, ...(stats ? { stats } : {}), ...(report.length ? { done: report } : {}) });   // stage：直播间页面上看得到的平台那边的情况（stage.js）；done：做完的禁言、踢出
     for (const order of answer.orders || []) void self.cupcatAct?.(order, { chat: '.webcast-chatroom' }).then(r => manageDone.push({ id: order.id, ...r }), e => manageDone.push({ id: order.id, ok: false, reason: String(e?.message || e) }));
     if (answer.gone) { clearInterval(timer); document.removeEventListener('visibilitychange', beat); stopAudio(); window.__cupcatContent = false; return; }
-    if (answer.offline || answer.error) { queue = messages.concat(queue).slice(-1000); offlineUntil = now + 3000; orders = { active: false, listen: false, mute: false }; }
+    if (answer.offline || answer.error) { manageDone.unshift(...report); queue = messages.concat(queue).slice(-1000); offlineUntil = now + 3000; orders = { active: false, listen: false, mute: false }; }
     else orders = { active: !!answer.active, listen: !!answer.listen, mute: !!answer.mute };
     beating = false;
     syncAudio(); syncMute();

@@ -948,7 +948,7 @@ function tilesOf(entries) {
   const p = ui.project;
   return entries.map(([id, m]) => {
     const kind = mediaKind(m), what = { kind, media: id, name: m.name || '', duration: kind === 'image' ? IMAGE_SECONDS * p.fps : m.duration };
-    const tile = h('div', `tile ${kind}${versionsOf(p, id).length > 1 ? ' stack' : ''}`, { 'data-media': id, title: m.name || id }), name = h('span', 'tile-name'), add = h('button', 'tile-add', { type: 'button', title: '添加到轨道', 'aria-label': '添加到轨道' });
+    const tile = h('div', `tile ${kind}${versionsOf(p, id).length > 1 ? ' stack' : ''}`, { 'data-media': id, title: m.name || id }), name = h('span', 'tile-name', { translate: 'no' }), add = h('button', 'tile-add', { type: 'button', title: '添加到轨道', 'aria-label': '添加到轨道' });
     name.textContent = m.name || id;
     add.textContent = '+';
     add.addEventListener('click', () => addAtPlayhead(what));

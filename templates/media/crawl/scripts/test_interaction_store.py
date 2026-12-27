@@ -421,6 +421,21 @@ class WriteTests(Base):
         self.assertIn("2026-12-02", cli("get", *where).stdout)
 
 
+class TimezoneAndDirectionTests(unittest.TestCase):
+    def test_live_and_conversation_messages_use_record_timezone_and_outgoing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = store.connect(Path(folder) / "s.sqlite3")
+            try:
+                base = {"source": "douyin", "account_key": "a", "timezone": "Asia/Shanghai"}
+                store.upsert_live(db, {**base, "external_id": "l1", "published_at": "2026-01-02T08:00:00"}, "2026-01-03T00:00:00Z")
+                self.assertEqual(db.execute("SELECT started_at FROM lives").fetchone()[0], "2026-01-02T00:00:00Z")
+                store.upsert_conversation(db, {**base, "external_id": "c1", "metadata": {"messages": [
+                    {"text": "hi", "direction": "outgoing", "occurred_at": "2026-01-02T08:00:00"}]}}, "2026-01-03T00:00:00Z")
+                self.assertEqual(tuple(db.execute("SELECT direction, occurred_at FROM messages").fetchone()), ("out", "2026-01-02T00:00:00Z"))
+            finally:
+                db.close()
+
+
 class DefaultPathTests(unittest.TestCase):
     """没给 --db 时默认库在自媒体对话目录的 .local/media/media.sqlite3，不落进模板目录。"""
 

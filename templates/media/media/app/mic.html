@@ -5,19 +5,23 @@
 <!-- 看不见的一页：听系统默认的麦克风，切句（extension/segmenter.js，由主进程在页面加载后插进来）后交给主进程（app/mic.mjs）。
      关掉浏览器的回声消除、降噪、自动增益：要原样的声音，和原来 Swift 外壳一样。麦克风换了、拔了再插，音轨断了就过三秒重开。 -->
 <script>
-let stop = null, wanted = false;
+let stop = null, wanted = false, opening = false;
 async function start() {
   wanted = true;
-  if (stop) return;
+  if (stop || opening) return;
+  opening = true;
   let track;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
     track = stream.getAudioTracks()[0];
   } catch (e) {
+    opening = false;
     window.cupcatMic.problem('麦克风没有接上：到「系统设置 → 隐私与安全性 → 麦克风」里允许 CatBox');
     setTimeout(() => { if (wanted) start(); }, 3000);
     return;
   }
+  opening = false;
+  if (!wanted) { track.stop(); return; }   // 打开的时候已经叫停了
   const end = self.CupcatSegmenter.listen(track, {
     onSegment: audio => window.cupcatMic.speech(audio),
     onVoice: speaking => window.cupcatMic.voice(speaking),

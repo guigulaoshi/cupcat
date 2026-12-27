@@ -13,12 +13,13 @@ import { createDrive } from '../common/google-drive.mjs';
 import { catboxSettingsUrl, usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { ALBUM, createPhotos } from '../manage/google-photos.mjs';
 import { findMainRoot, secretsFor } from '../common/paths.mjs';
+import { svcPort } from '../lib/portable.mjs';
 import { photosRecord, toPhotos } from '../manage/video-backup.mjs';
 
 const projectRoot = findMainRoot();
 if (!process.env.CATBOX_CONNECTIONS && existsSync(path.join(projectRoot, '.catbox', 'chat.json'))) process.env.CATBOX_CONNECTIONS = '1';
 const keyDir = process.env.CUPCAT_YOUTUBE_DIR || secretsFor('youtube-client.json', 'youtube-token.json', 'drive-token.json');
-const authGuide = usesCatboxConnections() ? `到 CatBox「设置 › 连接」授权 Google：${catboxSettingsUrl()}` : '在主 Chrome 里打开 http://127.0.0.1:4319/api/drive/auth，点「允许」';
+const authGuide = usesCatboxConnections() ? `到 CatBox「设置 › 连接」授权 Google：${catboxSettingsUrl()}` : `在主 Chrome 里打开 http://127.0.0.1:${svcPort(4319)}/api/drive/auth，点「允许」`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 const opts = {}, pos = [];

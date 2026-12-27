@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IS_WIN } from '../lib/portable.mjs';
 import { fileURLToPath } from 'node:url';
 import { readVideoRecords } from '../common/db.mjs';
 import { publicationIndex, publicationState, videoProjects } from '../common/video-publication.mjs';
@@ -53,7 +54,7 @@ test('记录命令：项目认不出、定时没写时间都拒绝；备份记�
   assert.equal(await status('演示'), 'draft');
 });
 
-test('剪辑清单：同名的顶层和下级各接各的对话，几条同时改设置都留得住', async t => {
+test('剪辑清单：同名的顶层和下级各接各的对话，几条同时改设置都留得住', { skip: IS_WIN && '对话没支持 Windows' }, async t => {
   const { root, db, videos } = await setup(t, [['甲', 'a', '甲'], ['甲/演示', 'demo', '演示'], ['演示', 'top', '演示']]);
   const desktop = path.join(root, 'desktop'), logs = path.join(root, 'logs', 'x');
   await mkdir(desktop); await mkdir(logs, { recursive: true });

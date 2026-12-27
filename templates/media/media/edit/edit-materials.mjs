@@ -24,7 +24,7 @@ const byName = (a, b) => a.localeCompare(b, 'zh-Hans-CN', { numeric: true });
 const posix = p => p.split(path.sep).join('/');
 
 // 钥匙、登录态、数据库：不列、不给看、不给下载（跟平台「文件」页同一套，见 platform/core/files.mjs 的 KEY_FILE）
-const SECRET = /(^|\/)(\.ssh|\.gnupg)(\/|$)|(^|\/)\.env(\.|$)|(^|\/)id_(?:rsa|ed25519|ecdsa|dsa|xmss)$|\.(keystore|jks|pem|key|p12|pass|sqlite|sqlite3(-wal|-shm)?|db)$|(^|\/)(?:.*(?:secret|credential|oauth).*|(?:.*-)?tokens?\.json|(?:key|keys|cookies|auth|devices|bili-live-open|youtube-client)\.json|(?:tablet|phone)-key)$/i;
+const SECRET = /(^|\/)(\.ssh|\.gnupg)(\/|$)|(^|\/)\.env(\.|$)|(^|\/)id_(?:rsa|ed25519|ecdsa|dsa|xmss)$|\.(keystore|jks|pem|key|p12|pass|(sqlite3?|db)(-wal|-shm|-journal)?)$|(^|\/)(?:.*(?:secret|credential|oauth).*|(?:.*-)?tokens?\.json|(?:key|keys|cookies|auth|devices|bili-live-open|youtube-client)\.json|(?:tablet|phone)-key)$/i;
 
 function kindFor(rel) {
   if (IMAGE.test(rel)) return 'image';

@@ -24,13 +24,16 @@ function flush() {
   return busy;
 }
 
-const child = spawn(process.execPath, [entry, ...args], { stdio: ['inherit', 'pipe', 'pipe'], env: process.env });
+const child = spawn(process.execPath, [entry, ...args], { stdio: ['inherit', 'pipe', 'pipe'], windowsHide: true, env: process.env });
 child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
 child.stdout.on('data', t => { process.stdout.write(t); take('info', t); });
 child.stderr.on('data', t => { process.stderr.write(t); take('error', t); });
 const timer = setInterval(flush, 3000);
 for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => { try { child.kill(sig); } catch { /* 已经退了 */ } });
+// 退出时管道里的输出可能还没读完（崩溃报错就在最后）；服务自己起的进程占着管道不放的，最多再等两秒
+const drained = new Promise(r => child.once('close', r));
 child.on('exit', async (code, signal) => {
+  await Promise.race([drained, new Promise(r => setTimeout(r, 2000))]);
   clearInterval(timer);
   for (const level of ['info', 'error']) if (rest[level].trim()) take(level, '\n');
   for (let i = 0; i < 3 && (queue.length || busy); i++) { await busy; await flush(); }

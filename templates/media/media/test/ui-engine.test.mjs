@@ -786,3 +786,12 @@ test('剪辑：开着预览轴拖播放头，预览轴收起、播放器时间�
   assert.equal(clockDuring.clock, '00:00:05:00');
   assert.deepEqual(ed.b.errors, []);
 });
+
+test('剪辑：很矮的窗口里（横着的小屏），预览和右侧栏不被时间轴挤没', { skip }, async () => {
+  await ed.open();
+  await ed.b.send('Emulation.setDeviceMetricsOverride', { width: 844, height: 290, deviceScaleFactor: 1, mobile: false });
+  try {
+    await until(() => ed.run('innerHeight === 290'));
+    assert.ok(await ed.run(`document.getElementById('workspace').getBoundingClientRect().height`) >= 110);
+  } finally { await ed.b.send('Emulation.clearDeviceMetricsOverride', {}); }
+});

@@ -38,7 +38,7 @@ const openRecorder = async dir => {
   const script = await recorderOf(dir);
   return new Promise((done, fail) => execFile(process.execPath, [script, 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
     const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
-    if (url) done(url); else if (/Cannot find module|ERR_MODULE_NOT_FOUND/.test(String(err || '') + (error?.message || ''))) fail(new Error('录音室没找到，请检查剪辑模板是否装好')); else fail(new Error((String(err || '').trim().split('\n').filter(l => /Error|错误|：/.test(l)).at(-1) || error?.message || '录音室没开起来').replace(/^.*Error:\s*/, '').slice(0, 200)));
+    if (url) done(url); else if (/Cannot find module|ERR_MODULE_NOT_FOUND/.test(String(err || '') + (error?.message || ''))) fail(new Error('录音室没找到，请检查剪辑模板是否装好')); else fail(new Error((String(err || '').trim().split('\n').filter(l => /Error|错误|：/.test(l)).at(-1) || '录音室没开起来').replace(/^.*Error:\s*/, '').slice(0, 200)));
   }));
 };
 // 录音室没开成的那句话按界面语言给；没一个汉字的是程序的英文原文，不给
@@ -137,7 +137,10 @@ body{display:flex;flex-direction:column;height:100dvh;padding:var(--safe-top, 0p
 #import:disabled,#export:disabled{opacity:.6;cursor:default}
 .a-row{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .a-ico{position:relative;width:48px;height:48px;flex:none;background:var(--wash);display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:11.5px;white-space:nowrap;border-radius:6px;overflow:hidden}
-.a-ico img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.a-ico img,.a-ico video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.a-detail{white-space:nowrap}.a-detail:not(:empty)::before{content:" · "}
+.a-upsum{padding:10px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink)}
+.a-upsum .a-bar{margin-top:6px}
 .a-text{flex:1;min-width:0}
 .a-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .a-meta{font-size:12.5px;color:var(--mute)}

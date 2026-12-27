@@ -10,8 +10,8 @@ const mobileLite = !deck && window.matchMedia?.('(max-width: 820px)').matches;
 const ALL_TABS = [['list', '列表'], ['calendar', '日历'], ['douyin', '抖音'], ['weixin', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站'], ['youtube', 'YouTube'], ['tiktok', 'TikTok']]
   // 设置「平台」里发布关掉的平台不出标签（/platforms.js）
   .filter(([k]) => SUMS.includes(k) || !window.CUPCAT_PLATFORMS || window.CUPCAT_PLATFORMS.publish.includes(k));   // 没有微博标签：微博和英文平台一样用 Chrome
-// 手机端没有 Mac 后台网页，顶部只保留可看数据的标签（列表、日历与官方接口平台），底部图表仍展示全部平台数据
-const TABS = mobileLite ? ALL_TABS.filter(([k]) => SUMS.includes(k) || API.has(k)) : ALL_TABS;
+// 手机端没有 Mac 后台网页，顶部只留「列表」「日历」，图表和列表里仍是全部平台的数据
+const TABS = mobileLite ? ALL_TABS.filter(([k]) => SUMS.includes(k)) : ALL_TABS;
 var ONLY = '';   // 只看哪个平台的作品（API 平台的标签）；空的是全部。var：pick() 在下面定义之前就会用到
 const LOGOS = new Set(['douyin', 'bilibili', 'xiaohongshu', 'weixin', 'youtube', 'tiktok']);
 const TAB_KEY = 'cupcat-accounts-tab';
@@ -83,6 +83,8 @@ window.cupcatCollectWait = min => { const b = document.querySelector('#acctabs .
 window.cupcatSummary = () => { loadSummary(); window.cupcatProblems?.(); };
 // 在 Mac 应用里这一页一直留着：每次换回来看一眼数变了没有（变了才重画，见 loadSummary）；手机或网页切回前台时同样自动复查一次
 window.cupcatShown = () => loadSummary();
+// 猫窝右栏里切回这一页不会有 focus：外壳发 shown 时也复查一次
+addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on) loadSummary(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadSummary(); });
 addEventListener('focus', () => loadSummary());
 

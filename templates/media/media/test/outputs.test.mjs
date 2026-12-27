@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, stat, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IS_WIN } from '../lib/portable.mjs';
 import { createOutputs } from '../live/outputs.mjs';
 import { createApp } from '../server.mjs';
 import { lanCert, lanFetch, LAN_PHONE_KEY } from './lan.mjs';
@@ -35,7 +36,7 @@ test('推流：贴码存成只有本人能读的文件；开始时起中转、�
     await assert.rejects(out.save('nope', { server: 'rtmp://a/b', key: 'k' }), /不认识/);
 
     await out.save('bilibili', { server: 'rtmp://live-push.example.com/live-bvc/', key: KEY });
-    assert.equal((await stat(path.join(dir, 'bilibili.key'))).mode & 0o777, 0o600);
+    if (!IS_WIN) assert.equal((await stat(path.join(dir, 'bilibili.key'))).mode & 0o777, 0o600);
     assert.equal(await readFile(path.join(dir, 'bilibili.key'), 'utf8'), KEY);
     assert.deepEqual(out.view().bilibili, { saved: true, host: 'live-push.example.com', state: 'off', since: 0, error: '', droppedAt: 0, why: '' });
 

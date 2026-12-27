@@ -1,8 +1,7 @@
 // 管理部分：发布记录（各平台的数、日历）、设置里的「数据库」「文件」「规范」、自媒体数据库的备份。给别的部分登记一件事：已发布的视频（manage.published，剪辑清单用）；
-// 日历上排好还没发的问剪辑部分要（edit.plans）；
-// 听直播部分的「一场播完了」（live.finished），马上备份一次数据库。
+// 日历上排好还没发的问剪辑部分要（edit.plans）。
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createAccounts } from './accounts.mjs';
 import { tables as dbTables, query as dbQuery } from './db-browse.mjs';
@@ -11,11 +10,19 @@ import { createSkills } from './skills.mjs';
 import { createDrive } from '../common/google-drive.mjs';
 import { catboxConnections, usesCatboxConnections } from '../common/catbox-connections.mjs';
 
+// 「人设画像」页读的文件：这段对话的人设与语气画像（Agent 按往期文案总结、长期维护）
+export const PERSONA_DOC = path.join('.catbox', 'docs', '人设与语气画像.md');
+export async function readPersona(mainRoot) {
+  const file = path.join(mainRoot, PERSONA_DOC);
+  const [text, info] = await Promise.all([readFile(file, 'utf8').catch(() => ''), stat(file).catch(() => null)]);
+  return { text, at: info?.isFile() ? Math.round(info.mtimeMs) : 0 };
+}
+
 export const registry = {
   name: 'manage',
   label: '管理',
-  api: ['/api/accounts/', '/api/calendar', '/api/problems', '/api/problems/dismiss', '/api/db/tables', '/api/db/query', '/api/backup', '/api/backup/connect', '/api/connections', '/api/drive/', '/api/tools', '/api/skills', '/api/skills/doc'],
-  pages: ['/accounts', '/accounts.js', '/accounts.css', '/calendar.js', '/calendar.css', '/settings.js', '/settings.css'],
+  api: ['/api/accounts/', '/api/calendar', '/api/problems', '/api/problems/dismiss', '/api/db/tables', '/api/db/query', '/api/backup', '/api/backup/connect', '/api/connections', '/api/drive/', '/api/tools', '/api/skills', '/api/skills/doc', '/api/persona'],
+  pages: ['/accounts', '/accounts.js', '/accounts.css', '/calendar.js', '/calendar.css', '/settings.js', '/settings.css', '/persona', '/persona.js'],
   settings: ['manage'],
   state: ['video_groups'],
   tables: ['accounts', 'works', 'posts', 'work_log', 'app_records', 'people', 'comments', 'conversations', 'messages', 'metrics', 'platform_reads', 'crawl_checkpoints'],
@@ -64,12 +71,17 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
     // 后台的「数据库」：自媒体数据库的表和只读 SQL（只在本机入口给，平板、手机入口不给）
     if (url.pathname === '/api/db/tables' && req.method === 'GET' && !remote) { send(200, await dbTables(db)); return true; }
     if (url.pathname === '/api/db/query' && req.method === 'POST' && !remote) { send(200, await dbQuery(db, (await body()).sql)); return true; }
+    // 「人设画像」页：没有这份文件回空文本（页面显示空白默认态）
+    if (req.method === 'GET' && url.pathname === '/api/persona') {
+      send(200, await readPersona(mainRoot));
+      return true;
+    }
     if (await tools.handle({ req, url, send })) return true;
     if (await skills.handle({ req, url, send })) return true;
     if (await accounts.handle({ req, res, url, send, body })) return true;
     if (!remote && await drive.handle({ req, res, url, send })) return true;
     // 设置里的备份：谷歌（原片进 Photos 用）连上没有；连接在默认浏览器里打开谷歌授权页
-    if (!remote && req.method === 'GET' && url.pathname === '/api/backup') { send(200, { auth: await drive.status() }); return true; }
+    if (!remote && req.method === 'GET' && url.pathname === '/api/backup') { send(200, { auth: await drive.status(), standalone: !usesCatboxConnections() }); return true; }
     if (!remote && req.method === 'POST' && url.pathname === '/api/backup/connect') {
       const to = await drive.authUrl();
       if (!to) { send(409, { error: '没有谷歌应用凭据' }); return true; }

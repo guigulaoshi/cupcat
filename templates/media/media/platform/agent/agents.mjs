@@ -7,6 +7,8 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
+import { which } from './portable.mjs';
+import { agentEnv } from './proc.mjs';
 
 export const BUILTIN_AGENTS = [
   { id: 'claude', name: 'Claude', command: 'claude -p --model sonnet --output-format text --tools ""' },   // 提示从标准输入进；不给工具
@@ -36,7 +38,7 @@ export const SHELL_COMMANDS = {
   codex: { start: 'codex', resume: 'codex resume --last' },
   antigravity: { start: 'agy', resume: 'agy -c' },
 };
-// 同一个 Agent 里还能选模型、强度和上下文，存在 Agent 设置的 tune[编号] = { model, effort, context }，剪辑页终端里开会话、接对话都带上。
+// 同一个 Agent 里还能选模型、强度（和上下文），记在各段对话上，剪辑页终端里开会话、接对话都带上。
 // Claude 的模型给几个别名可选，Codex、Antigravity 的模型名自己填。上下文只有 Claude 能选：200k、1m；空的跟 Claude 自己的设置走。
 export const TUNES = {
   claude: { models: ['fable', 'opus', 'sonnet', 'haiku'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contexts: ['200k', '1m'] },
@@ -51,7 +53,7 @@ export const TUNES = {
 const LEVEL = /^(.+)-(low|medium|high|xhigh|max)$/;
 // 存着的 Antigravity 模型名带档位的拆成模型加强度（设置页照拆开的显示）
 const splitLevel = (id, t = {}) => { const lvl = id === 'antigravity' && LEVEL.exec(String(t.model || '')); return lvl ? { ...t, model: lvl[1], effort: t.effort || lvl[2] } : t; };
-export async function findModels({ codexCache = path.join(homedir(), '.codex', 'models_cache.json'), agy = 'agy' } = {}) {
+export async function findModels({ codexCache = path.join((process.env.CODEX_HOME || path.join(homedir(), '.codex')), 'models_cache.json'), agy = 'agy' } = {}) {
   const out = {};
   try {
     const list = JSON.parse(await readFile(codexCache, 'utf8')).models.filter(m => m.visibility === 'list' && safe(m.slug)).map(m => ({ id: m.slug, name: String(m.display_name || m.slug), efforts: (m.supported_reasoning_levels || []).map(x => x.effort).filter(e => TUNES.codex.efforts.includes(e)) }));
@@ -83,7 +85,7 @@ export async function findModels({ codexCache = path.join(homedir(), '.codex', '
 }
 const safe = v => (/^[\w.:-]{1,60}$/.test(String(v || '')) ? String(v) : '');
 // Claude 自己设置里的模型（~/.claude/settings.json 的 model，比如 opus[1m]）：上下文选“默认”时跟着它走
-export function claudeDefaultModel(file = path.join(homedir(), '.claude', 'settings.json')) {
+export function claudeDefaultModel(file = path.join((process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')), 'settings.json')) {
   try { const m = JSON.parse(readFileSync(file, 'utf8')).model; return typeof m === 'string' ? m : ''; } catch { return ''; }
 }
 // Claude 的模型名带上下文：100 万写成 opus[1m]（命令行里加引号，zsh 不把方括号当通配符）。
@@ -102,8 +104,8 @@ export function tuneFlags(id, tune = {}, base = id === 'claude' ? claudeDefaultM
   if (id === 'antigravity') { const lvl = LEVEL.exec(model), m = lvl ? lvl[1] : model, e = effort || (lvl ? lvl[2] : ''); return [m && `--model ${m}`, e && `--effort ${e}`].filter(Boolean).join(' '); }
   return '';
 }
-// 认视频、给评论打分用的那条命令也跟着设置里选的模型、强度走（不然设置里选的模型不生效）：
-// 选了的就把命令里原来的模型、强度参数换掉；选“默认”的那一项不动命令（Claude 默认命令里写的是 sonnet）。
+// 认视频、给评论打分用的那条命令也跟着对话选的模型、强度走：
+// 选了的就把命令里原来的模型、强度参数换掉；没选的那一项不动命令（Claude 默认命令里写的是 sonnet）。
 const FLAG_RE = {
   model: { codex: /\s(?:-m|--model)(?:=|\s+)\S+/g, other: /\s--model(?:=|\s+)\S+/g },
   effort: { codex: /\s-c\s+model_reasoning_effort=\S+/g, other: /\s--effort(?:=|\s+)\S+/g },
@@ -123,6 +125,7 @@ export function shellOf(agent, tune, base) {
   const built = SHELL_COMMANDS[agent.id];
   let first = '';
   try { first = splitCommand(String(agent.command || ''))[0] || ''; } catch { first = ''; }
+  if (/\s/.test(first)) first = `'${first.replaceAll("'", "'\\''")}'`;   // 路径带空格：拼进终端命令要引起来
   const flags = [tuneFlags(agent.id, tune, ...(base === undefined ? [] : [base])), built ? AUTO_FLAGS[agent.id] : ''].filter(Boolean).join(' '), add = cmd => (cmd && flags ? `${cmd} ${flags}` : cmd);
   return { id: agent.id, flags, tune: splitLevel(agent.id, tune || {}), ...(agent.shell ? { custom: true } : {}), start: add(String(agent.shell || built?.start || first).slice(0, 200)), resume: add(String(agent.shellResume || built?.resume || '').slice(0, 200)) };
 }
@@ -136,7 +139,8 @@ export function runAgentCommand(command, prompt, { timeoutMs = 360e3, cwd = tmpd
     if (!argv.length) return reject(new Error('命令是空的'));
     const inline = argv.some(a => a.includes('{prompt}'));
     argv = argv.map(a => a.split('{prompt}').join(prompt));
-    const env = { ...process.env, PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.HOME}/.local/bin:${process.env.PATH || ''}` };
+    // 跟对话起 Agent 用同一份环境：会话变量不带，有订阅登录时不带按量计费的那些
+    const env = agentEnv();
     let job;
     // 工作目录不在，spawn 会误报成找不到命令
     try { mkdirSync(cwd, { recursive: true }); job = spawn(argv[0], argv.slice(1), { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return reject(e); }
@@ -160,8 +164,9 @@ export function jsonFrom(text) {
   return JSON.parse(text.slice(from, to + 1));
 }
 
-// Agent 设置存在自媒体数据库（settings.mjs，key 是 agents）：{ current: 用哪个, overrides: { 内置的编号: 改过的命令 }, custom: [{ id, name, command }] }。
-// ask(prompt)：用现在选的那个 Agent 跑一次，回它的输出。handle()：设置页用的接口（列出、选、改、加、试一下），处理了就回 true。
+// Agent 设置存在自媒体数据库（settings.mjs，key 是 agents）：{ overrides: { 内置的编号: 改过的命令 }, custom: [{ id, name, command }], image… }。
+// 没有全局默认 Agent：用哪个、什么模型强度跟相关的对话走（related(dir) 回那段的 { agent, model, effort }），问不到就用装了的第一家。
+// ask(prompt)：用自媒体这段对话的 Agent 跑一次，回它的输出。handle()：设置页用的接口（列出、改、加、试一下），处理了就回 true。
 // 生图用哪个 Agent：默认跟对话用的同一家（没存 image，或存的是 same）；对话那家不会生图（Claude）就用 Codex。也可以在设置里单独选
 // （Codex、Antigravity、自己加的）。每段对话自己选了 Agent 的，跟那一段：/api/agents?chat=<那一段的 Agent>（对话里环境变量 CUPCAT_AGENT）。
 // 封面和配图（cover 技能）生图前读这一项：服务的 /api/agents 的 image。
@@ -182,25 +187,32 @@ const MODELS_MS = 600000, MODELS_RETRY_MS = 60000;
 // 这份改动动不动命令（命令在这台电脑上跑，只收本机来的改动）
 export const changesCommand = value => ['overrides', 'imageOverrides', 'custom'].some(k => value?.[k] !== undefined);
 // workDir：一次性的活在哪个目录跑（用的一方给，默认临时目录）
-export function createAgents({ store, workDir = tmpdir(), runner = (command, prompt, opts = {}) => runAgentCommand(command, prompt, { cwd: workDir, ...opts }), tryDir = path.join(tmpdir(), 'cupcat-agent-tries'), models = process.env.CUPCAT_FIND_MODELS === 'off' ? async () => ({}) : findModels } = {}) {
+export function createAgents({ store, workDir = tmpdir(), runner = (command, prompt, opts = {}) => runAgentCommand(command, prompt, { cwd: workDir, ...opts }), tryDir = path.join(tmpdir(), 'cupcat-agent-tries'), has = a => !a.builtin || !!which(a.id === 'antigravity' ? 'agy' : a.id, agentEnv()), models = process.env.CUPCAT_FIND_MODELS === 'off' ? async () => ({}) : findModels, related = async () => null } = {}) {
   // 正在查的那一次大家共用，不各查各的
-  let finding = null, foundAt = 0, keepMs = 0, lastFound = {};
+  let finding = null, foundAt = 0, keepMs = 0;
   const tunes = async () => {
     if (!finding || Date.now() - foundAt > keepMs) {
       foundAt = Date.now(); keepMs = Infinity;
-      finding = models().catch(() => ({})).then(got => { foundAt = Date.now(); keepMs = Object.keys(TUNES).every(id => TUNES[id].models || got[id]) ? MODELS_MS : MODELS_RETRY_MS; lastFound = got; return got; });
+      finding = models().catch(() => ({})).then(got => { foundAt = Date.now(); keepMs = Object.keys(TUNES).every(id => TUNES[id].models || got[id]) ? MODELS_MS : MODELS_RETRY_MS; return got; });
     }
     const found = await finding;
     return Object.fromEntries(Object.entries(TUNES).map(([id, t]) => [id, t.models || !found[id] ? t : { ...t, models: found[id] }]));
   };
-  const blank = () => ({ current: 'claude', overrides: {}, custom: [] });
+  const blank = () => ({ overrides: {}, custom: [] });
   const read = async () => (await store.read(null)) || blank();
-  const listOf = cfg => [...BUILTIN_AGENTS.map(a => ({ ...a, builtin: true, defaultCommand: withTune(a.command, a.id, cfg.tune?.[a.id]), command: withTune(cfg.overrides?.[a.id] || a.command, a.id, cfg.tune?.[a.id]) })), ...(cfg.custom || []).map(a => ({ ...a, builtin: false }))];
-  const current = async () => { const cfg = await read(), list = listOf(cfg); return list.find(a => a.id === cfg.current) || list[0]; };
+  const listOf = cfg => [...BUILTIN_AGENTS.map(a => ({ ...a, builtin: true, defaultCommand: a.command, command: cfg.overrides?.[a.id] || a.command })), ...(cfg.custom || []).map(a => ({ ...a, builtin: false }))];
+  // 相关对话用的那家和它的模型强度；那家没装、问不到对话的：第一个装了的
+  const pick = async (cfg, dir) => {
+    const list = listOf(cfg), rel = await related(dir).catch(() => null), theirs = rel && list.find(a => a.id === rel.agent);
+    const agent = theirs && has(theirs) ? theirs : list.find(has) || list[0];
+    return { agent, tune: agent === theirs ? { model: rel.model || '', effort: rel.effort || '' } : {} };
+  };
+  const tuned = ({ agent, tune }) => ({ ...agent, command: withTune(agent.command, agent.id, tune) });
+  const current = async dir => tuned(await pick(await read(), dir));
   const ask = async prompt => runner((await current()).command, prompt);
   const imageIds = cfg => [...IMAGE_AGENTS, ...(cfg.custom || []).map(a => a.id)];
   const ownImage = cfg => (imageIds(cfg).includes(cfg.image) ? cfg.image : '');
-  const imageOf = (cfg, chat = cfg.current) => ownImage(cfg) || (imageIds(cfg).includes(chat) ? chat : 'codex');
+  const imageOf = (cfg, chat) => ownImage(cfg) || (imageIds(cfg).includes(chat) ? chat : 'codex');
   // 模型强度：模型不在清单里的（自己加的 Agent 填的）照存；中只给最好的那个模型，别的都是高
   const imageTuneOf = (cfg, id) => {
     const t = cfg.imageTune?.[id] || {}, list = IMAGE_MODELS[id] || [], model = safe(t.model) || list[0] || '';
@@ -210,28 +222,20 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
     const own = (cfg.custom || []).find(a => a.id === id), base = IMAGE_COMMANDS[id] || own?.command || '';
     return [id, { defaultCommand: base, command: cfg.imageOverrides?.[id] || base }];
   }));
-  const image = async chat => { const cfg = await read(), id = imageOf(cfg, chat || cfg.current), a = listOf(cfg).find(x => x.id === id); return { ...a, command: imageCommands(cfg)[id].command, ...imageTuneOf(cfg, id) }; };
-  // chat：哪一家在对话（每段对话自己选的）；生图跟对话一样时按它定
-  const view = async (cfg, chat = '') => ({ current: cfg.current || 'claude', image: imageOf(cfg, listOf(cfg).some(a => a.id === chat) ? chat : cfg.current), imageSame: !ownImage(cfg), imageAgents: imageIds(cfg), agents: listOf(cfg), tune: Object.fromEntries(Object.entries(cfg.tune || {}).map(([id, t]) => [id, splitLevel(id, t)])), tunes: await tunes(), imageTune: Object.fromEntries(imageIds(cfg).map(id => [id, imageTuneOf(cfg, id)])), imageModels: IMAGE_MODELS, imageCommands: imageCommands(cfg) });
+  const image = async chat => { const cfg = await read(), id = imageOf(cfg, chat || (await pick(cfg)).agent.id), a = listOf(cfg).find(x => x.id === id); return { ...a, command: imageCommands(cfg)[id].command, ...imageTuneOf(cfg, id) }; };
+  // chat：哪一家在对话（每段对话自己选的）；生图跟对话一样时按它定。current 是自媒体这段对话现在用的那家
+  const view = async (cfg, chat = '') => {
+    const { agent } = await pick(cfg);
+    return { current: agent.id, image: imageOf(cfg, listOf(cfg).some(a => a.id === chat) ? chat : agent.id), imageSame: !ownImage(cfg), imageAgents: imageIds(cfg), agents: listOf(cfg), tunes: await tunes(), imageTune: Object.fromEntries(imageIds(cfg).map(id => [id, imageTuneOf(cfg, id)])), imageModels: IMAGE_MODELS, imageCommands: imageCommands(cfg) };
+  };
 
   // 设置页送来的改动并进设置（不认识的、不合规的不收）
   function merge(cfg, value) {
     const ok = id => /^[a-z0-9-]{1,30}$/.test(id);
     if (Array.isArray(value.custom)) cfg.custom = value.custom.filter(a => a && ok(a.id) && !BUILTIN_AGENTS.some(b => b.id === a.id)).slice(0, 20).map(a => ({ id: a.id, name: String(a.name || a.id).slice(0, 30), command: String(a.command || '').slice(0, 1000) }));
     if (value.overrides && typeof value.overrides === 'object') for (const [id, command] of Object.entries(value.overrides)) if (BUILTIN_AGENTS.some(b => b.id === id)) { if (command && command !== BUILTIN_AGENTS.find(b => b.id === id).command) (cfg.overrides ||= {})[id] = String(command).slice(0, 1000); else delete cfg.overrides?.[id]; }
-    if (typeof value.current === 'string' && listOf(cfg).some(a => a.id === value.current)) cfg.current = value.current;
-    if (!listOf(cfg).some(a => a.id === cfg.current)) cfg.current = 'claude';
     if (value.image === 'same') delete cfg.image;
     else if (typeof value.image === 'string' && imageIds(cfg).includes(value.image)) cfg.image = value.image;
-    // 模型、强度：{ tune: { 编号: { model, effort } } }，空的就是用它自己的默认
-    if (value.tune && typeof value.tune === 'object') for (let [id, t] of Object.entries(value.tune)) if (TUNES[id] && t && typeof t === 'object') {
-      t = splitLevel(id, t);
-      const next = { model: safe(t.model), effort: TUNES[id].efforts.includes(t.effort) ? t.effort : '', context: TUNES[id].contexts?.includes(t.context) ? t.context : '' };
-      // 查到的清单里写了这个模型能选哪几档：不在里面的强度不存（Orchestrator 不能给强度，给了 agy 报错）
-      const known = lastFound[id]?.find(m => m.id === next.model);
-      if (known?.efforts && !known.efforts.includes(next.effort)) next.effort = '';
-      (cfg.tune ||= {})[id] = next;
-    }
     if (value.imageTune && typeof value.imageTune === 'object') for (const [id, t] of Object.entries(value.imageTune)) if (imageIds(cfg).includes(id) && t && typeof t === 'object') {
       (cfg.imageTune ||= {})[id] = { model: safe(t.model), effort: t.effort === 'medium' ? 'medium' : 'high' };
     }
@@ -240,8 +244,6 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
   }
   // 存设置：回设置页用的样子
   async function save(value) { return await view(await store.update(cfg => merge(cfg || blank(), value || {}), null)); }
-  // 照这些改动存了以后，剪辑页终端会用的 Agent 和命令（不存）
-  async function preview(value) { const cfg = merge(structuredClone(await read()), value || {}), list = listOf(cfg), a = list.find(x => x.id === cfg.current) || list[0]; return shellOf(a, cfg.tune?.[a.id]); }
 
   async function handle({ req, url, send, body, remote = false, fromSite = false }) {
     const isRemote = !!(remote || fromSite);
@@ -259,7 +261,7 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
       if (isRemote) return reply(403, { error: '只能在这台电脑上试用' });
       const value = await body(), cfg = await read(), kind = value.kind === 'image' ? 'image' : 'chat', prompt = String(value.prompt || '').trim().slice(0, 4000);
       if (!prompt) return reply(400, { error: '没有提示词' });
-      const id = value.id || (kind === 'image' ? imageOf(cfg) : cfg.current), agent = listOf(cfg).find(a => a.id === id);
+      const own = (await pick(cfg)).agent.id, id = value.id || (kind === 'image' ? imageOf(cfg, own) : own), agent = listOf(cfg).find(a => a.id === id);
       if (!agent) return reply(400, { error: '没有这个 Agent' });
       const command = String(value.command || (kind === 'image' ? imageCommands(cfg)[id]?.command : agent.command) || '').trim();
       const t0 = Date.now();
@@ -283,7 +285,7 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
     }
     if (url.pathname === '/api/agents/test' && req.method === 'POST') {
       if (isRemote) return reply(403, { error: '只能在这台电脑上测试' });
-      const value = await body(), cfg = await read(), agent = listOf(cfg).find(a => a.id === (value.id || cfg.current));
+      const value = await body(), cfg = await read(), agent = listOf(cfg).find(a => a.id === value.id) || (value.id ? null : (await pick(cfg)).agent);
       if (!agent) return reply(400, { error: '没有这个 Agent' });
       const t0 = Date.now();
       try { const out = await runner(value.command || agent.command, '只输出 JSON，不要别的字：{"ok":true}', { timeoutMs: 120e3 }); const good = /\{\s*"ok"\s*:\s*true\s*\}/.test(out); return reply(200, { ok: good, ms: Date.now() - t0, reply: out.trim().slice(0, 300) }); }
@@ -291,14 +293,19 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
     }
     return false;
   }
-  // 剪辑页的终端用设置里选的那一个 Agent（终端上面不另外选）
-  // 终端里怎么开：want 是这一段对话自己选的 Agent（没选或已经没有这个 Agent 就用设置里的）；
-  // own 是这一段自己选的模型、强度（{ Agent 编号: { model, effort } }），选了的盖过设置里的，没选的跟设置
-  const tuneFor = (cfg, id, own) => { const mine = own?.[id], base = splitLevel(id, cfg.tune?.[id] || {}); return mine ? { ...base, model: safe(mine.model), effort: TUNES[id]?.efforts.includes(mine.effort) ? mine.effort : '' } : base; };
-  const shell = async (want, own) => { const cfg = await read(), list = listOf(cfg), a = (want && list.find(x => x.id === want)) || await current(); return { ...shellOf(a, tuneFor(cfg, a.id, own)), tune: tuneFor(cfg, a.id, own) }; };
+  // 终端里怎么开：want 是这一段对话自己选的 Agent（没选或已经没有这个 Agent 就跟 dir 那段对话）；
+  // own 是这一段自己选的模型、强度（{ Agent 编号: { model, effort } }），选了的盖过对话的
+  const shell = async (want, own, dir) => {
+    const cfg = await read(), chosen = want && listOf(cfg).find(x => x.id === want);
+    const from = chosen && !own?.[chosen.id] ? await pick(cfg, dir) : null;
+    const { agent, tune: theirs } = chosen ? { agent: chosen, tune: from?.agent.id === chosen.id ? from.tune : {} } : await pick(cfg, dir);
+    const mine = own?.[agent.id], base = splitLevel(agent.id, theirs);
+    const tune = mine ? { ...base, model: safe(mine.model), effort: TUNES[agent.id]?.efforts.includes(mine.effort) ? mine.effort : '' } : base;
+    return { ...shellOf(tuned({ agent, tune }), tune), tune };
+  };
   // 这个 Agent 能选的模型（{ id, name, efforts }，efforts 空的是这个模型不能选强度）和强度
   const choices = async id => { const t = (await tunes())[id]; return t ? { models: (t.models || []).map(m => (typeof m === 'string' ? { id: m, name: m, efforts: t.efforts } : m)), efforts: t.efforts } : { models: [], efforts: [] }; };
   // 有哪些 Agent（编号、名字），剪辑页每段对话的下拉框用
   const names = async () => listOf(await read()).map(a => ({ id: a.id, name: a.name || a.id }));
-  return { ask, current, image, handle, shell, names, choices, save, preview };
+  return { ask, current, image, handle, shell, names, choices, save };
 }

@@ -27,6 +27,7 @@ const q = s => `'${s.replaceAll("'", "'\\''")}'`;
 
 test('切词照 shell：引号、转义、分隔符', () => {
   assert.deepEqual(words(`human paste '/a b/final/x.mp4' && echo "c\\"d" e\\ f;ls`), ['human', 'paste', '/a b/final/x.mp4', 'echo', 'c"d', 'e f', 'ls']);
+  assert.deepEqual(words('human paste $(pwd)/final/a.mp4; x=$(date)'), ['human', 'paste', '$(pwd)/final/a.mp4', 'x=$', 'date']);
 });
 
 test('上传钩子：当前版本放行；工程导出后改过、拷进来没标记的拦下并说原因；目录、文件、相对路径都认；不相干的放行', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {

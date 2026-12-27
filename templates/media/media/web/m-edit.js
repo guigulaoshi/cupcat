@@ -158,12 +158,15 @@ function showTab() {
 let termPath = '';
 const terms = new Map(), thawed = new Set();
 async function talk() {
-  const id = pick, s = items.find(x => x.id === id);
+  const id = pick;
+  // 不在已经读到的那几页里（刷新后直接开着旧的一条）：单问这一条在不在本地
+  const s = items.find(x => x.id === id) || await getJson(`/api/edit/info?id=${encodeURIComponent(id)}`);
+  if (id !== pick) return;
   agentLabel();
   // 本地已经清掉的（定时的、已发布的）算已归档：只写「已归档」和「复活」，不露以前的对话
   const archived = !!s && !s.local && !thawed.has(id);
   $('revive').querySelector('p').hidden = !archived;
-  if (archived || (s && !s.live && !terms.has(id))) { for (const [, f] of terms) f.el.toggleAttribute('data-off', true); $('revive').hidden = false; return; }
+  if (archived || (s && s.live === false && !terms.has(id))) { for (const [, f] of terms) f.el.toggleAttribute('data-off', true); $('revive').hidden = false; return; }
   $('revive').hidden = true;
   termPath ||= (await getJson('/api/phone/term'))?.path || '';
   if (!termPath || id !== pick) return;
@@ -191,18 +194,15 @@ $('revive').querySelector('button').onclick = async e => {
   thawed.add(id);
   if (pick === id) talk();
 };
-// 现在用的 Agent、模型、强度（点了开设置换；换了以后点「重开」用新的接着这段对话）
-let agents = null;
+// 这一条现在用的 Agent、模型、强度
 async function agentLabel() {
-  agents = (await getJson('/api/agents')) || agents;
-  if (!agents) return;
-  const a = agents.agents?.find(x => x.id === agents.current), t = agents.tune?.[agents.current] || {};
+  const id = pick;
+  const now = id ? await getJson(`/api/edit/model?id=${encodeURIComponent(id)}`) : null;
+  if (!now || pick !== id) return;
   const cap = v => v ? v[0].toUpperCase() + v.slice(1) : '';
-  $('agent').textContent = [a?.name || agents.current, cap(t.model), cap(t.effort), t.context === '1m' ? '100 万' : t.context === '200k' ? '20 万' : ''].filter(Boolean).join(' · ');
+  $('agent').textContent = [now.models?.find(m => m.agent === now.agent)?.group || now.agent, cap(now.model), cap(now.effort)].filter(Boolean).join(' · ');
 }
-$('agent').onclick = () => window.cupcatOpenSettings?.();
-new MutationObserver(() => { if ($('gear').getAttribute('aria-expanded') === 'false') agentLabel(); }).observe($('gear'), { attributes: true, attributeFilter: ['aria-expanded'] });
-// 重开：收掉电脑上这一条的会话，再按现在的设置开（换 Agent、换模型强度用）
+// 重开：收掉电脑上这一条的会话，再按现在的设置开（按这一条现在的 Agent、模型强度）
 $('restart').onclick = async () => {
   const id = pick;
   if (!id || !termPath || !confirm('用现在的设置重开这段对话？')) return;

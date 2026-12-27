@@ -1,10 +1,11 @@
 import test from 'node:test';
 import { memorySetting } from '../common/settings.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BUILTIN_AGENTS, IMAGE_COMMANDS, createAgents, findModels, jsonFrom, runAgentCommand, splitCommand } from '../platform/agent/agents.mjs';
+import { createPlatformChats } from '../common/platform-chat.mjs';
 
 process.env.CUPCAT_FIND_MODELS = 'off';
 
@@ -37,18 +38,50 @@ test('Agent 的回答：取第一个 { 到最后一个 } 当 JSON；没有就报
   assert.throws(() => jsonFrom('{坏的}'));
 });
 
-test('Agent 设置：默认用 Claude；能选、能改内置的命令再恢复、能加自己的；删掉正在用的回到 Claude；不认识的编号不收', async () => {
-  const agents = createAgents({ store: memorySetting(), runner: async () => '{"ok":true}' });
+test('没有全局默认 Agent：跟相关的对话走；对话问不到、那家没装就用装了的第一家；设置接口不收当前 Agent 和模型', async () => {
+  let rel = null;
+  const installed = new Set(['codex', 'antigravity']), asked = [], store = memorySetting();
+  await store.write({ current: 'antigravity', tune: { codex: { model: 'old', effort: 'high' } } });
+  const agents = createAgents({ store, models: async () => ({}), has: a => installed.has(a.id), related: async dir => { asked.push(dir); return rel; } });
+  assert.equal((await agents.current()).id, 'codex', '问不到对话：装了的第一家，以前存的全局默认不算');
+  assert.doesNotMatch((await agents.current()).command, /old/, '以前存的全局模型也不算');
+  assert.equal((await agents.shell()).id, 'codex');
+  rel = { agent: 'antigravity', model: 'gem', effort: 'high' };
+  assert.match((await agents.current()).command, /--model gem --effort high/);
+  const s = await agents.shell('', undefined, '/v/某条');
+  assert.deepEqual([s.id, s.tune], ['antigravity', { model: 'gem', effort: 'high' }]);
+  assert.equal(asked.at(-1), '/v/某条', '按那条视频的目录问');
+  assert.deepEqual((await agents.shell('antigravity', { antigravity: { model: 'own', effort: '' } })).tune, { model: 'own', effort: '' }, '这一段自己选的盖过对话的');
+  assert.deepEqual((await agents.shell('codex', undefined)).tune, {}, '别家的模型不套到这一家');
+  rel = { agent: 'claude', model: 'opus', effort: '' };
+  assert.equal((await agents.current()).id, 'codex', '对话用的那家没装');
+  const saved = (await call(agents, 'POST', '/api/agents', { current: 'antigravity', tune: { codex: { model: 'x' } } })).value;
+  assert.equal(saved.current, 'codex');
+  assert.deepEqual([store.value.current, store.value.tune.codex.model], ['antigravity', 'old'], '旧记录原样留着，没人读');
+});
+
+test('在 CatBox 里：按目录找对话问它的 Agent；视频没有对话就用自媒体那段的；平台没开回空', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-chats-')), video = path.join(dir, 'videos', '甲'), other = path.join(dir, 'videos', '乙');
+  await mkdir(video, { recursive: true });
+  const chats = [{ id: 'm', dir, agent: 'codex', model: 'gpt-x', effort: 'low' }, { id: 'm.v', dir: video, agent: 'antigravity' }];
+  const p = createPlatformChats({ fetchImpl: async () => ({ ok: true, json: async () => ({ chats }) }) });
+  assert.deepEqual(await p.agentFor(video, dir), { agent: 'antigravity', model: '', effort: '' });
+  assert.deepEqual(await p.agentFor(other, dir), { agent: 'codex', model: 'gpt-x', effort: 'low' });
+  assert.deepEqual(await p.agentFor(undefined, dir), { agent: 'codex', model: 'gpt-x', effort: 'low' });
+  assert.equal(await p.agentFor(video, other) && (await p.chatOf(video)).id, 'm.v');
+  assert.equal(await createPlatformChats({ fetchImpl: async () => { throw new Error('ECONNREFUSED'); } }).agentFor(video, dir), null);
+  await rm(dir, { recursive: true, force: true });
+});
+
+test('Agent 设置：能改生图的、能改内置的命令再恢复、能加自己的；不认识的编号不收', async () => {
+  const agents = createAgents({ store: memorySetting(), runner: async () => '{"ok":true}', has: a => !!a.builtin || true });
   const first = await call(agents, 'GET', '/api/agents');
   assert.deepEqual([first.value.current, first.value.agents.map(a => a.id)], ['claude', BUILTIN_AGENTS.map(a => a.id)]);
-  assert.equal((await agents.current()).id, 'claude');
 
-  // 生图默认跟对话用同一家：对话是 Claude（不会生图）就用 Codex；对话换成 Antigravity 生图跟着换；每段对话自己选的按 ?chat= 算
+  // 生图默认跟对话用同一家：对话是 Claude（不会生图）就用 Codex；每段对话自己选的按 ?chat= 算
   assert.deepEqual([first.value.image, first.value.imageSame, first.value.imageAgents], ['codex', true, ['codex', 'antigravity']]);
-  assert.equal((await call(agents, 'POST', '/api/agents', { current: 'antigravity' })).value.image, 'antigravity', '跟对话一样');
-  assert.equal((await call(agents, 'GET', '/api/agents?chat=codex')).value.image, 'codex', '那一段对话用 Codex');
+  assert.equal((await call(agents, 'GET', '/api/agents?chat=antigravity')).value.image, 'antigravity', '那一段对话用 Antigravity');
   assert.equal((await agents.image('claude')).id, 'codex');
-  await call(agents, 'POST', '/api/agents', { current: 'claude' });
   // 也能单独选；只认会生图的那几个；选回「跟对话一样」
   const own = (await call(agents, 'POST', '/api/agents', { image: 'antigravity' })).value;
   assert.deepEqual([own.image, own.imageSame], ['antigravity', false]);
@@ -59,14 +92,12 @@ test('Agent 设置：默认用 Claude；能选、能改内置的命令再恢复�
   assert.deepEqual(img0.imageTune.antigravity, { model: 'nano-banana-pro', effort: 'high' });
   const img = (await call(agents, 'POST', '/api/agents', { imageTune: { antigravity: { model: 'nano-banana-pro', effort: 'medium' }, codex: { model: 'gpt-image-1', effort: 'medium' }, claude: { model: 'x' } } })).value;
   assert.deepEqual([img.imageTune.antigravity, img.imageTune.codex, img.imageCommands.antigravity.command, Object.keys(img.imageTune)], [{ model: 'nano-banana-pro', effort: 'medium' }, { model: 'gpt-image-1', effort: 'high' }, 'agy -p {prompt}', ['codex', 'antigravity']]);
-  assert.deepEqual([(await agents.image()).model, (await agents.image()).effort, img.tune], ['nano-banana-pro', 'medium', {}], '不动对话的模型、强度');
+  assert.deepEqual([(await agents.image()).model, (await agents.image()).effort], ['nano-banana-pro', 'medium']);
   assert.equal((await call(agents, 'POST', '/api/agents', { image: 'same' })).value.imageSame, true, '选回跟对话一样');
   assert.ok(img.imageModels.codex.length > 1 && img.imageModels.antigravity.length > 1);
   const over = (await call(agents, 'POST', '/api/agents', { imageOverrides: { codex: 'codex exec {prompt} -x' } })).value.imageCommands.codex;
   assert.deepEqual([over.command, over.command !== over.defaultCommand], ['codex exec {prompt} -x', true]);
   assert.equal((await call(agents, 'POST', '/api/agents', { imageOverrides: { codex: null } })).value.imageCommands.codex.command, IMAGE_COMMANDS.codex);
-  assert.equal((await call(agents, 'POST', '/api/agents', { current: 'codex' })).value.current, 'codex');
-  assert.equal((await call(agents, 'POST', '/api/agents', { current: 'nobody' })).value.current, 'codex', '不认识的不换');
 
   const changed = await call(agents, 'POST', '/api/agents', { overrides: { claude: 'claude -p --model opus' } });
   const claude = changed.value.agents.find(a => a.id === 'claude');
@@ -74,17 +105,15 @@ test('Agent 设置：默认用 Claude；能选、能改内置的命令再恢复�
   const restored = await call(agents, 'POST', '/api/agents', { overrides: { claude: null } });
   assert.equal(restored.value.agents.find(a => a.id === 'claude').command, BUILTIN_AGENTS[0].command);
 
-  const added = await call(agents, 'POST', '/api/agents', { custom: [{ id: 'mine', name: '我的', command: 'my-agent {prompt}' }, { id: '../x', command: 'x' }, { id: 'claude', command: 'x' }], current: 'mine' });
-  assert.deepEqual([added.value.current, added.value.agents.filter(a => !a.builtin).map(a => a.id)], ['mine', ['mine']], '编号不合规矩的、和内置重名的不收');
-  assert.equal((await call(agents, 'POST', '/api/agents', { custom: [] })).value.current, 'claude');
+  const added = await call(agents, 'POST', '/api/agents', { custom: [{ id: 'mine', name: '我的', command: 'my-agent {prompt}' }, { id: '../x', command: 'x' }, { id: 'claude', command: 'x' }] });
+  assert.deepEqual(added.value.agents.filter(a => !a.builtin).map(a => a.id), ['mine'], '编号不合规矩的、和内置重名的不收');
 
   assert.equal((await call(agents, 'GET', '/api/other')).handled, false, '别的地址不管');
 });
 
-test('Agent 设置：ask 用现在选的那个的命令；「试一下」回能不能用、几秒', async () => {
+test('Agent 设置：ask 用相关对话那家的命令；「试一下」回能不能用、几秒', async () => {
   const ran = [];
-  const agents = createAgents({ store: memorySetting(), runner: async (command, prompt) => { ran.push([command, prompt]); if (command.startsWith('broken')) throw new Error('找不到命令 broken'); return '回答 {"ok": true}'; } });
-  await call(agents, 'POST', '/api/agents', { current: 'codex' });
+  const agents = createAgents({ store: memorySetting(), has: () => true, related: async () => ({ agent: 'codex', model: '', effort: '' }), runner: async (command, prompt) => { ran.push([command, prompt]); if (command.startsWith('broken')) throw new Error('找不到命令 broken'); return '回答 {"ok": true}'; } });
   await agents.ask('你好');
   assert.deepEqual(ran[0], [BUILTIN_AGENTS.find(a => a.id === 'codex').command, '你好']);
 
@@ -133,15 +162,11 @@ test('模型清单：Codex 读它本机存的清单（只要界面上列的）�
 test('Agent 设置页：Codex、Antigravity 的模型给现查的清单，Claude 还是写死的几个；查不到的就让自己填', async () => {
   let asked = 0;
   const list = [{ id: 'gem', name: 'Gem', efforts: ['low', 'high'] }, { id: 'orch', name: 'Orchestrator', efforts: [] }];
-  const store = memorySetting();
-  await store.write({ current: 'antigravity', tune: { antigravity: { model: 'gem-high', effort: 'high' } } });
-  const agents = createAgents({ store, models: async () => { asked++; return { antigravity: list }; } });
+  let rel = { agent: 'antigravity', model: 'gem-high', effort: 'high' };
+  const agents = createAgents({ store: memorySetting(), has: () => true, related: async () => rel, models: async () => { asked++; return { antigravity: list }; } });
   const first = (await call(agents, 'GET', '/api/agents')).value;
   assert.deepEqual([first.tunes.antigravity.models, first.tunes.codex.models, first.tunes.claude.models.includes('opus')], [list, null, true]);
-  assert.deepEqual(first.tune.antigravity, { model: 'gem', effort: 'high' }, '以前存的带档位的名字拆成模型加强度');
-  assert.match(first.agents.find(a => a.id === 'antigravity').command, /--model gem --effort high$/, '强度只给一次，不和名字里的档位打架');
-  const orch = (await call(agents, 'POST', '/api/agents', { tune: { antigravity: { model: 'orch', effort: 'high' } } })).value;
-  assert.match(orch.agents.find(a => a.id === 'antigravity').command, /--model orch$/, 'Orchestrator 不能给强度');
+  assert.match((await agents.current()).command, /--model gem --effort high$/, '强度只给一次，不和名字里的档位打架');
   await Promise.all([call(agents, 'GET', '/api/agents'), call(agents, 'POST', '/api/agents/preview', {})]);
   assert.equal(asked, 1, '清单查一次留着，不是每次打开设置都去问');
 });
@@ -166,9 +191,9 @@ test('Agent 设置页安全：远端来源不能改命令、不能调 /try 或 /
 
 test('同时存两样设置，都留着', async () => {
   const store = memorySetting(), agents = createAgents({ store, models: async () => ({}) });
-  await Promise.all([agents.save({ current: 'codex' }), agents.save({ tune: { claude: { model: 'opus', effort: 'high' } } })]);
-  assert.equal(store.value.current, 'codex');
-  assert.equal(store.value.tune.claude.model, 'opus');
+  await Promise.all([agents.save({ image: 'codex' }), agents.save({ imageTune: { codex: { model: 'gpt-image-1' } } })]);
+  assert.equal(store.value.image, 'codex');
+  assert.equal(store.value.imageTune.codex.model, 'gpt-image-1');
 });
 
 test('命令行吐一大段中文（分好多块来），读到的每个字都完整', async () => {

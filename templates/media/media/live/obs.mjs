@@ -1,5 +1,6 @@
 // 本机 OBS 的遥控。OBS 在后台当发动机（合成画面、抠人像、推流、虚拟摄像头），直播台页面不直接碰它，都经这里。
 // 走 OBS 自带的控制端口（obs-websocket）。密码直接读 OBS 自己的配置文件，这里不另存、不打印。
+import { fileURLToPath } from 'node:url';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { inflateSync } from 'node:zlib';
@@ -88,7 +89,8 @@ export function knobsOf(text) {
   }
   return out;
 }
-const SHADERS = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'obs');
+// 不能用 URL.pathname：安装路径里有空格、中文时是百分号编码的
+const SHADERS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'obs');
 const LOGS = path.join(homedir(), 'Library/Application Support/obs-studio/logs');
 // OBS 这次启动时，虚拟摄像头的系统扩展有没有加载失败：看它最新那份日志里有没有 OSSystemExtensionErrorCode。
 // （OBS 每次启动都向 macOS 重新确认一遍这个扩展，偶尔 macOS 回“没在应用里找到扩展”（错误 4），OBS 就弹“在尝试安装系统扩展时发生错误”的窗；
@@ -295,7 +297,9 @@ export function createObs({ ink = INK, checkExtension = extensionFailed, configF
       else {
         try { await call('CreateSourceFilter', { sourceName: name, filterName: e.name, filterKind: 'shader_filter', filterSettings: settings }); } catch { edgeMode = 'none'; return; }   // 没装 obs-shaderfilter
         await call('SetSourceFilterEnabled', { sourceName: name, filterName: e.name, filterEnabled: fresh && (mode === 'code' || mode === 'grade') });
-        const later = Object.keys(LOOKS).slice(Object.keys(LOOKS).indexOf(mode) + 1).map(m => filters.find(f => f.filterName === LOOKS[m].name)).find(f => Number.isInteger(f?.filterIndex));
+        // 重读一遍：前面刚插过层，旧快照里的序号已经错位
+        const current = (await call('GetSourceFilterList', { sourceName: name })).filters || [];
+        const later = Object.keys(LOOKS).slice(Object.keys(LOOKS).indexOf(mode) + 1).map(m => current.find(f => f.filterName === LOOKS[m].name)).find(f => Number.isInteger(f?.filterIndex));
         if (later) await call('SetSourceFilterIndex', { sourceName: name, filterName: e.name, filterIndex: later.filterIndex }).catch(() => {});   // 后加的美颜插到闪闪前面
       }
     }
@@ -571,7 +575,9 @@ export function createObs({ ink = INK, checkExtension = extensionFailed, configF
     // back：换好以后把人放进画面（开摄像头时用，原来是关着的）；filters：换好以后要打开的抠像（关摄像头时关掉的那些）
     async pick(id, { again = false, back = null, filters: reopenFilters = [] } = {}) {
       if (!lens) throw new Error('场景里没有摄像头');
-      if (parked) throw new Error('正在换摄像头，等一下');
+      // 上一台一直不出画面的：等够了允许换别的，欠着的抠像和「放回画面」接着算
+      const stuck = parked && Date.now() - parked.at > settle.wait * 4 ? parked : null;
+      if (parked && !stuck) throw new Error('正在换摄像头，等一下');
       await listCameras();
       const found = devices?.list.find(d => d.id === id);
       if (!found) throw new Error('这个摄像头现在没接着');
@@ -581,7 +587,7 @@ export function createObs({ ink = INK, checkExtension = extensionFailed, configF
       const { filters = [] } = await call('GetSourceFilterList', { sourceName: source });
       const y = (await call('GetSceneItemTransform', item)).sceneItemTransform.positionY;
       const live = filters.filter(f => f.filterEnabled !== false && FRAGILE.test(f.filterKind || '')).map(f => f.filterName);
-      parked = { name: found.name, source, filters: [...new Set([...live, ...reopenFilters.filter(n => filters.some(f => f.filterName === n))])], back: back ?? y < AWAY / 2, at: Infinity, before: lens.size.join('x'), last: '', seen: 0, changed: false };
+      parked = { name: found.name, source, filters: [...new Set([...(stuck?.filters || []), ...live, ...reopenFilters.filter(n => filters.some(f => f.filterName === n))])], back: back ?? stuck?.back ?? y < AWAY / 2, at: Infinity, before: lens.size.join('x'), last: '', seen: 0, changed: false };
       try {
         if (y < AWAY / 2) await call('SetSceneItemTransform', { ...item, sceneItemTransform: { positionY: y + AWAY } });
         for (const filterName of live) await call('SetSourceFilterEnabled', { sourceName: source, filterName, filterEnabled: false });

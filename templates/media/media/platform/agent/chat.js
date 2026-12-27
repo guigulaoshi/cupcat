@@ -123,7 +123,9 @@ function askView(it, row) {
 }
 async function answer(it, reply) {
   for (const b of log.querySelectorAll(`[data-ask="${CSS.escape(it.id)}"] button`)) b.disabled = true;
-  await post('api/agent/answer', { ask: it.id, reply }).catch(() => {});
+  const r = await post('api/agent/answer', { ask: it.id, reply }).catch(() => null);
+  // 没送到：按钮放开，能再答一次
+  if (!r?.ok) for (const b of log.querySelectorAll(`[data-ask="${CSS.escape(it.id)}"] button`)) b.disabled = false;
 }
 function draw(i) {
   const stick = nearBottom();
@@ -193,7 +195,8 @@ async function submit() {
   if (!said) { if (phase === 'run' || phase === 'ask') post('api/agent/stop'); return; }
   text.value = ''; grow();
   const r = await post('api/agent/send', { text: said }).catch(() => null);
-  if (!r?.ok) { text.value = said; grow(); }
+  // 没送到放回输入框；等的时候又打了字的，接在后面
+  if (!r?.ok) { text.value = text.value ? `${said}\n${text.value}` : said; grow(); }
 }
 form.onsubmit = e => { e.preventDefault(); submit(); };
 text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); } });

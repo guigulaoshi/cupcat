@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IS_WIN } from '../lib/portable.mjs';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 import { createHash, createHmac } from 'node:crypto';
@@ -176,7 +177,7 @@ test('createBiliOpen 完整生命周期：保存凭据、鉴权建连、收消�
     assert.equal(st0.hasKey, true);
     assert.equal(st0.hasCode, true);
     assert.equal('accessKeySecret' in st0, false);
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    if (!IS_WIN) assert.equal((await stat(file)).mode & 0o777, 0o600);   // Windows 没有这套权限位
 
     await client.start();
     await until(() => client.status().state === 'connected' && received.length === 1, '连上开放平台、收到第一条弹幕');

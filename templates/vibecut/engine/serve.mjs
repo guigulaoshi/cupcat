@@ -339,7 +339,7 @@ export async function updateDeliverables(dir, want, base = null) {
     await writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');
     await rename(tmp, file);
     const named = n => (Array.isArray(raw.copy) ? raw.copy : []).find(c => c?.name === n)?.text || '';
-    return { title: named('标题'), titleEn: named('英文标题'), tags: raw.tags || [], plan: cleanPlan(raw.plan) };
+    return { title: named('标题'), titleEn: named('英文标题'), tags: cleanDeliverables(raw).tags, plan: cleanPlan(raw.plan) };
   });
 }
 export async function handleDeliver(req, res, url, allowed) {

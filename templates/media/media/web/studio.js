@@ -559,7 +559,7 @@ const HOW = {
   xiaohongshu: { key: { steps: ['手机小红书：底下「+」→「Camera」→ 切到「Live」→ 类型选「电脑」→ 上面切到「OBS」，第 2 步有 6 位验证码', 'Chrome 打开 www.xiaohongshu.com/zhibo/obs，输验证码，点「串流秘钥」，复制下来点这一行的钥匙贴进去', '回到这里，小红书这一行点「开始」', '推上以后，手机那一页点「进入直播」，可以抽奖、发红包'], note: '小红书直播助手 Mac 版会把竖屏裁成横的，别用它。' }, cam: { steps: HOW_ANY.cam('小红书').steps, note: '小红书直播助手 Mac 版会把竖屏裁成横的，别用它。' } },
   weixin: { key: { steps: HOW_ANY.key('视频号').steps, note: '视频号的推流权限要单独申请，没批下来时用虚拟摄像头。' } },
   youtube: { key: { steps: ['Chrome 打开 YouTube 工作室 →「创建」→「开始直播」→「直播」那一页', '推流地址 rtmp://a.rtmp.youtube.com/live2，推流码在同一页，复制下来点这一行的钥匙贴进去', '回到这里，YouTube 这一行点「开始」', '工作室里看到画面后，没自动开播就点「开始直播」', '要读弹幕和人数：Chrome 开着这场直播的观看页（youtube.com/watch?v=…）'], note: 'YouTube 的推流码一般不变，存一次就行。隐私要设 Public，不然聊天读不到。' } },
-  tiktok: { key: { steps: ['这个账号还没有电脑直播资格（LIVE Producer 进不去），拿不到推流码，现在只能手机开播', '以后有了资格：livecenter.tiktok.com/producer 里有服务器地址和推流码，复制下来点这一行的钥匙贴进去，再点「开始」'], note: '' } },
+  tiktok: { key: { steps: ['账号没有电脑直播资格（LIVE Producer 进不去）就拿不到推流码，只能手机开播', '有资格的账号：livecenter.tiktok.com/producer 里有服务器地址和推流码，复制下来点这一行的钥匙贴进去，再点「开始」'], note: '' } },
 };
 function helpFor(platform, head) {
   const mode = CAM_PLATFORMS.includes(platform) ? 'cam' : 'key', how = HOW[platform]?.[mode] || HOW_ANY[mode](NAMES[platform] || platform);
@@ -568,10 +568,12 @@ function helpFor(platform, head) {
   pop.hidden = true; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', btn.title);
   for (const s of how.steps) list.append(el('li', '', s));
   pop.append(title, list); if (how.note) pop.append(el('p', '', how.note));
-  btn.onclick = event => { event.stopPropagation(); const open = pop.hidden; closePops(); pop.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.onclick = event => { event.stopPropagation(); const open = pop.hidden; closePops(); pop.hidden = !open; btn.setAttribute('aria-expanded', String(open)); if (open) reveal(pop); };
   pop.onclick = event => event.stopPropagation();
   head.append(btn, pop);
 }
+// 泡泡浮在这一行下面，不占地方：最下面几行点开会落到看得见的范围外，把这一栏滚到露出整个泡泡
+function reveal(pop) { const col = pop.closest('main'), over = col ? pop.getBoundingClientRect().bottom + 8 - col.getBoundingClientRect().bottom : 0; if (over > 0) col.scrollTop += over; }
 function closePops() { for (const r of Object.values(rows)) r.fold?.(false); for (const m of document.querySelectorAll('.helppop')) m.hidden = true; for (const b of document.querySelectorAll('.helpbtn')) b.setAttribute('aria-expanded', 'false'); }
 document.addEventListener('keydown', event => { if (event.key === 'Escape') closePops(); });
 for (const platform of PUSH) {
@@ -609,8 +611,11 @@ for (const platform of PUSH) {
       const res = await fetch('/api/control', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ action: 'push', op: 'reveal', platform }) });
       const answer = await res.json().catch(() => ({})); if (!res.ok) throw new Error(answer.error || '读不出推流码');
       stored = { server: answer.server || '', key: answer.key || '' }; server.value = stored.server; key.value = stored.key; note.textContent = '';
-    } catch (error) { note.textContent = why(error); }
-    fold(true); if (!server.value) server.focus();
+    } catch (error) {
+      // 没读出来：两格空着，不能拿上回读到的比出「删空了」把存着的清掉
+      stored = { server: '', key: '' }; note.textContent = why(error);
+    }
+    fold(true); if (!server.value) server.focus(); reveal(form);
   };
   // 改了停 0.8 秒就存（或者按回车、点到别处马上存）；两格都空了是清掉；只填了一格先不存，等另一格。
   async function keep() {
@@ -1187,7 +1192,7 @@ $('unsticker').onclick = () => djPost({ op: 'stop' });
 // 上屏着的时候预览上出一个蓝色虚线框，就是它在直播画面上的那一块：拖框里面挪，拖四个角改大小，双击回默认。
 // 框的长宽比固定（CROWD_RATIO，按画面上的像素算），图正好铺满这个框——预览上的框多大，直播画面上的图就多大（同上：“打到屏幕上的那个框跟它实际那个框的大小不一样……Fit inside”）。
 const CROWD_RATIO = 1.6, CROWD_HOME = { tall: { x: .05, y: .6, w: .5 }, wide: { x: .52, y: .6, w: .3 } };
-let crowdSaved = {}, crowdDrag = null, crowdSentAt = 0;
+let crowdSaved = {}, crowdDrag = null, crowdSentAt = 0, crowdChain = Promise.resolve();
 const screenRatio = () => { const r = $('crowdbox').parentElement.getBoundingClientRect(); return r.height ? r.width / r.height : (obs?.wide ? 16 / 9 : 9 / 16); };
 const crowdH = w => w * screenRatio() / CROWD_RATIO;   // 宽是画面宽的几分之几 → 高是画面高的几分之几（保持长宽比）
 function crowdBox() { const b = crowdDrag?.box || crowdSaved?.[stickWhich()] || CROWD_HOME[stickWhich()]; return { x: b.x, y: b.y, w: b.w, h: crowdH(b.w) }; }
@@ -1201,7 +1206,9 @@ function paintCrowdBox() {
 $('crowdcast').onclick = () => { crowdSaved = { ...crowdSaved, on: !crowdSaved?.on }; paintCrowdBox(); post({ action: 'crowdboard', on: crowdSaved.on }); };
 function sendCrowd(box, final) {
   const now = Date.now(); if (!final && now - crowdSentAt < 120) return; crowdSentAt = now;
-  post({ action: 'crowdboard', wide: !!obs?.wide, box: box && { ...box, h: +crowdH(box.w).toFixed(4) } });
+  // 一个接一个发：松手的最终位置不被晚到的中途位置盖掉
+  const body = { action: 'crowdboard', wide: !!obs?.wide, box: box && { ...box, h: +crowdH(box.w).toFixed(4) } };
+  crowdChain = crowdChain.catch(() => {}).then(() => post(body));
 }
 $('crowdbox').onpointerdown = event => {
   if (event.button !== 0) return;
@@ -1255,6 +1262,7 @@ function placeInkBar() {
 addEventListener('resize', placeInkBar);
 // 关上调色板就是全擦掉，没有单独的删除按钮
 function setInking(on) {
+  if (!on) { clearTimeout(inkTimer); inkTimer = 0; inkLine = null; inkQueue = []; }   // 画到一半退出：排着没发的点不再发
   if (!on && inking && pad.strokes.length) post({ action: 'ink', op: 'clear' });
   inking = on; document.body.classList.toggle('inking', on); $('pen').classList.toggle('on-air', on); $('pen').setAttribute('aria-pressed', String(on));
   $('inkbar').hidden = !on; if (on) { closeEditor(); paintInkBar(); placeInkBar(); }

@@ -5,10 +5,13 @@ const args = process.argv.slice(2), at = args.indexOf('--id');
 const id = at >= 0 ? args.splice(at, 2)[1] : process.env.CUPCAT_EDIT_ID || '';
 const [verb, file] = args;
 if (!id) { console.error('不知道是哪一段对话：加 --id <编号>（比如 p:示例视频）'); process.exit(2); }
-const base = `http://127.0.0.1:${process.env.CUPCAT_PORT || 4319}/api/contexts`;
+import { svcPort } from '../lib/portable.mjs';
+
+const base = `http://127.0.0.1:${process.env.CUPCAT_PORT || svcPort(4319)}/api/contexts`;
+const call = (url, opts) => fetch(url, opts).catch(() => { console.error('连不上自媒体服务，先把它起起来'); process.exit(1); });
 let r;
-if (!verb) r = await fetch(`${base}?id=${encodeURIComponent(id)}`);
-else if ((verb === 'add' || verb === 'remove') && file) r = await fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, [verb]: file }) });
+if (!verb) r = await call(`${base}?id=${encodeURIComponent(id)}`);
+else if ((verb === 'add' || verb === 'remove') && file) r = await call(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, [verb]: file }) });
 else { console.error('用法：context.mjs [add|remove <文件>] [--id <编号>]'); process.exit(2); }
 const j = await r.json().catch(() => ({}));
 if (!r.ok) { console.error(j.error || `没成（${r.status}）`); process.exit(1); }

@@ -5,27 +5,28 @@ import { spawn } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { svcPort } from '../media/lib/portable.mjs';
 
 const tplDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const real = p => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const PAGE = '数据';
-const DEFAULT_PORT = Number(process.env.CUPCAT_PORT) || 4319;
+const DEFAULT_PORT = Number(process.env.CUPCAT_PORT) || svcPort(4319);
 const up = async url => { try { return (await fetch(url, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } };
 
 export async function ensurePage(dir, { port = DEFAULT_PORT, tab = 'accounts' } = {}) {
   const slug = ['live', 'lives', 'accounts', 'settings'].includes(tab) ? tab : 'accounts';
   const url = `http://127.0.0.1:${port}/${slug}`;
   if (await up(url)) return { url, port, started: false };
-  const script = path.join(tplDir, 'media', 'scripts', 'start.sh');
+  const script = path.join(tplDir, 'media', 'scripts', 'start.mjs');
   if (!existsSync(script)) throw new Error(`找不到自媒体服务启动脚本（${script}）`);
-  const child = spawn('zsh', [script, 'server'], { detached: true, stdio: 'ignore', env: { ...process.env, CUPCAT_MAIN_ROOT: real(dir), CUPCAT_PORT: String(port) } });
+  const child = spawn(process.execPath, [script, 'server'], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, CUPCAT_MAIN_ROOT: real(dir), CUPCAT_PORT: String(port) } });
   child.unref();
   for (let i = 0; i < 150; i++) {
     await sleep(200);
     if (await up(url)) return { url, port, started: true };
   }
-  throw new Error(`自媒体服务没起来：手动跑 CUPCAT_MAIN_ROOT=<对话目录> zsh ${script} 看报错`);
+  throw new Error(`自媒体服务没起来：到 <对话目录> 里手动跑 node ${script} 看报错`);
 }
 
 export function howToOpen(url, page = PAGE) {

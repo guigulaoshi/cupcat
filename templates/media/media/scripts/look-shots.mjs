@@ -14,7 +14,7 @@ const THEMES = ['matrix', 'board', 'mirror', 'night', 'noir', 'paper', 'retro', 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const profile = await mkdtemp(path.join(tmpdir(), 'cupcat-shots-'));
-const chrome = spawn(CHROME, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
+const chrome = spawn(CHROME, ['--headless=new', '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--autoplay-policy=no-user-gesture-required', 'about:blank'], { stdio: 'ignore' });
 try {
   let port = 0; for (let i = 0; i < 80 && !port; i++) { await sleep(125); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
   let target; for (let i = 0; i < 40 && !target; i++) { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); if (!target) await sleep(125); }

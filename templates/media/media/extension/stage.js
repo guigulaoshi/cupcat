@@ -82,7 +82,8 @@ self.cupcatAct = self.cupcatAct || (() => {
     if (!name) return { ok: false, reason: '聊天栏里找不到这个人的发言（太早的已经滚出去了）' };
     const before = new Set(clickable());
     opener ? await opener(name) : press(name);
-    const button = await waitFor(() => clickable().find(n => want.test(text(n)) && !box.contains(n) || (want.test(text(n)) && !before.has(n))), 2500);
+    // 只认点开以后才出来的：本来就在页面上的同名按钮（播放器的「静音」之类）不是这个人的菜单
+    const button = await waitFor(() => clickable().find(n => want.test(text(n)) && !before.has(n)), 2500);
     if (!button) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return { ok: false, reason: `点开以后没有「${order.act === 'mute' ? '禁言' : '踢出'}」按钮（要用主播或房管的号开着直播间；这个平台网页上也可能没有）` }; }
     press(button);
     const confirm = await waitFor(() => clickable().find(n => n !== button && OK.test(text(n)) && !before.has(n)), 1500);

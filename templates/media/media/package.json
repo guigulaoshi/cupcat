@@ -4,17 +4,14 @@
   "description": "自媒体：一个人做多平台直播用的本机工具",
   "license": "MIT",
   "type": "module",
-  "os": [
-    "darwin"
-  ],
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
-    "start": "scripts/start.sh",
+    "start": "node scripts/start.mjs",
     "test": "node test/_run.mjs",
-    "test:phone": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-m-edit.test.mjs test/phone-shoot.test.mjs",
-    "test:ui": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-*.test.mjs",
+    "test:phone": "node test/_run.mjs --phone",
+    "test:ui": "node test/_run.mjs --ui",
     "test:all": "node test/_run.mjs --all"
   }
 }

@@ -109,7 +109,12 @@ def audit(document, project_dir):
                                     raw = float(value)
                                 except ValueError:
                                     continue
-                                fs = fs + raw if value.startswith(('+', '-')) else (base[0] if raw == 0 else raw)
+                                # libass：\fs+N、\fs-N 是当前字号乘 (1±N/10)，算出来不大于 0 就回样式字号
+                                if value.startswith(('+', '-')):
+                                    scaled = fs * (1 + raw / 10)
+                                    fs = scaled if scaled > 0 else base[0]
+                                else:
+                                    fs = base[0] if raw == 0 else raw
                             elif kind == 'fscx':
                                 try:
                                     sx = float(value)
@@ -120,6 +125,8 @@ def audit(document, project_dir):
                                     sy = float(value)
                                 except ValueError:
                                     continue
+                            if sx <= 0 or sy <= 0:
+                                continue   # 弹入动画从 0 放大：这一下看不见，不算字号
                             check_size(fs, factor, f'ASS inline:{name}@{row.get("start", "?")}', role, sx, sy)
             if not styles and subs.get('format') == 'ass':
                 pending.append(dict(code='missing_ass_styles'))

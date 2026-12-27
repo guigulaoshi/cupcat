@@ -99,7 +99,7 @@ export function findMenu(lines) {
   return { q, options: found.map(x => ({ n: x.n, label: x.label })) };
 }
 
-export function createEditChat({ edit, fetchImpl = fetch, transcriptRoot = path.join(homedir(), '.claude/projects'), now = () => Date.now(), pasteDelay = 150, imageDir = null }) {
+export function createEditChat({ edit, fetchImpl = fetch, transcriptRoot = path.join((process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')), 'projects'), now = () => Date.now(), pasteDelay = 150, imageDir = null }) {
   const term = async (api, { method = 'GET', id, body, wait = 5000 } = {}) => {
     const t = await edit.termInfo();
     if (!t) throw Object.assign(new Error('终端服务没起来'), { status: 503 });
@@ -208,7 +208,7 @@ export function createEditChat({ edit, fetchImpl = fetch, transcriptRoot = path.
     return false;
   }
   // 屏幕上的菜单：会话安静下来才看；同一次输出看过就不重看（fresh：送字之前要现看一眼，不用记着的）
-  const menus = new Map(), lines = new Map();
+  const menus = new Map(), lines = new Map(), asked = new Map();
   async function menuOf(id, out, fresh = false) {
     const had = menus.get(id);
     if (!fresh && had && had.out === out) return had.menu;
@@ -273,12 +273,13 @@ export function createEditChat({ edit, fetchImpl = fetch, transcriptRoot = path.
               if (items.length >= PAGE_ITEMS || got.from === 0 || want >= CHUNK_MAX) break;
               want *= 4;
             }
+            // 读到的全给：往上翻是从这一段的起点接着读，裁掉的就再也翻不到了
             from = got.from;
-            // 一页只给最近这么多条，往上翻再要
-            if (items.length > PAGE_ITEMS * 3) items = items.slice(-PAGE_ITEMS * 3);
           }
         }
-        const pending = items?.findLast?.(x => x.k === 'ask' && !x.done);
+        // 记录没变（items 是空的）时沿用上次读到的那个没答的提问
+        const pending = items ? items.findLast(x => x.k === 'ask' && !x.done) : asked.get(id);
+        if (items && !Number.isFinite(before)) asked.set(id, pending);
         let menu = state.on && !state.busy ? await menuOf(id, state.out) : null;
         // 屏幕上那组选项就是对话记录里还没答的提问：手机上只显示提问那张卡
         if (menu && pending && menu.options.some(o => pending.questions.some(q => q.options.some(l => l && o.label.startsWith(l.slice(0, 12)))))) menu = { ...menu, dup: true };
@@ -325,7 +326,7 @@ export function createEditChat({ edit, fetchImpl = fetch, transcriptRoot = path.
         // 只发图没有字：认图片附件的记号，或者（Agent 没把路径变成附件时）图片的文件名
         const needles = text ? [squash(text.split('\n').find(l => l.trim()) || text).slice(0, 8)] : ['[Image', ...files.map(f => path.basename(f))];
         if (!(await landed(id, needles))) { send(423, { error: 'Agent 现在没在等你说话，看一下终端', raw: true }); return; }
-        await fetchIn(id, '\r');
+        if (!(await fetchIn(id, '\r'))) { send(502, { error: '没送进去' }); return; }
         send(200, {});
         }
         await turn;

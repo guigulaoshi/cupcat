@@ -43,7 +43,9 @@ try { for (const k of Object.keys(localStorage)) if (k.startsWith('beeedit')) { 
 // 外壳的返回（安卓返回键、边缘返回手势）先关这页最上面的弹窗：开着 dialog 或 popover 时报给外壳 { catbox: 'overlay', open }，
 // 外壳发 { catbox: 'back' } 来就关掉最上面那个；不在外壳里（单独打开）不报
 (() => {
-  if (window.top === window) return;
+  // 一页里载了两份这段代码的只接一份：两份各关一层，一次返回会关掉两层
+  if (window.top === window || window.catboxBackWired) return;
+  window.catboxBackWired = true;
   const topOne = () => [...document.querySelectorAll('dialog[open], :popover-open')].pop();
   let was = false;
   const report = () => { const now = !!topOne(); if (now !== was) { was = now; window.top.postMessage({ catbox: 'overlay', open: now }, '*'); } };

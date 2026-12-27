@@ -122,6 +122,7 @@ if (phone) {
   text.addEventListener('input', grow);
   const submit = () => {
     if (stale) { stale = false; redraw = true; fit(); }
+    if (replaying || !connected) return;   // 断着、在补屏：字留在框里，发不出去不清掉
     const said = text.value; text.value = ''; grow();
     if (!said.trim()) return send(enc.encode('\r'));
     send(enc.encode(said.includes('\n') ? `\x1b[200~${said}\x1b[201~` : said));

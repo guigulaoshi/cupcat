@@ -48,9 +48,17 @@ export function normalizeProfile(raw = {}) {
 // 库里存的原样（带 platforms 这些 normalizeProfile 不管的字段）；没有就是 null
 export const readProfile = ({ db = storeDb() } = {}) => readState({ db, namespace: 'settings', key: 'profile' });
 export const loadProfile = ({ db = storeDb() } = {}) => normalizeProfile(readProfile({ db }) || {});
+// 样板里「你的名字」这类占位的值没填就不算数，不能当成真的导进去
+function filled(raw, sample = (() => { try { return JSON.parse(readFileSync(path.join(root, 'config', 'profile.example.json'), 'utf8')); } catch { return {}; } })()) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  return Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => {
+    if (typeof v === 'string' && v === sample?.[k] && /你|（可以不写）/.test(v)) return [];
+    return [[k, v && typeof v === 'object' && !Array.isArray(v) ? filled(v, sample?.[k] || {}) : v]];
+  }));
+}
 export async function importProfile({ db = storeDb(), file = profileFile } = {}) {
   if (readProfile({ db })) return false;
   let raw; try { raw = JSON.parse(readFileSync(file, 'utf8')); } catch { return false; }
-  await ingest([stateRecord('settings', 'profile', raw)], { db });
+  await ingest([stateRecord('settings', 'profile', filled(raw))], { db });
   return true;
 }

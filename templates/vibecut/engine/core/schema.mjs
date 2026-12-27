@@ -50,10 +50,10 @@ export function validate(p) {
       if (c.media != null && !p.media?.[c.media]) say(`${where} 用的素材 ${c.media} 不在素材表里`);
       if (isObj(c.props) && c.props.sound != null && !p.media?.[c.props.sound]) say(`${where} 换上的声音 ${c.props.sound} 不在素材表里`);
       if (!Array.isArray(c.markers)) say(`${where} 的标记不对`);
-      else for (const m of c.markers) { seen(m.id); if (!isInt(m.at) || m.at > c.duration) say(`${where} 的标记 ${m.id} 不在片段里`); }
+      else for (const m of c.markers) { if (!isObj(m)) { say(`${where} 的标记不对`); continue; } seen(m.id); if (!isInt(m.at) || m.at > c.duration) say(`${where} 的标记 ${m.id} 不在片段里`); }
     }
   }
-  for (const m of Array.isArray(p.markers) ? p.markers : []) { seen(m.id); if (!isInt(m.at)) say(`标记 ${m.id} 的位置不对`); }
+  for (const m of Array.isArray(p.markers) ? p.markers : []) { if (!isObj(m)) { say('标记不对'); continue; } seen(m.id); if (!isInt(m.at)) say(`标记 ${m.id} 的位置不对`); }
   // 流水号得不小于已有的编号里的数（编号是“前缀加数”的），不然新编号会撞上
   const top = Math.max(0, ...[...ids, ...(isObj(p.media) ? Object.keys(p.media) : [])].map(x => Number(/^[a-z]+(\d+)$/.exec(x)?.[1] || 0)));
   if (isInt(p.seq) && p.seq < top) say(`流水号 ${p.seq} 比已有的编号 ${top} 小`);
@@ -67,6 +67,7 @@ export function validate(p) {
   }
   const grouped = new Set();
   for (const g of Array.isArray(p.groups) ? p.groups : []) {
+    if (!isObj(g)) { say('组合不对'); continue; }
     seen(g.id);
     if (!Array.isArray(g.items) || g.items.length < 2) { say(`组合 ${g.id} 不到两段`); continue; }
     for (const id of g.items) {

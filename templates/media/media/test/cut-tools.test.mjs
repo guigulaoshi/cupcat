@@ -59,6 +59,12 @@ test('导出：跟 Agent 一样交付（没有响度目标不导，检查全过�
   try {
     const tools = createCutTools({ dirFor, versions });
     assert.equal((await tools.exportStatus('p:样片')).status, 'idle');
+    // 时间轴清空了：没东西可导
+    const full = await readFile(doc, 'utf8'), bare = JSON.parse(full);
+    for (const t of bare.tracks.children) t.children = [];
+    await writeFile(doc, JSON.stringify(bare));
+    assert.equal((await tools.exportStatus('p:样片')).status, 'none');
+    await writeFile(doc, full);
     // 拷一份没有版本标记的旧成片进 final/，比工程新也算过期
     await copyFile(path.join(dir, 'sources', '口播.mp4'), path.join(dir, 'final', '样片.mp4'));
     const later = new Date(Date.now() + 5000); await utimes(path.join(dir, 'final', '样片.mp4'), later, later);
@@ -92,7 +98,7 @@ test('导出：跟 Agent 一样交付（没有响度目标不导，检查全过�
     await writeDoc(doc, apply(project, { type: 'setting', key: 'snap', value: false }).project, { rev });
     assert.equal((await tools.exportStatus('p:样片')).status, 'stale');
     assert.equal((await again.exportStatus('p:样片')).status, 'stale');
-    assert.equal((await tools.exportStatus('p:样片', 'en')).status, 'idle', '英文版另算，文件名带版本名');
+    assert.equal((await tools.exportStatus('p:样片', 'en')).status, 'none', '英文版另算：它的时间轴是空的，不沾默认版的成片');
     // 经 edit-cut 的接口：看状态、取成片当附件
     const headers = {};
     const cut = createEditCut({ vibecutFor: async () => null, dirFor, versions, tools, sendFile: async (req, res) => { res.writeHead(200); res.end(); } });

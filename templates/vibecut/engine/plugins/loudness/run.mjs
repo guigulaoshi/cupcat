@@ -17,7 +17,7 @@ try {
   const { input, work, params } = await read();
   const target = params.lufs, ceil = params.tp, out = path.join(work, 'sound.wav');
   const before = await measure(input);
-  if (!Number.isFinite(before.lufs)) throw new Error('声音太小量不出响度（几乎全是静音）');
+  if (!(before.lufs > -70)) throw new Error('声音太小量不出响度（几乎全是静音）');
   const pre = -21 - before.lufs, limit = Math.pow(10, (ceil - 0.8) / 20).toFixed(5);
   let makeup = Math.min(36, Math.max(0, target + 21)), got = null, best = null;
   for (let i = 0; i < 6; i++) {

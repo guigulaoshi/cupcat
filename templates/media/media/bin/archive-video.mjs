@@ -94,7 +94,9 @@ const { DRIVE_VIDEOS, driveRecord, photosRecord, toDrive, toPhotos } = await imp
 async function plan(dir) {
   let chat = {};
   try { chat = JSON.parse(readFileSync(path.join(dir, '.catbox', 'chat.json'), 'utf8')); } catch { /* 单项目命令也支持普通文件夹 */ }
-  const project = (!batch && process.env.CATBOX_CHAT_NAME) || chat.name || path.basename(dir);
+  // 环境里的对话名只在归档自己这段的目录时算数，别的视频目录不冠上当前对话的名字
+  const mine = !chat.id || !process.env.CATBOX_EDIT_ID || chat.id === process.env.CATBOX_EDIT_ID;
+  const project = (!batch && mine && process.env.CATBOX_CHAT_NAME) || chat.name || path.basename(dir);
   await checkDrafts(dir, project);
   const videos = await inventory(dir);
   const real = p => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };

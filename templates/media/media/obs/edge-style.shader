@@ -73,7 +73,7 @@ float4 mainImage(VertData v_in) : TARGET
         if (halo > a * 0.5) return float4(lerp(col, tint, 1.0 - c.a), max(a, halo) * opacity);
     } else if (style < 5.5) {
         // 胶片：边上像颗粒一样一点点淡掉（颗粒每帧都变一点）
-        float n = hash(floor(p / 2.0) + floor(elapsed_time * 12.0));
+        float n = hash(floor(p / 2.0) + floor(fmod(elapsed_time, 60.0) * 12.0));
         a *= 1.0 - band * 0.8 * n;
     } else {
         // 粉笔：边上散一点白色的粉笔灰

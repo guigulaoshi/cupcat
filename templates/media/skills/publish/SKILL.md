@@ -63,7 +63,7 @@ python3 templates/media/skills/publish/scripts/convert_schedule.py "YYYY-MM-DD H
 
 | 平台 | 表单填 |
 | --- | --- |
-| 抖音、微信视频号 | 浏览器当地时间（`local.date`、`local.time`） |
+| 抖音、微信视频号 | 浏览器当地时间，即电脑时区（`computer.date`、`computer.time`；`local` 是 `--timezone` 给的输入时区，不照它填） |
 | 小红书、哔哩哔哩 | 北京时间（`beijing.date`、`beijing.time`，`Asia/Shanghai`） |
 | YouTube、X、TikTok | 先看界面时区，换算到同一 `utc_instant` |
 

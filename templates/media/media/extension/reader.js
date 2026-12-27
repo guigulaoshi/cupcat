@@ -20,14 +20,15 @@ self.cupcatReader = function ({ platform, isRoom, roomId, roomTitle, online, col
     // app：在直播台应用的直播间窗口里跑（见 server.mjs 的 appRooms）
     const answer = await send('source', { platform, room: { id, title: roomTitle() }, reader: 'dom', visible: !document.hidden, ...(self.webkit?.messageHandlers?.cupcat ? { app: true } : {}), ...(count != null ? { online: count } : {}), stage: self.cupcatStage?.(), ...(self.cupcatStats ? { stats: self.cupcatStats() } : {}), messages, ...(report.length ? { done: report } : {}) });
     for (const order of answer.orders || []) void self.cupcatAct?.(order, { chat, opener }).then(r => done.push({ id: order.id, ...r }), e => done.push({ id: order.id, ok: false, reason: String(e?.message || e) }));   // 主播在直播台上点的禁言、踢出
-    if (answer.gone) { clearInterval(timer); return; }
+    if (answer.gone) { clearInterval(timer); clearInterval(puller); return; }
     if (answer.offline || answer.error) { queue = messages.concat(queue).slice(-1000); done.unshift(...report); offlineUntil = now + 3000; }
     beating = false;
   }
   const timer = setInterval(beat, 1000);
+  let puller = 0;
   if (backfill) {
     let pulling = false;
-    setInterval(async () => {
+    puller = setInterval(async () => {
       const id = roomId();
       if (pulling || !id || !isRoom()) return;
       pulling = true;

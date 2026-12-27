@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { allItems } from '../../../vibecut/engine/core/model.mjs';
+import { totalFrames } from '../../../vibecut/engine/core/render.mjs';
 import { lockState, revOf } from '../../../vibecut/engine/store.mjs';
 import { finalPath, preflightAudio, readFinal, whole } from '../../../vibecut/engine/tools/deliver.mjs';
 
@@ -231,7 +232,9 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
         if (pre?.ok) {
           clearFixTimer(file);
           log(`剪辑：${t.rel} 响度调好了，自动重新导出`);
-          void startExport(id, variant, { autoRetry: true });
+          // 项目这时没了、起导出出错：任务记成没成，不能一直挂在「在调」
+          const lost = () => { if (jobs.get(file) === job) { job.status = 'failed'; job.why = 'failed'; } };
+          void startExport(id, variant, { autoRetry: true }).then(r => { if (r?.status === 'none') lost(); }, e => { log(`剪辑：重新导出 ${t.rel} 没起来：${e.message}`); lost(); });
           return;
         }
         // 正写到一半读不出来的下一轮再量
@@ -259,7 +262,9 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
       };
     }
     const [text, out] = await Promise.all([readFile(t.v.file, 'utf8').catch(() => null), stat(t.out).catch(() => null)]);
-    const made = out && text != null ? await finalOf(t.out, out) : null, p = made?.stamp && made.stamp === revOf(text) ? parse(text) : null;
+    const doc = text == null ? null : parse(text);
+    if (doc && !totalFrames(doc)) return { status: 'none' };   // 时间轴上一段都没有：没东西可导，手机页不给导出钮
+    const made = out && text != null ? await finalOf(t.out, out) : null, p = made?.stamp && made.stamp === revOf(text) ? doc : null;
     if (p && whole(p, made.frames)) { await rm(markOf(t), { force: true }).catch(() => {}); return { status: 'done', name: path.basename(t.out), size: out.size, mtime: Math.round(out.mtimeMs), url: fileUrl(id, t.rel) }; }   // 已经有对得上的成片：上次断没断都不用再说
     if (job?.status === 'failed') {
       return {

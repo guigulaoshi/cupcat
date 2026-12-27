@@ -21,6 +21,12 @@ export function words(cmd) {
     if (q === '"') { if (ch === '"') q = ''; else if (ch === '\\' && i + 1 < cmd.length && '"\\$`'.includes(cmd[i + 1])) cur += cmd[++i]; else cur += ch; continue; }
     if (ch === "'" || ch === '"') { q = ch; has = true; continue; }
     if (ch === '\\' && i + 1 < cmd.length) { cur += cmd[++i]; has = true; continue; }
+    // 后面紧跟着路径的 $(…) 是这个词的一部分，不能在括号处切开（切开后剩半截路径，会当成不存在的文件放行）
+    if (ch === '$' && cmd[i + 1] === '(') {
+      let depth = 0, j = i + 1;
+      for (; j < cmd.length; j++) { if (cmd[j] === '(') depth++; else if (cmd[j] === ')' && !--depth) break; }
+      if (j < cmd.length && /[^\s;&|()<>]/.test(cmd[j + 1] || ' ')) { cur += cmd.slice(i, j + 1); has = true; i = j; continue; }
+    }
     if (/\s|[;&|()<>]/.test(ch)) { if (has || cur) out.push(cur); cur = ''; has = false; continue; }
     cur += ch; has = true;
   }

@@ -1,5 +1,9 @@
 {
   "name": "哈基杯",
+  "os": [
+    "mac",
+    "win"
+  ],
   "description": "自媒体工作台：多平台粉丝与互动数据、发布日历、直播记录、账号和平台设置，下面挂每条视频（剪辑）和直播。",
   "requiresTools": [
     {
@@ -9,12 +13,57 @@
   ],
   "welcome": "这里管整个自媒体账号。可以：\n· 看各平台粉丝、播放和互动（「数据」页面），抓最新数据\n· 看直播记录、发布日历，管账号和平台设置\n· 开一条新视频或一场直播（左栏「+」）",
   "en": {
+    "words": {
+      "DJ 台的图": "DJ desk picture",
+      "正在屏上的那一张，换下、撤下就删": "The one on screen now; deleted when replaced or removed",
+      "换 Agent 的交接": "Agent handovers",
+      "换对话 Agent 时整理出来的各个对话，新 Agent 开头读一遍": "Chat summaries written when switching Agents; the new one reads them first",
+      "自媒体录的直播": "Streams recorded by CupCat",
+      "每次开 CatBox 应用重写": "Rewritten each time the CatBox app opens",
+      "应用里各平台的登录（Cookie 和网页存的数据）": "Sign-ins of the platforms in the app (cookies and page data)",
+      "缓存（哈基杯）": "Caches (CupCat)",
+      "缓存（剪辑）": "Caches (editing)",
+      "视频项目": "Video projects",
+      "直播": "Live streams",
+      "自媒体的原本": "Creator data: originals",
+      "自媒体的设置": "Creator data: settings",
+      "自媒体的密钥": "Creator data: keys",
+      "剪辑缓存": "Editing cache",
+      "剪辑预览、抽帧": "Previews and extracted frames",
+      "剪辑缩略图": "Editing thumbnails",
+      "剪辑页左栏": "Left column of the editor",
+      "直播现场": "Live session",
+      "最近的评论、发言、礼物，重启后接着显示": "Recent comments, messages and gifts, shown again after a restart",
+      "视频封面": "Video covers",
+      "平台封面代取": "Covers fetched from platforms",
+      "朗读": "Read-aloud",
+      "朗读的语音": "Read-aloud audio",
+      "字形": "Glyphs",
+      "直播字幕雨的字": "Characters for the caption rain",
+      "占用空间": "Storage sizes",
+      "这一页数好的大小": "Sizes counted for this page",
+      "应用里的网页缓存": "In-app web cache",
+      "平台网页的图片、脚本": "Images and scripts of platform pages",
+      "剪辑渲染缓存": "Render cache",
+      "各项目 project/.cache": "project/.cache of each project",
+      "视频只在本机，其余随快照": "Videos stay on this computer; the rest is in snapshots",
+      "视频已云端备份，其余随快照": "Videos are backed up to the cloud; the rest is in snapshots",
+      "只在本机": "This computer only",
+      "随 CatBox 每小时快照": "In CatBox's hourly snapshots",
+      "视频、读数、对照表、评论私信、直播、发布和备份记录、新开的项目、设置": "Videos, stats, mappings, comments and messages, streams, publish and backup records, new projects, settings",
+      "各平台的推流码，转推进程的记录": "Stream keys of each platform and relay process records",
+      "直播录像": "Stream recordings"
+    },
     "name": "CupCat",
     "description": "A creator desk: follower and engagement stats across platforms, a publishing calendar, past streams, account and platform settings, with each video (Edit) and live streaming underneath.",
     "tabs": {
       "stats": {
         "name": "Stats",
         "description": "Followers, views and engagement across platforms, plus the publishing calendar"
+      },
+      "persona": {
+        "name": "Persona",
+        "description": "Persona and voice profile distilled from past scripts and posts; the agent follows it when drafting copy"
       },
       "lives": {
         "name": "Past streams",
@@ -73,6 +122,12 @@
       "url": "http://127.0.0.1:4319/accounts"
     },
     {
+      "id": "persona",
+      "name": "人设画像",
+      "description": "按往期口播稿和微博总结的人设与语气画像，Agent 代写文案前照它来",
+      "url": "http://127.0.0.1:4319/persona"
+    },
+    {
       "id": "lives",
       "name": "直播记录",
       "description": "每场直播的人数走势、评论、礼物、转写和录像回放，从录像里提取口播",
@@ -93,20 +148,20 @@
     {
       "name": "自媒体服务",
       "port": 4319,
-      "command": "CATBOX_CONNECTIONS=1 zsh {template}/media/scripts/start.sh server"
+      "command": "node \"{template}/media/scripts/start.mjs\" server --connections"
     },
     {
       "name": "终端服务",
       "port": 4359,
-      "command": "zsh {template}/media/scripts/start.sh term"
+      "command": "node \"{template}/media/scripts/start.mjs\" term"
     },
     {
       "name": "录音室",
       "port": 64979
     }
   ],
-  "list": "node {template}/media/bin/videos.mjs",
-  "inventory": "node {template}/media/bin/inventory.mjs",
+  "list": "node \"{template}/media/bin/videos.mjs\"",
+  "inventory": "node \"{template}/media/bin/inventory.mjs\"",
   "test": {
     "command": "npm test",
     "push": "npm run test:all",

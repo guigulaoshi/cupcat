@@ -23,21 +23,26 @@ const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/;
 export function createEditEngine({ mainRoot, dirFor, create: creating = true, fablecutDb = path.join(mainRoot, '.local', 'ai-cut', 'workspace.sqlite'), log = () => {} }) {
   let videosReal = '';
   const videos = async () => (videosReal ||= await realpath(path.join(mainRoot, 'videos')).catch(() => path.join(mainRoot, 'videos')));
-  const realOrAbsent = async p => {
-    try { return (await realpath(p)) === p; }
+  const realOrAbsent = async (p, want) => {
+    try { return (await realpath(p)) === want; }
     catch (e) { return e?.code === 'ENOENT' && !(await lstat(p).then(() => true, () => false)); }
   };
-  // 是不是某个项目的工程文件：videos/<项目>[/<下级视频>…]/project/剪辑.otio，路径里不许绕（.. 和软链出去的都不认），最多四层
+  // 是不是某个项目的工程文件：videos/<项目>[/<下级视频>…]/project/剪辑.otio，videos 里面不许绕（.. 和软链出去的都不认），最多四层。
+  // videos 外面那一段可以经过软链（对话目录是按登记的写法给页面的）
   async function docOk(file) {
     if (!path.isAbsolute(file) || path.resolve(file) !== file || !DOC.test(path.basename(file))) return false;
     const proj = path.dirname(file);
     if (path.basename(proj) !== 'project') return false;
-    const home = path.dirname(proj);
-    const rel = path.relative(await videos(), home), parts = rel.split(path.sep);
-    if (!rel || path.isAbsolute(rel) || parts.length > 4 || !parts.every(nameOk)) return false;
-    const real = await realpath(home).catch(() => null);
-    if (real !== home) return false;
-    return (await realOrAbsent(proj)) && (await realOrAbsent(file));
+    const home = path.dirname(proj), root = await videos();
+    let base = home, parts = [];
+    while (parts.length < 4 && base !== path.dirname(base)) {
+      parts.unshift(path.basename(base)); base = path.dirname(base);
+      if ((await realpath(base).catch(() => null)) === root) break;
+    }
+    if ((await realpath(base).catch(() => null)) !== root || !parts.length || !parts.every(nameOk)) return false;
+    const real = path.join(root, ...parts);
+    if ((await realpath(home).catch(() => null)) !== real) return false;
+    return (await realOrAbsent(proj, path.join(real, 'project'))) && (await realOrAbsent(file, path.join(real, 'project', path.basename(file))));
   }
   // 工程里引用的素材：按工程文件的修改时间缓存
   const seen = new Map();
@@ -159,7 +164,11 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
   async function serve({ req, res, url, send }) {
     if (url.pathname === '/api/edit/engine' && req.method === 'GET') {
       try { const got = await open(url.searchParams.get('id') || ''); send(got ? 200 : 404, got || { error: '这条没有本机的项目目录' }); return true; }
-      catch (error) { send(500, { error: error.message }); return true; }
+      catch (error) {
+        // 系统层的报错带着本机路径：只进日志
+        console.error(`剪辑：开工程出错：${error.message}`);
+        send(500, { error: error.code ? '工程没开起来，稍后再试' : error.message }); return true;
+      }
     }
     if (!url.pathname.startsWith('/vibecut/')) return false;
     // 手机端打开「剪辑」不进桌面多轨时间轴，直接跳到极简低清预览页（/edit/cut/film）

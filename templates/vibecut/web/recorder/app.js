@@ -505,9 +505,12 @@ finder.addEventListener('dblclick', e => {
   if (busy() || !camOn || e.target.closest('button, input, select, a, .shutter')) return;
   frame.zoom = 1; frame.panX = 0; frame.panY = 0; saveFrame(); applyFrame();
 });
+let wheelZoom = 1;   // 没取整的缩放量：触控板一下只动一点，取整后攒不起来
 finder.addEventListener('wheel', e => {
   if (!e.ctrlKey || busy() || !camOn) return;
-  e.preventDefault(); frame.zoom = clamp(Math.round(frame.zoom * Math.exp(-e.deltaY / 100) * 20) / 20, 1, 3); saveFrame(); applyFrame();
+  e.preventDefault();
+  if (Math.abs(wheelZoom - frame.zoom) > .03) wheelZoom = frame.zoom;
+  wheelZoom = clamp(wheelZoom * Math.exp(-e.deltaY / 100), 1, 3); frame.zoom = Math.round(wheelZoom * 20) / 20; saveFrame(); applyFrame();
 }, { passive: false });
 $('preview').addEventListener('loadedmetadata', applyFrame);
 $('preview').addEventListener('resize', applyFrame);

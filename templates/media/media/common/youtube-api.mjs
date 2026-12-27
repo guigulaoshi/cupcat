@@ -9,6 +9,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { catboxConnections, catboxGoogleToken, catboxSettingsUrl, googleScope, usesCatboxConnections } from './catbox-connections.mjs';
+import { svcPort } from '../lib/portable.mjs';
 
 const SCOPES = ['https://www.googleapis.com/auth/youtube.readonly', 'https://www.googleapis.com/auth/yt-analytics.readonly'];
 const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth', TOKEN = 'https://oauth2.googleapis.com/token';
@@ -31,7 +32,7 @@ export function toVideo(v, now = Date.now()) {
 }
 const day = t => new Date(t).toISOString().slice(0, 10);
 
-export function createYoutubeApi({ dir, redirect = 'http://127.0.0.1:4319/api/youtube/callback', fetch: get = fetch } = {}) {
+export function createYoutubeApi({ dir, redirect = `http://127.0.0.1:${svcPort(4319)}/api/youtube/callback`, fetch: get = fetch } = {}) {
   const platformMode = usesCatboxConnections();
   const clientFile = path.join(dir, 'youtube-client.json'), tokenFile = path.join(dir, 'youtube-token.json');
   const pending = new Map();   // state → PKCE 的 verifier（十分钟内有效）

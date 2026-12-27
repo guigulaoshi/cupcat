@@ -65,6 +65,21 @@ export async function serve({ connected = true, cameras, mics, warm, dj, mainRoo
   return { app, dir, pasted, shown, picked, reopened, micked, muted, tinted, framed, url: `http://127.0.0.1:${app.server.address().port}/studio`, done: async () => { await app.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } };
 }
 
+// 往页面里塞假数据再量的时候，服务那边随时会送真的来（信息流一秒半取一次、状态有变就推），正好赶上就把假的冲掉，机器忙时更容易。
+// hold() 以后这两样先拦着（已经在路上的也算），release() 放开、补上最后一次状态
+const HOLD = `(() => {
+  let held = false, late = null;
+  const real = window.fetch;
+  window.fetch = async (u, ...a) => {
+    if (String(u) !== '/api/feed') return real(u, ...a);
+    if (held) return new Promise(() => {});
+    const r = await real(u, ...a);
+    return { ok: r.ok, status: r.status, json: async () => { const j = await r.json(); return held ? new Promise(() => {}) : j; } };
+  };
+  const add = EventSource.prototype.addEventListener;
+  EventSource.prototype.addEventListener = function (type, fn, ...rest) { return add.call(this, type, type === 'state' ? e => { if (held) late = () => fn(e); else fn(e); } : fn, ...rest); };
+  window.__hold = on => { held = on; if (!on && late) { const f = late; late = null; f(); } };
+})()`;
 // 无界面的 Chrome，经它的调试口发指令。端口让它自己挑，从它写的文件里读回来。
 // args：多给 Chrome 的启动参数（比如认测试用的自签名证书）
 export async function browser({ args = [], lang = 'zh-CN' } = {}) {
@@ -83,6 +98,7 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
   const send = (method, params = {}) => new Promise(resolve => { const id = ++n; waiting.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
   const run = async expression => { const r = (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result; if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || '页面里出错'); return r?.result?.value; };
   await send('Runtime.enable'); await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: HOLD });
   // 几个测试的 Chrome 同时跑、机器忙时页面别被当成后台页：后台页的 requestAnimationFrame 停帧、定时器被拖慢，动画定不下来
   await send('Page.bringToFront'); await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   if (lang) {
@@ -96,7 +112,8 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
   const escape = async () => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }); };
   // 真的按一下回车（可以带 Shift 或 ⌘）。
   const enter = async (modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers }); };
-  return { send, run, open, drag, enter, escape, errors, close: async () => { try { ws.close(); } catch { /* 已经关了 */ } const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise(r => child.once('exit', r)); child.kill(); await gone; await rm(profile, { recursive: true, force: true }).catch(() => {}); } };
+  const hold = () => run('window.__hold(true)'), release = () => run('window.__hold(false)');
+  return { send, run, open, drag, enter, escape, hold, release, errors, close: async () => { try { ws.close(); } catch { /* 已经关了 */ } const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise(r => child.once('exit', r)); child.kill(); await gone; await rm(profile, { recursive: true, force: true }).catch(() => {}); } };
 }
 
 export const box = sel => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; })()`;

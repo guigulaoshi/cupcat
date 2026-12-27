@@ -8,6 +8,7 @@ import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeAgents } from '../common/chat-agents.mjs';
+import { python as findPython } from '../lib/portable.mjs';
 
 const LEVELS = ['直接能剪', '补录后能剪', '只够合集'];
 const PREP_MAX = 40 * 60e3;
@@ -79,11 +80,11 @@ const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
   p.on('close', code => { if (kill) clearTimeout(kill); if (code === 0) return resolve(); const why = err.trim().split('\n').at(-1) || ''; console.error(`${path.basename(cmd)} 没跑成（${code}）：${why}`); reject(new Error(/[\u3400-\u9fff]/.test(why) ? why : '录像没处理成，稍后再试')); });
 });
 
-export function createClips({ mainRoot, skillsDir, getLive, ask, createProject, say, ffmpeg = 'ffmpeg', python = existsSync('/usr/bin/python3') ? '/usr/bin/python3' : 'python3', now = () => Date.now(), prepare, nameOk = () => true }) {
-  const jobs = new Map();
+export function createClips({ mainRoot, skillsDir, getLive, ask, createProject, say, ffmpeg = 'ffmpeg', python = existsSync('/usr/bin/python3') ? ['/usr/bin/python3'] : findPython(), now = () => Date.now(), prepare, nameOk = () => true }) {
+  const jobs = new Map(), [py, ...pre] = [].concat(python);
   const workDir = id => path.join(mainRoot, '.local/live-clips', id);
   const saved = id => path.join(workDir(id), 'candidates.json');
-  const runPrepare = prepare || (id => run(python, [path.join(skillsDir, 'live-clips/scripts/prepare.py'), id], { cwd: mainRoot, timeout: PREP_MAX }));
+  const runPrepare = prepare || (id => run(py, [...pre, path.join(skillsDir, 'live-clips/scripts/prepare.py'), id], { cwd: mainRoot, timeout: PREP_MAX }));
 
   async function status(id) {
     const j = jobs.get(id);

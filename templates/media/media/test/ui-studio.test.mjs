@@ -29,6 +29,10 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
       assert.ok(Math.abs(screen.h / screen.w - 16 / 9) < .02, `预览应该是 9:16：${JSON.stringify(screen)}`);
       assert.ok(last.bottom <= page.inner, `${width}×${height} 时左栏最下面那一项应该在这一屏里`);
     }
+    // 右栏那么窄：预览在最上面、看得见，下面的操作和信息流滚得到
+    await b.open(site.url, 544, 846);
+    const narrow = await b.run(`(() => { const h = s => document.querySelector(s).getBoundingClientRect(); const m = document.querySelector('main'); return { stage: h('.stage').height, screen: h('.screen').height, top: h('.screen').top, ops: h('.ops').top, feed: h('.feed').top, scroll: m.scrollHeight - m.clientHeight, flow: getComputedStyle(m).overflowY }; })()`);
+    assert.ok(narrow.screen > 200 && narrow.stage >= narrow.screen && narrow.top < narrow.ops && narrow.ops < narrow.feed && narrow.scroll > 0 && narrow.flow === 'auto', `窄屏时预览该在最上面、整页能滚：${JSON.stringify(narrow)}`);
     await b.open(`${site.url}?all=1`);   // 全列：推流那几行的样子拿 YouTube 那一行测（平时不列，见下面直播间标签那条）
     // 样式表里写的每一条规则浏览器都认（2026-11-23 替换注释时留下半行残句，把紧跟着的名字那条规则整条吞了，别的检查都没发现）
     const lost = await b.run(`(async () => {
@@ -49,8 +53,10 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     const words = await b.run(`document.body.innerText + ' ' + [...document.querySelectorAll('[placeholder]')].map(n => n.placeholder).join(' ')`);
     for (const phrase of ['点这里', '以后才', '以后这里', '回车上屏', 'Esc 取消', '写空就不显示', '不写就照', '转成文字以后', '打开以后']) assert.ok(!words.includes(phrase), `界面上不该有说明性的话：${phrase}`);
     // 你说的话：最新的在最上面
+    await b.hold();
     await b.run(`drawSaid({ turns: [{ id: 't1', role: 'host', text: '第一段', at: 1 }, { id: 'h', role: 'cupcat', text: '旧版自动接话', at: 2 }, { id: 't2', role: 'host', text: '第二段', at: 3 }] })`);
     assert.deepEqual(await b.run(`[...document.querySelectorAll('#said li p')].map(n => n.textContent)`), ['第二段', '第一段'], '转写最新的在最上面');
+    await b.release();
     // 没有通栏的顶条：中间栏和右栏从窗口顶上开始；名字在左栏最上面，指示灯在左栏最下面
     const tops = await b.run(`['.stage', '.ops', '.feed'].map(sel => Math.round(document.querySelector(sel).getBoundingClientRect().top))`);
     const bar = await b.run(box('.bar'));
@@ -107,6 +113,10 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     const bpop = await b.run(`(() => { const p = document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.helppop'), r = p.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const col = p.closest('li').getBoundingClientRect(); return { hidden: p.hidden, text: p.textContent, onTop: p.contains(hit), w: r.width, inView: r.right <= innerWidth && r.x >= 0 && r.x >= col.x - 1 && r.right <= col.right + 1 }; })()`);
     assert.ok(!bpop.hidden && bpop.onTop && bpop.inView && bpop.w > 200, `点「?」弹出来、在最上面、整个在窗口里：${JSON.stringify({ ...bpop, text: '' })}`);
     assert.match(bpop.text, /B站怎么开播.*开始直播.*关闭直播/s);
+    // 最下面那一行点开，这一栏滚到露出整个泡泡
+    const low = await b.run(`(() => { const li = [...document.querySelectorAll('.push li')].filter(x => x.querySelector('.helpbtn') && x.offsetHeight).at(-1); li.querySelector('.helpbtn').click(); const p = li.querySelector('.helppop'), col = p.closest('main'); return Math.round(p.getBoundingClientRect().bottom - col.getBoundingClientRect().bottom); })()`);
+    assert.ok(low <= 0, `最下面的泡泡整个在看得见的范围里：超出 ${low}`);
+    await b.run(`document.body.click()`);
     await b.run(`document.querySelector('.push img[alt="小红书"]').closest('li').querySelector('.helpbtn').click()`);
     assert.deepEqual(await b.run(`[...document.querySelectorAll('.push .helppop')].filter(p => !p.hidden).map(p => p.querySelector('b').textContent)`), ['小红书怎么开播'], '一次只开一个');
     assert.match(await b.run(`document.querySelector('.push img[alt="小红书"]').closest('li').querySelector('.helppop').textContent`), /zhibo\/obs.*验证码/s);
@@ -152,8 +162,10 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     const heatBox = await b.run(box('.heat')), djBox = await b.run(box('.ops .dj')), mid = await b.run(box('.ops'));
     assert.ok(heatBox.h > 150 && heatBox.bottom <= djBox.y + 1 && djBox.h > 150 && djBox.bottom <= mid.bottom + 1, `曲线图在上、DJ 台在下，都在中间栏里：${JSON.stringify([heatBox, djBox])}`);
     assert.equal(await b.run(`document.querySelector('.ops .said')`), null, '中间栏里不再有转写');
-    await b.run(`drawSaid({ turns: [{ id: 't1', role: 'host', text: '第一段', at: 1 }, { id: 't2', role: 'host', text: '第二段', at: 3 }] }); document.querySelector('#tabs [data-tab="said"]').click()`);   // 前面等过几秒，状态刷新会把手画的两条清掉，这里再画一次
+    await b.hold();
+    await b.run(`drawSaid({ turns: [{ id: 't1', role: 'host', text: '第一段', at: 1 }, { id: 't2', role: 'host', text: '第二段', at: 3 }] }); document.querySelector('#tabs [data-tab="said"]').click()`);   // 前面放开过，状态刷新会把手画的两条清掉，这里再画一次
     assert.deepEqual(await b.run(`[!document.getElementById('saidbox').hidden, document.getElementById('stream-list').hidden, document.querySelector('.filters').hidden, getComputedStyle(document.querySelector('.filters')).display, document.querySelectorAll('#said li').length]`), [true, true, true, 'none', 2], '「我说的」那一页：只有转写，没有筛选和观众列表');
+    await b.release();
     assert.ok((await b.run(box('#saidbox'))).h > 200, '转写那一页占住右栏剩下的高度');
     await b.run(`document.querySelector('#tabs [data-tab="all"]').click()`);
     assert.deepEqual(await b.run(`[document.getElementById('saidbox').hidden, document.getElementById('stream-list').hidden]`), [true, false]);
@@ -180,6 +192,7 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     assert.match(await b.run(`document.getElementById('heat-tip').hidden ? '' : document.getElementById('heat-tip').textContent`), /B站 1\.2万 人.*抖音 300 人合计 1\.2万 人/, '鼠标移上去能看到那一刻各平台和合计各多少人');
     assert.doesNotMatch(await b.run(`document.getElementById('heat-tip').textContent`), /TikTok|YouTube|视频号|小红书/, '没在播的平台不列');
     // 每条发言左边一个把手，拖到画面上：整个画面是一块落点，接在屏上那一摞后面。已经在屏上的那条写「撤下」。
+    await b.hold();
     await b.run(`tab = 'all'; person = null; data.records = [{ id: 'z2', kind: 'chat', platform: 'douyin', author: '乙', text: '另一句', at: Date.now() }, { id: 'z1', kind: 'chat', platform: 'douyin', author: '甲', text: '问题', at: Date.now() }]; onStack = 'chat:z1'; onAired = new Set(['douyin|甲']); draw(true)`);
     assert.deepEqual(await b.run(`[...document.querySelectorAll('#stream-list li')].map(li => [li.dataset.key, li.querySelector('.put').textContent, li.querySelector('.put').classList.contains('drag'), !!li.querySelector('.puts'), li.querySelector('.who button').classList.contains('aired')])`), [['z1', '撤下', false, false, true], ['z2', '', true, false, false]], '在屏上的写「撤下」，别的是把手；没有「问」「答」两个键了；上过屏的人名字高亮');
     assert.equal(await b.run(`getComputedStyle(document.querySelector('#stream-list .who .aired')).backgroundColor`), 'rgb(245, 185, 46)', '高亮是蜂蜜色的底');
@@ -308,6 +321,7 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
     await b.run(`document.getElementById('stream-list').scrollTop = 200; data.records.push({ id: 'r46', kind: 'chat', platform: 'douyin', author: 'u46', text: '更新的', at: Date.now() }); draw(true)`);
     assert.equal(await b.run(`document.getElementById('stream-list').scrollTop`), 0, '往下翻过、鼠标不在上面：也滚回最上面');
+    await b.release();
     assert.equal(await b.run(`document.querySelectorAll('.zone').length`), 1);             // 名牌（标题、改图、「改这一行」都去掉了）
 
     // —— 分隔线 ——
@@ -810,6 +824,7 @@ test('名牌：终端风格、绿字、透明底、更高、字更大，最宽 9
     assert.ok(stretched.lines === 1 && stretched.wide <= .751 && stretched.size < one.size, `没按回车的长名牌不折行，只缩字：${JSON.stringify(stretched)}`);
     assert.equal(await c.run(`getComputedStyle(document.getElementById('topic')).fontFamily.split(',')[0]`), 'CupcatHannotate', '话题用手札体粗');
     await fetch(`${base}/api/control`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ action: 'write', where: 'topic', text: '' }) });
+    await c.hold();
     await c.run(`show('还有平台的标吗', 'bilibili', '网友：')`);
     assert.equal(await c.run(`document.querySelector('#topic .from img')`), null, '不放平台的标');
     // 网友名字固定大小、话题字最大画面宽的 6.6%，字多了缩小
@@ -822,6 +837,7 @@ test('名牌：终端风格、绿字、透明底、更高、字更大，最宽 9
     const named = {};
     for (const p of ['xiaohongshu', 'bilibili', 'weixin', 'douyin']) { await c.run(`show('颜色 ${p}', '${p}', '某人：')`); named[p] = await c.run(`(() => { const s = getComputedStyle(document.querySelector('#topic .from')); return [s.color, s.fontFamily.split(',')[0], s.textShadow.includes('rgb(255, 255, 255)')]; })()`); }
     assert.deepEqual(named, { xiaohongshu: ['rgb(255, 122, 140)', 'CupcatHanzipen', false], bilibili: ['rgb(111, 211, 255)', 'CupcatHanzipen', false], weixin: ['rgb(255, 210, 63)', 'CupcatHanzipen', false], douyin: ['rgb(0, 0, 0)', 'CupcatHanzipen', true] }, `用户名颜色：${JSON.stringify(named)}`);
+    await c.release();
     await b.run(`document.getElementById('lookbtn').click()`); await waitFor(() => b.run(`!document.getElementById('looks').hidden`), '滤镜格子打开');
     await b.run(`document.querySelector('.look[data-theme="board"] .lookpick').click()`);
     for (let i = 0; i < 40 && site.app.snapshot().settings.theme !== 'board'; i++) await sleep(100);

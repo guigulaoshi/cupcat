@@ -134,7 +134,8 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
     const len = Number(res.headers.get('content-length'));
     if (Number.isFinite(len) && len > LIMIT) { await res.body?.cancel?.().catch(() => {}); throw new Error('图太大'); }
     let name = ''; try { name = decodeURIComponent(parsed.pathname.split('/').pop() || ''); } catch { /* 名字怪就不要了 */ }
-    return put({ name, type, body: res.body || [] });
+    // 正文下到一半超时、断了：不把英文原文抛出去
+    return put({ name, type, body: res.body || [] }).catch(e => { throw /[㐀-鿿]/.test(e.message) ? e : new Error('这张图取不到'); });
   }
   // 封面小图：YouTube 的 hqdefault，取过的记在内存里（最多 50 张）
   async function thumb(vid) {

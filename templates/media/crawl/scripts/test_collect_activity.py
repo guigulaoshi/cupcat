@@ -25,6 +25,13 @@ class ActivityEvidence(unittest.TestCase):
             evidence=normalize(raw);self.assertEqual(evidence['platforms'][0]['activity'][0]['value'],1542)
             self.assertEqual(evidence['platforms'][0]['activity'][0]['window']['timezone'],'platform-local')
             with self.assertRaises(ValueError):tiktok_export(path,'2026-10-19','2026-10-21','2026-10-23T10:30:00-07:00')
+    def test_tiktok_export_full_year_with_same_month_day_at_both_ends(self):
+        from datetime import date, timedelta
+        start,end=date(2025,1,1),date(2026,1,1);days=[start+timedelta(days=i) for i in range((end-start).days+1)]
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'Overview.csv';path.write_text('Date,Video Views\n'+''.join(f"{d.strftime('%B')} {d.day},{i}\n" for i,d in enumerate(days)), encoding='utf-8')
+            rows=tiktok_export(path,str(start),str(end),'2026-01-03T10:30:00-07:00')['reports'][0]['rows']
+            self.assertEqual([rows[0]['start'],rows[-1]['start']],['2025-01-01','2026-01-01'])
     def test_unknown_timezone_keeps_a_conservative_reporting_day_boundary(self):
         r=self.report();r['timezone']='platform-local';r['rows'][0]['start']=r['rows'][0]['end']='2026-10-22'
         with self.assertRaises(ValueError):normalize(dict(reports=[r]))

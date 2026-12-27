@@ -1,4 +1,5 @@
 // 录音室服务：自媒体剪辑页「工具」里录像机窗口背后那个录口播视频和旁白的本机服务，录好存进项目 sources/。
+import { svcPort } from '../engine/tools/portable.mjs';
 import { mkdir, readFile, writeFile, open } from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
@@ -46,7 +47,9 @@ const stateFile = path.join(runtimeDir, 'runtime.json');
 const command = args[0] || 'start';
 await mkdir(runtimeDir, { recursive: true });
 let state;
-try { state = JSON.parse(await readFile(stateFile, 'utf8')); } catch { state = { port: 64979, token: randomBytes(24).toString('hex'), projectDir: path.join(workspace, 'videos/录音草稿') }; }
+try { state = JSON.parse(await readFile(stateFile, 'utf8')); } catch { state = { port: 0, token: randomBytes(24).toString('hex'), projectDir: path.join(workspace, 'videos/录音草稿') }; }
+// 固定端口；换了端口另装的一套猫窝跟着平移
+state.port = svcPort(64979);
 const project = option('--project');
 if (project && (path.basename(project) !== project || project === '.' || project === '..')) throw new Error('请使用一个作品名称，不要使用路径');
 const desired = option('--project-dir') ? path.resolve(option('--project-dir')) : project ? path.join(workspace, 'videos', project) : state.projectDir;
@@ -61,7 +64,9 @@ if (command === 'serve') {
   try { workbench = JSON.parse(await readFile(path.join(loadConfig().dataDir, 'runtime.json'), 'utf8')).url; } catch { /* 剪辑工作台没在跑 */ }
   const embedOrigins = recorderEmbedOrigins({ workbench });
   const server = await createRecorderServer({ projectDir: state.projectDir, token: state.token, port: state.port, embedOrigins });
-  console.log(`录音页面：${url}`);
+  const logFile = path.join(runtimeDir, 'server.log'), old = await readFile(logFile, 'utf8').catch(() => '');
+  if (old.includes('?key=')) await writeFile(logFile, old.replace(/\?key=[\w-]+/g, ''), { mode: 0o600 });   // 日志里已有的口令抹掉
+  console.log(`录音室已启动：${base}`);   // 这行进 server.log，不带口令；带口令的地址只由 start / status 给调用方
   process.on('SIGTERM', () => server.close(() => process.exit(0)));
 } else {
   let context = await ready();
@@ -76,7 +81,7 @@ if (command === 'serve') {
     } else if (!context) {
       state.projectDir = desired; await writeFile(stateFile, JSON.stringify(state), { mode: 0o600 });
       const log = await open(path.join(runtimeDir, 'server.log'), 'a', 0o600);
-      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve'], { detached: true, windowsHide: true, stdio: ['ignore', log.fd, log.fd] });
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', '--project-dir', desired], { detached: true, windowsHide: true, stdio: ['ignore', log.fd, log.fd] });
       child.unref(); await log.close();
       const deadline = Date.now() + 10000;
       while (!context && Date.now() < deadline) { await new Promise(resolve => setTimeout(resolve, 200)); context = await ready(); }

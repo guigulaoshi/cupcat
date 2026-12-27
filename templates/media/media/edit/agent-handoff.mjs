@@ -1,11 +1,11 @@
-// 剪辑页里换 Agent、换模型：两处换——剪辑页这一段自己选（/api/edit/model，记进库，以后这一段就用它，同时成为默认）；
+// 剪辑页里换 Agent、换模型：剪辑页这一段自己选（/api/edit/model），只记进这一段，不影响别的对话；
 // 每一段：换的是 Agent（Claude ↔ Codex ↔ Antigravity）就写一份交接稿（platform/agent/handoff.mjs），新 Agent 先读它；
 // 原来那个 Agent 的会话停放（记下它的会话编号），以后换回它时接着那一段，交接稿只写中间别人做的那一截。
 // 读对话：对话方式的从终端服务要整段（/api/agent/snapshot，哪个 Agent 都行）；终端方式的 Claude 读 ~/.claude/projects，Codex 读 ~/.codex/sessions，别的读不到就只说读不到。
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { changesCommand, claudeDefaultModel } from '../platform/agent/agents.mjs';
+import { claudeDefaultModel } from '../platform/agent/agents.mjs';
 import { createUsage } from '../platform/agent/usage.mjs';
 import { HISTORY_CHARS, LEVELS, NATIVE, RESUMABLE, after, backPrompt, claudeWork, codexWork, cut, handoffCommand, handoffPrompt, handoffText, itemsWork, latestCodex, transcript, work } from '../platform/agent/handoff.mjs';
 
@@ -57,12 +57,13 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     await chat.term('close', { method: 'POST', id }).catch(() => null);
     await sleep(wait);
     const ok = await chat.ensure(id, true);
-    if (handed) await edit.doneHandoff(id);
+    // 没开起来的交接还欠着：下次打开照样带上
     if (!ok.ok) throw new Error(ok.error || `开不起来（${ok.status}）`);
+    if (handed) await edit.doneHandoff(id);
   }
   const nameOf = async id => ((await agents.names()).find(a => a.id === id) || {}).name || id;
-  // 一段对话现在用的 Agent（这一段自己选的，没选跟默认）
-  const shellOf = async id => agents.shell(await edit.ownAgent(id), await edit.ownTunes(id));
+  // 一段对话现在用的 Agent（这一段自己选的，没选跟这条视频那段对话的）
+  const shellOf = async id => agents.shell(await edit.ownAgent(id), await edit.ownTunes(id), (await edit.dirFor?.(id))?.dir);
   // 只换这一段对话的 Agent：回 { agent: 现在用的, moved: 交接了没有 }
   async function move(id, to) {
     const item = await edit.find(id, { exact: true });
@@ -90,33 +91,6 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     await reopen(id, false);
     return { agent, tune: { model, effort } };
   }
-  // 存设置并把开着的会话换过去（自己选了别的 Agent 的那几段不跟着换）：回 { agents: 存好的设置, moved: [交给新 Agent 的], restarted: [按新设置重开的], failed: [{ id, error }] }
-  async function save(patch) {
-    const before = await agents.shell(), list = [];
-    for (const s of await open()) { const mine = await edit.ownAgent?.(s.id); if (!mine || mine === before.id) list.push({ ...s, mine: !!mine }); }
-    // 换 Agent 前先把对话读出来（读法跟着原来的 Agent）
-    const got = new Map();
-    const next = await agents.preview(patch), changed = next.id !== before.id, tuned = !changed && (next.start !== before.start || next.resume !== before.resume);
-    if (changed) for (const s of list) if (!s.mine) got.set(s.id, await read(s, before.id).catch(() => ({ cwd: '', native: '', ...work() })));
-    const saved = await agents.save(patch);
-    const moved = [], restarted = [], failed = [];
-    if (!changed && !tuned) return { agents: saved, moved, restarted, failed };
-    const shell = await agents.shell(), fromName = (saved.agents.find(a => a.id === before.id) || {}).name || before.id, toName = (saved.agents.find(a => a.id === shell.id) || {}).name || shell.id;
-    for (const s of list) {
-      const { id } = s;
-      // 自己选了原来那个 Agent 的：默认换了它不跟着换，只有调了它的模型、强度才重开
-      if (changed && s.mine) continue;
-      try {
-        // 终端服务里还开着、清单里已经没有这个编号的（本地目录清掉以后这一条换了编号）：关掉就行，不重开
-        const item = await edit.find(id);
-        if (!item) { await chat.term('close', { method: 'POST', id }).catch(() => null); continue; }
-        if (changed) await handOver(s, item, got.get(id), before, shell, fromName, toName);
-        await reopen(id, changed);
-        (changed ? moved : restarted).push(id);
-      } catch (e) { failed.push({ id, error: String(e.message || e).slice(0, 200) }); }
-    }
-    return { agents: saved, moved, restarted, failed };
-  }
   // 先选 Agent、再选它下面的模型：各个 Agent 能用的模型列成一张清单（按 Agent 分组）。回 [{ agent, group: Agent 名字, model, name, efforts }]
   async function catalog() {
     const out = [];
@@ -136,17 +110,6 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     if (!model && shell.id === 'claude') model = claudeDefaultModel().replace(/\[1m\]$/, '');
     return { agent: shell.id, model, effort: shell.tune?.effort || '' };
   }
-  // 手动选的就是以后的默认（新开的对话、后台一次性的活都用它）。换默认之前，开着的、没自己选过的几段钉在原来的默认上，不跟着换
-  async function makeDefault(agent, model, effort) {
-    const was = await agents.shell(), wasTune = { model: was.tune?.model || '', effort: was.tune?.effort || '' };
-    if (was.id === agent && wasTune.model === model && wasTune.effort === effort) return;
-    for (const s of await open()) {
-      if (await edit.ownAgent?.(s.id)) continue;
-      await edit.setAgent(s.id, was.id);
-      await edit.setTune(s.id, was.id, wasTune);
-    }
-    await agents.save({ current: agent, tune: { [agent]: { model, effort } } });
-  }
   // 选 Agent、模型、强度：同一个 Agent 的收掉照原来那段接着开；换了 Agent 的走交接（见 move）
   async function choose(id, want) {
     if (!(await edit.find(id, { exact: true }))) throw new Error('清单里没有这一条');
@@ -154,9 +117,10 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     if (!entry) throw new Error('没有这个模型');
     const effort = entry.efforts.includes(want.effort) ? want.effort : '';
     const before = (await shellOf(id)).id;
-    await makeDefault(entry.agent, entry.model, effort);
     await edit.setTune(id, entry.agent, { model: entry.model, effort });
     if (before !== entry.agent) return { ...(await move(id, entry.agent)), model: entry.model, effort };
+    // 自己挑过的记在这一段上，对话那边换了也不跟着变
+    await edit.setAgent(id, entry.agent);
     // 同一个 Agent：开着的对话当场换，页面不动（live）；没开着、或者是终端方式的才收掉重开
     const label = `${entry.name}${effort ? `，强度${LEVELS[effort] || effort}` : ''}`;
     const r = await chat.term('agent/retune', { method: 'POST', id, body: { model: entry.model, effort, label } }).catch(() => null);
@@ -164,7 +128,7 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     await reopen(id, false);
     return { agent: entry.agent, model: entry.model, effort, moved: false };
   }
-  async function handle({ req, url, send, body, remote = false, fromSite = false }) {
+  async function handle({ req, url, send, body }) {
     // 对话页底下的 Agent 和模型按钮：GET ?id= 回能选的和这一段现在用的；POST { id, agent, model, effort } 换
     // tunes：这一段在各个 Agent 下选过的模型强度（换回那个 Agent 时照它）
     if (url.pathname === '/api/edit/model' && req.method === 'GET') {
@@ -185,11 +149,7 @@ export function createAgentHandoff({ agents, chat, edit, dir, codexRoot, wait = 
     }
     const answer = async run => { const j = (await body()) || {}; try { send(200, await run(j)); } catch (e) { send(400, { error: String(e.message || e).slice(0, 200) }); } return true; };
     if (url.pathname === '/api/edit/model' && req.method === 'POST') return answer(j => choose(String(j.id || ''), { agent: String(j.agent || ''), model: String(j.model || ''), effort: String(j.effort || '') }));
-    if (url.pathname !== '/api/agents/save' || req.method !== 'POST') return false;
-    const patch = (await body()) || {};
-    if ((remote || fromSite) && changesCommand(patch)) { send(403, { error: '只能在这台电脑上改命令' }); return true; }
-    send(200, await save(patch));
-    return true;
+    return false;
   }
-  return { save, move, retune, choose, catalog, handle };
+  return { move, retune, choose, catalog, handle };
 }

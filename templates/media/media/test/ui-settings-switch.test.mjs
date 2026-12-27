@@ -39,3 +39,54 @@ for (const [name, url, ready, enter, rowSel, cell] of PAGES) test(`${name}：连
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
 });
+
+test('齿轮里的平台在窄框里（右栏）：名字单占一行，开关不盖住名字、不超出右边', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
+  const site = await serve(), b = await browser(), base = site.url.replace(/\/studio$/, '');
+  try {
+    await b.open(`${base}/lives?lang=zh`, 545, 846, `!!document.getElementById('gear') && typeof window.cupcatOpenSettings === 'function'`);
+    await b.run(`void window.cupcatOpenSettings('platforms')`);
+    await until(() => b.run(`document.querySelectorAll('.platrow:not(.plathead)').length > 0`), '平台行画出来');
+    const bad = await b.run(`[...document.querySelectorAll('.platrow:not(.plathead)')].flatMap(r => { const n = r.querySelector('.platname').getBoundingClientRect(); return [...r.querySelectorAll('.setseg')].map(s => s.getBoundingClientRect()).filter(s => s.top < n.bottom - 1 || s.right > innerWidth + 0.5).map(s => r.textContent.slice(0, 8)); })`);
+    assert.deepEqual(bad, []);
+    assert.ok(await b.run(`document.querySelector('.setnav').getBoundingClientRect().bottom <= document.querySelector('.setbody').getBoundingClientRect().top + 1`), '分类排在内容上面');
+    assert.deepEqual(b.errors, []);
+  } finally { await b.close(); await site.done(); }
+});
+
+test('设置里换生图用的 Agent：点「切换」存上，页面照新的画、不报错', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
+  const site = await serve(), b = await browser(), base = site.url.replace(/\/studio$/, '');
+  const pick = `document.querySelector('.agent-image select[aria-label="生图用的产品"]')`;
+  try {
+    await b.open(`${base}/lives?lang=zh`, 1280, 900, `!!document.getElementById('gear') && typeof window.cupcatOpenSettings === 'function'`);
+    await b.run(`void window.cupcatOpenSettings('agent')`);
+    await until(() => b.run(`[...${pick}.options].some(o => o.value === 'antigravity')`), '生图那一行画出来');
+    await b.run(`(() => { const s = ${pick}; s.value = 'antigravity'; s.dispatchEvent(new Event('change')); })()`);
+    await until(() => b.run(`document.querySelector('.agentsave')?.disabled === false && ${pick}.value === 'antigravity'`), '可以切换');
+    await b.run(`document.querySelector('.agentsave').click()`);
+    await until(async () => (await (await fetch(`${base}/api/agents`)).json()).image === 'antigravity', '存上');
+    await until(() => b.run(`document.querySelector('.agentsave')?.textContent === '切换' && ${pick}?.value === 'antigravity'`), '存完照新的画');
+    assert.deepEqual(b.errors, []);
+  } finally { await b.close(); await site.done(); }
+});
+
+// 读 Agent 设置的请求先攒着，__let() 才放行
+const HOLD_AGENTS = `(() => { const real = window.fetch.bind(window); let held = []; window.__hold = true; window.__let = () => { window.__hold = false; held.splice(0).forEach(f => f()); };
+  window.fetch = async (url, opts) => { if (new URL(url, location.href).pathname === '/api/agents' && !opts?.method) { const got = await real(url, opts); if (window.__hold) await new Promise(ok => held.push(ok)); return got; } return real(url, opts); }; })()`;
+test('设置里的 Agent：没读到之前转圈；再打开时旧数据晚到，不盖掉刚选的', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
+  const site = await serve(), b = await browser(), base = site.url.replace(/\/studio$/, '');
+  const pick = `document.querySelector('.agent-image select[aria-label="生图用的产品"]')`;
+  try {
+    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_AGENTS });
+    await b.open(`${base}/lives?lang=zh`, 1280, 900, `!!document.getElementById('gear') && typeof window.cupcatOpenSettings === 'function'`);
+    await b.run(`void window.cupcatOpenSettings('agent')`);
+    assert.deepEqual(await b.run(`[!!document.querySelector('.setbody .cb-loading'), !!${pick}]`), [true, false], '没读到：转圈，不画空的下拉框');
+    await b.run('window.__let()');
+    await until(() => b.run(`[...${pick}.options].some(o => o.value === 'antigravity')`), '读到了就画出来');
+    await b.run(`window.cupcatCloseSettings(); window.__hold = true; window.__opened = window.cupcatOpenSettings('agent').then(() => { window.__done = true; }); void 0`);
+    await b.run(`(() => { const s = ${pick}; s.value = 'antigravity'; s.dispatchEvent(new Event('change')); })()`);
+    await until(() => b.run(`document.querySelector('.agentsave')?.disabled === false && ${pick}.value === 'antigravity'`), '选上了');
+    await b.run('window.__let()'); await until(() => b.run('window.__done === true'), '旧的那份到了');
+    assert.deepEqual(await b.run(`[${pick}.value, document.querySelector('.agentsave').disabled]`), ['antigravity', false], '还是刚选的');
+    assert.deepEqual(b.errors, []);
+  } finally { await b.close(); await site.done(); }
+});

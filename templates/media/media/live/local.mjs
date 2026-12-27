@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { findMainRoot, runtime } from '../common/paths.mjs';
+import { venvPython } from '../lib/portable.mjs';
 import { toolPath } from '../../../vibecut/engine/tools/tool-dirs.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,7 +17,7 @@ export { runtime };
 export const whisperModel = process.env.CUPCAT_WHISPER_MODEL || path.join(runtime, 'models/ggml-large-v3-turbo-q5_0.bin');
 // CatBox 里在总目录 tools/funasr/，不在 CatBox 时在主目录 .local/audio-tools/funasr（规则见 vibecut 的 tool-dirs.mjs）
 export const funasrDir = process.env.CUPCAT_FUNASR_DIR || toolPath('funasr', { workspaces: [mainRepo] });
-const funasrPython = path.join(funasrDir, 'venv/bin/python');
+const funasrPython = venvPython(path.join(funasrDir, 'venv'));
 const funasrReady = async () => { try { await access(funasrPython); await access(path.join(funasrDir, 'models')); return true; } catch { return false; } };
 // 用哪个：没指定就 FunASR，FunASR 没装好就 whisper
 export async function pickEngine(want = process.env.CUPCAT_ASR) {
@@ -54,13 +55,15 @@ export function tidySpoken(text) {
 const freePort = () => new Promise((resolve, reject) => { const s = createServer(); s.on('error', reject); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 
 export function createTranscriber({ model = whisperModel, engine: want, spawnImpl = spawn, fetchImpl = fetch } = {}) {
-  let child = null, port = 0, ready = null, engine = want === 'funasr' || want === 'whisper' ? want : '';
+  let child = null, port = 0, ready = null, gen = 0, engine = want === 'funasr' || want === 'whisper' ? want : '';
   async function start() {
     if (ready) return ready;
+    const my = gen;
     ready = (async () => {
       engine ||= await pickEngine(want);
       if (engine === 'whisper') await access(model).catch(() => { throw new Error('尚未准备本地语音模型'); });
       port = await freePort();
+      if (my !== gen) throw new Error('本地语音服务已停');   // 准备的工夫里叫停了：不再起进程
       // FunASR 起来要加载模型，二三十秒；whisper 几秒
       const c = child = engine === 'funasr'
         ? spawnImpl(funasrPython, [path.join(root, 'funasr_server.py'), String(port)], { stdio: ['ignore', 'ignore', 'ignore'], env: { ...process.env, CUPCAT_FUNASR_DIR: funasrDir } })
@@ -72,7 +75,7 @@ export function createTranscriber({ model = whisperModel, engine: want, spawnImp
         try { await fetchImpl(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(500) }); return; } catch { await new Promise(r => setTimeout(r, 250)); }
       }
       throw new Error('本地语音服务启动超时');
-    })().catch(error => { ready = null; child?.kill(); child = null; throw error; });
+    })().catch(error => { if (my === gen) { ready = null; child?.kill(); child = null; } throw error; });
     return ready;
   }
   return {
@@ -95,6 +98,6 @@ export function createTranscriber({ model = whisperModel, engine: want, spawnImp
     },
     engine: () => engine,
     warm: () => start().catch(() => {}),
-    close() { const c = child; child = null; ready = null; c?.kill(); }
+    close() { gen++; const c = child; child = null; ready = null; c?.kill(); }
   };
 }

@@ -35,7 +35,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rest = (lo, hi) => sleep(lo + Math.random() * (hi - lo));
 
 const views = new Map();
-let shown = '', slot = null, uploads = [], dialogs = [];
+let shown = '', slot = null, uploads = [], uploadsAt = 0, dialogs = [];
+const UPLOAD_KEEP = 180e3;
 const active = () => isOn('accounts');
 
 // 一段函数体（可以 return、await），参数包成同名变量，在网页里（world 是 null）或隔离环境里跑
@@ -57,7 +58,8 @@ function watch(wc) {
       cmd('Page.handleJavaScriptDialog', { accept: alert });
     }
     if (method === 'Page.fileChooserOpened') {
-      let files = uploads; uploads = [];
+      // 交代了几分钟还没点上传的作废：不能过后哪个网页弹选文件时悄悄交上去
+      let files = Date.now() - uploadsAt < UPLOAD_KEEP ? uploads : []; uploads = [];
       if (!files.length) {
         const r = await dialog.showOpenDialog(state.win, { properties: ['openFile', ...(params.mode === 'selectMultiple' ? ['multiSelections'] : [])] });
         files = r.canceled ? [] : r.filePaths;
@@ -282,7 +284,7 @@ async function handle(b) {
       case 'upload': {
         const files = (Array.isArray(b.files) ? b.files : []).map(String);
         if (!files.length || !files.every(f => path.isAbsolute(f) && existsSync(f))) return { error: '文件不存在' };
-        uploads = files;
+        uploads = files; uploadsAt = Date.now();
         return { ok: true, next: '再 click 网页上的上传按钮，网页弹选文件时直接交这些文件' };
       }
       default: return { error: `不认得的指令：${op}` };

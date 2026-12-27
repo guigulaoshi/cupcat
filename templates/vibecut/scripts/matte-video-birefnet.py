@@ -112,7 +112,8 @@ def main():
         n += 1
         if n % 30 == 0:
             print(f"{n} frames", file=sys.stderr, flush=True)
-    proc.wait()
+    if proc.wait() != 0 or n == 0:
+        sys.exit(f"ffmpeg 解码没成（退出码 {proc.returncode}，只出了 {n} 帧），遮罩不完整")
     print(json.dumps({"frames": n, "width": w, "height": h, "fps": a.fps, "start": a.start, "device": dev}))
 
 

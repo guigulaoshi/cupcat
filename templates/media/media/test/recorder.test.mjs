@@ -120,3 +120,19 @@ test('直播录像：OBS 记的目录是软链写法（Dashboard → media）也
   assert.equal(rec.status().recording, true);
   assert.deepEqual(acts(o), []);
 });
+
+test('直播录像：目录配到了本来就有视频的文件夹——照样录，但永远不删里面的东西', async () => {
+  const dir = await tempDir(), o = fakeObs(), rec = createRecorder({ obs: () => o.link, dir, limits: { ...FAST, maxBytes: 1 } });
+  await writeFile(path.join(dir, '旅行.mp4'), 'x'.repeat(100));
+  await rec.tick(1000, { live: true, streaming: true });
+  await rec.tick(2000, { live: true, streaming: true });
+  assert.ok((await readdir(dir)).includes('旅行.mp4'));
+});
+
+test('直播录像：换了录像目录却没开录成——目录马上换回去', async () => {
+  const dir = await tempDir(), o = fakeObs(), record = o.link.record;
+  o.link.record = async (type, data) => { if (type === 'StartRecord') throw new Error('录不了'); return record(type, data); };
+  const rec = createRecorder({ obs: () => o.link, dir, limits: FAST });
+  await rec.tick(1000, { live: true, streaming: true }).catch(() => {});
+  assert.equal(o.st.dir, '/Users/x/Movies');
+});

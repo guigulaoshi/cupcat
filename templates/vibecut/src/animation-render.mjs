@@ -22,7 +22,7 @@ export async function renderAnimation({projectDir,clip,start,duration,fps,width,
  signal?.addEventListener('abort',abort,{once:true});
  try {
   if(signal?.aborted)throw Error('已取消');
-  browser=spawn(chrome,['--headless=new','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--allow-file-access-from-files','about:blank'],{stdio:'ignore'});
+  browser=spawn(chrome,['--headless=new','--use-mock-keychain','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--allow-file-access-from-files','about:blank'],{stdio:'ignore'});
   browser.on('error',e=>browserError=e);
   let port;
   for(let n=0;n<100&&!port;n++){if(browserError)throw browserError;if(signal?.aborted)throw Error('已取消');try{port=Number((await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]);}catch{await delay(100);}}
@@ -48,7 +48,9 @@ export async function renderAnimation({projectDir,clip,start,duration,fps,width,
    const request={scene:spec.scene,start,duration,fps,frame,width,height,originalStart:spec.originalStart,originalDuration:spec.originalDuration};
    const png=await evaluate(`window.renderAnimationFrame(${JSON.stringify(request)})`);
    if(typeof png!=='string'||!png.startsWith('data:image/png;base64,'))throw Error('动画源没有返回有效帧');
-   if(!ff.stdin.write(Buffer.from(png.split(',')[1],'base64')))await once(ff.stdin,'drain');
+   // ffmpeg 中途退了就不会再有 drain：一起等它退出，别永远挂着
+   if(!ff.stdin.write(Buffer.from(png.split(',')[1],'base64')))await Promise.race([once(ff.stdin,'drain').catch(()=>{}),done]);
+   if(ff.exitCode!==null||ff.stdin.destroyed)break;
    if(frame%30===0)progress(`正在重新编排动画 · ${Math.round(frame/frames*100)}%`);
   }
   ff.stdin.end();if((await done)[0]!==0)throw Error('动画编码失败：'+stderr);

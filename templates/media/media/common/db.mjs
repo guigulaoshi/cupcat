@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
+import { python as findPython } from '../lib/portable.mjs';
 import { localData } from './paths.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -56,7 +57,8 @@ function runIngest(records, { db, python, script, timeout, later, cancel }) {
   return new Promise((resolve, reject) => {
     const lost = records.filter(r => r?.record_type === 'state' && unread.has(stateKey(db, r.namespace, r.key)));
     if (lost.length) return reject(new Error(`「${lost.map(r => `${r.namespace}/${r.key}`).join('、')}」上次没从数据库读出来，这次不写：手里的是默认值，写进去会盖掉库里原来的。数据库读得出来以后重启服务`));
-    const job = spawn(python, [script, '--db', db, 'ingest', '--input', '-'], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const [bin, ...pre] = [].concat(python);
+    const job = spawn(bin, [...pre, script, '--db', db, 'ingest', '--input', '-'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let out = '', err = '', late = false;
     const clock = later(() => { late = true; job.kill('SIGKILL'); }, timeout);
     job.stdout.setEncoding('utf8'); job.stderr.setEncoding('utf8');
@@ -75,7 +77,7 @@ function runIngest(records, { db, python, script, timeout, later, cancel }) {
 
 // 写进库：经 interaction_store.py 的 CLI（一个事务）。python 到时间还没写完（库被别的进程一直锁着、卡住了）就掐掉、算没写成：事务会整个回滚，调用方照没写成处理。
 // later / cancel：到时间掐掉用的定时（测试换成手动放行的，不真等）
-export function ingest(records, { db = storeDb(), python = 'python3', script = STORE_SCRIPT, timeout = 60000, later = setTimeout, cancel = clearTimeout } = {}) {
+export function ingest(records, { db = storeDb(), python = findPython(), script = STORE_SCRIPT, timeout = 60000, later = setTimeout, cancel = clearTimeout } = {}) {
   if (!records.length) return Promise.resolve({ total: 0 });
   const opts = { db, python, script, timeout, later, cancel };
   const key = path.resolve(db);

@@ -43,28 +43,30 @@ export function createStack({ clean, hostTexts = [] }) {
     // live：{ gifts, audience } 信息流；aired(x)：记下这个人上过屏；speak(item)：念这一条
     apply(value, { live, aired, speak }) {
       if (value.op === 'add' || value.op === 'replace') {
-        let item;
+        let item, person;
         if (value.gift != null) {
           const gift = (live.gifts || []).find(g => g.id === value.gift);
           if (!gift) throw new Error('这条礼物已经不在了');
           // 礼物是点名感谢，带昵称；直播台勾了「上屏不写用户名」时画面用 anonText
-          aired(gift);
+          person = gift;
           const what = `送的 ${gift.gift}${gift.count > 1 ? ` ×${gift.count}` : ''}`;
           item = { id: gift.id, kind: 'gift', platform: gift.platform || 'douyin', text: clean(`感谢 ${gift.author || '这位朋友'} ${what}`, 200), anonText: clean(`感谢 这位朋友 ${what}`, 200) };
         } else {
           const said = live.audience.find(x => x.ref === value.id);
           if (!said) throw new Error('这条发言已经不在了');
-          aired(said);
+          person = said;
           item = { id: said.ref, kind: 'chat', platform: said.platform || 'douyin', author: clean(said.author || '', 30), text: String(said.text || '').slice(0, 200) };
         }
         const at = value.op === 'replace' ? items.findIndex(x => x.key === value.key) : -1;
         if (at < 0) {
           if (!items.some(x => x.kind === item.kind && x.id === item.id)) roomCheck();
           add(item);
+          aired(person);
         } else {
           const old = items[at];
           items = items.filter(x => x === old || !(x.kind === item.kind && x.id === item.id));
           items.splice(items.indexOf(old), 1, { key: newKey(), ...item });
+          aired(person);
         }
         // read: true 是拖到了「朗读」那一半：放上去就念这一条，别的停掉
         if (value.read === true) {

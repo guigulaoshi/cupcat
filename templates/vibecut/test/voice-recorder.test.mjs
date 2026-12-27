@@ -1,11 +1,42 @@
 import test from 'node:test';
 import { scriptRev } from '../src/script-file.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, readdir, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:net';
+import { spawn, spawnSync } from 'node:child_process';
 import { createRecorderServer, recorderEmbedOrigins } from '../src/voice-recorder.mjs';
+
+test('the background recorder never writes its access key to server.log', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-log-'));
+  const probe = createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const dir = path.join(root, '.local', 'voice-recorder'), token = 'generic-access-value';
+  let child;
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'runtime.json'), JSON.stringify({ port: 0, token, projectDir: path.join(root, 'videos', 'draft') }));
+    await writeFile(path.join(dir, 'server.log'), `http://127.0.0.1:1/?key=${token}\n`);
+    child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/voice-recorder.mjs', import.meta.url)), 'serve'],
+      { env: { ...process.env, CUPCAT_MAIN_ROOT: root, CATBOX_SVC_OFFSET: String(port - 64979) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    await new Promise((resolve, reject) => {
+      child.stdout.on('data', data => { output += data; if (output.includes('\n')) resolve(); });
+      child.stderr.on('data', data => { output += data; });
+      child.on('exit', () => reject(new Error(output)));
+    });
+    assert.match(output, new RegExp(`127\\.0\\.0\\.1:${port}`));
+    assert.ok(!output.includes(token));
+    assert.ok(!(await readFile(path.join(dir, 'server.log'), 'utf8')).includes(token));
+  } finally {
+    if (child && child.exitCode === null) { const gone = new Promise(resolve => child.once('exit', resolve)); child.kill(); await gone; }
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
 
 test('opening another localhost recorder does not replace the production authentication cookie', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-cookies-'));

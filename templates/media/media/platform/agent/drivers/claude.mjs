@@ -1,6 +1,7 @@
 // Claude Code 驱动：用本机装好、用户自己登录好的 claude，以打印模式加 stream-json 双向说话（官方 Agent SDK 也是这么起它的）。
 // 不经手登录、不碰令牌。提问（AskUserQuestion）、批计划（ExitPlanMode）、要不要允许某个工具都经 --permission-prompt-tool=stdio 交给我们回答。
 // 历史从 Claude 自己存的对话记录（~/.claude/projects/…/<会话>.jsonl）尾部读。
+import { loginEnv } from '../login-env.mjs';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ const HISTORY_BYTES = 1.5e6;
 const SKIP = new Set(['user', 'stream_event', 'keep_alive', 'tool_progress', 'auth_status']);
 
 // 这段对话的记录文件：按目录找，找不到就在各目录里找同名的
-export async function claudeLog(id, cwd, root = path.join(homedir(), '.claude/projects')) {
+export async function claudeLog(id, cwd, root = path.join((process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), '.claude')), 'projects')) {
   if (!/^[\w-]{8,80}$/.test(String(id || ''))) return '';
   const tryFile = async f => ((await stat(f).catch(() => null))?.isFile() ? f : '');
   try { const f = await tryFile(path.join(root, logDirName(await realpath(cwd)), `${id}.jsonl`)); if (f) return f; } catch { /* 目录没了 */ }
@@ -94,7 +95,7 @@ export function createClaudeDriver({ cwd, resume = '', last = false, sessionId =
     async start() {
       ready = Promise.withResolvers();
       proc = spawnLines(bin, args, {
-        cwd, env, onMessage,
+        cwd, env: env && loginEnv(env), onMessage,
         onText: line => emit({ t: 'log', text: `不是 JSON 的输出：${line.slice(0, 300)}` }),
         onExit: info => {
           emit({ t: 'log', text: exitLine(info) });

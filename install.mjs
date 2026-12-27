@@ -5,13 +5,14 @@
 //   都没给：在 CatBox 的对话里跑就是那一套（CATBOX_EDIT_DIR 往上找），否则 ~/CatBox。
 //   在对话里替另一套装时，对话继承来的 CATBOX_API、CATBOX_EDIT_DIR 指的是外面这一套，一律让位给明确给的参数
 // macOS：把自媒体、直播、剪辑三个模板和审稿技能链进 <根>/templates、<根>/skills，建「哈基杯」对话，CatBox 在跑就加进左栏。
-// Windows：自媒体与直播暂只支持 macOS，只链剪辑和审稿技能；剪辑照 templates/vibecut/SKILL.md 单独用。
+// Windows：直播暂只支持 macOS，不链；数据页、剪辑和审稿技能照常装。
 // 已存在的同名实体目录不动，只提示。Windows 上用目录联接（junction），不要管理员权限。
 import { cpSync, existsSync, lstatSync, mkdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { IS_WIN as WIN } from './scripts/portable.mjs';
+import { spawnSync } from 'node:child_process';
+import { IS_WIN as WIN, python } from './scripts/portable.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // 在 CatBox 对话里跑：从这段对话的目录往上找带 platform/ 的那一层，装进正在用的这一套（另起的测试实例也不会装进 ~/CatBox）
@@ -34,7 +35,9 @@ async function rootOfServer(api) {
 const asked = !rootArg && target ? await rootOfServer(base) : '';
 if (!rootArg && target && !asked) { console.error(`连不上 ${base}，不知道那一套装在哪：先把它起来，或者直接给根目录（node install.mjs <CatBox 根目录> --port …）`); process.exit(1); }
 const root = path.resolve(rootArg || asked || rootOfChat(process.env.CATBOX_EDIT_DIR) || path.join(homedir(), 'CatBox'));
-if (!existsSync(path.join(root, 'platform'))) { console.error(`找不到 ${path.join(root, 'platform')}，先装 CatBox：https://github.com/guigulaoshi/catbox`); process.exit(1); }
+// 桌面免安装版（dmg / zip）的程序在应用里面，外面的 ~/CatBox 只有 chats/、templates/、skills/，没有 platform/
+const packaged = ['chats', 'templates', 'skills'].every(d => existsSync(path.join(root, d)));
+if (!packaged && !existsSync(path.join(root, 'platform'))) { console.error(`找不到 ${path.join(root, 'platform')}，先装 CatBox：https://github.com/guigulaoshi/catbox`); process.exit(1); }
 
 function link(part) {
   const src = path.join(here, part), dst = path.join(root, part);
@@ -46,12 +49,14 @@ function link(part) {
   console.log(`已链接 ${part}`);
 }
 
-const parts = WIN ? ['templates/vibecut', 'skills/video-writing'] : ['templates/media', 'templates/live', 'templates/vibecut', 'skills/video-writing'];
+const parts = WIN ? ['templates/media', 'templates/vibecut', 'skills/video-writing'] : ['templates/media', 'templates/live', 'templates/vibecut', 'skills/video-writing'];
 for (const p of parts) link(p);
 
 if (WIN) {
-  console.log(`\n这台是 Windows：直播和多平台数据暂只支持 macOS，没装。剪辑可以单独用：\n  node "${path.join(root, 'templates', 'vibecut', 'compat', 'open-ui.mjs')}" <视频目录>\n详见 ${path.join(root, 'templates', 'vibecut', 'SKILL.md')}。`);
-  process.exit(0);
+  console.log('这台是 Windows：直播暂只支持 macOS，没装');
+  // Windows 的 Python 不带时区数据，数据页按时区算发布时间要用：没有就装上
+  const [bin, ...pre] = python(), py = (...a) => spawnSync(bin, [...pre, ...a], { stdio: 'ignore', windowsHide: true, timeout: 120000 }).status === 0;
+  if (!py('-c', "import zoneinfo; zoneinfo.ZoneInfo('UTC')") && !py('-m', 'pip', 'install', '--user', '--quiet', 'tzdata')) console.log(`Python 的时区数据没装上，数据页会读不了发布时间。装好 Python 3 后跑一次：${[bin, ...pre].join(' ')} -m pip install --user tzdata`);
 }
 
 const chatDir = path.join(root, 'chats', 'media');

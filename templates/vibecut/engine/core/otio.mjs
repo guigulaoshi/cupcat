@@ -19,9 +19,10 @@ export function toOtio(p) {
   const rate = p.fps;
   const marker = (m, start, at) => ({ OTIO_SCHEMA: 'Marker.2', metadata: { ...(m.extra?.meta || {}), vibecut: { id: m.id, ...(at != null ? { at } : {}) } }, name: m.name || '', color: m.color || 'RED', marked_range: TR(start, m.extra?.duration || 0, rate), comment: m.extra?.comment || '' });
   const ref = c => {
-    if (c.extra.ref) return c.extra.ref;
+    // 换过素材的以素材表里的为准；原来那种引用（图片序列等）只在没换过时照写
     const m = c.media && p.media[c.media];
     if (m) return { OTIO_SCHEMA: 'ExternalReference.1', metadata: { ...(c.extra.refMeta || {}), vibecut: { media: c.media } }, name: m.name || '', available_range: m.duration > 0 ? TR(m.start || 0, m.duration, rate) : null, available_image_bounds: null, target_url: m.url };
+    if (c.extra.ref) return c.extra.ref;
     if (c.kind === 'text') return { OTIO_SCHEMA: 'GeneratorReference.1', metadata: {}, name: '', available_range: null, available_image_bounds: null, generator_kind: 'VibecutText', parameters: {} };
     return { OTIO_SCHEMA: 'MissingReference.1', metadata: {}, name: '', available_range: null, available_image_bounds: null };
   };
@@ -111,6 +112,8 @@ export function fromOtio(doc) {
   if (isObj(stack?.metadata) && Object.keys(stack.metadata).length) p.extra.stackMeta = stack.metadata;
   let made = 0;
   const id = (have, prefix) => have || `${prefix}${p.seq + ++made}`;
+  const usedItems = new Set(), newMedia = new Set();   // 别的软件复制片段时会连编号一起复制
+  const itemId = have => { let got = id(have, 'c'); while (usedItems.has(got)) got = id(null, 'c'); usedItems.add(got); return got; };
   const mediaByUrl = new Map(Object.entries(p.media).map(([k, m]) => [m.url, k]));
   // 标记：别的软件写的备注、区间长度、metadata 放进 extra
   const markerOf = (m, at) => {
@@ -160,7 +163,8 @@ export function fromOtio(doc) {
           const zero = f(ref.available_range?.start_time);
           p.media[media] = { name: ref.name || fileName(ref.target_url), url: ref.target_url, duration: f(ref.available_range?.duration), ...(zero ? { start: zero } : {}), video: !audio, audio: true, width: 0, height: 0 };
           mediaByUrl.set(ref.target_url, media);
-        }
+          newMedia.add(media);
+        } else if (!audio && newMedia.has(media)) p.media[media].video = true;   // 先在音轨里见到、画面轨道又用了同一个文件
         const meta = without(ref.metadata, 'vibecut');
         if (Object.keys(meta).length) extra.refMeta = meta;
       } else if (ref && !(ref.generator_kind === 'VibecutText' || (ref.OTIO_SCHEMA?.startsWith('MissingReference') && !ref.name && !Object.keys(ref.metadata || {}).length))) extra.ref = ref;
@@ -171,7 +175,7 @@ export function fromOtio(doc) {
       // 不到一帧的片段取整后会贴到前一段上：往后挪，至少一帧
       const start = Math.max(Math.round(secs * fps), edge);
       secs += sec(range.duration);
-      const item = { id: id(cb.id, 'c'), kind: cb.kind || (type === 'text' ? 'text' : audio ? 'audio' : 'video'), name: c.name || '', start, duration: Math.max(1, Math.round(secs * fps) - start), ...(media ? { media } : {}), in: f(range.start_time) - zero, speed, ...(freeze ? { freeze: true } : {}), enabled: c.enabled !== false, props: isObj(cb.props) ? cb.props : {}, ...(cb.link ? { link: cb.link } : {}), markers: [], extra };
+      const item = { id: itemId(cb.id), kind: cb.kind || (type === 'text' ? 'text' : audio ? 'audio' : 'video'), name: c.name || '', start, duration: Math.max(1, Math.round(secs * fps) - start), ...(media ? { media } : {}), in: f(range.start_time) - zero, speed, ...(freeze ? { freeze: true } : {}), enabled: c.enabled !== false, props: isObj(cb.props) ? cb.props : {}, ...(cb.link ? { link: cb.link } : {}), markers: [], extra };
       const rest = effects.filter(e => e !== speedFx);
       if (rest.length) item.extra.effects = rest;
       item.markers = (c.markers || []).map(m => {

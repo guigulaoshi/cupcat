@@ -1,7 +1,7 @@
 // 设置（顶栏里齿轮那一格）：不是弹窗，是整页，顶栏下面全是设置；各页都用。左边一栏分类，右边是这一类，分三段：
 // - 通用：页面白色 / 深色（调各页自己的 setTone，几页共用一份）、语言中文 / English（lang.js）、备份；
 // - 平台：开着哪几个平台，各平台的账号、主页、直播间（服务的 /api/platforms，存在主播资料里，见 platforms.mjs）；改了以后别的页重新加载，这一页关上设置时重新加载；
-// - Agent：下拉选用哪个，下面是它的模型、强度、命令；改了点「保存」才存（/api/agents/save，换了 Agent 把剪辑页开着的对话交给新的）；
+// - Agent：只有生图的（对话用哪个在对话页自己选）；改了点「切换」才存（POST /api/agents）；
 // - 各 Tab 自己的：照服务的设置清单画（/api/prefs，各部分登记表的 prefs，见 common/prefs.mjs），从哪个 Tab 打开设置就先落在它那一段。
 // 下面一条线，是不用调、拿来看的：
 // - 规范：仓库里的技能和规范，点开看原文排好版的样子（服务的 /api/skills，见 skills.mjs；只读）；
@@ -32,7 +32,7 @@ function cupcatPanel() {
   pageBox.hidden = true; pageBox.setAttribute('aria-label', '设置');
   const nav = el('nav', 'setnav'), body = el('div', 'setbody');
   pageBox.append(nav, body); document.body.append(pageBox);
-  let data = { current: 'claude', agents: [] }, tools = null, toolsBusy = false;
+  let data = { agents: [] }, asked = false, tools = null, toolsBusy = false;
 
   // 设置页从顶栏下沿开始
   const place = () => { const bar = document.querySelector('.bar, header'); pageBox.style.top = `${Math.round(bar ? bar.getBoundingClientRect().bottom : 0)}px`; };
@@ -52,7 +52,9 @@ function cupcatPanel() {
     shell?.postMessage({ op: 'settings', open: true });
     draw();
     loadPrefs(!section && !restore);
-    data = await api(Object.keys(pending).length ? '/api/agents/preview' : '/api/agents', ...(Object.keys(pending).length ? [pending] : [])).catch(() => data);
+    const was = pending, got = await api(Object.keys(was).length ? '/api/agents/preview' : '/api/agents', ...(Object.keys(was).length ? [was] : [])).catch(() => data);
+    if (pending === was) data = got;   // 等的工夫里改了选的（或存过了）：这份是改之前的，不拿它盖掉
+    asked = true;
     draw();
   }
   function close() {
@@ -92,18 +94,25 @@ function cupcatPanel() {
   refresh.onclick = () => { refresh.classList.add('spin'); location.reload(); };
   (gear.closest('.bar, header') || gear.parentElement).append(refresh);
 
-  // Agent 页的改动先攒着（换 Agent 要把剪辑页开着的对话交给新的，是个大动作），点「保存」才存：
-  // 攒着的时候照改动算出来的样子给看（/api/agents/preview），保存走 /api/agents/save（agent-handoff.mjs）
+  // Agent 页的改动先攒着，点「切换」才存：
+  // 攒着的时候照改动算出来的样子给看（/api/agents/preview），保存走 /api/agents
   let saved = null, pending = {}, saving = '', saveNote = '';
-  const merge = (a, b) => { const out = { ...a }; for (const [k, v] of Object.entries(b)) out[k] = v && typeof v === 'object' && !Array.isArray(v) && ['tune', 'imageTune', 'overrides', 'imageOverrides'].includes(k) ? { ...(a[k] || {}), ...v } : v; return out; };
+  const merge = (a, b) => { const out = { ...a }; for (const [k, v] of Object.entries(b)) out[k] = v && typeof v === 'object' && !Array.isArray(v) && ['imageTune', 'imageOverrides'].includes(k) ? { ...(a[k] || {}), ...v } : v; return out; };
   const save = async patch => { pending = merge(pending, patch); saveNote = ''; saved ||= data; data = await api('/api/agents/preview', pending).catch(() => data); draw(); };
   async function commit() {
     if (saving || !Object.keys(pending).length) return;
     saving = '切换中…'; draw();
-    const r = await api('/api/agents/save', pending).catch(e => ({ error: e.message }));
+    const sent = pending;
+    const r = await api('/api/agents', sent).catch(e => ({ error: '没连上' }));
     saving = '';
     if (r.error) saveNote = r.error;
-    else { data = r.agents; saved = null; pending = {}; saveNote = (r.failed || []).map(f => `${f.id}：${f.error}`).join('；'); }
+    else if (pending === sent) { data = r; saved = null; pending = {}; }
+    else {
+      // 存的工夫里又改了别的：这些还没存，留着
+      data = r; saved = r; const rest = pending; pending = {};
+      for (const [k, v] of Object.entries(rest)) if (JSON.stringify(v) !== JSON.stringify(sent[k])) pending[k] = v;
+      if (Object.keys(pending).length) data = await api('/api/agents/preview', pending).catch(() => r); else saved = null;
+    }
     draw();
   }
   const seg = (items, on, pick) => { const box = el('div', 'setseg'); for (const [k, text] of items) { const b = el('button', '', text); b.type = 'button'; b.setAttribute('aria-pressed', String(k === on)); b.onclick = () => pick(k); box.append(b); } return box; };
@@ -144,7 +153,8 @@ function cupcatPanel() {
   let lanAsk = null;
   const loadLan = () => lanAsk ||= api('/api/lan').then(d => { lanState = d && !d.error ? d : false; if (tab === 'general') draw(); }).catch(() => { lanState = false; if (tab === 'general') draw(); }).finally(() => { lanAsk = null; });
   function lanRows() {
-    if (lanState === false || lanState?.can === false) return [];
+    if (lanState === false) return [row('局域网入口', el('span', 'setval', '没连上'))];
+    if (lanState?.can === false) return [];
     if (!lanState) { void loadLan(); return [row('局域网入口', loading(true))]; }
     return [row('局域网入口', seg([['off', '关'], ['on', '开']], lanState.on ? 'on' : 'off', async v => {
       const d = await api('/api/lan', { on: v === 'on' }).catch(() => null);
@@ -154,16 +164,17 @@ function cupcatPanel() {
     })), ...(lanFailed ? [failNote(lanFailed)] : [])];
   }
   // 其他设备：经 Tailscale 或局域网连进来的手机、平板、别的电脑（platform/devices.mjs），权限和本机一样。「配对」给一个十分钟内有效、用一次就作废的地址；只在本机管
-  let devs = null, pairLinks = [];
+  let devs = null, pairLinks = [], devFailed = '';
   let devAsk = null;
   const loadDevs = () => devAsk ||= api('/api/devices').then(d => { devs = Array.isArray(d.devices) ? d.devices : false; if (tab === 'general') draw(); }).catch(() => { devs = false; if (tab === 'general') draw(); }).finally(() => { devAsk = null; });
   function deviceRows() {
-    if (devs === false) return [];
+    if (devs === false) return [row('其他设备', el('span', 'setval', '没连上'))];
     if (!devs) { void loadDevs(); return [row('其他设备', loading(true))]; }
     const btn = (text, run) => { const b = el('button', '', text); b.type = 'button'; b.onclick = run; const t = el('div', 'atools'); t.append(b); return t; };
-    const rows = [row('其他设备', el('span', 'setval', devs.length ? `${devs.length} 台` : '没有'), btn('配对', async () => { pairLinks = (await api('/api/devices/pair', {}).catch(() => ({}))).links || []; lanState = null; draw(); }))];
+    const rows = [row('其他设备', el('span', 'setval', devs.length ? `${devs.length} 台` : '没有'), btn('配对', async () => { const r = await api('/api/devices/pair', {}).catch(() => null); devFailed = r?.links ? '' : '没连上'; pairLinks = r?.links || []; lanState = null; draw(); }))];
     if (pairLinks.length) rows.push(row('配对地址', el('span', 'setval setlinks', pairLinks.join('\n'))));
-    for (const d of devs) rows.push(row(d.name, el('span', 'setval', `${when(d.at)} 配对`), btn('移除', async () => { await api('/api/devices/remove', { id: d.id }).catch(() => {}); devs = null; draw(); })));
+    for (const d of devs) rows.push(row(d.name, el('span', 'setval', `${when(d.at)} 配对`), btn('移除', async () => { const r = await api('/api/devices/remove', { id: d.id }).catch(() => null); devFailed = !r || r.error ? '没移除掉' : ''; devs = null; draw(); })));
+    if (devFailed) rows.push(failNote(devFailed));
     return rows;
   }
   // 备份：自媒体数据库和对话资料随 CatBox 每小时快照走，这里不另备；视频原片归档时传 Google Photos，要连上谷歌
@@ -180,7 +191,7 @@ function cupcatPanel() {
     const tools = (...b) => { const t = el('div', 'atools'); t.append(...b); return t; };
     return [
       row('Google Photos', el('span', 'setval', backupBusy === 'fail' ? '没连上' : !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接'), tools(connect)),
-      row('数据库和资料', el('span', 'setval', '随 CatBox 每小时快照')),
+      row('数据库和资料', el('span', 'setval', backup.standalone ? '只在本机，请自己备份' : '随 CatBox 每小时快照')),
     ];
   }
   // 从浏览器授权回来：再看一眼连上没有
@@ -255,7 +266,7 @@ function cupcatPanel() {
             const btn = el('button', '', biliOpenBusy ? '处理中…' : connected ? '断开' : '连接'); btn.type = 'button'; btn.disabled = biliOpenBusy;
             btn.onclick = async () => {
               biliOpenBusy = true; draw();
-              const d = await api('/api/bili-open', { op: connected ? 'stop' : 'start' }).catch(e => ({ ...biliOpen, state: 'error', error: e.message }));
+              const d = await api('/api/bili-open', { op: connected ? 'stop' : 'start' }).catch(e => ({ ...biliOpen, state: 'error', error: '没连上' }));
               biliOpenBusy = false; biliOpen = d; draw();
             };
             tools.append(btn);
@@ -274,57 +285,39 @@ function cupcatPanel() {
     location.reload();
   });
   // Agent：一个下拉列表选用哪个；选了哪个，下面就是它的模型、强度、命令（命令可以改，改完点「试一下」）；列表最后一项是加一个新的
-  let adding = '';
+  let adding = false;
   // 生图一块：一行下拉——产品、模型强度，下面是这一个的指令；产品里可以加新的（part 也能画对话那块，现在不画）
   function agent() {
+    if (!data.imageAgents) return [asked ? failNote('没连上') : loading()];   // 还没读到：先转圈，不画一个空的下拉框
     const go = el('button', 'agentsave', saving || '切换'); go.type = 'button';
     go.disabled = !!saving || !Object.keys(pending).length;
     go.onclick = commit;
     const foot = el('div', 'agentfoot'); foot.append(go);
     if (saveNote) foot.append(el('span', 'tryerr', saveNote));
-    // 对话用哪个不在这里选：每段对话在对话页自己选，新开的跟最近一次手动选的走
-    return [...part('image'), foot];
+    // 对话用哪个不在这里选：每段对话在对话页自己选
+    return [...part(), foot];
   }
-  function part(kind) {
-    const chat = kind === 'chat', title = chat ? '对话' : '生图';
-    const list = chat ? data.agents : (data.imageAgents || []).map(id => data.agents.find(x => x.id === id)).filter(Boolean);
-    const a = list.find(x => x.id === (chat ? data.current : data.image)), on = adding === kind;
-    const pick = el('select', 'setselect'); pick.setAttribute('aria-label', `${title}用的产品`);
+  function part() {
+    const list = (data.imageAgents || []).map(id => data.agents.find(x => x.id === id)).filter(Boolean);
+    const a = list.find(x => x.id === data.image);
+    const pick = el('select', 'setselect'); pick.setAttribute('aria-label', '生图用的产品');
     // 生图默认跟对话用同一家（对话那家不会生图就是 Codex）
-    if (!chat) { const o = el('option', '', `跟对话一样（${a?.name || ''}）`); o.value = 'same'; o.selected = !on && data.imageSame !== false; pick.append(o); }
-    for (const x of list) { const o = el('option', '', x.builtin ? x.name : `${x.name}（自己加的）`); o.value = x.id; o.selected = !on && x.id === a?.id && (chat || data.imageSame === false); pick.append(o); }
-    const addOpt = el('option', '', '加一个新的 Agent…'); addOpt.value = '__add'; addOpt.selected = on; pick.append(addOpt);
-    pick.onchange = () => { if (pick.value === '__add') { adding = kind; draw(); } else { adding = ''; save(chat ? { current: pick.value } : { image: pick.value }); } };
-    const spec = a && data.tunes?.[a.id], models = a && (chat ? spec?.models : data.imageModels?.[a.id]);
-    const now = (a && (chat ? data.tune : data.imageTune)?.[a.id]) || {}, put = patch => save({ [chat ? 'tune' : 'imageTune']: { [a.id]: { ...now, ...patch } } });
-    let model;
-    if (models || !spec || on) {
-      model = el('select', 'setselect');
-      // 现查来的清单是 { id, name }，写死的是名字；存着的不在清单里（清单变了、以前自己填的）也列上，不悄悄变成默认
-      const opts = (on ? [] : models || []).map(m => (typeof m === 'string' ? [m, chat ? m[0].toUpperCase() + m.slice(1) : m] : [m.id, m.name]));
-      if (now.model && !on && !opts.some(([v]) => v === now.model)) opts.push([now.model, now.model]);
-      for (const [v, text] of [['', '默认'], ...opts]) { const o = el('option', '', text); o.value = v; o.selected = (now.model || '') === v; model.append(o); }
-      model.disabled = on || !models;
-    } else { model = el('input', 'setinput'); model.value = now.model || ''; model.placeholder = '默认'; model.spellcheck = false; }
-    model.setAttribute('aria-label', `${title}的模型`);
-    // 现查来的模型写了它能选哪几档强度：强度只列这几档，一档都没有的（Antigravity 的 Orchestrator）强度选不了；换了模型、原来的强度它不支持就回默认
-    const levels = id => { const m = chat && (models || []).find(x => typeof x === 'object' && x.id === id); return m?.efforts || spec?.efforts || []; };
-    model.onchange = () => { const v = model.value.trim(); put(levels(v).includes(now.effort) ? { model: v } : { model: v, effort: '' }); };
-    const effort = el('select', 'setselect'); effort.setAttribute('aria-label', `${title}的强度`);
-    const can = on ? [] : levels(now.model || '');
-    for (const v of ['', ...can]) { const o = el('option', '', v || '默认'); o.value = v; o.selected = (now.effort || '') === v; effort.append(o); }
-    effort.disabled = on || !spec || !can.length;
-    effort.onchange = () => put({ effort: effort.value });
-    const three = el('div', 'agentrow'); three.append(el('h3', 'agenthead', title), pick, ...(chat || !models ? [model, effort] : [imageTuneBox(a, models, now, put)]));
-    // 上下文：只有对话、而且这个 Agent 能选的才有（Claude：默认跟它自己的设置走、20 万、100 万）
-    if (chat && spec?.contexts && !on) {
-      const ctx = el('select', 'setselect'); ctx.setAttribute('aria-label', `${title}的上下文`);
-      for (const [v, text] of [['', '默认'], ['200k', '20 万'], ['1m', '100 万']].filter(([v]) => !v || spec.contexts.includes(v))) { const o = el('option', '', text); o.value = v; o.selected = (now.context || '') === v; ctx.append(o); }
-      ctx.onchange = () => put({ context: ctx.value });
-      three.append(ctx);
+    const same = el('option', '', `跟对话一样（${a?.name || ''}）`); same.value = 'same'; same.selected = !adding && data.imageSame !== false; pick.append(same);
+    for (const x of list) { const o = el('option', '', x.builtin ? x.name : `${x.name}（自己加的）`); o.value = x.id; o.selected = !adding && x.id === a?.id && data.imageSame === false; pick.append(o); }
+    const addOpt = el('option', '', '加一个新的 Agent…'); addOpt.value = '__add'; addOpt.selected = adding; pick.append(addOpt);
+    pick.onchange = () => { adding = pick.value === '__add'; if (adding) draw(); else save({ image: pick.value }); };
+    const models = a && data.imageModels?.[a.id];
+    const now = (a && data.imageTune?.[a.id]) || {}, put = patch => save({ imageTune: { [a.id]: { ...now, ...patch } } });
+    let model, effort;
+    if (!models || adding) {
+      model = el('input', 'setinput'); model.value = now.model || ''; model.placeholder = '默认'; model.spellcheck = false; model.disabled = adding;
+      model.setAttribute('aria-label', '生图的模型');
+      model.onchange = () => put({ model: model.value.trim() });
+      effort = el('select', 'setselect'); effort.setAttribute('aria-label', '生图的强度'); effort.disabled = true;
+      const o = el('option', '', '默认'); o.value = ''; effort.append(o);
     }
-    // 类名带前缀：单写 chat 会撞上剪辑页对话栏的 .chat 样式
-    const box = el('section', `agentpart agent-${kind}`); box.append(three, on ? addForm(kind) : command(kind, a));
+    const three = el('div', 'agentrow'); three.append(el('h3', 'agenthead', '生图'), pick, ...(model ? [model, effort] : [imageTuneBox(a, models, now, put)]));
+    const box = el('section', 'agentpart agent-image'); box.append(three, adding ? addForm() : command(a));
     return [box];
   }
   // 生图的模型强度：一个下拉。最好的那个模型（清单第一个）分高、中，别的只有高；默认最好的那个、高
@@ -338,27 +331,26 @@ function cupcatPanel() {
     return box;
   }
   // 这一个的指令：改了就存；试一下；内置的能恢复默认，自己加的能删
-  function command(kind, a) {
+  function command(a) {
     const box = el('div', 'agentbox');
     if (!a) return box;
-    const chat = kind === 'chat', own = chat || !a.builtin ? a : { ...a, ...(data.imageCommands?.[a.id] || {}) };
-    const cmd = el('textarea', 'cmd'); cmd.value = own.command; cmd.rows = 2; cmd.spellcheck = false; cmd.setAttribute('aria-label', `${chat ? '对话' : '生图'}的指令`);
-    const key = chat ? 'overrides' : 'imageOverrides';
-    cmd.onchange = () => a.builtin ? save({ [key]: { [a.id]: cmd.value.trim() } }) : save({ custom: data.agents.filter(x => !x.builtin).map(x => x.id === a.id ? { ...x, command: cmd.value.trim() } : x) });
+    const own = !a.builtin ? a : { ...a, ...(data.imageCommands?.[a.id] || {}) };
+    const cmd = el('textarea', 'cmd'); cmd.value = own.command; cmd.rows = 2; cmd.spellcheck = false; cmd.setAttribute('aria-label', '生图的指令');
+    cmd.onchange = () => a.builtin ? save({ imageOverrides: { [a.id]: cmd.value.trim() } }) : save({ custom: data.agents.filter(x => !x.builtin).map(x => x.id === a.id ? { ...x, command: cmd.value.trim() } : x) });
     const acts = el('div', 'atools'), test = el('button', '', '试一下'); test.type = 'button';
-    test.onclick = () => tryDialog(kind, a, cmd.value.trim());
+    test.onclick = () => tryDialog(a, cmd.value.trim());
     acts.append(test);
-    if (a.builtin && own.command !== own.defaultCommand) { const back = el('button', '', '恢复默认'); back.type = 'button'; back.onclick = () => save({ [key]: { [a.id]: null } }); acts.append(back); }
+    if (a.builtin && own.command !== own.defaultCommand) { const back = el('button', '', '恢复默认'); back.type = 'button'; back.onclick = () => save({ imageOverrides: { [a.id]: null } }); acts.append(back); }
     if (!a.builtin) { const del = el('button', '', '删掉这个 Agent'); del.type = 'button'; del.onclick = () => save({ custom: data.agents.filter(x => !x.builtin && x.id !== a.id) }); acts.append(del); }
     box.append(cmd, acts);
     return box;
   }
   // 试一下：弹出对话框，上面写提示词，下面是返回的字或生成的图片
-  function tryDialog(kind, a, command) {
-    const chat = kind === 'chat', store = `cupcat-try-${kind}`;
+  function tryDialog(a, command) {
+    const store = 'cupcat-try-image';
     const dlg = el('dialog', 'trydlg'), head = el('div', 'tryhead'), close = el('button', 'tryclose', '×');
     close.type = 'button'; close.setAttribute('aria-label', '关闭'); close.onclick = () => dlg.close();
-    head.append(el('h3', '', `${chat ? '对话' : '生图'} · ${a.name}`), close);
+    head.append(el('h3', '', `生图 · ${a.name}`), close);
     const box = el('textarea', 'tryprompt'); box.rows = 4; box.setAttribute('aria-label', '提示词');
     try { box.value = localStorage.getItem(store) || ''; } catch { /* 没记下就空着 */ }
     const go = el('button', 'trygo', '发送'); go.type = 'button';
@@ -370,12 +362,12 @@ function cupcatPanel() {
       try { localStorage.setItem(store, prompt); } catch { /* 记不住就算了 */ }
       go.disabled = true; out.replaceChildren(); const t0 = Date.now();
       stat.textContent = '0 秒'; timer = setInterval(() => { stat.textContent = `${Math.round((Date.now() - t0) / 1000)} 秒`; }, 1000);
-      const r = await api('/api/agents/try', { kind, id: a.id, command, prompt }).catch(e => ({ error: e.message }));
+      const r = await api('/api/agents/try', { kind: 'image', id: a.id, command, prompt }).catch(e => ({ error: '没连上' }));
       clearInterval(timer); go.disabled = false;
       stat.textContent = `${Math.round((r.ms ?? Date.now() - t0) / 1000)} 秒`;
       if (r.error) out.append(el('p', 'tryerr', r.error));
       for (const img of r.images || []) { const i = el('img', 'tryimg'); i.src = img.src; i.alt = img.name; out.append(i); }
-      if (r.reply && (chat || !(r.images || []).length)) out.append(el('pre', 'tryreply', r.reply));
+      if (r.reply && !(r.images || []).length) out.append(el('pre', 'tryreply', r.reply));
     };
     go.onclick = send;
     box.onkeydown = e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } };
@@ -384,11 +376,11 @@ function cupcatPanel() {
     document.body.append(dlg); dlg.showModal(); box.focus();
   }
   // 加一个新的：名字、指令，加上以后这一块就用它
-  function addForm(kind) {
+  function addForm() {
     const add = el('form', 'agentbox addagent'), name = el('input'), cmd = el('textarea', 'cmd'), go = el('button', '', '加上并用它'), cancel = el('button', '', '算了');
     name.placeholder = '名字'; name.required = true; name.maxLength = 30; cmd.placeholder = 'my-agent --print {prompt}'; cmd.required = true; cmd.rows = 2; go.type = 'submit'; cancel.type = 'button';
     name.setAttribute('aria-label', '名字'); cmd.setAttribute('aria-label', '指令');
-    cancel.onclick = () => { adding = ''; draw(); };
+    cancel.onclick = () => { adding = false; draw(); };
     const acts = el('div', 'atools'); acts.append(go, cancel);
     add.append(name, cmd, acts);
     add.onsubmit = e => {
@@ -396,8 +388,8 @@ function cupcatPanel() {
       const base = name.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'agent';
       let id = base.slice(0, 24), n = 2;
       while (data.agents.some(x => x.id === id)) id = `${base.slice(0, 20)}-${n++}`;
-      adding = '';
-      save({ custom: [...data.agents.filter(x => !x.builtin), { id, name: name.value.trim(), command: cmd.value.trim() }], [kind === 'chat' ? 'current' : 'image']: id });
+      adding = false;
+      save({ custom: [...data.agents.filter(x => !x.builtin), { id, name: name.value.trim(), command: cmd.value.trim() }], image: id });
     };
     setTimeout(() => name.focus(), 0);
     return add;
@@ -613,14 +605,16 @@ function cupcatPanel() {
   // 数据库：自媒体数据库（一个 SQLite 文件）。左边是表和行数，点开列出字段；右边上面写 SQL（只读），下面是结果表格。
   // 一打开先是表的关系图（左边最上面那一项）
   const MAP = ':map';
-  let dbData = null, dbPick = MAP, dbRes = null, dbBusy = false;
+  let dbData = null, dbPick = MAP, dbRes = null, dbBusy = false, dbSeq = 0;
   let dbSql = (() => { try { return localStorage.getItem('cupcat-db-sql') || ''; } catch { return ''; } })();
   const quote = n => `"${n.replace(/"/g, '""')}"`;
   async function dbRun(sql) {
     dbSql = sql; try { localStorage.setItem('cupcat-db-sql', sql); } catch { /* 记不住就算了 */ }
     dbBusy = true; draw();
-    try { dbRes = await api('/api/db/query', { sql }); } catch (e) { dbRes = { error: e.message }; }
-    dbBusy = false; if (tab === 'db') draw();
+    const seq = ++dbSeq;
+    const got = await api('/api/db/query', { sql }).catch(() => ({ error: '没连上' }));
+    if (seq !== dbSeq) return;   // 后面又发了一次：慢的那次不盖它
+    dbRes = got; dbBusy = false; if (tab === 'db') draw();
   }
   // 默认按时间倒序：表里有哪几个时间字段就按它们（前面的为准，空的往后找）；没有时间字段按写入先后
   const TIME_COLS = ['occurred_at', 'published_at', 'first_observed_at', 'last_observed_at', 'updated_at', 'last_seen_at', 'first_seen_at', 'created_at'];
@@ -708,7 +702,7 @@ function cupcatPanel() {
     return wrap;
   }
   function dbPage() {
-    if (!dbData) { api('/api/db/tables').then(d => { dbData = d; if (tab === 'db') draw(); }).catch(e => { dbData = { error: e.message }; if (tab === 'db') draw(); }); return [loading()]; }
+    if (!dbData) { api('/api/db/tables').then(d => { dbData = d; if (tab === 'db') draw(); }).catch(e => { dbData = { error: '没连上' }; if (tab === 'db') draw(); }); return [loading()]; }
     const wrap = el('div', 'dbwrap'), nav = el('nav', 'dbnav');
     if (dbData.error) nav.append(el('p', 'dberr', dbData.error));
     const mapBtn = el('button', 'dbtable dbmapbtn', '表的关系图'); mapBtn.type = 'button'; mapBtn.setAttribute('aria-current', String(dbPick === MAP));
@@ -867,7 +861,7 @@ function cupcatPanel() {
 
   // 插件和模型：剪辑的（插件目录现扫，模型照清单），写上在不在本机、许可、能不能商用
   let plug = null;
-  const loadPlug = () => api('/api/edit/plugins').then(d => { plug = d; }, e => { plug = { plugins: [], models: [], broken: [], error: e.message }; }).finally(() => { if (tab === 'plugins') draw(); });
+  const loadPlug = () => api('/api/edit/plugins').then(d => { plug = d; }, e => { plug = { plugins: [], models: [], broken: [], error: '没连上' }; }).finally(() => { if (tab === 'plugins') draw(); });
   function pluginList() {
     if (!plug) { void loadPlug(); return [loading()]; }
     const out = [];

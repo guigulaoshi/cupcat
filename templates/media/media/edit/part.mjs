@@ -3,7 +3,6 @@
 import { createContexts } from '../platform/agent/context.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
 import { findMainRoot, secret } from '../common/paths.mjs';
-import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { createEditProjects } from './edit-projects.mjs';
 import { createEditFiles } from './edit-files.mjs';
@@ -19,12 +18,13 @@ import { createPhone } from './phone.mjs';
 import { createTermProxy } from '../platform/term-proxy.mjs';
 import { createPluginsList } from './plugins-list.mjs';
 import { agentsCandidates } from '../common/chat-agents.mjs';
+import { createPlatformChats } from '../common/platform-chat.mjs';
 
 export const registry = {
   name: 'edit',
   label: '剪辑',
-  api: ['/api/edit/', '/api/phone/links', '/api/phone/term', '/api/agents/save'],
-  pages: ['/edit', '/edit.js', '/edit.css', '/subapps.js', '/files', '/files.js', '/materials', '/materials.js', '/pane.css', '/m/edit', '/m-edit.js', '/m-edit.css', '/m-edit.webmanifest', '/edit/', '/vibecut/'],
+  api: ['/api/edit/', '/api/phone/links', '/api/phone/term'],
+  pages: ['/edit', '/edit.js', '/edit.css', '/subapps.js', '/files', '/files.js', '/materials', '/materials.js', '/md.js', '/pane.css', '/m/edit', '/m-edit.js', '/m-edit.css', '/m-edit.webmanifest', '/edit/', '/vibecut/'],
   settings: ['edit-sessions'],
   state: ['edit'],
   tables: [],
@@ -38,7 +38,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const contexts = createContexts({ store: db ? setting('agent-contexts', { db }) : memorySetting({}), root: mainRoot || findMainRoot(),
     own: async id => { const item = await edit.find(id).catch(() => null); return item?.project ? agentsCandidates(path.join('videos', item.rel || item.project)) : []; } });
   const edit = createEditProjects({ mainRoot, cacheDir: path.join(localDir, 'edit-thumbs'), termFile: secret('term.json'), ownFile: path.join(localDir, 'edit-sessions.json'), db, sendFile,
-    agentShell: (want, own) => agents.shell(want, own), published: () => bus.call('manage.published'), contexts });
+    agentShell: (want, own, dir) => agents.shell(want, own, dir), published: () => bus.call('manage.published'), contexts });
   // 手机剪辑（phone.mjs）：单独一把钥匙，从局域网入口进来；终端在同一个入口的 /term/ 下面转给本机的终端服务
   const phone = phoneKey && phoneCert ? createPhone({ key: phoneKey, tls: phoneCert, termInfo: () => edit.termInfo() }) : null;
   // 手机「成片 · 低清版」：电脑后台出的 720p 串流（edit-stream.mjs）
@@ -47,25 +47,12 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const files = createEditFiles({ dirFor: edit.dirFor, cacheDir: path.join(localDir, 'edit-thumbs', 'files'), sendFile });
   // 每条视频的「资料」页（资料清单、文档、图片）
   const materials = createEditMaterials({ dirFor: edit.dirFor, idForDir: edit.idForDir });
-  const catboxApi = (process.env.CATBOX_API || `http://127.0.0.1:${process.env.CATBOX_PORT || 4500}`).replace(/\/$/, '');
-  // 这个目录是哪段对话（平台没开、没有这段对话回 null）
-  const videoChat = async dir => {
-    const r = await fetch(`${catboxApi}/api/chat/list`, { signal: AbortSignal.timeout(3000) }).catch(() => null);
-    if (!r?.ok) return null;
-    const body = await r.json().catch(() => null);
-    const list = Array.isArray(body) ? body : (body?.chats || body?.list || []);
-    const want = await realpath(dir).catch(() => path.resolve(dir));
-    for (const c of list) {
-      if (!c?.id || typeof c.dir !== 'string') continue;
-      const cd = await realpath(c.dir).catch(() => path.resolve(c.dir));
-      if (cd === want) return c;
-    }
-    return null;
-  };
+  const platformChats = createPlatformChats();
+  const videoChat = dir => platformChats.chatOf(dir);
   const sendToVideoChat = async ({ dir, text }) => {
     const hit = await videoChat(dir);
     if (!hit) return false;
-    const s = await fetch(`${catboxApi}/api/chat/send`, {
+    const s = await fetch(`${platformChats.base}/api/chat/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Catbox': '1' },
       body: JSON.stringify({ from: 'media', to: hit.id, text, callback: false }),
@@ -107,7 +94,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
     // 手机剪辑和平板面板的地址（带钥匙，只在本机入口给；给 `/api/edit/phone` 这类取地址的接口用）
     if (req.method === 'GET' && url.pathname === '/api/phone/links' && !remote) { send(200, { links: phone && siteUp() ? phone.links() : [], pin: phone?.pin || '' }); return true; }
     if (await pluginsList.handle({ req, url, send })) return true;
-    if (await handoff.handle({ req, url, send, body, remote, fromSite })) return true;
+    if (await handoff.handle({ req, url, send, body })) return true;
     if (await contexts.handle({ req, url, send, body })) return true;
     if (await chat.handle({ req, url, send, body })) return true;
     if (await edit.handle({ req, res, url, send, body })) return true;

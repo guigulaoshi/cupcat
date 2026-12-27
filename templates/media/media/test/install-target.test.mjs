@@ -72,3 +72,26 @@ test('在外面这一套的对话里替另一套装：给了 --port 或命令前
     assert.notEqual(r.code, 0); assert.match(r.out, /连不上/);
   } finally { outer.close(); other.close(); await rm(top, { recursive: true, force: true }); }
 });
+
+test('桌面免安装版（dmg / zip）：程序在应用里面，外面的目录只有 chats/、templates/、skills/，照样能装；什么都没有的目录不装', async () => {
+  const top = await mkdtemp(path.join(tmpdir(), 'cupcat-install-packaged-'));
+  const kit = path.join(top, 'CupCat'), root = path.join(top, 'packaged'), empty = path.join(top, 'empty');
+  await mkdir(path.join(kit, 'templates/media/media/config'), { recursive: true });
+  await mkdir(path.join(kit, 'scripts'), { recursive: true });
+  await copyFile(script, path.join(kit, 'install.mjs'));
+  await copyFile(path.join(path.dirname(script), 'scripts', 'portable.mjs'), path.join(kit, 'scripts', 'portable.mjs'));
+  await writeFile(path.join(kit, 'templates/media/media/config/profile.example.json'), '{}');
+  for (const d of ['chats', 'templates', 'skills']) await mkdir(path.join(root, d), { recursive: true });
+  await mkdir(empty);
+  const env = { KIT: kit, HOME: top, vars: { USERPROFILE: top } };
+  try {
+    let r = await run([root], env);
+    assert.equal(r.code, 0, r.out);
+    assert.ok(existsSync(path.join(root, 'templates', 'media', 'media', 'config', 'profile.json')), `模板链好了：${r.out}`);
+    assert.ok(existsSync(path.join(root, 'chats', 'media', '.catbox', 'chat.json')));
+
+    r = await run([empty], env);
+    assert.notEqual(r.code, 0); assert.match(r.out, /先装 CatBox/);
+    assert.equal(existsSync(path.join(empty, 'chats')), false);
+  } finally { await rm(top, { recursive: true, force: true }); }
+});

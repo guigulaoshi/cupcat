@@ -8,7 +8,8 @@
   const seen = new WeakSet(), text = self.cupcatText;
   let seq = 0;
   // 主播没在播时，这一页写着“No LIVE”，左边一列是平台推荐的别人的直播（带人数）——这时不算直播间，人数也不读（不然没开播也会报出别人的几百人）。
-  const over = () => /No LIVE|LIVE has ended|直播已结束/i.test(document.body?.innerText || '');   // innerText：只看页面上显示出来的字（textContent 会把页面里 script 的内容也算进去）
+  // 观众在聊天栏里打出这几个词不算
+  const over = () => /No LIVE|LIVE has ended|直播已结束/i.test((document.body?.innerText || '').replace(document.querySelector('[data-e2e="live-chat-container"]')?.innerText || '\0', ''));   // innerText：只看页面上显示出来的字（textContent 会把页面里 script 的内容也算进去）
   self.cupcatReader({
     platform: 'tiktok', chat: '[data-e2e="live-chat-container"]',
     isRoom: () => !!document.querySelector('[data-e2e="live-chat-container"]') && !over(),

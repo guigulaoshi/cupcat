@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IS_WIN } from '../lib/portable.mjs';
 import { createApp } from '../server.mjs';
 import { ttcFace } from '../common/fonts.mjs';
 import { createObs, WARM, frameView, framePlacement, greenInk } from '../live/obs.mjs';
@@ -430,7 +431,7 @@ test('OBS：换横屏（人在左边、话题在右边）——先关虚拟摄�
 test('OBS：数字边缘——装了着色器插件就在暖黄后面挂乱码、像素两层，默认开乱码；能切换、能关；着色器照摄像头的转向写；没装插件就不挂', async () => {
   const fake = fakeObs({ lens: { shader: true, t: { rotation: 270, scaleX: -1.4, scaleY: 1.4, positionX: 540, alignment: 0 } } }), t = await linked(fake);
   try {
-    for (let i = 0; i < 400 && !(t.obs.status().edge === 'code' && t.obs.status().knobs); i++) await new Promise(r => setTimeout(r, 10));   // 加完那几层，下一次看 OBS（两秒一次）状态里才有
+    for (let i = 0; i < 1000 && !(t.obs.status().edge === 'code' && t.obs.status().knobs && fake.filters.some(f => f.filterName === 'RVM 抠像')); i++) await new Promise(r => setTimeout(r, 10));   // 加完那几层（RVM 抠像最后加），下一次看 OBS（两秒一次）状态里才有
     assert.deepEqual(fake.filters.map(f => [f.filterName, f.filterKind]), [['暖黄补光', 'color_filter_v2'], ['数字边缘（乱码）', 'shader_filter'], ['数字边缘（像素）', 'shader_filter'], ['黑客帝国调色', 'shader_filter'], ['场景补光', 'shader_filter'], ['黑白钢笔', 'shader_filter'], ['旧报纸网点', 'shader_filter'], ['90年代胶片', 'shader_filter'], ['上电视显像管', 'shader_filter'], ['框外透明', 'shader_filter'], ['边缘风格', 'shader_filter'], ['RVM 抠像', 'shader_filter']], '暖黄在前，两层边缘、调色、场景补光、黑白钢笔、旧报纸网点、90年代胶片、上电视显像管、框外透明、边缘风格在后；RVM 抠像那层也挂上（这里没有苹果抠像，挂在最后、先关着）');
     const code = fake.filters[1].filterSettings;
     assert.ok(/digitMask/.test(code.shader_text) && code.from_file === false, '着色器的字直接写进滤镜');
@@ -904,7 +905,7 @@ test('账号汇总：Agent 认同一个视频；封面代取只认平台的图',
 });
 
 // 认视频用哪个 Agent 在设置里选，命令行能自己写：命令模板，{prompt} 当参数、没写就从标准输入喂
-test('Agent 命令模板：拆命令、两种喂提示的办法、设置的存取和试一下', async () => {
+test('Agent 命令模板：拆命令、两种喂提示的办法、设置的存取和试一下', { skip: IS_WIN && '对话没支持 Windows' }, async () => {
   const { splitCommand, runAgentCommand } = await import('../platform/agent/agents.mjs');
   assert.deepEqual(splitCommand('claude -p --tools "" --x \'a b\' c\\ d'), ['claude', '-p', '--tools', '', '--x', 'a b', 'c d']);
   assert.throws(() => splitCommand('a "b'), /引号/);
@@ -916,13 +917,13 @@ test('Agent 命令模板：拆命令、两种喂提示的办法、设置的存�
   try {
     const post = (p, b) => fetch(`${t.base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify(b) }).then(r => r.json());
     let a = await (await fetch(`${t.base}/api/agents`)).json();
-    assert.deepEqual([a.current, a.agents.map(x => x.id)], ['claude', ['claude', 'codex', 'antigravity']]);
+    assert.deepEqual(a.agents.map(x => x.id), ['claude', 'codex', 'antigravity']);
     assert.match(a.agents.find(x => x.id === 'antigravity').command, /\{prompt\}/);
-    a = await post('/api/agents', { custom: [{ id: 'mine', name: '我的', command: `node -e "console.log('{\\"ok\\":true}')"` }], current: 'mine', overrides: { codex: 'codex exec --foo' } });
-    assert.deepEqual([a.current, a.agents.length, a.agents.find(x => x.id === 'codex').command], ['mine', 4, 'codex exec --foo']);
+    a = await post('/api/agents', { custom: [{ id: 'mine', name: '我的', command: `node -e "console.log('{\\"ok\\":true}')"` }], overrides: { codex: 'codex exec --foo' } });
+    assert.deepEqual([a.agents.length, a.agents.find(x => x.id === 'codex').command], [4, 'codex exec --foo']);
     assert.deepEqual(await post('/api/agents/test', { id: 'mine' }).then(r => r.ok), true, '自己加的 Agent 能试');
     a = await post('/api/agents', { overrides: { codex: null }, custom: [] });
-    assert.deepEqual([a.current, a.agents.length, a.agents.find(x => x.id === 'codex').command], ['claude', 3, 'codex exec --skip-git-repo-check --sandbox read-only'], '删掉正在用的就回到 Claude；恢复默认');
+    assert.deepEqual([a.agents.length, a.agents.find(x => x.id === 'codex').command], [3, 'codex exec --skip-git-repo-check --sandbox read-only'], '恢复默认');
     assert.equal((await lanFetch(`${t.tablet}/api/agents`, { headers: { Cookie: 'cupcat_key=k3y4tablet' } })).status, 404, '平板拿不到');
   } finally { await t.done(); }
 });

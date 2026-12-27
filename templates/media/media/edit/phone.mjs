@@ -11,8 +11,11 @@ import { randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto';
 import { readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
 import { networkInterfaces, hostname } from 'node:os';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { which } from '../lib/portable.mjs';
 import { remoteRules } from '../common/remote.mjs';
 import { createTermProxy } from '../platform/term-proxy.mjs';
+import { svcPort } from '../lib/portable.mjs';
 
 export async function phoneKey(dir) {
   const file = path.join(dir, 'phone-key');
@@ -28,7 +31,8 @@ export async function phoneTls(dir) {
   try { return { key: await readFile(key), cert: await readFile(cert) }; } catch { /* 第一次用 */ }
   await mkdir(dir, { recursive: true });
   const host = hostname().replace(/\.local$/, '');
-  await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '3650', '-subj', '/CN=media-phone', '-addext', `subjectAltName=DNS:${host}.local,DNS:localhost`]);
+  const openssl = existsSync('/usr/bin/openssl') ? '/usr/bin/openssl' : which('openssl') || 'openssl';
+  await promisify(execFile)(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '3650', '-subj', '/CN=media-phone', '-addext', `subjectAltName=DNS:${host}.local,DNS:localhost`]);
   await chmod(key, 0o600);
   return { key: await readFile(key), cert: await readFile(cert) };
 }
@@ -36,7 +40,7 @@ export async function phoneTls(dir) {
 // 手机能用的地址在公共部分的清单里（common/remote.mjs 的 phone）
 const allowed = remoteRules();
 
-export function createPhone({ key, tls, termInfo, sitePort = Number(process.env.CUPCAT_SITE_PORT || 4322) }) {
+export function createPhone({ key, tls, termInfo, sitePort = Number(process.env.CUPCAT_SITE_PORT || svcPort(4322)) }) {
   const same = v => !!key && typeof v === 'string' && v.length === key.length && timingSafeEqual(Buffer.from(v), Buffer.from(key));
   const cookieOk = req => same(/(?:^|;\s*)(?:cupcat|hive)_edit=([0-9a-f]+)/.exec(req.headers.cookie || '')?.[1]);
   // 平板入口那边先问这里：是手机剪辑的进门地址、或者带着手机钥匙来的、要的是手机能用的地址，就放行

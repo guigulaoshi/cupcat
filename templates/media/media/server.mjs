@@ -1,7 +1,7 @@
 // 自媒体的本机服务：直播间页面把弹幕、礼物和声音送进来，这里汇成信息流、转写主播说的话，再推给直播台和直播画面。
 // 主入口只监听 127.0.0.1；另有一个给平板用的局域网入口，要带钥匙，只能看。
 // 不自动生成话题，后台不开任何 Agent 会话；话题由主播自己写或从信息流里挑。
-// 没有任何东西离开这台机器和这个局域网；例外是主播在 DJ 台上贴的链接（服务去取那张图，见 dj.mjs），和账号汇总里“认同一个视频”时把各平台视频的标题、简介、日期、时长交给设置里选的 Agent 命令行（见 agents.mjs）。
+// 没有任何东西离开这台机器和这个局域网；例外是主播在 DJ 台上贴的链接（服务去取那张图，见 dj.mjs），和账号汇总里“认同一个视频”时把各平台视频的标题、简介、日期、时长交给自媒体这段对话的 Agent 命令行（见 agents.mjs）。
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { randomInt, timingSafeEqual } from 'node:crypto';
@@ -9,6 +9,7 @@ import { networkInterfaces, hostname } from 'node:os';
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';
+import { svcPort, tagResponse } from './lib/portable.mjs';
 import path from 'node:path';
 import { whisperModel } from './live/local.mjs';
 import { createObs } from './live/obs.mjs';
@@ -22,11 +23,12 @@ import { phoneKey as makePhoneKey, phoneTls } from './edit/phone.mjs';
 import { createManagePart, registry as manageRegistry } from './manage/part.mjs';
 import { createYoutubeApi } from './common/youtube-api.mjs';
 import { createAgents } from './platform/agent/agents.mjs';
+import { createPlatformChats } from './common/platform-chat.mjs';
 import { createPlatforms } from './common/platforms.mjs';
 import { storeDb } from './common/db.mjs';
 import { setting } from './common/settings.mjs';
 import { importProfile, loadProfile, normalizeProfile } from './common/profile.mjs';
-import { runtime, secret, secretsFor } from './common/paths.mjs';
+import { findMainRoot, runtime, secret, secretsFor } from './common/paths.mjs';
 import { createBus } from './platform/bus.mjs';
 import { createPrefs } from './common/prefs.mjs';
 import { createServices } from './platform/services.mjs';
@@ -35,7 +37,7 @@ import { createDevices } from './platform/devices.mjs';
 import { createPlatform } from './platform/server.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const pages = { '/m/edit': 'web/m-edit.html', '/m-edit.js': 'web/m-edit.js', '/m-edit.css': 'web/m-edit.css', '/m-edit.webmanifest': 'web/m-edit.manifest.json', '/icon.svg': 'web/icon.svg', '/loading.css': 'web/loading.css', '/loading.svg': 'web/loading.svg', '/places.js': 'web/places.js', '/': 'web/panel.html', '/panel': 'web/panel.html', '/panel.js': 'web/panel.js', '/panel.css': 'web/panel.css', '/gift.js': 'web/gift.js', '/gift.css': 'web/gift.css', '/wall': 'web/wall.html', '/wall.js': 'web/wall.js', '/wall.css': 'web/wall.css', '/stage-extras.js': 'web/stage-extras.js', '/live': 'web/live.html', '/live.js': 'web/live.js', '/live.css': 'web/live.css', '/studio': 'web/studio.html', '/accounts': 'web/accounts.html', '/settings': 'web/settings-page.html', '/settings-page.js': 'web/settings-page.js', '/settings-page.css': 'web/settings-page.css', '/lives': 'web/lives.html', '/calendar.js': 'web/calendar.js', '/calendar.css': 'web/calendar.css', '/lives.js': 'web/lives.js', '/lives.css': 'web/lives.css', '/edit': 'web/edit.html', '/subapps.js': 'web/subapps.js', '/files': 'web/files.html', '/materials': 'web/materials.html', '/materials.js': 'web/materials.js', '/files.js': 'web/files.js', '/pane.css': 'web/pane.css', '/edit.js': 'web/edit.js', '/edit.css': 'web/edit.css', '/topbar.js': 'web/topbar.js', '/settings.js': 'web/settings.js', '/lang.js': 'web/lang.js', '/lang-en.js': 'web/lang-en.js', '/settings.css': 'web/settings.css', '/accounts.js': 'web/accounts.js', '/accounts.css': 'web/accounts.css', '/studio.js': 'web/studio.js', '/studio.css': 'web/studio.css', '/mic': 'web/mic.html', '/mic.js': 'web/mic.js', '/ink.js': 'web/ink.js', '/crowd.js': 'web/crowd.js', '/segmenter.js': 'extension/segmenter.js' };
+const pages = { '/m/edit': 'web/m-edit.html', '/m-edit.js': 'web/m-edit.js', '/m-edit.css': 'web/m-edit.css', '/m-edit.webmanifest': 'web/m-edit.manifest.json', '/icon.svg': 'web/icon.svg', '/loading.css': 'web/loading.css', '/loading.svg': 'web/loading.svg', '/places.js': 'web/places.js', '/': 'web/panel.html', '/panel': 'web/panel.html', '/panel.js': 'web/panel.js', '/panel.css': 'web/panel.css', '/gift.js': 'web/gift.js', '/gift.css': 'web/gift.css', '/wall': 'web/wall.html', '/wall.js': 'web/wall.js', '/wall.css': 'web/wall.css', '/stage-extras.js': 'web/stage-extras.js', '/live': 'web/live.html', '/live.js': 'web/live.js', '/live.css': 'web/live.css', '/studio': 'web/studio.html', '/accounts': 'web/accounts.html', '/settings': 'web/settings-page.html', '/settings-page.js': 'web/settings-page.js', '/settings-page.css': 'web/settings-page.css', '/lives': 'web/lives.html', '/calendar.js': 'web/calendar.js', '/calendar.css': 'web/calendar.css', '/lives.js': 'web/lives.js', '/lives.css': 'web/lives.css', '/edit': 'web/edit.html', '/subapps.js': 'web/subapps.js', '/files': 'web/files.html', '/materials': 'web/materials.html', '/materials.js': 'web/materials.js', '/md.js': 'web/md.js', '/persona': 'web/persona.html', '/persona.js': 'web/persona.js', '/files.js': 'web/files.js', '/pane.css': 'web/pane.css', '/edit.js': 'web/edit.js', '/edit.css': 'web/edit.css', '/topbar.js': 'web/topbar.js', '/settings.js': 'web/settings.js', '/lang.js': 'web/lang.js', '/lang-en.js': 'web/lang-en.js', '/settings.css': 'web/settings.css', '/accounts.js': 'web/accounts.js', '/accounts.css': 'web/accounts.css', '/studio.js': 'web/studio.js', '/studio.css': 'web/studio.css', '/mic': 'web/mic.html', '/mic.js': 'web/mic.js', '/ink.js': 'web/ink.js', '/crowd.js': 'web/crowd.js', '/segmenter.js': 'extension/segmenter.js' };
 
 // 公共部分的登记表：Agent、平台、YouTube 接口、顶栏和设置页共用的几样；主播资料、应用设置是公共的
 export const registry = {
@@ -54,6 +56,9 @@ export const registries = [liveRegistry, editRegistry, registry, manageRegistry]
 // 版面数据在 layouts.mjs；测试从这里拿
 export { EDGE_STYLES, TV_ASPECT, TV_SCREEN, TV_LAYOUT, tvRects, THEME_LAYOUT } from './live/layouts.mjs';
 
+// 录音室端口超出范围时剪辑页照常开，录音标签自己会说明
+const recorderPort = () => { try { return svcPort(64979); } catch { return 0; } };
+
 export async function createApp({ matcher = null, accountsDb = storeDb(), dataFile = process.env.CUPCAT_DATA_FILE || path.join(runtime, 'studio-session.json'), transcriber, statusImpl, tabletKey, phoneKey = '', phoneCert = null, editRoot, puppetDir = path.join(root, 'assets', 'puppet'), logoDir = path.join(root, 'assets', 'logos'), roomPhoto = path.join(root, 'assets', 'backdrops', 'blank-board.png'), sceneDir = path.join(root, 'assets', 'scenes'), matte, obs, showObs, outputs, dj, restartObs, profile, profileStore, background = process.env.CUPCAT_BACKGROUND !== 'off' } = {}) {
   // background：要不要一建好就在后台数文件占用、认 Claude 会话在做哪个视频。这两样读的是这台电脑上真的目录，测试里关掉（test/isolate.mjs）。
   // 主播资料（profile.mjs、config/profile.json，启动时读好传进来）：默认名牌、标题、报名、数字雨的汉字、直播间地址；不传就是通用的默认值（测试用）
@@ -61,7 +66,9 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   // 运行目录里的本机文件（会话、设置、缓存）都放在会话文件旁边
   const localDir = path.dirname(dataFile);
   // Agent（agents.mjs）：认同一个视频、给评论打分都交给它；matcher 是测试用的假 Agent
-  const agents = createAgents({ store: setting('agents', { db: accountsDb }), workDir: runtime }), agentAsk = matcher || agents.ask;
+  // 用相关对话的 Agent：dir 这段的，没有就用自媒体那段的；没开平台时用装了的那家
+  const chats = createPlatformChats();
+  const agents = createAgents({ store: setting('agents', { db: accountsDb }), workDir: runtime, related: dir => chats.agentFor(dir, editRoot || findMainRoot()) }), agentAsk = matcher || agents.ask;
   // 部分之间说话经过这里（platform/bus.mjs）：直播、剪辑、管理互相不直接调
   const bus = createBus();
   // 设置里的「平台」：开着哪几个存在主播资料里（platforms.mjs）；测试传自己的 profileStore，不碰真的资料
@@ -73,7 +80,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   // YouTube、Drive 走官方接口：凭据和钥匙放仓库主目录的 .local（在工作树里跑也一样，工作树清掉了不用重新授权）
   // 测试里换了 dataFile 的，凭据和钥匙也放那个临时目录（不碰真的钥匙、不去问谷歌）
   const youtubeDir = process.env.CUPCAT_YOUTUBE_DIR || (path.resolve(dataFile) === path.resolve(runtime, 'studio-session.json') ? secretsFor('youtube-client.json', 'youtube-token.json', 'drive-token.json') : localDir);
-  const port = Number(process.env.CUPCAT_PORT || 4319);
+  const port = Number(process.env.CUPCAT_PORT || svcPort(4319));
   // 发布记录（accounts.mjs）：各平台视频和粉丝的数、哪几条是同一个视频、日历
   const youtube = createYoutubeApi({ dir: youtubeDir, redirect: `http://127.0.0.1:${port}/api/youtube/callback` });
   apis.youtube = youtube;
@@ -97,7 +104,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
     saved: async () => !!(await lanStore.read({}))?.on,
     async open() {
       if (!site || site.listening) return !!site;
-      await new Promise((resolve, reject) => { const fail = e => reject(e); site.once('error', fail); site.listen(phone?.sitePort ?? 4322, '0.0.0.0', () => { site.off('error', fail); resolve(); }); });
+      await new Promise((resolve, reject) => { const fail = e => reject(e); site.once('error', fail); site.listen(phone?.sitePort ?? svcPort(4322), '0.0.0.0', () => { site.off('error', fail); resolve(); }); });
       return true;
     },
     async shut() { if (!site?.listening) return; site.closeAllConnections?.(); await new Promise(resolve => site.close(() => resolve())); },
@@ -115,7 +122,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   const live = await createLivePart({ accountsDb, me, dataFile, localDir, agentAsk, transcriber, statusImpl, obs, showObs, restartObs, outputs, dj, matte, puppetDir, logoDir, roomPhoto, sceneDir, mainRoot: editPart.mainRoot, skill: root, bus, tabletLinks });
   // 服务状态（设置里的「服务」）：这个服务自己，和旁边单独跑的终端服务、OBS
   const services = createServices({ dir: root, port: () => server.address()?.port || null, checks: [
-    { name: '终端服务', port: Number(process.env.CUPCAT_TERM_PORT || 4359) },
+    { name: '终端服务', port: Number(process.env.CUPCAT_TERM_PORT || svcPort(4359)) },
     { name: 'OBS', up: () => live.obs?.status?.()?.connected, optional: true },
   ] });
   if (background) { managePart.start(); editPart.start(); }
@@ -179,11 +186,24 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
     return false;
   };
   // 两个入口（platform/server.mjs）：本机 4319（http，只听 127.0.0.1，不要钥匙）；外面 4322（https，自签名证书见 phone.mjs，默认关着，见上面 lan）：配过对的设备，平板、手机剪辑、手机上的终端都从这里进
+  // 顶栏脚本要认得嵌它的是哪一套猫窝：端口照起服务时继承的 CATBOX_PORT、CATBOX_SITE_PORT 写在脚本前面
+  const topbar = async ({ res, url }) => {
+    if (url.pathname !== '/topbar.js' && url.pathname !== '/edit.js') return false;
+    // 剪辑页另要认录音室在哪个端口（模板服务整体平移过的一套不是默认的）
+    const head = url.pathname === '/topbar.js'
+      ? `window.__catboxPorts = ${JSON.stringify([Number(process.env.CATBOX_PORT) || 4500, Number(process.env.CATBOX_SITE_PORT) || 4502])};`
+      : `window.__recorderPort = ${recorderPort()};`;
+    const js = `${head}\n${await readFile(path.join(root, pages[url.pathname]), 'utf8')}`;
+    res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    res.end(js);
+    return true;
+  };
   const { server, site } = createPlatform({
-    registries, devices, term: editPart.term, gates: [phoneGate, tabletGate], apps, files: [mobileRedirect, tabletPage, ctx => live.files({ ...ctx, ...more })], pages, root,
+    registries, devices, term: editPart.term, gates: [phoneGate, tabletGate], apps, files: [mobileRedirect, tabletPage, topbar, ctx => live.files({ ...ctx, ...more })], pages, root,
     landing: ua => (/iPhone|Android.*Mobile/.test(ua) ? '/m/edit' : '/edit'), tls: phone ? phoneCert : null, sitePort: phone?.sitePort, lanOpen: () => lan.set(true),
     pageHeaders: p => { const url = { pathname: p }; return { 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${url.pathname === '/m/edit' ? ' blob:; media-src \'self\' blob:' : url.pathname === '/files' ? '; media-src \'self\'' : ''}; connect-src 'self'; frame-src ${url.pathname === '/edit' ? "'self' http://127.0.0.1:* http://localhost:*" : url.pathname === '/m/edit' ? "'self'" : "'self' https://www.youtube-nocookie.com"}; object-src 'none'; frame-ancestors 'self' chrome-extension: http://127.0.0.1:* http://localhost:*` }; },
   });
+  for (const s of [server, site]) s?.prependListener('request', (_req, res) => tagResponse(res));
   return { server, site, lan, tabletLinks, phone, obs: live.obs, outputs: live.outputs, state: live.state, snapshot: live.snapshot,
     close: async () => { await live.close(); managePart.close(); await editPart.close(); if (site?.listening) await new Promise(resolve => site.close(resolve)); await new Promise(resolve => server.close(resolve)); } };
 }
@@ -239,7 +259,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
       await app.obs?.glyphs?.({ path: out, ...grid });
     } catch (e) { console.error('乱码边缘的字表没画成，边缘先用点阵数字：', e.message); }
   })();
-  const port = Number(process.env.CUPCAT_PORT || 4319);
+  const port = Number(process.env.CUPCAT_PORT || svcPort(4319));
   app.server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `端口 ${port} 已被使用，请检查是否已有自媒体在运行，不要重启其他服务` : error.message); process.exit(1); });
   app.server.listen(port, '127.0.0.1', () => {
     console.log(`自媒体：http://127.0.0.1:${port}`);

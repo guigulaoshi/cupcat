@@ -178,3 +178,10 @@ test('资料页：刚新建尚无工程/素材的合法目录传 ?dir= 返回 20
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test('资料页：别的扩展名的数据库日志文件（.db-wal、.sqlite-wal）也不列', async () => {
+  const src = await (await import('node:fs/promises')).readFile(new URL('../edit/edit-materials.mjs', import.meta.url), 'utf8');
+  const secret = new RegExp(/const SECRET = \/(.*)\/i;/.exec(src)[1], 'i');
+  for (const n of ['a/app.db-wal', 'data.sqlite-wal', 'x.sqlite3-shm', 'x.db', 'y.sqlite-journal']) assert.match(n, secret, n);
+  assert.doesNotMatch('笔记.md', secret);
+});

@@ -27,7 +27,9 @@ async function counted(page, dir, { name, bg, hz, seconds }) {
   const audio = hz ? ['-f', 'lavfi', '-i', `sine=frequency=${hz}:sample_rate=48000:duration=${seconds}`] : [];
   const ff = spawn(process.env.VIBECUT_FFMPEG || 'ffmpeg', ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-', ...audio,
     '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '30', '-preset', 'veryfast', ...(hz ? ['-c:a', 'aac', '-shortest'] : []), '-movflags', '+faststart', part], { stdio: ['pipe', 'ignore', 'inherit'] });
-  const done = new Promise((ok, no) => ff.on('close', code => (code === 0 ? ok() : no(new Error('示例素材编不出来')))));
+  const done = new Promise((ok, no) => { ff.on('error', () => no(new Error('示例素材编不出来：没找到 ffmpeg'))); ff.on('close', code => (code === 0 ? ok() : no(new Error('示例素材编不出来')))); });
+  done.catch(() => {});
+  ff.stdin.on('error', () => {});
   await page.run(`window.c = Object.assign(document.createElement('canvas'), { width: ${W}, height: ${H} }); window.g = c.getContext('2d');`);
   const total = seconds * FPS;
   for (let i = 0; i < total; i += FPS) {

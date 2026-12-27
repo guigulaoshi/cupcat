@@ -19,14 +19,15 @@ async function local(p) {
 http.createServer(async (req, res) => {
   // 只收本机地址来的：别的网站把自己的域名解析到本机（DNS 重绑定）也读不到
   if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(req.headers.host || '')) { res.writeHead(403); return res.end(); }
-  const u = new URL(req.url, 'http://x'), mine = req.method === 'GET' ? await local(u.pathname) : '';
-  if (mine) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(mine)], 'Cache-Control': 'no-store' }); return res.end(await readFile(mine)); }
+  const mine = req.method === 'GET' ? await local(req.url.split('?')[0]).catch(() => '') : '';
+  if (mine) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(mine)], 'Cache-Control': 'no-store' }); return res.end(await readFile(mine).catch(() => '')); }
   if (!['GET', 'HEAD'].includes(req.method)) { req.resume(); res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: '试用版只看不改' })); }
   const up = http.request({ host: '127.0.0.1', port: 4319, path: req.url, method: req.method, headers: { ...req.headers, host: '127.0.0.1:4319' } }, r => {
     const h = { ...r.headers }; delete h['x-frame-options'];
     if (h['content-security-policy']) h['content-security-policy'] = String(h['content-security-policy']).replace(/frame-ancestors[^;]*;?/g, '');
     res.writeHead(r.statusCode, h); r.pipe(res);
   });
-  up.on('error', () => { res.writeHead(502); res.end(); });
+  up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+  res.on('close', () => up.destroy());   // 浏览器走了：长连接那头也收掉
   req.pipe(up);
 }).listen(port, '127.0.0.1', () => console.log(`试用版（前端）：http://127.0.0.1:${port}/`));

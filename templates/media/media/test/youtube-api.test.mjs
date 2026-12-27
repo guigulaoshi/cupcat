@@ -72,7 +72,10 @@ test('YouTube 接口：授权地址、换钥匙、读一遍', async () => {
 test('YouTube：CatBox 里读取平台连接并引导到平台设置', async t => {
   const before = process.env.CATBOX_CONNECTIONS;
   process.env.CATBOX_CONNECTIONS = '1';
-  t.after(() => { if (before == null) delete process.env.CATBOX_CONNECTIONS; else process.env.CATBOX_CONNECTIONS = before; });
+  // 默认平台地址要看没设 CATBOX_API 时的；请求走下面的假 fetch，不会碰到真的平台
+  const api = process.env.CATBOX_API, port = process.env.CATBOX_PORT;
+  delete process.env.CATBOX_API; delete process.env.CATBOX_PORT;
+  t.after(() => { if (before == null) delete process.env.CATBOX_CONNECTIONS; else process.env.CATBOX_CONNECTIONS = before; if (api != null) process.env.CATBOX_API = api; if (port != null) process.env.CATBOX_PORT = port; });
   const yt = createYoutubeApi({ dir: '/missing/local/google-keys', fetch: async (url, init = {}) => {
     assert.equal(init.headers?.['X-Catbox'], '1');
     return new Response(JSON.stringify({ list: [{ id: 'google', connected: true, client: true, scopes: ['youtube'] }] }));

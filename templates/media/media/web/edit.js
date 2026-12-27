@@ -35,6 +35,7 @@ midBar.append(midBtn);
 let tuneNow = null;
 $('editterm').append(midBar, midInfo);
 const fmtSize = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : n > 0 ? `${Math.max(1, Math.round(n / 1e3))} KB` : '0');
+let infoFor = '';
 async function fillInfo() {
   const id = pick;
   { const dd = el('dd'); dd.append(spinner(true)); midInfo.replaceChildren(el('dt', '', '本地目录'), dd); }
@@ -232,7 +233,8 @@ function blankView() {
   if (paneShell) { paneShell.postMessage({ op: 'none', rect: viewRect() }); return; }
   for (const [, x] of views) { x.el.toggleAttribute('data-off', true); pauseFrame(x.el); }
 }
-// 切走的框立刻睡下（停播、放掉连接），露出来的叫醒；应用里由应用做（app/review.mjs）。别的来源的（录像，本机 64979）调不到，发消息叫它
+const RECORDER = `http://127.0.0.1:${window.__recorderPort || 64979}`;
+// 切走的框立刻睡下（停播、放掉连接），露出来的叫醒；应用里由应用做（app/review.mjs）。别的来源的（录像，本机另一个端口）调不到，发消息叫它
 const pauseFrame = f => { try { const w = f.contentWindow; (w.cupcatSleep || w.cupcatPause || (() => w.document.querySelectorAll('video, audio').forEach(m => m.pause())))(); } catch { f.contentWindow?.postMessage({ type: 'vibecut-recorder-sleep' }, '*'); } };
 const wakeFrame = f => { try { f.contentWindow.cupcatWake?.(); } catch { f.contentWindow?.postMessage({ type: 'vibecut-recorder-wake' }, '*'); } };
 // 外壳切走或切回整个「剪辑」页时（{ catbox: 'shown', on }），把里面当前露着的子框一并睡下或叫醒，避免后台一直占着麦克风、摄像头或预览连接
@@ -248,7 +250,7 @@ window.addEventListener('message', e => {
 });
 // 浏览器里录像在别的来源的框里：它自己报在不在录（vibecut-recorder-state），记进 busyFrames，在录的不关、不挤、不重开
 window.addEventListener('message', e => {
-  if (paneShell || e.origin !== 'http://127.0.0.1:64979' || e.data?.type !== 'vibecut-recorder-state') return;
+  if (paneShell || e.origin !== RECORDER || e.data?.type !== 'vibecut-recorder-state') return;
   const hit = [...views].find(([, x]) => x.el.contentWindow === e.source);
   if (!hit) return;
   if (e.data.busy) busyFrames.add(hit[0]); else busyFrames.delete(hit[0]);
@@ -268,7 +270,7 @@ function showFrame(key, url, label, reopen) {
   if (f && !busyFrames.has(key) && (f.tone !== tone() || (reopen && f.el.hasAttribute('data-off')))) { f.el.remove(); views.delete(key); f = null; }
   if (!f) {
     const frame = el('iframe', 'view'); frame.setAttribute('aria-label', label); frame.src = `${src}&embed=1&parent=${encodeURIComponent(location.origin)}`;
-    frame.allow = "microphone 'src' http://127.0.0.1:64979; camera 'src' http://127.0.0.1:64979";
+    frame.allow = `microphone 'src' ${RECORDER}; camera 'src' ${RECORDER}`;
     const it = { el: frame, tone: tone(), loaded: false };
     // 加载完时已经切走了的（睡下时页面还没起来）再叫一次睡下；仍是当前框时清掉加载转圈
     frame.addEventListener('load', () => { it.loaded = true; if (!frame.hasAttribute('data-off')) paneLoading(false); if (frame.hasAttribute('data-off') || !shellShown) pauseFrame(frame); }, { once: true });
@@ -346,7 +348,7 @@ function fresh() {
     const name = input.value.trim(); if (!name) return;
     creating = true; input.disabled = true;
     try {
-      const r = await fetch('/api/edit/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ name }) }).then(x => x.json()).catch(() => ({}));
+      const r = await fetch('/api/edit/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ name, from: pick }) }).then(x => x.json()).catch(() => ({}));
       if (!r.id) { input.setAttribute('aria-invalid', 'true'); return; }
       naming = false; await refresh(); choose(r.id);
     } finally { creating = false; input.disabled = false; }
@@ -418,7 +420,10 @@ function draw() {
   replaceList([...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(publishing.length ? [section('发布中'), ...publishing.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : [])]);
   list.scrollTop = at;
   const name = items.find(x => x.id === pick)?.title || '';
-  if (midTitle.textContent !== name) { midTitle.setAttribute('translate', 'no'); midTitle.textContent = name; midTitle.title = name; if (!midInfo.hidden) void fillInfo(); }
+  const renamed = midTitle.textContent !== name, switched = infoFor !== pick;
+  if (renamed) { midTitle.setAttribute('translate', 'no'); midTitle.textContent = name; midTitle.title = name; }
+  infoFor = pick;
+  if ((renamed || switched) && !midInfo.hidden) void fillInfo();   // 两条同名时只看标题认不出换了
 }
 const get = async (offset, limit) => { try { const r = await fetch(`/api/edit/sessions?offset=${offset}&limit=${limit}`); return r.ok ? await r.json() : null; } catch { return null; } };
 // 滑到底再取下一页；这一页取完还没铺满就接着取

@@ -71,6 +71,8 @@ export function createAcpDriver({ cwd, resume = '', last = false, model, effort,
         loading = false;
         if (!ok) history = [];
       }
+      // 带上下文的那句话重放回来：上下文不算你说的
+      if (ok && notes) for (const x of history) if (x.k === 'me' && x.text.startsWith(`${notes}\n\n`)) x.text = x.text.slice(notes.length + 2);
       if (!ok) {
         const got = await rpc.call('session/new', { cwd, mcpServers: [] });
         if (got.sessionId !== sessionId) { sessionId = got.sessionId; emit({ t: 'id', id: sessionId }); }

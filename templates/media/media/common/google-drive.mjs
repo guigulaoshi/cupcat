@@ -10,6 +10,7 @@ import { open } from 'node:fs/promises';
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { catboxConnections, catboxGoogleToken, catboxSettingsUrl, googleScope, usesCatboxConnections } from './catbox-connections.mjs';
+import { svcPort } from '../lib/portable.mjs';
 
 export const PHOTOS_SCOPES = ['https://www.googleapis.com/auth/photoslibrary.appendonly', 'https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata'];
 const SCOPES = ['https://www.googleapis.com/auth/drive', ...PHOTOS_SCOPES];
@@ -25,7 +26,7 @@ export const md5File = file => new Promise((resolve, reject) => { const h = crea
 // Drive 回的 Range: bytes=0-N，下一块从 N+1 开始；没有就从头
 const got = range => { const m = /bytes=0-(\d+)/.exec(range || ''); return m ? Number(m[1]) + 1 : 0; };
 
-export function createDrive({ dir, redirect = 'http://127.0.0.1:4319/api/drive/callback', fetch: get = fetch } = {}) {
+export function createDrive({ dir, redirect = `http://127.0.0.1:${svcPort(4319)}/api/drive/callback`, fetch: get = fetch } = {}) {
   const platformMode = usesCatboxConnections();
   const clientFile = path.join(dir, 'youtube-client.json'), tokenFile = path.join(dir, 'drive-token.json');
   const pending = new Map();

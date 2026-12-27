@@ -78,7 +78,7 @@
     connect.onclick = async () => { backupBusy = 'connect'; draw(); try { await api('/api/backup/connect', {}); } catch { backupBusy = 'fail'; draw(); } };
     sec.append(
       row('Google Photos', backupBusy === 'fail' ? '没连上' : google ? linked ? '已连接' : gPhotos?.error || '没连接' : !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接', connect),
-      row('数据库和资料', '随 CatBox 每小时快照'),
+      row('数据库和资料', backup.standalone ? '只在本机，请自己备份' : '随 CatBox 每小时快照'),
     );
     return sec;
   }

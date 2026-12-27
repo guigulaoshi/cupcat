@@ -1,5 +1,6 @@
 // 起一个按行说 JSON 的子进程（Claude 的 stream-json、Codex 的 app-server、ACP 都是这样），再在上面搭 JSON-RPC。
 // 驱动只管协议里的意思，进程、拆行、请求编号、对方发来的请求都在这里。
+import { loginEnv, sessionVar } from './login-env.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -9,11 +10,11 @@ import path from 'node:path';
 export function agentEnv(base = process.env, extra = {}) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (/^(CLAUDE|ANTHROPIC)_/.test(k) || ['CLAUDECODE', 'AI_AGENT', 'BAGGAGE', 'CLAUDE_PID'].includes(k)) continue;
+    if (sessionVar(k) || ['CLAUDECODE', 'AI_AGENT', 'BAGGAGE', 'CLAUDE_PID'].includes(k)) continue;
     env[k] = v;
   }
   const parts = new Set([path.join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH || '').split(':').filter(Boolean), '/usr/bin', '/bin', '/usr/sbin', '/sbin']);
-  return { ...env, PATH: [...parts].join(':'), LANG: env.LANG || 'zh_CN.UTF-8', ...extra };
+  return { ...loginEnv({ ...env, PATH: [...parts].join(':') }), LANG: env.LANG || 'zh_CN.UTF-8', ...extra };
 }
 
 const MAX_LINE = 32 << 20;

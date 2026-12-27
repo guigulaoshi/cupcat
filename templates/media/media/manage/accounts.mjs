@@ -3,6 +3,7 @@
 //   每次读平台后台的结果存在数据库 platform_reads（读不到时拿上一次的粉丝数用）；cacheDir 里是 covers/（代取的封面）。
 // - 认同一个视频：交给 Agent（ask），对照表在数据库：一组是 works 里的一支作品，帖子 posts.work_id 指向它。
 // - 接口都在 handle() 里，处理了就回 true；只在本机入口给（server.mjs 里挂在本机入口后面）。
+import { svcPort } from '../lib/portable.mjs';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, unlink } from 'node:fs/promises';
@@ -311,7 +312,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       case 'GET /api/accounts/match': return reply(200, await matchStatus());
       case 'POST /api/accounts/match': return reply(200, await matchVideos(!!(await body()).force));
       case 'GET /api/accounts/stats': return reply(200, await readStats());
-      case 'GET /api/problems': return reply(200, { problems: await problems(`http://${req.headers.host || '127.0.0.1:4319'}`) });
+      case 'GET /api/problems': return reply(200, { problems: await problems(`http://${req.headers.host || `127.0.0.1:${svcPort(4319)}`}`) });
       case 'POST /api/problems/dismiss': {
         const b = await body(), id = String(b.id || ''), at = Number(b.at);
         if (!/^[\w-]+:[\w-]+$/.test(id) || !Number.isFinite(at)) return reply(400, { error: '哪一条、哪一回没说清' });

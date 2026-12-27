@@ -259,31 +259,91 @@ async function loadAssets() {
     return row;
   }));
 }
-// 从手机导入：一个文件一行，排队一个一个传，传好一个就加进素材表。每行都能取消；没传上的说明原因、留着能重试
+// 从手机导入：一个文件一行（小图、大小、进度、剩余时间），排队一个一个传（App 里一次全交给它排队，页面关了一个不丢），传好一个就加进素材表。每行都能取消；没传上的说明原因、留着能重试。
+// 列表上面一行写总进度：传到第几个、一共传了多少、还要多久
 const WHY = { stall: '一直没有进度，停下了', offline: '跟电脑断开了，没传上' };
-const queue = [];
+const queue = [], jobs = new Set();
+const sent = { n: 0, bytes: 0 };   // 这一批里传完、已经从列表上撤掉的：总进度还要算上它们
 let running = false;
-function addJob(file) {
-  const row = el('div', 'a-row'), text = el('div', 'a-text'), name = el('div', 'a-name', file.name), meta = el('div', 'a-meta', '等着上传'), bar = el('div', 'a-bar'), fill = el('i');
-  const retry = el('button', 'a-act', '重试'), cancel = el('button', 'a-act', '取消');
+const fmtSize = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+const fmtLeft = sec => (sec >= 90 ? `剩余约 ${Math.round(sec / 60)} 分钟` : `剩余约 ${Math.max(1, Math.round(sec))} 秒`);
+const upSum = el('div', 'a-upsum'), upSumText = el('span', '', ''), upSumBar = el('div', 'a-bar'), upSumFill = el('i');
+upSum.setAttribute('role', 'status'); upSumBar.append(upSumFill); upSum.append(upSumText, upSumBar); upSum.hidden = true;
+aUp.before(upSum);
+// 剩余时间按最近一段的速度估：开头几秒不准，先不写
+function leftOf(job) {
+  const t = (Date.now() - job.started) / 1000;
+  if (!job.started || t < 3 || !job.sentBytes || job.size <= 0) return '';
+  return fmtLeft((job.size - job.sentBytes) / (job.sentBytes / t));
+}
+function paintSum() {
+  const all = [...jobs], live = all.filter(j => !j.failed);
+  if (!live.length) { upSum.hidden = true; sent.n = sent.bytes = 0; return; }
+  const total = sent.bytes + live.reduce((n, j) => n + Math.max(0, j.size), 0), done = sent.bytes + live.reduce((n, j) => n + (j.saved ? Math.max(0, j.size) : j.sentBytes || 0), 0);
+  const k = total ? Math.round(done / total * 100) : 0;
+  const cur = live.find(j => j.sending && j.sentBytes > 0) || live.find(j => j.sending), speed = cur && cur.started ? (cur.sentBytes || 0) / Math.max(1, (Date.now() - cur.started) / 1000) : 0;
+  const at = sent.n + (cur ? live.indexOf(cur) + 1 : live.filter(j => j.saved).length);
+  const left = speed && (Date.now() - cur.started) > 3000 ? ` · ${fmtLeft((total - done) / speed)}` : '';
+  upSumText.textContent = `第 ${Math.max(1, at)}/${sent.n + live.length} 个 · 共 ${k}%${left}`;
+  upSumFill.style.width = `${k}%`;
+  upSum.hidden = false;
+}
+// 小图：图片直接显示；视频拿开头一帧
+function thumbOf(file, ico) {
+  if (!/^(image|video)\//.test(file.type)) return null;
+  const url = URL.createObjectURL(file);
+  if (file.type.startsWith('image/')) { const img = el('img'); img.alt = ''; img.decoding = 'async'; img.onerror = () => img.remove(); img.src = url; ico.append(img); }
+  else { const v = el('video'); v.muted = true; v.playsInline = true; v.preload = 'metadata'; v.onloadedmetadata = () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); } catch { /* 读不了就留字 */ } }; v.onerror = () => v.remove(); v.src = url; ico.append(v); }
+  return url;
+}
+// 在安卓 App 里交给 App 后台传（锁屏、切走照样传完），按这条视频分组；页面重开时认回（resumeUploads）
+const UP_TAG = `film:${id}`;
+// resume：页面重开时 App 里认回的任务（没有 File，只有名字、大小）
+function addJob(file, resume = null) {
+  const label = resume ? resume.name : window.sendFile.niceName(file), size = resume ? resume.size : file.size;
+  const row = el('div', 'a-row'), text = el('div', 'a-text'), name = el('div', 'a-name', label), meta = el('div', 'a-meta'), state = el('span', '', '等着上传'), detail = el('span', 'a-detail', size > 0 ? fmtSize(size) : ''), bar = el('div', 'a-bar'), fill = el('i');
+  const retry = el('button', 'a-act', '重试'), cancel = el('button', 'a-act', '取消'), ico = el('div', 'a-ico', '上传');
   retry.type = cancel.type = 'button'; retry.hidden = true;
-  meta.setAttribute('role', 'status');
-  name.setAttribute('translate', 'no'); bar.append(fill); text.append(name, meta, bar); row.append(el('div', 'a-ico', '上传'), text, retry, cancel); aUp.append(row);
-  const job = { file, row, meta, fill, retry, cancel, saved: '', sending: null };
-  retry.onclick = () => { retry.hidden = true; meta.textContent = '等着上传'; queue.push(job); void runQueue(); };
+  meta.setAttribute('role', 'status'); meta.append(state, detail);
+  name.setAttribute('translate', 'no'); bar.append(fill); text.append(name, meta, bar); row.append(ico, text, retry, cancel); aUp.append(row);
+  const native = !!resume || window.sendFile.native(file);
+  const job = { file, label, size, resume, native, row, state, detail, fill, retry, cancel, saved: '', sending: null, sentBytes: 0, started: 0, failed: false, thumb: file ? thumbOf(file, ico) : null };
+  const gone = () => { jobs.delete(job); if (job.thumb) URL.revokeObjectURL(job.thumb); row.remove(); paintSum(); };
+  job.gone = gone;
+  // 已经传到电脑上的（saved）只差加进素材表：重试不再传一遍
+  retry.onclick = () => { retry.hidden = true; job.failed = false; state.textContent = '等着上传'; detail.textContent = size > 0 ? fmtSize(size) : ''; start(job); paintSum(); };
   cancel.onclick = () => {
     const at = queue.indexOf(job);
     if (at >= 0) queue.splice(at, 1);
     job.sending?.cancel();
-    row.remove();
+    gone();
   };
-  queue.push(job);
+  jobs.add(job); start(job);
 }
-function failJob(job, why) { job.meta.textContent = why; job.fill.style.width = '0'; job.retry.hidden = false; job.cancel.hidden = false; }
+// App 传的直接开始（它自己一个一个来）；网页自己传的排队
+function start(job) {
+  if (job.native) void runJob(job);
+  else { queue.push(job); void runQueue(); }
+}
+function failJob(job, why) { job.failed = true; job.state.textContent = why; job.detail.textContent = ''; job.fill.style.width = '0'; job.retry.hidden = !job.file && !job.saved; job.cancel.hidden = false; paintSum(); }
 async function runJob(job) {
   if (!job.saved) {
-    job.meta.textContent = '正在上传 0%';
-    job.sending = window.sendFile({ id, file: job.file, name: job.file.name, base: BASE, onProgress: p => { const k = Math.round(p * 100); job.meta.textContent = `正在上传 ${k}%`; job.fill.style.width = `${k}%`; } });
+    job.state.textContent = job.native ? '等着上传' : '正在上传 0%'; job.sentBytes = 0; job.started = job.native ? 0 : Date.now();
+    const onProgress = p => {
+      // App 里排着队的还没轮到
+      if (job.native && !job.started) { if (!p) return; job.started = Date.now(); }
+      const k = Math.round(p * 100), left = leftOf(job);
+      job.sentBytes = p * Math.max(0, job.size);
+      job.state.textContent = `正在上传 ${k}%`;
+      job.detail.textContent = job.size > 0 ? `${fmtSize(job.sentBytes)} / ${fmtSize(job.size)}${left ? ` · ${left}` : ''}` : '';
+      job.fill.style.width = `${k}%`;
+      paintSum();
+    };
+    // 认回的任务只能接着看；没传成要重传得重新选文件
+    if (job.resume) { const r = job.resume; job.resume = null; job.sending = r.track(onProgress); }
+    else if (!job.file) { failJob(job, '没传上，请重新选这个文件'); job.retry.hidden = true; return; }
+    else job.sending = window.sendFile({ id, file: job.file, name: job.label, base: BASE, tag: UP_TAG, onProgress });
+    paintSum();
     const got = await job.sending.done;
     job.sending = null;
     if (got.why === 'cancel') return;
@@ -291,24 +351,45 @@ async function runJob(job) {
     job.saved = got.name;
   }
   // 已经在电脑上了，只差加进素材表：这一步很快，不给取消；还没有剪辑工程的（404）文件先放在素材文件夹里
-  job.cancel.hidden = true; job.fill.style.width = '100%'; job.meta.textContent = '正在加进素材';
-  const r = await fetch(withBase('/edit/cut/assets'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names: [job.saved] }), signal: AbortSignal.timeout(120000) }).catch(() => null);
+  job.cancel.hidden = true; job.fill.style.width = '100%'; job.state.textContent = '正在加进素材'; job.detail.textContent = ''; paintSum();
+  // 几个一起传完时一个一个加：同时改素材表会互相盖掉
+  const added = adding.then(() => fetch(withBase('/edit/cut/assets'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names: [job.saved] }), signal: AbortSignal.timeout(120000) }).catch(() => null));
+  adding = added;
+  const r = await added;
   if (!r || (!r.ok && r.status !== 404)) return failJob(job, '传好了，没加进素材');
-  job.row.remove();
+  sent.n++; sent.bytes += Math.max(0, job.size);
+  job.gone();
   await loadAssets();
 }
+let adding = Promise.resolve();
 async function runQueue() {
   if (running) return;
   running = true;
-  try { while (queue.length) await runJob(queue.shift()); } finally { running = false; }
+  try { while (queue.length) await runJob(queue.shift()); } finally { running = false; paintSum(); }
 }
+// 页面重开（App 在后台传着时页面被收掉过）：认回这条视频在 App 里的上传——传完的直接加进素材表，还在传的接着显示
+let resuming = false;
+async function resumeUploads() {
+  if (resuming || !id) return;
+  resuming = true;
+  try {
+    for (const p of await window.sendFile.pending(UP_TAG)) {
+      // 没传成的照样列出来写明原因（页面关着时失败的，不能悄悄没了）
+      if (p.state === 'cancelled') { await p.forget(); continue; }
+      addJob(null, p);
+    }
+    paintSum();
+  } finally { resuming = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void resumeUploads(); });
+void resumeUploads();
 importBtn.onclick = () => pickInput.click();
 pickInput.onchange = () => {
   const files = [...pickInput.files];
   pickInput.value = '';
   if (!id) return;
   for (const f of files) addJob(f);
-  void runQueue();
+  paintSum();
 };
 
 // —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器下载） ——
@@ -447,7 +528,13 @@ function makeCopyBtn(getText, label = '复制') {
       b._t = setTimeout(() => { delete b.dataset.done; b.textContent = label; }, 1500);
     };
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(val).then(done, () => {});
-    else done();
+    else {
+      // 局域网 http 打开的页面没有 clipboard 接口：用老办法复制，没复制上不说「已复制」
+      const box = document.createElement('textarea'); box.value = val; box.style.cssText = 'position:fixed;opacity:0';
+      (b.closest('dialog') || document.body).append(box); box.select();
+      const ok = document.execCommand('copy'); box.remove();
+      if (ok) done();
+    }
   };
   return b;
 }

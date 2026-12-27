@@ -122,7 +122,7 @@ export function createBiliOpen({
   let cfg = { accessKeyId: '', accessKeySecret: '', appId: 0, code: '' };
   let loadPromise = null;
   let state = 'idle';   // idle | connecting | connected | error
-  let error = '', gameId = '', roomId = '', anchor = '', connectedAt = 0;
+  let gameApp = 0, error = '', gameId = '', roomId = '', anchor = '', connectedAt = 0;
   let ws = null, wsTimer = null, appTimer = null, seq = 1, stopping = false;
   let run = 0;   // 每次开始、停止换一个号：等 B站回话时又停了、又重开了，回来的那一次作废
 
@@ -205,7 +205,8 @@ export function createBiliOpen({
 
   async function teardown() {
     clearTimers();
-    const oldWs = ws, oldGame = gameId, oldApp = cfg.appId;
+    // 结束场次用开场时的 App ID：连着的时候设置里可能改过
+    const oldWs = ws, oldGame = gameId, oldApp = gameApp;
     ws = null; gameId = ''; connectedAt = 0;
     if (oldWs) { try { oldWs.close(); } catch { /* 忽略 */ } }
     await endGame(oldGame, oldApp);
@@ -257,7 +258,7 @@ export function createBiliOpen({
       throw new Error(error);
     }
 
-    gameId = gid;
+    gameId = gid; gameApp = appId;
     roomId = String(anchorInfo.room_id || '');
     anchor = String(anchorInfo.uname || '');
 

@@ -53,7 +53,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 
 /* 对话：上面一行是现在用的 Agent（点了开设置）和「重开」，下面是电脑上那个终端会话 */
 .agentbar { flex: none; display: flex; gap: 8px; padding: 8px 12px 6px; }
-.chip { height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--wash); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip { height: 30px; line-height: 28px; padding: 0 12px; border: 1px solid var(--line); border-radius: 15px; background: var(--wash); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #agent { min-width: 0; flex: 0 1 auto; }
 #restart { flex: none; margin-left: auto; }
 .termbox { flex: 1; min-height: 0; position: relative; }

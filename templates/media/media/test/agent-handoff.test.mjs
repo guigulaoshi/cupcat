@@ -76,11 +76,9 @@ async function rig({ gone = false, sessions = null, snapshot = null, exec = fals
 }
 
 test('Claude 换成 Codex：开着的会话整理出交接稿（我说的、它说的都在），收掉以后用 Codex 新开、先读交接稿；设置存上了', async () => {
-  const { agents, handoff, did, done } = await rig();
+  const { handoff, did, done } = await rig();
   try {
-    const r = await handoff.save({ current: 'codex' });
-    assert.deepEqual([r.agents.current, r.moved, r.restarted, r.failed], ['codex', ['p:改造'], [], []]);
-    assert.equal((await agents.shell()).id, 'codex');
+    assert.deepEqual(await handoff.move('p:改造', 'codex'), { agent: 'codex', moved: true });
     const open = did.find(x => x[0] === 'open');
     assert.deepEqual(did.map(x => x[0]), ['sessions', 'close', 'open', 'done']);
     const file = /先读交接稿 (\S+?)，/.exec(open[3])?.[1];
@@ -91,28 +89,15 @@ test('Claude 换成 Codex：开着的会话整理出交接稿（我说的、它�
 });
 
 test('Codex 换回 Claude：读 Codex 的记录（它自己塞的环境说明不算），Claude 用新给的会话编号开', async () => {
-  const { agents, handoff, did, done } = await rig();
+  const { handoff, did, own, done } = await rig();
   try {
-    await agents.save({ current: 'codex' });
-    const r = await handoff.save({ current: 'claude' });
-    assert.deepEqual(r.moved, ['p:改造']);
+    own.set('p:改造', 'codex');
+    assert.equal((await handoff.move('p:改造', 'claude')).moved, true);
     const cmd = did.find(x => x[0] === 'open')[3], file = /先读交接稿 (\S+?)，/.exec(cmd)[1];
     assert.match(cmd, /^claude --session-id [0-9a-f-]{36}/);
     const text = await readFile(file, 'utf8');
     assert.ok(text.includes('配乐小一点') && text.includes('配乐调到 0.3 了。'));
     assert.ok(!text.includes('environment_context'));
-  } finally { await done(); }
-});
-
-test('只换模型、强度：不写交接稿，收掉以后按新设置接着原来那段开；什么都没换就不动会话', async () => {
-  const { handoff, did, done } = await rig();
-  try {
-    const r = await handoff.save({ tune: { claude: { model: 'opus', effort: 'high' } } });
-    assert.deepEqual([r.moved, r.restarted], [[], ['p:改造']]);
-    assert.deepEqual(did.map(x => x[0]), ['sessions', 'close', 'open']);
-    did.length = 0;
-    const again = await handoff.save({ tune: { claude: { model: 'opus', effort: 'high' } } });
-    assert.deepEqual([again.moved, again.restarted, did.map(x => x[0])], [[], [], ['sessions']]);
   } finally { await done(); }
 });
 
@@ -125,22 +110,12 @@ test('交接稿：太长只留最近的；读不到记录就说读不到；Claud
   assert.match(handoffText({ from: 'Antigravity', to: 'Claude', project: '改造', cwd: '/a', turns: [] }), /对话记录读不到/);
 });
 
-test('终端服务里还开着、清单里已经没有的旧编号（本地目录清掉以后换了编号）：换 Agent 时只关掉，不算失败', async () => {
-  const { handoff, did, done } = await rig({ gone: true });
-  try {
-    const r = await handoff.save({ current: 'codex' });
-    assert.deepEqual([r.moved, r.failed], [['p:改造'], []]);
-    assert.ok(did.some(x => x[0] === 'close' && x[1] === 'p:清掉了'));
-    assert.ok(!did.some(x => x[0] === 'open' && x[1] === 'p:清掉了'));
-  } finally { await done(); }
-});
-
 const fileOf = cmd => /交接稿 (\S+?)[，（]/.exec(cmd)?.[1];
 
 test('交接稿以工作区为准，带工作账：改过的文件、做过的事，失败的标 ✗', async () => {
   const { handoff, did, done } = await rig();
   try {
-    await handoff.save({ current: 'codex' });
+    await handoff.move('p:改造', 'codex');
     const text = await readFile(fileOf(did.find(x => x[0] === 'open')[3]), 'utf8');
     assert.match(text, /以工作区为准/);
     assert.match(text, /- \/v\/改造\/project\/剪辑\.otio/);
@@ -149,13 +124,12 @@ test('交接稿以工作区为准，带工作账：改过的文件、做过的�
 });
 
 test('停放：Claude 换成 Codex 时记下 Claude 那段的编号；再换回 Claude 接回那一段（--resume），交接稿只写中间 Codex 做的那一截；Codex 那段也停放', async () => {
-  const { agents, handoff, did, store, done } = await rig();
+  const { handoff, did, store, own, done } = await rig();
   try {
-    await handoff.save({ current: 'codex' });
+    await handoff.move('p:改造', 'codex');
     assert.equal(store['p:改造'].parked.claude.id, 'aaaa1111-2222-3333-4444-555566667777');
     did.length = 0;
-    const r = await handoff.save({ current: 'claude' });
-    assert.deepEqual(r.moved, ['p:改造']);
+    assert.equal((await handoff.move('p:改造', 'claude')).moved, true);
     const cmd = did.find(x => x[0] === 'open')[3];
     assert.match(cmd, /^claude --resume aaaa1111-2222-3333-4444-555566667777 .*交回给你/);
     const text = await readFile(fileOf(cmd), 'utf8');
@@ -164,7 +138,7 @@ test('停放：Claude 换成 Codex 时记下 Claude 那段的编号；再换回 
     assert.ok(text.includes('换回去以后要看到的这一句') && text.includes('/v/改造/字幕.srt'), '中间那一截');
     assert.ok(!text.includes('配乐小一点'), '换走之前的不再写');
     assert.equal(store['p:改造'].parked.codex.id, 'th-codex-1');
-    assert.equal((await agents.shell()).id, 'claude');
+    assert.equal(own.get('p:改造'), 'claude');
   } finally { await done(); }
 });
 
@@ -172,7 +146,7 @@ test('对话方式的会话：从终端服务要整段（哪个 Agent 都行）�
   const items = [{ k: 'me', text: '加个片尾', at: 1 }, { k: 'tools', list: ['跑命令 ls', '改 片尾.otio'], n: 2, at: 2 }, { k: 'ai', text: '片尾加好了', at: 3 }];
   const { handoff, did, store, done } = await rig({ sessions: [{ id: 'p:改造', kind: 'chat', native: 's-acp-7777' }], snapshot: { agent: 'antigravity', native: 's-acp-7777', items } });
   try {
-    await handoff.save({ current: 'codex' });
+    await handoff.move('p:改造', 'codex');
     assert.ok(did.some(x => x[0] === 'agent/snapshot'));
     const text = await readFile(fileOf(did.find(x => x[0] === 'open')[3]), 'utf8');
     for (const said of ['加个片尾', '片尾加好了', '- 改 片尾.otio']) assert.ok(text.includes(said), said);
@@ -188,21 +162,21 @@ test('交接稿太长：最近的留在交接稿里，全部原话另存一份�
 });
 
 test('三家轮流：Claude → Codex → Antigravity → Claude，换回 Claude 时中间 Codex 那份交接稿也给它；只认对话、不认 codex exec 生图那段；换的时候那一轮没做完写明被打断', async () => {
-  const { agents, handoff, did, store, done } = await rig({ exec: true });
+  const { handoff, did, store, own, done } = await rig({ exec: true });
   try {
-    await handoff.save({ current: 'codex' });
+    await handoff.move('p:改造', 'codex');
     did.length = 0;
-    await handoff.save({ current: 'antigravity' });
+    await handoff.move('p:改造', 'antigravity');
     assert.equal(store['p:改造'].parked.codex.id, 'th-codex-1', '不是生图那段');
     did.length = 0;
-    await handoff.save({ current: 'claude' });
+    await handoff.move('p:改造', 'claude');
     const cmd = did.find(x => x[0] === 'open')[3];
     assert.match(cmd, /^claude --resume aaaa1111/);
     const text = await readFile(fileOf(cmd), 'utf8');
     assert.match(text, /你不在的时候还换过别的 Agent/);
     assert.ok(text.includes(`- ${store['p:改造'].trail[1].file}`), 'Codex → Antigravity 那份');
     assert.ok(!text.includes(`- ${store['p:改造'].trail[0].file}`), '它自己交出去那份不列');
-    assert.equal((await agents.shell()).id, 'claude');
+    assert.equal(own.get('p:改造'), 'claude');
   } finally { await done(); }
   const many = handoffText({ from: 'Codex', to: 'Claude', project: '改造', cwd: '/a', turns: [{ who: 'me', text: '剪' }], cut: true });
   assert.match(many, /那一轮还没做完，被打断了/);
@@ -211,9 +185,9 @@ test('三家轮流：Claude → Codex → Antigravity → Claude，换回 Claude
 test('自己改过命令的 Agent 换回来接不上原来那段：当成新交接写全，不说“你之前做过”；会话编号不像样的不停放', async () => {
   const { handoff, did, done } = await rig({ custom: true });
   try {
-    await handoff.save({ current: 'codex' });
+    await handoff.move('p:改造', 'codex');
     did.length = 0;
-    await handoff.save({ current: 'claude' });
+    await handoff.move('p:改造', 'claude');
     const cmd = did.find(x => x[0] === 'open')[3];
     assert.doesNotMatch(cmd, /--resume/);
     const text = await readFile(fileOf(cmd), 'utf8');
@@ -222,25 +196,21 @@ test('自己改过命令的 Agent 换回来接不上原来那段：当成新交�
   } finally { await done(); }
   const { handoff: h2, store: s2, done: d2 } = await rig({ sessions: [{ id: 'p:改造', kind: 'chat', native: 'bad id; rm -rf /' }], snapshot: { agent: 'claude', native: 'bad id; rm -rf /', items: [] } });
   try {
-    await h2.save({ current: 'codex' });
+    await h2.move('p:改造', 'codex');
     assert.equal(s2['p:改造'].parked.claude, undefined);
   } finally { await d2(); }
 });
 
-test('只换这一段的 Agent：Claude 换成 Codex 写交接稿、用 Codex 开，记在这一段；默认 Agent 再换它不跟着换；换回 Claude 接回停放的那段', async () => {
+test('只换这一段的 Agent：Claude 换成 Codex 写交接稿、用 Codex 开，记在这一段；换回 Claude 接回停放的那段', async () => {
   const { agents, handoff, did, own, store, done } = await rig();
   try {
     const r = await handoff.move('p:改造', 'codex');
-    assert.deepEqual([r, own.get('p:改造'), (await agents.shell()).id], [{ agent: 'codex', moved: true }, 'codex', 'claude'], '只记在这一段，默认还是 Claude');
+    assert.deepEqual([r, own.get('p:改造'), (await agents.shell()).id], [{ agent: 'codex', moved: true }, 'codex', 'claude'], '只记在这一段');
     assert.deepEqual(did.map(x => x[0]), ['sessions', 'close', 'open', 'done']);
     const first = did.find(x => x[0] === 'open')[3];
     assert.match(first, /^codex /);
     assert.ok((await readFile(fileOf(first), 'utf8')).includes('把开头三秒剪掉'), '交接稿是 Claude 那段');
     assert.equal(store['p:改造'].parked.claude.id, 'aaaa1111-2222-3333-4444-555566667777', 'Claude 那段停放');
-    // 默认换成 Antigravity：这一段自己选了 Codex，不动
-    did.length = 0;
-    const saved = await handoff.save({ current: 'antigravity' });
-    assert.deepEqual([saved.moved, saved.restarted, did.filter(x => x[0] !== 'sessions')], [[], [], []]);
     // 换回 Claude：接回停放的那段，交接稿只写中间 Codex 那一截
     did.length = 0;
     await handoff.move('p:改造', 'claude');
@@ -265,7 +235,7 @@ test('只换这一段的模型、强度：记在这一段这个 Agent 下，收�
     assert.deepEqual(did.map(x => x[0]), ['close', 'open'], '不写交接、照原来那段开');
     const s = await agents.shell('claude', tunes.get('p:改造'));
     assert.match(s.start, /--model '?sonnet(\[1m\]')? --effort low/);
-    assert.doesNotMatch((await agents.shell()).start, /sonnet/, '默认的不变');
+    assert.doesNotMatch((await agents.shell()).start, /sonnet/, '别的段不变');
     await assert.rejects(handoff.retune('p:改造', { model: 'gpt-9' }), /没有这个模型/);
   } finally { await done(); }
 });
@@ -308,17 +278,14 @@ test('额度接口：models=… 时这一家几个模型的一起回（菜单里
   assert.deepEqual(asked, ['codex/a', 'codex/a', 'codex/b']);
 });
 
-test('手动选的就是以后的默认：新开的跟它走；开着的、没自己选过的几段钉在原来的默认上，不跟着换', async () => {
+test('手动换模型只改这一段：别的对话不变', async () => {
   const { agents, handoff, own, tunes, done } = await rig({ sessions: [{ id: 'p:改造' }, { id: 'p:另一条' }] });
   try {
+    const was = await agents.shell();
     await handoff.choose('p:改造', { agent: 'claude', model: 'sonnet', effort: 'low' });
-    const d = await agents.shell();
-    assert.deepEqual([d.id, d.tune.model, d.tune.effort], ['claude', 'sonnet', 'low'], '默认成了刚选的');
-    assert.deepEqual([own.get('p:另一条'), tunes.get('p:另一条')?.claude], ['claude', { model: '', effort: '' }], '另一条钉在原来的默认上');
-    // 再选别家：默认跟着换，已经钉住或自己选过的不动
-    agents.choices = async id => (id === 'antigravity' ? { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', efforts: ['low', 'high'] }, { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: ['high'] }], efforts: [] } : (await createAgents({ store: memorySetting() }).choices(id)));
-    await handoff.choose('p:改造', { agent: 'antigravity', model: 'gemini-4-neon', effort: 'high' });
-    assert.equal((await agents.shell()).id, 'antigravity');
-    assert.equal(own.get('p:另一条'), 'claude');
+    assert.deepEqual(await agents.shell(), was);
+    assert.deepEqual(tunes.get('p:改造').claude, { model: 'sonnet', effort: 'low' });
+    assert.equal(own.get('p:改造'), 'claude', '自己挑过的记下，对话那边换了不跟着变');
+    assert.deepEqual([own.get('p:另一条'), tunes.get('p:另一条')], [undefined, undefined]);
   } finally { await done(); }
 });

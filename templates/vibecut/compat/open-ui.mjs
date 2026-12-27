@@ -42,19 +42,24 @@ async function start(dir, port) {
     const h = await probe(port);
     if (h !== 'free' && h.ok) return { pid: child.pid, log };
   }
+  child.kill(); // 一直没起好的不留在后台
   throw new Error(`剪辑服务没起来，看日志：${log}`);
 }
 
 export async function ensureEditor(dir, { port = 4370, tries = 10 } = {}) {
   const want = real(dir);
+  // 先整段找一遍本项目已经在跑的，没有才在第一个空端口起
+  let free = 0;
   for (let p = port; p < port + tries; p++) {
     const h = await probe(p);
     const url = `http://127.0.0.1:${p}`;
-    if (h === 'free') {
-      if (inWorkBuddy()) return { url, port: p, started: false, foreground: `node "${path.join(appDir, 'server.mjs')}" --dir "${want}" --port ${p}` };
-      return { url, port: p, started: true, ...(await start(want, p)) };
-    }
-    if (h.ok && h.mode === 'standalone' && real(h.dir) === want && await pageOk(url)) return { url, port: p, started: false };
+    if (h === 'free') free ||= p;
+    else if (h.ok && h.mode === 'standalone' && real(h.dir) === want && await pageOk(url)) return { url, port: p, started: false };
+  }
+  if (free) {
+    const url = `http://127.0.0.1:${free}`;
+    if (inWorkBuddy()) return { url, port: free, started: false, foreground: `node "${path.join(appDir, 'server.mjs')}" --dir "${want}" --port ${free}` };
+    return { url, port: free, started: true, ...(await start(want, free)) };
   }
   throw new Error(`${port}–${port + tries - 1} 的端口都被别的服务占了，用 --port 换一段`);
 }

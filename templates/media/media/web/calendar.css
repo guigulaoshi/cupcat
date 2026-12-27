@@ -2,7 +2,7 @@
 .caltools { flex: none; display: flex; align-items: center; gap: 6px; padding: 12px 28px 10px; color: var(--ink); }
 .caltools > button { border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 14px; padding: 4px 12px; cursor: pointer; }
 .caltools .calprev, .caltools .calnext { font-size: 18px; line-height: 1; padding: 3px 10px; }
-.caltools h2 { margin: 0 0 0 10px; font: 900 21px/1.2 var(--song); letter-spacing: .04em; }
+.caltools .caltitle { margin: 0 0 0 10px; font: 900 21px/1.2 var(--song); letter-spacing: .04em; }
 .calview { margin-left: auto; display: flex; padding: 3px; gap: 3px; border-radius: 10px; background: var(--wash); }
 .calview button { border: 0; border-radius: 8px; padding: 4px 14px; background: transparent; color: var(--ink); font-size: 13.5px; cursor: pointer; }
 .calview button[aria-pressed="true"] { background: #f5b92e; color: #2b1f00; font-weight: 700; }   /* 蜂蜜黄，和顶栏一样 */

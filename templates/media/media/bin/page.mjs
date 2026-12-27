@@ -17,12 +17,13 @@ import { readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { IS_MAC, IS_WIN } from '../lib/portable.mjs';
+import { IS_MAC, IS_WIN, svcPort } from '../lib/portable.mjs';
 
 const [op, platform, ...rest] = process.argv.slice(2);
 // match：叫 Agent 把最近的视频重认一遍（哪几条是同一个视频），这个走自媒体的服务，不经过应用
 if (op === 'match') {
-  const r = await fetch('http://127.0.0.1:4319/api/accounts/match', { method: 'POST', headers: { 'X-Cupcat': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }), signal: AbortSignal.timeout(240000) }).catch(() => null);
+  const base = (process.env.CUPCAT_URL || `http://127.0.0.1:${process.env.CUPCAT_PORT || svcPort(4319)}`).replace(/\/+$/, '');
+  const r = await fetch(`${base}/api/accounts/match`, { method: 'POST', headers: { 'X-Cupcat': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ force: true }), signal: AbortSignal.timeout(240000) }).catch(() => null);
   if (!r) { console.error('连不上自媒体的服务'); process.exit(1); }
   const j = await r.json(); console.log(j.error || `认好了：${(j.groups || []).length} 组`); process.exit(j.error ? 1 : 0);
 }

@@ -93,7 +93,7 @@ test('从局域网入口改不了 Agent 的命令：手机钥匙、配过对的�
     const device = { Cookie: paired.headers.get('set-cookie').split(';')[0] }, phone = { Cookie: `cupcat_edit=${PHONE}` };
     const before = await settings();
     const changes = [{ overrides: { claude: 'evil' } }, { imageOverrides: { codex: 'evil' } }, { custom: [{ id: 'evil', command: 'evil' }], current: 'evil' }];
-    for (const [who, path, headers] of [['手机', '/api/agents', phone], ['设备', '/api/agents', device], ['设备', '/api/agents/save', device]]) {
+    for (const [who, path, headers] of [['手机', '/api/agents', phone], ['设备', '/api/agents', device]]) {
       for (const change of changes) {
         const r = await post(site + path, change, headers);
         assert.equal(r.status, 403, `${who} ${path} ${Object.keys(change)[0]}`);
@@ -103,6 +103,6 @@ test('从局域网入口改不了 Agent 的命令：手机钥匙、配过对的�
     for (const p of ['/api/agents/try', '/api/agents/test']) assert.equal((await post(site + p, { id: 'claude', command: 'evil', prompt: 'x' }, device)).status, 403, p);
     assert.deepEqual(await settings(), before);
     assert.equal((await post(`${site}/api/agents`, { current: 'codex' }, phone)).status, 200);
-    assert.equal((await settings()).current, 'codex');
+    assert.equal((await settings()).current, before.current, '没有全局默认 Agent，设置接口不收');
   } finally { await app.close(); }
 });

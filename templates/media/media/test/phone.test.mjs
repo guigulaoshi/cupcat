@@ -7,6 +7,7 @@ import https from 'node:https';
 import { mkdtemp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IS_WIN } from '../lib/portable.mjs';
 import { createPhone, phoneKey, phoneTls } from '../edit/phone.mjs';
 import { createApp } from '../server.mjs';
 import { createEditProjects } from '../edit/edit-projects.mjs';
@@ -27,10 +28,10 @@ test('手机钥匙：40 位，生成一次存下来，只有本人读得到', as
   const k = await phoneKey(dir);
   assert.match(k, /^[0-9a-f]{40}$/);
   assert.equal(await phoneKey(dir), k);
-  assert.equal((await stat(path.join(dir, 'phone-key'))).mode & 0o777, 0o600);
+  if (!IS_WIN) assert.equal((await stat(path.join(dir, 'phone-key'))).mode & 0o777, 0o600);   // Windows 没有这套权限位
   const tls = await phoneTls(dir);
   assert.match(String(tls.cert), /BEGIN CERTIFICATE/);
-  assert.equal((await stat(path.join(dir, 'phone-tls.key'))).mode & 0o777, 0o600);
+  if (!IS_WIN) assert.equal((await stat(path.join(dir, 'phone-tls.key'))).mode & 0o777, 0o600);
   assert.equal(String((await phoneTls(dir)).cert), String(tls.cert));
 });
 

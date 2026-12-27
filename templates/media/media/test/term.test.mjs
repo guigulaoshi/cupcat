@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { useProbe } from '../platform/agent/login-env.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdtemp, mkdir, readdir, readFile, readlink, realpath, stat, utimes, writeFile } from 'node:fs/promises';
@@ -175,7 +176,8 @@ test('终端服务：贴进来的图，会话在视频项目里就存进它的 d
   } finally { await term.close(); }
 });
 
-test('会话的环境：不带起服务那一方的 Agent 会话变量；自己加的 Agent 用命令的第一个词开', () => {
+test('会话的环境：不带起服务那一方的 Agent 会话变量；自己加的 Agent 用命令的第一个词开', t => {
+  useProbe(() => true); t.after(() => useProbe());   // 有订阅登录
   const env = sessionEnv({ PATH: '/x/bin', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', ANTHROPIC_API_KEY: 'k', HOME: '/h', KEEP: 'yes' }, { CUPCAT_EDIT_ID: 'p:x' });
   assert.deepEqual([env.CLAUDECODE, env.CLAUDE_CODE_ENTRYPOINT, env.ANTHROPIC_API_KEY, env.KEEP, env.CUPCAT_EDIT_ID, env.TERM], [undefined, undefined, undefined, 'yes', 'p:x', 'xterm-256color']);
   assert.ok(env.PATH.split(':').includes('/x/bin') && env.PATH.split(':').includes('/opt/homebrew/bin'));

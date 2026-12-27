@@ -80,15 +80,16 @@ def tiktok_export(path,start,end,observed_at,timezone='platform-local'):
     months=['January','February','March','April','May','June','July','August','September','October','November','December']
     expected={};at=start
     while at<=end:
-        expected[at.isoformat()]=at
-        expected[f'{months[at.month-1]} {at.day}']=at
+        expected[at.isoformat()]=[at]
+        # 区间首尾月日相同时一个「月 日」对应两天，按行的先后依次认
+        expected.setdefault(f'{months[at.month-1]} {at.day}',[]).append(at)
         at+=timedelta(days=1)
     rows=[];seen=set();columns={'Video Views':'view_count','Likes':'like_count','Comments':'comment_count','Shares':'share_count'}
     reader=csv.DictReader(io.StringIO(text))
     if not reader.fieldnames or 'Date' not in reader.fieldnames:raise ValueError('Missing Date column')
     for row in reader:
-        day=expected.get(row['Date'].strip())
-        if day is None or day in seen:raise ValueError('Unexpected or duplicate date in TikTok export')
+        day=next((d for d in expected.get(row['Date'].strip(),[]) if d not in seen),None)
+        if day is None:raise ValueError('Unexpected or duplicate date in TikTok export')
         seen.add(day);metrics={}
         for column,name in columns.items():
             raw=(row.get(column) or '').strip()

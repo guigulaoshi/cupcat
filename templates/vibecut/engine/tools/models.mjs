@@ -51,7 +51,8 @@ export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}
   }
   if (m.tool) markTool(file, { name: m.name });
   await mkdir(path.dirname(file), { recursive: true });
-  const part = `${file}.part`;
+  // 每次下载自己一个半成品文件：两处同时下同一个模型不互相盖
+  const part = `${file}.${process.pid}-${Math.random().toString(36).slice(2, 8)}.part`;
   log(`下载模型 ${m.name || id}（${Math.round(m.size / 1e6)} MB）`);
   let out = null;
   try {
@@ -74,7 +75,8 @@ export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}
       });
     }
     if (writeErr) throw writeErr;
-    await new Promise((resolve, reject) => { out.once('error', reject); out.end(resolve); });
+    // 写盘出错时 end 的回调也会被叫到：带着错就是没写成
+    await new Promise((resolve, reject) => { out.once('error', reject); out.end(err => (err ? reject(err) : resolve())); });
     if (size !== m.size) throw new Error(`大小不对（下到 ${size}，清单上是 ${m.size}）`);
     if (hash.digest('hex') !== m.sha256) throw new Error('sha256 对不上');
     if (m.executable) await chmod(part, 0o755);

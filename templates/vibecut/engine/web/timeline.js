@@ -125,7 +125,9 @@ export function mountTimeline(root, ui) {
     return el;
   }
   // 片段上的缩略图和波形：只排看得见的那一段（左右各多排半屏），滚动、缩放以后再排；拖边的时候按裁完的样子排（p 是那时的工程）
+  let filmed = null;
   function films(p = ui.project) {
+    filmed = p;
     const ppf = ui.state.ppf, hw = headW(), lo = scroll.scrollLeft - hw - scroll.clientWidth / 2, hi = scroll.scrollLeft - hw + scroll.clientWidth * 1.5;
     for (const film of rows.querySelectorAll('.tl-film')) {
       const found = findItem(p, film.parentElement.dataset.id);
@@ -143,16 +145,18 @@ export function mountTimeline(root, ui) {
       paintWave(canvas, p, c, peaks, { height: c.kind === 'video' ? Math.round(full * .35) : full, ppf, from: lo - left, to: hi - left });
     }
   }
+  // 拖边、挪剪切点的中途照裁完的样子排
+  const shown = () => (filmed && (drag?.kind === 'trim' || drag?.kind === 'roll') ? filmed : ui.project);
   // 波形载好了重排一次（同一时刻载好的几个只排一次）
   let redrawing = 0;
-  const redraw = () => { redrawing ||= requestAnimationFrame(() => { redrawing = 0; films(); }); };
+  const redraw = () => { redrawing ||= requestAnimationFrame(() => { redrawing = 0; films(shown()); }); };
   // 片段放的是哪个素材的声音：视频换过声音的用换上的，声音分离出去的、定格的不画
   const waveSource = (p, c) => {
     if (c.freeze || c.props.audioOff || (c.kind !== 'audio' && c.kind !== 'video')) return null;
     return wave(p.media[c.kind === 'video' && c.props.sound ? c.props.sound : c.media]);
   };
   let filming = 0;
-  scroll.addEventListener('scroll', () => { filming ||= requestAnimationFrame(() => { filming = 0; films(); }); }, { passive: true });
+  scroll.addEventListener('scroll', () => { filming ||= requestAnimationFrame(() => { filming = 0; films(shown()); }); }, { passive: true });
   // 刻度：间隔挑一个让两个数字之间至少 80 像素的
   function drawRuler() {
     const p = ui.project, ppf = ui.state.ppf, fps = p.fps;

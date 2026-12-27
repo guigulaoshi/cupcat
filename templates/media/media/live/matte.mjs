@@ -6,10 +6,11 @@
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
+import { venvPython } from '../lib/portable.mjs';
 
 export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spawn, now = () => Date.now(), backoff = [2000, 5000, 15000, 30000], later = setTimeout, cancel = clearTimeout } = {}) {
   // later / cancel：崩了以后隔一会儿重起用的定时（测试换成手动放行的，不真等）
-  const python = path.join(dir, 'venv', 'bin', 'python'), weights = path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), rvmDir = path.join(dir, 'dl', 'rvm');
+  const python = venvPython(path.join(dir, 'venv')), weights = path.join(dir, 'dl', 'rvm_mobilenetv3.pth'), rvmDir = path.join(dir, 'dl', 'rvm');
   let child = null, want = null, state = { running: false, fps: 0, ms: 0, at: 0, camera: '', error: '', syphon: '', app: '' }, fails = 0, timer = null, closed = false;
   const set = patch => { const next = { ...state, ...patch }; if (JSON.stringify(next) !== JSON.stringify(state)) { state = next; onChange(); } };
   async function ready() { try { await Promise.all([python, weights, rvmDir, script].map(f => access(f))); return true; } catch { return false; } }
@@ -17,6 +18,8 @@ export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spaw
     cancel(timer); timer = null;
     if (closed || !want || child) return;
     if (!await ready()) return set({ running: false, error: '抠像器没装好（本机 matting/ 里缺 Python 环境或模型）' });
+    // 查文件的工夫里可能已经关掉、停用，或另一次调用先起好了
+    if (closed || !want || child) return;
     const args = [script, '--weights', weights, '--rvm-dir', rvmDir, '--name', want.server, ...(want.id ? ['--device-id', want.id] : []), ...(want.name ? ['--device-name', want.name] : [])];
     const p = child = spawnImpl(python, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     set({ running: true, error: '', fps: 0, at: now() });
@@ -33,11 +36,14 @@ export function createMatte({ dir, script, onChange = () => {}, spawnImpl = spaw
       }
     });
     p.stderr.on('data', () => {});   // 模型的警告之类，不管
-    p.on('exit', () => {
+    // 起不来（没执行权限之类）只发 error，不接住整个服务会跟着退
+    const gone = () => {
       if (child !== p) return;
       child = null; set({ running: false, fps: 0, syphon: '' });
       if (!closed && want) { const wait = backoff[Math.min(fails++, backoff.length - 1)]; timer = later(() => void launch(), wait); }
-    });
+    };
+    p.on('exit', gone);
+    p.on('error', gone);
   }
   function stopChild() { const p = child; child = null; if (p) { try { p.kill('SIGTERM'); } catch { /* 已经没了 */ } } }
   return {

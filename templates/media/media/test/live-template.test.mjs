@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, readdir, access } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const media = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');   // templates/media/media
 const templates = path.resolve(media, '..', '..');
@@ -26,7 +26,7 @@ test('直播模板：挂在自媒体下只建一个，「直播」页指到直�
   const set = tpl.tabs.find(t => t.name === '设置');
   assert.equal(new URL(set.url).pathname + new URL(set.url).search, '/settings?scope=live', '直播的设置在直播对话的「系统 › 设置」里');
   const mediaTpl = JSON.parse(await readFile(path.join(templates, 'media', 'template.json'), 'utf8'));
-  assert.deepEqual(mediaTpl.tabs.map(t => [t.name, new URL(t.url).pathname]), [['数据', '/accounts'], ['直播记录', '/lives'], ['设置', '/settings']], '直播记录是自媒体对话的页签');
+  assert.deepEqual(mediaTpl.tabs.map(t => [t.name, new URL(t.url).pathname]), [['数据', '/accounts'], ['人设画像', '/persona'], ['直播记录', '/lives'], ['设置', '/settings']], '直播记录、人设画像是自媒体对话的页签');
   assert.deepEqual(tpl.tabs.map(t => t.name), ['直播', '设置']);
   const liveHtml = await readFile(path.join(media, 'web', 'live.html'), 'utf8');
   assert.deepEqual([...liveHtml.matchAll(/data-tab="(\w+)"/g)].map(m => m[1]), [], '直播页里没有标签，整页是电脑直播台');
@@ -55,7 +55,7 @@ test('提取口播：直播台找的脚本目录就是直播模板的技能目�
 });
 
 test('打开「直播」页的脚本：给的是 /live，提示里说的也是「直播」页', async () => {
-  const { howToOpen } = await import(path.join(templates, 'media', 'compat', 'open-ui.mjs'));
+  const { howToOpen } = await import(pathToFileURL(path.join(templates, 'media', 'compat', 'open-ui.mjs')));
   assert.match(howToOpen('http://x/live', '直播'), /把「直播」页打开/);
   const src = await readFile(path.join(live, 'compat', 'open-ui.mjs'), 'utf8');
   assert.match(src, /tab: 'live'/);

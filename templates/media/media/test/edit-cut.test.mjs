@@ -250,7 +250,7 @@ test('录音室是自媒体模板声明的服务（端口和录音室默认端�
   const here = p.dirname(f2p(import.meta.url)), tpl = p.resolve(here, '..', '..');
   const services = JSON.parse(await rf(p.join(tpl, 'template.json'), 'utf8')).services;
   const src = await rf(p.resolve(tpl, '..', 'vibecut', 'src', 'voice-recorder.mjs'), 'utf8');
-  const port = Number(/createRecorderServer\(\{[^)]*port = (\d+)/.exec(src)[1]);
+  const port = Number(/createRecorderServer\(\{[^)]*port = svcPort\((\d+)\)/.exec(src)[1]);
   assert.ok(services.some(s => s.name === '录音室' && s.port === port && !s.command), '声明了、不由平台起');
 });
 

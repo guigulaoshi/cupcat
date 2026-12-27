@@ -28,7 +28,8 @@ export function createLiveStore({ db, account = DEFAULT_ACCOUNT, put = records =
   // 写不进去（库被锁、python 出错）就留在队列里，隔 every 再写。
   // 写库的脚本说得出是哪一条不收（「line N:」，一条一行）就只丢那一条、记进日志，剩下的马上再写：一条坏的不能把后面整场直播的数据都堵在内存里。
   async function flush(force = false) {
-    if (busy) return busy;
+    // 要求现在就写：正在写的那批不含刚排进来的，等它写完再写一批
+    if (busy) return force ? busy.then(() => flush(true)) : busy;
     if (!queue.length || (!force && Date.now() - flushedAt < every)) return;
     let batch = queue; queue = [];
     busy = (async () => {
@@ -68,7 +69,8 @@ export function createLiveStore({ db, account = DEFAULT_ACCOUNT, put = records =
         const ps = [...new Set(spans.map(s => s.p))];
         for (const t of [...times].sort((a, b) => a - b)) {
           const counts = {};
-          for (const p of ps) { const s = spans.filter(x => x.p === p && x.a <= t).at(-1); if (s) counts[p] = s.v; }
+          // 这个平台不再上报了（断开）就不再算它的人数
+          for (const p of ps) { const s = spans.filter(x => x.p === p && x.a <= t).at(-1); if (s && t - s.b <= 2 * step) counts[p] = s.v; }
           out.viewers.push({ at: t, counts });
         }
       }

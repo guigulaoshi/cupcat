@@ -216,8 +216,8 @@ test('发布卡片：同名的另一条视频定了时，不当成这一条的�
   const rows = async n => {
     await ed.run('loadPublish()');
     await until(`document.querySelector('#publish .p-input-title')`, '发布面板');
-    assert.ok(asked >= n);
     await ed.run('window.__status');
+    assert.ok(asked >= n);   // 读完了才数：面板刚画好时，请求可能还没到服务这头
     return ed.run(`document.querySelectorAll('#publish .p-st-row').length`);
   };
   assert.equal(await rows(1), 0);

@@ -51,6 +51,8 @@ def audit(document, minimum_seconds=2.0, minimum_percent=30.0,
         return start, end
 
     for index, item in enumerate(render.get('layers', [])):
+        if item.get('enabled') is False:
+            continue
         start, end = interval(item, f'layer {index}')
         if 'full_screen' in item:
             if not isinstance(item['full_screen'], bool):
@@ -187,7 +189,7 @@ def main():
         if args.output and args.output.resolve() == args.project.resolve():
             raise ValueError('--output must not overwrite the input project')
         report = audit(json.loads(args.project.read_text(encoding='utf-8')), minimum, low, high)
-    except (OSError, KeyError, TypeError, ValueError) as error:
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
         print(f'无法审计：{error}', file=sys.stderr)
         return 2
     payload = json.dumps(report, ensure_ascii=False, indent=2) + '\n'

@@ -1,3 +1,4 @@
+import { IS_WIN } from '../lib/portable.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanTranscript } from '../live/local.mjs';
@@ -21,7 +22,7 @@ test('直播转写默认用 FunASR（主播几乎只讲中文）：口头禅、�
   const t = createTranscriber({ engine: 'funasr', spawnImpl: (cmd, args) => { spawned.push([cmd, args]); return fake; }, fetchImpl: async (url, opts = {}) => { if (opts.method === 'POST') { posted.push([url, opts.headers, opts.body.length]); return new Response(JSON.stringify({ text: '嗯，我我今天聊聊' })); } return new Response('{}'); } });
   const wav = Buffer.alloc(64); wav.write('RIFF', 0, 'ascii'); wav.write('WAVE', 8, 'ascii');
   assert.equal(await t.transcribe(wav.toString('base64')), '我今天聊聊');
-  assert.match(spawned[0][0], /funasr\/venv\/bin\/python$/);
+  assert.match(spawned[0][0].replace(/\\/g, '/'), IS_WIN ? /funasr\/venv\/Scripts\/python\.exe$/ : /funasr\/venv\/bin\/python$/);
   assert.match(spawned[0][1][0], /funasr_server\.py$/);
   assert.deepEqual([posted[0][0].endsWith('/inference'), posted[0][1]['Content-Type'], posted[0][2]], [true, 'audio/wav', 64]);
   assert.equal(t.engine(), 'funasr');

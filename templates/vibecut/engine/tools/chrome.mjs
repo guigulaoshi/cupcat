@@ -1,5 +1,5 @@
 // 导出时要在后台无界面 Chrome 里画东西（字幕）：起一个只给它用的本机小服务（送剪辑的 web/、core/，再加上调用方给的文件），开一页空白页，回 run(表达式) 和 close()。
-// Chrome 按系统常见位置找（mac 的 Chrome.app、Windows 的 Chrome 或自带的 Edge、Linux 的 google-chrome/chromium），VIBECUT_CHROME 可以换。不出声、不弹窗；进程退出时连 Chrome 一起收掉。
+// Chrome 按系统常见位置找（mac 的 Chrome.app、Windows 的 Chrome 或自带的 Edge、Linux 的 google-chrome/chromium），VIBECUT_CHROME 可以换。不出声、不弹窗（不碰系统钥匙串）；进程退出时连 Chrome 一起收掉。
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
@@ -35,7 +35,7 @@ export async function openPage({ files = new Map() } = {}) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const profile = await mkdtemp(path.join(tmpdir(), 'vibecut-chrome-'));
-  const child = spawn(CHROME, ['--headless=new', '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+  const child = spawn(CHROME, ['--headless=new', '--mute-audio', '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore', windowsHide: true });
   // 地址指到不存在或不能跑的文件：spawn 异步报 error，不接整个导出进程就崩了；记下来，下面等端口时马上报
   let spawnErr = null;
   child.on('error', e => { spawnErr = e; });
@@ -55,6 +55,7 @@ export async function openPage({ files = new Map() } = {}) {
     if (!port) throw new Error(spawnErr ? `导出要用的后台 Chrome 起不来（${CHROME}：${spawnErr.code || spawnErr.message}）` : '导出要用的后台 Chrome 没起来');
     let target;
     for (let i = 0; i < 40 && !target; i++) { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); if (!target) await sleep(100); }
+    if (!target) throw new Error('导出要用的后台 Chrome 没起来');
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
     let n = 0;

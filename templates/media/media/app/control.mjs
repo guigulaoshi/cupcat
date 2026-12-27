@@ -6,11 +6,11 @@ import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdirSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { renameRetrySync } from '../lib/portable.mjs';
+import { renameRetrySync, svcPort } from '../lib/portable.mjs';
 import { CONTROL_DIR, logError } from './paths.mjs';
 
 export function startControl(handle) {
-  const asked = process.env.CUPCAT_CONTROL_PORT, port = asked != null && asked !== '' && Number.isInteger(Number(asked)) ? Number(asked) : 4349;
+  const asked = process.env.CUPCAT_CONTROL_PORT, port = asked != null && asked !== '' && Number.isInteger(Number(asked)) ? Number(asked) : svcPort(4349);
   const file = process.env.CUPCAT_CONTROL_FILE || path.join(CONTROL_DIR, 'control.json');
   const token = randomBytes(24).toString('hex');
   const ok = got => { const a = Buffer.from(String(got || '')), b = Buffer.from(token); return a.length === b.length && timingSafeEqual(a, b); };

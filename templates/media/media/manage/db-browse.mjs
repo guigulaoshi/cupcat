@@ -18,8 +18,10 @@ try {
   } else {
     const t0 = performance.now(), st = d.prepare(sql);
     const columns = st.columns().map(c => c.name), rows = [];
+    st.setReadBigInts(true);                 // 超过 2^53 的整数不报错
+    st.setReturnArrays?.(true);              // 同名的两列各是各的值（老版本 Node 没有，按列名取）
     let truncated = false;
-    for (const r of st.iterate()) { if (rows.length >= max) { truncated = true; break; } rows.push(columns.map(c => (r[c] instanceof Uint8Array ? '<' + r[c].length + ' 字节>' : typeof r[c] === 'bigint' ? String(r[c]) : r[c]))); }
+    for (const r of st.iterate()) { if (rows.length >= max) { truncated = true; break; } rows.push((Array.isArray(r) ? r : columns.map(c => r[c])).map(v => v instanceof Uint8Array ? '<' + v.length + ' 字节>' : typeof v !== 'bigint' ? v : Number.isSafeInteger(Number(v)) ? Number(v) : String(v))); }
     parentPort.postMessage({ columns, rows, truncated, ms: Math.round(performance.now() - t0) });
   }
 } catch (e) { parentPort.postMessage({ error: e.message }); } finally { d.close(); }

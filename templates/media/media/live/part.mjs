@@ -204,6 +204,8 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
     const wanted = JSON.stringify(settings);
     if (wanted !== settingsSaved) { settingsSaved = wanted; void Promise.resolve(studioStore.write(settings)).catch(() => { settingsSaved = ''; }); }
     persisting = persisting.catch(() => {}).then(async () => { await mkdir(path.dirname(dataFile), { recursive: true }); await writeFile(`${dataFile}.tmp`, data, { mode: 0o600 }); await rename(`${dataFile}.tmp`, dataFile); });
+    // 写不进去记一笔，别成了没人接的拒绝（会让整个服务退出）
+    persisting.catch(e => console.error('直播现场缓存没写进去：', e.message));
   }
   // 直播台：OBS 在后台当发动机，这里遥控它。没接就只是没有预览和开关。
   // OBS 一连上、着色器那几层就绪（edge 不是 none）：照现在的特效把 OBS 里那几层摆对一次（黑客帝国开调色；黑板关边缘、关调色）。
@@ -327,9 +329,11 @@ export async function createLivePart({ accountsDb, me, dataFile, localDir, agent
   }
   function switchRoom(room, now = Date.now()) {
     const running = state.cupcat.running;
-    if (state.room) { rooms.set(state.room.id, state); if (rooms.size > 6) rooms.delete(rooms.keys().next().value); }
-    state = rooms.get(room.id) || { ...freshState(), room: { ...room }, startedAt: now };
+    // 要切回的那间先取出来，免得下面腾地方时正好把它淘汰掉
+    const next = state.room?.id === room.id ? state : rooms.get(room.id);
     rooms.delete(room.id);
+    if (state.room && state.room.id !== room.id) { rooms.set(state.room.id, state); if (rooms.size > 6) rooms.delete(rooms.keys().next().value); }
+    state = next || { ...freshState(), room: { ...room }, startedAt: now };
     aired.clear();
     state.settings = settings; state.cupcat.running = running; state.cupcat.status = running ? 'listening' : 'paused';
     speechQueue = []; notice = '';

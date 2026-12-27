@@ -3,8 +3,9 @@
 // 命令行 Agent（claude、codex、agy……）原样在里面以交互模式运行。
 // 网页（term.html，xterm.js）只是窗口：关掉页面、切到别的页，会话照跑；再接上时补上最近的屏幕内容；几个窗口可以接同一个会话。
 // 单独一个进程：和主服务互不拖累（重启主服务不打断对话）。只听 127.0.0.1，要口令（运行目录 term.json，只有本人读得到）。
-// 这个进程要由自媒体应用带起来（scripts/start.sh）：macOS 的“辅助功能”“屏幕录制”权限是按“谁带起来的”算的，
+// 这个进程要由自媒体应用带起来（scripts/start.mjs）：macOS 的“辅助功能”“屏幕录制”权限是按“谁带起来的”算的，
 // 从别的程序里起它，里面的 Agent 操作电脑的权限就算到那个程序头上（实测）。
+import { loginEnv, sessionVar } from '../agent/login-env.mjs';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -36,12 +37,12 @@ const UPLOAD_TYPES = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '
 export function sessionEnv(base, extra) {
   const env = {};
   for (const [k, v] of Object.entries(base)) {
-    if (/^(CLAUDE|ANTHROPIC)_/.test(k) || ['CLAUDECODE', 'AI_AGENT', 'BAGGAGE', 'CLAUDE_PID'].includes(k)) continue;
+    if (sessionVar(k) || ['CLAUDECODE', 'AI_AGENT', 'BAGGAGE', 'CLAUDE_PID'].includes(k)) continue;
     env[k] = v;
   }
   const home = homedir();
   const parts = new Set([path.join(home, '.local/bin'), '/opt/homebrew/bin', '/opt/homebrew/sbin', '/usr/local/bin', ...(env.PATH || '').split(':').filter(Boolean), '/usr/bin', '/bin', '/usr/sbin', '/sbin']);
-  return { ...env, PATH: [...parts].join(':'), TERM: 'xterm-256color', LANG: env.LANG || 'zh_CN.UTF-8', LC_CTYPE: env.LC_CTYPE || 'zh_CN.UTF-8', ...extra };
+  return { ...loginEnv({ ...env, PATH: [...parts].join(':') }), TERM: 'xterm-256color', LANG: env.LANG || 'zh_CN.UTF-8', LC_CTYPE: env.LC_CTYPE || 'zh_CN.UTF-8', ...extra };
 }
 
 // 用的一方交进来：idOk 认一条的编号；resolve(id) 回这一条在哪个目录、开起来打什么命令；onNative 对话里新开了一段时报一声；uploadDir(cwd) 贴进来的文件存哪（回空存运行目录）
@@ -114,7 +115,8 @@ export async function createTerm({ port = 4359, runtimeDir, tokenFile = '', shel
   const tokenOk = value => { const a = Buffer.from(String(value || '')), b = Buffer.from(token); return a.length === b.length && timingSafeEqual(a, b); };
   const readBody = (req, max) => new Promise((resolve, reject) => {
     const parts = []; let size = 0;
-    req.on('data', d => { size += d.length; if (size > max) { reject(new Error('太大了')); req.destroy(); } else parts.push(d); });
+    // 超了不掐连接：剩下的收掉丢弃，那头才收得到这句回话
+    req.on('data', d => { size += d.length; if (size > max) { parts.length = 0; reject(new Error('太大了')); } else parts.push(d); });
     req.on('end', () => resolve(Buffer.concat(parts))); req.on('error', reject);
   });
 

@@ -2,13 +2,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { execFileSync } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createProject, makeItem } from '../engine/core/model.mjs';
-import { captionList, encodeArgs, exportProject, seekPoint, windowArgs, windows, WINDOW_CLIPS } from '../engine/tools/export.mjs';
+import { captionList, encodeArgs, exportProject, seekPoint, settleList, windowArgs, windows, WINDOW_CLIPS } from '../engine/tools/export.mjs';
 import { mixSounds, RATE } from '../engine/tools/mix.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -210,3 +210,14 @@ else spawn('ffmpeg', args, { stdio: 'inherit' }).on('close', code => process.exi
   try { await assert.rejects(exportProject(p, out, { stall: 2000 }), /编码卡住不动/); } finally { if (before === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = before; }
   assert.equal(await readFile(out, 'utf8'), '旧片');
 }));
+
+test('预览出完：清单换不上（Windows 上正被人读着）留下的 .tmp 补换上；没有结束标记的算没导成', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-list-')), out = path.join(dir, 'index.m3u8');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(out, '#EXTM3U\n#EXTINF:2,\npart-000000.ts\n');
+  await assert.rejects(settleList(out), /没写完整/);
+  await writeFile(`${out}.tmp`, '#EXTM3U\n#EXTINF:2,\npart-000000.ts\n#EXTINF:1,\npart-000001.ts\n#EXT-X-ENDLIST\n');
+  await settleList(out);
+  assert.match(await readFile(out, 'utf8'), /part-000001\.ts\n#EXT-X-ENDLIST/);
+  assert.equal(await stat(`${out}.tmp`).then(() => true, () => false), false);
+});

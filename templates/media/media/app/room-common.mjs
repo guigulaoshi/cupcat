@@ -7,6 +7,7 @@ import { ipcMain, session } from 'electron';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { EXTENSION, webPartition } from './paths.mjs';
+import { svcPort } from '../lib/portable.mjs';
 
 export const MUTE_PAGE = "setInterval(() => { for (const v of document.querySelectorAll('video, audio')) if (!v.muted) v.muted = true; }, 500);";
 // https://live.douyin.com/* 这样的写法换成正则：* 是任意一串字
@@ -62,8 +63,8 @@ export function wire() {
     } catch { return { offline: true }; }
   });
   for (const s of [session.fromPartition(webPartition()), session.fromPartition('cupcat-guest')]) {
-    // 网页要摄像头、麦克风一律不给；只有剪辑页右栏的「录像机」标签（本机 64979）给摄像头和麦克风（来源和发问的地址有一个是它就算）
-    const rec = (...us) => us.some(u => { try { return new URL(u).origin === 'http://127.0.0.1:64979'; } catch { return false; } });
+    // 网页要摄像头、麦克风一律不给；只有剪辑页右栏的「录像机」标签（本机 64979，换了端口的一套跟着平移）给摄像头和麦克风（来源和发问的地址有一个是它就算）
+    const rec = (...us) => us.some(u => { try { return new URL(u).origin === `http://127.0.0.1:${svcPort(64979)}`; } catch { return false; } });
     s.setPermissionRequestHandler((_wc, permission, done, details) => done(!['media', 'camera', 'microphone'].includes(permission) || rec(details?.requestingUrl)));
     s.setPermissionCheckHandler((_wc, permission, origin, details) => !['media', 'camera', 'microphone'].includes(permission) || rec(origin, details?.requestingUrl));
   }

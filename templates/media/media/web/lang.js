@@ -110,7 +110,9 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
 // 外壳的返回（安卓返回键、边缘返回手势）先关这页最上面的弹窗：开着 dialog 或 popover 时报给外壳 { catbox: 'overlay', open }，
 // 外壳发 { catbox: 'back' } 来就关掉最上面那个；不在外壳里（单独打开）不报
 (() => {
-  if (window.top === window) return;
+  // 一页里载了两份这段代码的只接一份：两份各关一层，一次返回会关掉两层
+  if (window.top === window || window.catboxBackWired) return;
+  window.catboxBackWired = true;
   const SEL = 'dialog[open], :popover-open';
   const stack = [];
   const syncStack = () => {

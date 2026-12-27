@@ -2,13 +2,15 @@
 // 这样做是为了三件事：各平台能单独开、单独停；直播台上贴一次推流码就行，不用进 OBS；这些进程不跟着自媒体服务走——
 // 直播中途重启服务（比如修问题），中转和各路转推照常跑，重启后的服务按记下来的进程号把它们认回来。
 // 推流地址（各平台的服务器）是设置，存在自媒体数据库 settings/push（servers）；推流码是密钥，只存在本机一个只有本人能读的文件里，不出现在页面、状态推送、会话存档和我们自己的日志里。
-// 但它会出现在转推进程（ffmpeg）的启动参数里——试过让 ffmpeg 从文件读（-/选项、-fpre 预设），这个版本对 RTMP 的推流码都不认。
-// 进程参数只有本机同一个用户的程序看得到（它们本来也读得到那个文件）；所以查这些进程时只看进程号和程序名，不要把参数打印出来。
+// 但它会出现在转推进程（ffmpeg）的启动参数里：ffmpeg 不能从文件读它（「-/选项」只认 ffmpeg 自己的选项，RTMP 这类协议选项报不认识；-fpre 预设只给编码器）。
+// 所以 macOS 和默认配置的 Linux 上，同一台电脑的其他用户用 ps 也能看到推流码，多人共用的电脑上开播要当心。
+// 查这些进程时只看进程号和程序名，不要把参数打印出来。
 import { spawn as nodeSpawn, execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile, unlink, open, chmod } from 'node:fs/promises';
 import { connect } from 'node:net';
 import path from 'node:path';
 import { memorySetting } from '../common/settings.mjs';
+import { svcPort } from '../lib/portable.mjs';
 
 export const PUSH_PLATFORMS = ['bilibili', 'xiaohongshu', 'weixin', 'douyin', 'youtube', 'tiktok'];   // 六个平台同时推流；外网两个（YouTube、TikTok）也是贴“服务器地址 + 推流码”
 const SETTLE = 6000;      // 转推进程活过这么久才算“在推”：连不上或推流码不对，平台会马上断开
@@ -22,7 +24,7 @@ const realAlive = (pid, name) => new Promise(resolve => {
 });
 const portOpen = port => new Promise(resolve => { const s = connect(port, '127.0.0.1'); s.once('connect', () => { s.destroy(); resolve(true); }); s.once('error', () => resolve(false)); });
 
-export function createOutputs({ dir, servers = memorySetting({}), port = Number(process.env.CUPCAT_RELAY_PORT || 19350), ffmpeg = 'ffmpeg', mediamtx = 'mediamtx', feed = async () => {}, unfeed = async () => {},
+export function createOutputs({ dir, servers = memorySetting({}), port = Number(process.env.CUPCAT_RELAY_PORT || svcPort(19350)), ffmpeg = 'ffmpeg', mediamtx = 'mediamtx', feed = async () => {}, unfeed = async () => {},
   onChange = () => {}, spawn = nodeSpawn, alive = realAlive, ready = portOpen, kill = (pid, signal = 'SIGTERM') => { try { process.kill(pid, signal); } catch { /* 已经没了 */ } }, tickMs = 2000, now = () => Date.now() } = {}) {
   // OBS 推进中转的地址要带一段应用名（这里是 live）：OBS 用的 librtmp 把“服务器”拆成主机和应用名，只有主机没有应用名时报“No application or playpath in URL!”，连上就自己断开，转推那头就一直“打不开输入”。
   const feedApp = 'live', feedUrl = `rtmp://127.0.0.1:${port}/${feedApp}`, feedKey = 'cupcat';
@@ -47,7 +49,8 @@ export function createOutputs({ dir, servers = memorySetting({}), port = Number(
     for (const t of Object.values(state.targets)) if (!await alive(t.pid, path.basename(ffmpeg))) t.pid = 0;
     onChange();
   }
-  const whenLoaded = () => loaded ||= load();
+  // 没读成不记着失败：下次再读
+  const whenLoaded = () => loaded ||= load().catch(e => { loaded = null; throw e; });
 
   async function startRelay() {
     if (await alive(state.relay, path.basename(mediamtx))) return;

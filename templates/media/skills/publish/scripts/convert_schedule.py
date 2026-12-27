@@ -101,6 +101,8 @@ def localize(naive: datetime, zone: ZoneInfo) -> datetime:
 def payload(local_datetime: datetime, zone_name: str) -> dict[str, object]:
     beijing = local_datetime.astimezone(ZoneInfo("Asia/Shanghai"))
     now = datetime.now(timezone.utc)
+    # 浏览器按电脑时区显示，跟 --timezone 给的输入时区不一定相同
+    here = local_datetime.astimezone()
     return {
         "input_timezone": zone_name,
         "utc_instant": local_datetime.astimezone(timezone.utc).isoformat(),
@@ -111,6 +113,11 @@ def payload(local_datetime: datetime, zone_name: str) -> dict[str, object]:
             "iso": local_datetime.isoformat(),
             "utc_offset": local_datetime.strftime("%z"),
             "timezone": zone_name,
+        },
+        "computer": {
+            "date": here.strftime("%Y-%m-%d"),
+            "time": here.strftime("%H:%M"),
+            "utc_offset": here.strftime("%z"),
         },
         "beijing": {
             "date": beijing.strftime("%Y-%m-%d"),

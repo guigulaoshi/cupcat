@@ -9,6 +9,8 @@ process.env.CUPCAT_RECORD_DIR = path.join(dir, 'recordings');
 process.env.CUPCAT_YOUTUBE_DIR = path.join(dir, 'youtube');
 // 钥匙目录也换到临时目录：不读真钥匙，也不把 .local 里的旧钥匙搬走
 process.env.CUPCAT_SECRETS = path.join(dir, 'secrets');
+// 不去问这台电脑上真在跑的平台（哪段对话用哪个 Agent）：指到没人听的端口
+process.env.CATBOX_API = 'http://127.0.0.1:9';
 process.env.CUPCAT_SUGGEST = 'off';   // 推荐上屏不真去叫 Agent
 // 设置里 Codex、Antigravity 的模型清单不去问这台电脑上真装的命令行
 process.env.CUPCAT_FIND_MODELS = 'off';

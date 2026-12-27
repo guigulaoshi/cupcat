@@ -10,6 +10,7 @@ import { readVideoRecords } from '../common/db.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { sizeOf } from '../common/disk.mjs';
 import { secretsDir } from '../common/paths.mjs';
+import { usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { catboxRoot, toolPath } from '../../../vibecut/engine/tools/tool-dirs.mjs';
 
 const HOME = homedir();
@@ -128,7 +129,7 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
   const dep = (kind, name, use, keep, p) => add('哈基杯数据', kind, name, use, p, keep);
   if (db) {
     let size = 0; for (const x of ['', '-wal', '-shm']) size += await sizeOf(`${db}${x}`);
-    if (size) push('哈基杯数据', '原本', { name: '哈基杯数据库', use: '视频、读数、对照表、评论私信、直播、发布和备份记录、新开的项目、设置', keep: '随 CatBox 每小时快照', path: db, size, at: await mtime(db) });
+    if (size) push('哈基杯数据', '原本', { name: '哈基杯数据库', use: '视频、读数、对照表、评论私信、直播、发布和备份记录、新开的项目、设置', keep: usesCatboxConnections() ? '随 CatBox 每小时快照' : '只在本机', path: db, size, at: await mtime(db) });
   }
   if (recordDir) await add('视频数据', '直播', '直播录像', '自媒体录的直播', recordDir, '只在本机');
   const obs = [];

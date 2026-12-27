@@ -38,7 +38,7 @@
 .setseg button { border: 0; border-radius: 8px; padding: 5px 12px; background: transparent; color: var(--ink); font-size: 13px; cursor: pointer; white-space: nowrap; }
 .setseg button[aria-pressed="true"] { background: #f5b92e; color: #2b1f00; font-weight: 700; }
 .atools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; }
-.atools button, .addagent button { border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; background: var(--paper); color: var(--ink); font-size: 12.5px; cursor: pointer; }
+.atools button, .addagent button { white-space: nowrap; border: 1px solid var(--line); border-radius: 8px; padding: 3px 10px; background: var(--paper); color: var(--ink); font-size: 12.5px; cursor: pointer; }
 .anote { color: var(--mute); } .anote.good { color: #12a150; } .anote.bad { color: #d23b2a; }
 .addagent { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 6px; }
 .addagent input { min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: 12.5px; }
@@ -91,7 +91,7 @@
 .platblock { border-top: 1px solid var(--line); padding-bottom: 14px; }
 .platblock > .setrow { border-top: 0; }
 /* 账号：左边一列小字是哪一项，显示名、账号、编号一行三格，主页、直播间各占一整行；跟名字的字对齐 */
-.platfields { display: grid; grid-template-columns: 48px minmax(0, 1fr) 36px minmax(0, 1fr) 36px minmax(0, 1fr); gap: 8px 10px; align-items: center; padding-left: 32px; max-width: 760px; }
+.platfields { display: grid; grid-template-columns: minmax(48px, max-content) minmax(0, 1fr) minmax(36px, max-content) minmax(0, 1fr) minmax(36px, max-content) minmax(0, 1fr); gap: 8px 10px; align-items: center; padding-left: 32px; max-width: 760px; }
 .platlabel { color: var(--mute); font-size: 13px; white-space: nowrap; }
 .platfields .platinput { min-width: 0; width: 100%; box-sizing: border-box; padding: 5px 9px; }
 .platfields .platwide { grid-column: span 5; }
@@ -248,3 +248,20 @@
 .logwhen, .logsrc { color: var(--mute); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .logmsg { overflow-wrap: anywhere; }
 .logrow.err .logmsg { color: #d23b2a; }
+/* 窄的框里（右栏）：分类挪到顶上横排；平台一行放不下左右两列，名字单占一行 */
+@media (max-width: 720px) {
+  .setpage { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .setnav { flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .setnav > * { flex: none; }
+  .setnav .setsep { width: 0; height: 18px; margin: 0 6px; border-top: 0; border-left: 1px solid var(--line); }
+  .setnav button { white-space: nowrap; padding: 7px 12px; font-size: 14px; }
+  .setbody { padding: 16px 16px 40px; }
+  .setrow.platrow { flex-wrap: wrap; row-gap: 8px; }
+  .platrow .platname { width: 100%; }
+  .plathead .platname { display: none; }
+  .platrow .platcol { width: 100px; }
+  .platrow .platlive { width: auto; flex: 1 1 0; min-width: 0; }
+  .platfields { grid-template-columns: max-content minmax(0, 1fr); padding-left: 0; }
+  .platfields .platwide { grid-column: auto; }
+  .platfields .platwide, .platfields .platinput { overflow-wrap: anywhere; }
+}

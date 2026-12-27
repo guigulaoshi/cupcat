@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { svcPort, tagResponse } from '../engine/tools/portable.mjs';
 import { createReadStream } from 'node:fs';
 import { readFile, mkdir, open, rename, readdir, stat, lstat, access, writeFile, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -83,7 +84,7 @@ export function recorderEmbedOrigins({ workbench = '', catboxPort, catboxApi } =
   if (!api && port) out.push(`http://127.0.0.1:${port}`);
   return [...new Set(out)];
 }
-export async function createRecorderServer({ projectDir, token, port = 64979, webDir = web, embedOrigins = [] }) {
+export async function createRecorderServer({ projectDir, token, port = svcPort(64979), webDir = web, embedOrigins = [] }) {
   const parents = embedOrigins.map(value => {
     const origin = new URL(value);
     if (origin.protocol !== 'http:' || origin.hostname !== '127.0.0.1' || origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) throw new Error('录音室只能嵌入指定的本机工作室');
@@ -165,6 +166,7 @@ export async function createRecorderServer({ projectDir, token, port = 64979, we
     return info;
   }));
   const server = http.createServer(async (req, res) => {
+    tagResponse(res);
     const origin = `http://127.0.0.1:${server.address().port}`;
     const reply = (code, value) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
     try {

@@ -79,7 +79,7 @@ export function checkManifest(m) {
 export function paramValues(m, given = {}) {
   if (!isObj(given)) throw new EditError('参数要是对象');
   const spec = m.params || {}, out = {};
-  for (const k of Object.keys(given)) if (!spec[k]) throw new EditError(`插件 ${m.id} 没有参数 ${k}`);
+  for (const k of Object.keys(given)) if (!Object.hasOwn(spec, k)) throw new EditError(`插件 ${m.id} 没有参数 ${k}`);
   for (const [k, d] of Object.entries(spec)) {
     const v = Object.hasOwn(given, k) ? given[k] : d.default;
     if (!valueOk(d.type, v)) throw new EditError(`参数 ${k} 要是 ${d.type}`);

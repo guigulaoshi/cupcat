@@ -33,7 +33,10 @@ async function announce() {
   await post('control', { action: 'start' });
 }
 async function listen() {
-  if (systemPreferences.getMediaAccessStatus('microphone') !== 'granted' && !(await systemPreferences.askForMediaAccess('microphone'))) { problem = NO_PERMISSION; showProblem(); return; }
+  // 只有 macOS 要（能）在这里要权限；别的系统打开麦克风时系统自己管
+  if (systemPreferences.askForMediaAccess && systemPreferences.getMediaAccessStatus('microphone') !== 'granted' && !(await systemPreferences.askForMediaAccess('microphone'))) { problem = NO_PERMISSION; showProblem(); return; }
+  problem = '';
+  if (!wanted) return;   // 等授权的时候已经下播了
   const v = page();
   if (!v.webContents.isLoading()) v.webContents.send('mic', 'start');
   announce();

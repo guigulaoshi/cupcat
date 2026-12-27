@@ -12,7 +12,7 @@ async function start() {
     onSegment: audio => post('speech', { audio, source: 'mic' }),
     onVoice: (speaking, level) => { bar.style.width = `${Math.min(100, level * 600)}%`; const now = Date.now(); if (now - lastPost > 300) { lastPost = now; post('voice', { speaking, source: 'mic' }); } }
   });
-  stream.getAudioTracks()[0].addEventListener('ended', () => { title.textContent = '麦克风断开了'; startButton.hidden = false; });
+  stream.getAudioTracks()[0].addEventListener('ended', () => { listening = false; title.textContent = '麦克风断开了'; startButton.hidden = false; });
   title.textContent = '在听你的麦克风';
 }
 startButton.onclick = start;

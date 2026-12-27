@@ -13,6 +13,8 @@ body.vibecut {
   --clip-video: #3e6fa8; --clip-audio: #2f8f7d; --clip-text: #b0742f; --clip-sticker: #a0558f; --clip-effect: #6d5bb3;
   --playhead: var(--text);
 }
+/* 很矮的窗口（横着的小屏、弹出键盘时）：时间轴按比例让地方，预览和右侧栏不被挤没 */
+@media (max-height: 460px) { body.vibecut { grid-template-rows: minmax(0, 1fr) 5px 40px minmax(0, 36%); } }
 /* 上面两栏（左预览、右侧栏）或三栏（左素材/发布、中预览、右字幕/属性）；分隔线可拖，两栏与三栏各自独立记宽且不超出容器 */
 #workspace { padding: 0; gap: 0; overflow: hidden; display: grid; grid-template-columns: minmax(320px, 1fr) 5px var(--side, minmax(240px, 1.4fr)); min-height: 0; }
 body[data-layout="three"] #workspace { grid-template-columns: var(--left3, minmax(160px, 0.85fr)) 5px minmax(220px, 1.3fr) 5px var(--side3, minmax(160px, 0.85fr)); }
