@@ -7,13 +7,15 @@ const SUMS = ['list', 'calendar'];
 const API = new Set(window.CUPCAT_PLATFORMS?.api || []);
 const deck = window.webkit?.messageHandlers?.accounts;   // 应用里才有：告诉应用选的哪个平台、后台网页盖在哪儿（appShell、setTone 在 topbar.js）
 const mobileLite = !deck && window.matchMedia?.('(max-width: 820px)').matches;
-const ALL_TABS = [['list', '列表'], ['calendar', '日历'], ['douyin', '抖音'], ['weixin', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站'], ['youtube', 'YouTube'], ['tiktok', 'TikTok']]
+const ALL_TABS = [['list', '列表'], ['calendar', '日历'], ['douyin', '抖音'], ['weixin', '视频号'], ['xiaohongshu', '小红书'], ['bilibili', 'B站'], ['youtube', 'YouTube'], ['tiktok', 'TikTok'], ['instagram', 'Instagram']]
   // 设置「平台」里发布关掉的平台不出标签（/platforms.js）
-  .filter(([k]) => SUMS.includes(k) || !window.CUPCAT_PLATFORMS || window.CUPCAT_PLATFORMS.publish.includes(k));   // 没有微博标签：微博和英文平台一样用 Chrome
+  .filter(([k]) => SUMS.includes(k) || !window.CUPCAT_PLATFORMS || window.CUPCAT_PLATFORMS.publish.includes(k))   // 没有微博标签：微博和英文平台一样用 Chrome
+  // Instagram 只走官方接口、没有后台网页：连上了才出标签
+  .filter(([k]) => k !== 'instagram' || API.has(k));
 // 手机端没有 Mac 后台网页，顶部只留「列表」「日历」，图表和列表里仍是全部平台的数据
 const TABS = mobileLite ? ALL_TABS.filter(([k]) => SUMS.includes(k)) : ALL_TABS;
 var ONLY = '';   // 只看哪个平台的作品（API 平台的标签）；空的是全部。var：pick() 在下面定义之前就会用到
-const LOGOS = new Set(['douyin', 'bilibili', 'xiaohongshu', 'weixin', 'youtube', 'tiktok']);
+const LOGOS = new Set(['douyin', 'bilibili', 'xiaohongshu', 'weixin', 'youtube', 'tiktok', 'instagram']);
 const TAB_KEY = 'cupcat-accounts-tab';
 
 let tab = (() => { try { const t = localStorage.getItem(TAB_KEY); return t === 'summary' ? 'list' : t; } catch { return ''; } })();
@@ -71,7 +73,7 @@ if (!SUMS.includes(tab)) setTimeout(() => loadSummary(), 0);   // 左栏一直�
 // 数是应用去各平台后台读的（Accounts.swift 的 collect / VIDEOS），存在服务里。
 const PLATS = ALL_TABS.map(([k]) => k).filter(k => !SUMS.includes(k));
 // 平台颜色用直播画面上观众名字的那一组（见 wall.css），定义在 accounts.css（深色页面抖音换成近白）
-const COLOR = { douyin: 'var(--pc-douyin)', weixin: 'var(--pc-weixin)', xiaohongshu: 'var(--pc-xiaohongshu)', bilibili: 'var(--pc-bilibili)', youtube: 'var(--pc-youtube)', tiktok: 'var(--pc-tiktok)' };
+const COLOR = { douyin: 'var(--pc-douyin)', weixin: 'var(--pc-weixin)', xiaohongshu: 'var(--pc-xiaohongshu)', bilibili: 'var(--pc-bilibili)', youtube: 'var(--pc-youtube)', tiktok: 'var(--pc-tiktok)', instagram: 'var(--pc-instagram)' };
 const big = n => n == null || Number.isNaN(n) ? '—' : Math.abs(n) >= 1e4 ? `${(n / 1e4).toFixed(Math.abs(n) >= 1e5 ? 1 : 2).replace(/\.?0+$/, '')}万` : Math.round(n).toLocaleString('zh-CN');
 const when = at => { if (!at) return ''; const d = new Date(at), m = Math.round((Date.now() - at) / 60000); return m < 1 ? '刚刚' : m < 60 ? `${m} 分钟前` : m < 1440 ? `${Math.round(m / 60)} 小时前` : `${d.getMonth() + 1}月${d.getDate()}日`; };
 const day = at => { const d = new Date(at); return `${d.getMonth() + 1}月${d.getDate()}日`; };

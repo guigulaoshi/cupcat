@@ -11,12 +11,12 @@ export const KNOWN = [
   { id: 'weixin', name: '视频号', en: 'WeChat Channels', live: true, publish: true, logo: true },
   { id: 'youtube', name: 'YouTube', en: 'YouTube', live: true, publish: true, logo: true },
   { id: 'tiktok', name: 'TikTok', en: 'TikTok', live: true, publish: true, logo: true },
+  { id: 'instagram', name: 'Instagram', en: 'Instagram', live: false, publish: true, logo: true },   // 只读数、不直播；只走官方接口（instagram-api.mjs），没有后台网页
 ];
 // 不直播、不在自媒体里读数，只记账号和主页的平台
 export const OTHERS = [
   { id: 'weibo', name: '微博', en: 'Weibo' },
   { id: 'x', name: 'X', en: 'X' },
-  { id: 'instagram', name: 'Instagram', en: 'Instagram' },
   { id: 'reddit', name: 'Reddit', en: 'Reddit' },
   { id: 'itchio', name: 'itch.io', en: 'itch.io' },
   { id: 'github', name: 'GitHub', en: 'GitHub' },

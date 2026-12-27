@@ -78,8 +78,8 @@ td small.up { color: #12a150; } td small.down { color: #d23b2a; }
 .cbar b.in { right: 5px; }
 .cbar b.out { color: var(--ink); }
 /* 平台颜色：直播画面上观众名字的那一组（wall.css：小红书 #ff7a8c、B站 #6fd3ff、视频号 #ffd23f、抖音黑）；深色页面上抖音的黑看不见，换成近白 */
-:root { --pc-douyin: #14151a; --pc-weixin: #ffd23f; --pc-xiaohongshu: #ff7a8c; --pc-bilibili: #6fd3ff; --pc-youtube: #b3121b; --pc-tiktok: #8b5cf6;
-  --pc-douyin-ink: #fff; --pc-weixin-ink: #2b1f00; --pc-xiaohongshu-ink: #3a0a12; --pc-bilibili-ink: #062a3a; --pc-youtube-ink: #fff; --pc-tiktok-ink: #fff; }   /* -ink：写在这个颜色的条上面的字。小红书粉红、YouTube 深红、TikTok 紫 */
+:root { --pc-douyin: #14151a; --pc-weixin: #ffd23f; --pc-xiaohongshu: #ff7a8c; --pc-bilibili: #6fd3ff; --pc-youtube: #b3121b; --pc-tiktok: #8b5cf6; --pc-instagram: #f97316;
+  --pc-douyin-ink: #fff; --pc-weixin-ink: #2b1f00; --pc-xiaohongshu-ink: #3a0a12; --pc-bilibili-ink: #062a3a; --pc-youtube-ink: #fff; --pc-tiktok-ink: #fff; --pc-instagram-ink: #331400; }   /* -ink：写在这个颜色的条上面的字。小红书粉红、YouTube 深红、TikTok 紫、Instagram 橙 */
 :root[data-mode="dark"] { --pc-douyin: #8a8d99; --pc-douyin-ink: #14151a; }   /* 深色页面上抖音的条用中灰，别那么亮白 */
 /* 「分视频」标题旁边的切换：按指标 / 按平台（选中的是蜂蜜黄，和顶栏一样） */
 .vtitle { display: flex; align-items: center; gap: 14px; margin-bottom: 10px; }

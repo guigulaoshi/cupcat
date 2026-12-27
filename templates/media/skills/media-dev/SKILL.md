@@ -100,7 +100,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 - 平台后台每次读的结果在 `platform_reads`；应用自己的状态（认视频进度、剪辑页新开的项目）在 `app_state`。
 - 同一视频的各平台对照：一组是 `works` 里的一支作品（`group_key` 是组号），组里的帖子 `posts.work_id` 指向它，随认视频整套换；组里有帖子已经挂在某支作品下（比如对上了视频项目）就沿用那支。
 - 备份：自媒体数据库不另备，随 CatBox 每小时快照走（`template.json` 的 `backup.keep` 声明 `.local` 里不可再生的，快照前平台拷进对话的 `.catbox/keep/`）；`.local` 里新加不可再生的东西同一轮补进 `keep`。恢复：停服务，从快照取 `.catbox/keep/local/` 里那份拷回 `.local/` 原位置。
-- Drive、Photos 和 YouTube 在 CatBox 里统一用平台「设置 › 连接」授权和取临时令牌；`template.json` 的 `connections` 声明使用的连接。自媒体设置显示平台连接状态，旧的 `/api/drive/auth`、`/api/youtube/auth` 会引到平台设置。独立运行时读钥匙目录里的 `youtube-client.json`、`drive-token.json`、`youtube-token.json`。视频原片传 Photos 用 `bin/backup.mjs photos` 和归档的 `bin/archive-video.mjs`（`manage/google-photos.mjs` 传进应用建的备份相册），做法见 [备份和清理](../backup/SKILL.md)。
+- Drive、Photos、YouTube 和 Instagram 在 CatBox 里统一用平台「设置 › 连接」授权和取令牌；`template.json` 的 `connections` 声明使用的连接。自媒体设置显示平台连接状态，旧的 `/api/drive/auth`、`/api/youtube/auth` 和 `/api/instagram/auth` 会引到平台设置。独立运行时读钥匙目录里的 `youtube-client.json`、`drive-token.json`、`youtube-token.json`。Instagram 的钥匙独立运行时由用户在本机 `/api/instagram/auth` 贴进来，存钥匙目录的 `instagram-token.json`，自己续期。视频原片传 Photos 用 `bin/backup.mjs photos` 和归档的 `bin/archive-video.mjs`（`manage/google-photos.mjs` 传进应用建的备份相册），做法见 [备份和清理](../backup/SKILL.md)。
 
 ## 直播中的边界
 
@@ -122,6 +122,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 - 视频号：读视频号助手的直播页，要主播在那一栏扫码登录。页面是微前端，内容在 `<wujie-app>` 的影子 DOM 里，别按“评论”两字找评论栏。评论列表只画看得见的几条，所以脚本滚回最底下；没在播时每半分钟带回直播页。审核会认画面里别的平台的标。
 - YouTube：谷歌不让在内嵌网页里登录，不伪装浏览器去绕：发布数据走官方接口（`common/youtube-api.mjs`，CatBox 里在平台「设置 › 连接」授权 YouTube；独立运行时可开 `/api/youtube/auth`）。读评论要开观看页，Studio 读不到；Private 场会一直“Preparing stream”。贴 YouTube 视频只用官方嵌入播放器，不下载。
 - TikTok：没登录时登录框挡着读不到。消息没编号，同一直播间别开两份。没开播时页面上是推荐的别人的直播。礼物不读。电脑直播要账号有资格才有推流码。作品接口要签名，发布数据按页面上的字读，列表边滚边换。
+- Instagram：只读数，走官方接口（`common/instagram-api.mjs`），没有后台网页；钥匙有 Unified Login（EAA 开头，新应用只给这种，问 graph.facebook.com）和 Instagram Login（60 天，问 graph.instagram.com）两种，都收；连上了「数据」页才出它的标签。接口不给视频时长和未发布的定时帖；播放、分享、收藏一条一条问，只问最近 100 条；转成专业号以前发的作品问不到。
 - 接新平台：`common/platforms.mjs` 的 `KNOWN` 加一行，再写直播间读评论脚本和后台读数脚本。只记账号、不直播也不读数的平台加在 `OTHERS`。
 
 ## 推流码

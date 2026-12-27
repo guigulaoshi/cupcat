@@ -62,6 +62,8 @@
   }
   // 另一段对话的设置页改了平台：这一页跟着重取
   addEventListener('storage', e => { if (e.key === 'cupcat-platforms') void api('/api/platforms').then(d => { plats = d; draw(); }).catch(() => {}); });
+  // 去别的窗口贴完钥匙回来：连没连上重新问
+  addEventListener('focus', () => { if (!LIVE && loaded && !sure) void api('/api/platforms').then(d => { if (!sure) { plats = d; draw(); } }).catch(() => {}); });
   addEventListener('focus', () => { if (backupBusy === 'connect') { backupBusy = ''; void api('/api/backup').then(d => { backup = d; draw(); }).catch(() => {}); } });
 
   function backupSection() {
@@ -102,7 +104,13 @@
       name.append(img, el('b', '', p.name));
       const connectionId = p.id === 'youtube' ? 'youtube-studio' : p.id;
       const conn = connections?.list?.find(x => x.id === connectionId);
-      if (conn) name.append(el('span', 'conn-state', conn.connected ? '已登录' : '未登录'));
+      if (conn && p.id !== 'instagram') name.append(el('span', 'conn-state', conn.connected ? '已登录' : '未登录'));
+      // Instagram 只走官方接口：没有登录这回事，CatBox 里去「设置 › 连接」粘贴钥匙，独立运行时去本机的贴钥匙页面（都从 /api/instagram/auth 进）
+      if (!LIVE && p.id === 'instagram') {
+        const linked = conn ? !!conn.connected : !!plats.api?.includes(p.id), go = el('a', 'conn-go', linked ? '换钥匙' : '贴钥匙');
+        go.href = '/api/instagram/auth'; go.target = '_blank'; go.rel = 'noopener';
+        name.append(el('span', 'conn-state', linked ? '已连接' : '没连接'), go);
+      }
       const live = el('span', 'pcol plive');
       if (p.live) live.append(seg([['off', '关'], ['cam', '虚拟摄像头'], ['key', '推流码']], plats.live.includes(p.id) ? plats.liveMode?.[p.id] || 'key' : 'off', k => {
         const on = plats.live.filter(x => x !== p.id);

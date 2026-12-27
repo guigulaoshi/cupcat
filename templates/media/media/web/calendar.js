@@ -8,8 +8,8 @@
 // 条的比例尺：各平台和自己比——满格是这个平台近一年热度中位数的 FULL 倍，所以粉丝少的平台不吃亏，一眼看得出这条在哪个平台超出平常。
 (() => {
 const appShell = window.webkit?.messageHandlers?.shell;
-const NAMES = { douyin: '抖音', weixin: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok', x: 'X' };
-const ORDER = ['douyin', 'weixin', 'xiaohongshu', 'bilibili', 'youtube', 'tiktok'];
+const NAMES = { douyin: '抖音', weixin: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', x: 'X' };
+const ORDER = ['douyin', 'weixin', 'xiaohongshu', 'bilibili', 'youtube', 'tiktok', 'instagram'];
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const pad = n => String(n).padStart(2, '0');
 const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

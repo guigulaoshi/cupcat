@@ -13,7 +13,7 @@ import { startControl } from './control.mjs';
 import { APP_DIR, BASE, logError, pref, setPref, webPartition } from './paths.mjs';
 import { LOGIN_PAGE, Moved, stay, steady, where } from './page-wait.mjs';
 
-// 抖音、视频号、小红书、B站、YouTube、TikTok；微博不放。开哪几个看设置「平台」的发布开关（YouTube、TikTok 默认关）
+// 抖音、视频号、小红书、B站、YouTube、TikTok；微博不放；Instagram 只走官方接口，没有后台网页，也不放。开哪几个看设置「平台」的发布开关（YouTube、TikTok 默认关）
 export const ACCOUNT_HOMES = [
   ['douyin', '抖音', 'https://creator.douyin.com/'],
   ['weixin', '视频号', 'https://channels.weixin.qq.com/platform'],
