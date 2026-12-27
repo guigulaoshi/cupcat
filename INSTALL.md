@@ -13,7 +13,7 @@ Everything runs on your computer. Platform logins and Google access live in CatB
 
 ## Requirements
 
-- macOS, Node.js 22.13+, Python 3, [CatBox](https://github.com/guigulaoshi/catbox). On Windows only the editor works, standalone (see `templates/vibecut/SKILL.md`).
+- macOS or Windows, Node.js 22.13+, Python 3, [CatBox](https://github.com/guigulaoshi/catbox). On Windows you get the Stats page and the editor (standalone, see `templates/vibecut/SKILL.md`); live streaming is macOS only.
 - Live streaming also needs OBS Studio (WebSocket server on, with a password), the obs-shaderfilter plugin, and `brew install mediamtx ffmpeg`.
 - The editor needs `ffmpeg` and Chrome or Edge (used in the background to draw subtitles on export). The agent is whichever of Claude Code, Codex or Antigravity you are signed in to.
 
@@ -21,7 +21,7 @@ Everything runs on your computer. Platform logins and Google access live in CatB
 
 ```bash
 git clone https://github.com/guigulaoshi/cupcat.git $HOME/CupCat
-node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run from one of its chats; otherwise $HOME/CatBox) and creates the CupCat chat (editor only on Windows); for another CatBox add `--port <its main port>` or pass its root, which wins over inherited variables
+node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run from one of its chats; otherwise $HOME/CatBox) and creates the CupCat chat (without Live on Windows); for another CatBox add `--port <its main port>` or pass its root, which wins over inherited variables
 ```
 
 Open the CupCat chat in the CatBox sidebar. Its pages (Stats, Past streams, Settings) start their services on their own; create Live and Edit chats under it with "+ New chat". Fill in your profile and live rooms in Settings, then sign in to the platforms you use in CatBox under Settings › Connections.

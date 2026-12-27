@@ -11,6 +11,8 @@ import { randomBytes, timingSafeEqual, X509Certificate } from 'node:crypto';
 import { readFile, writeFile, mkdir, chmod } from 'node:fs/promises';
 import { networkInterfaces, hostname } from 'node:os';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { which } from '../lib/portable.mjs';
 import { remoteRules } from '../common/remote.mjs';
 import { createTermProxy } from '../platform/term-proxy.mjs';
 
@@ -28,7 +30,8 @@ export async function phoneTls(dir) {
   try { return { key: await readFile(key), cert: await readFile(cert) }; } catch { /* 第一次用 */ }
   await mkdir(dir, { recursive: true });
   const host = hostname().replace(/\.local$/, '');
-  await promisify(execFile)('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '3650', '-subj', '/CN=media-phone', '-addext', `subjectAltName=DNS:${host}.local,DNS:localhost`]);
+  const openssl = existsSync('/usr/bin/openssl') ? '/usr/bin/openssl' : which('openssl') || 'openssl';
+  await promisify(execFile)(openssl, ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '3650', '-subj', '/CN=media-phone', '-addext', `subjectAltName=DNS:${host}.local,DNS:localhost`]);
   await chmod(key, 0o600);
   return { key: await readFile(key), cert: await readFile(cert) };
 }

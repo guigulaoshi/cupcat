@@ -684,7 +684,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
 
   // 自媒体服务这边的接口（只在本机入口给）：清单（一页一页）、新开、小图、终端服务来问的“在哪个目录、打什么命令”，
   // 和两个“现查地址再跳过去”——终端服务和剪辑后台的地址都带口令，不写进网页。
-  // 终端服务还没起来时回一张空白页，两秒后自己再试（它由应用带起来，见 scripts/start.sh）；这一条没有审片页就一直是空白页。
+  // 终端服务还没起来时回一张空白页，两秒后自己再试（它由应用带起来，见 scripts/start.mjs）；这一条没有审片页就一直是空白页。
   async function handle({ req, res, url, send, body }) {
     const p = url.pathname, id = url.searchParams.get('id') ?? '', tone = url.searchParams.get('tone') === 'dark' ? 'dark' : 'light';
     // 手机上传素材、录音（见 phone.mjs）：原样写进这个项目的 sources/；

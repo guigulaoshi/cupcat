@@ -6,6 +6,7 @@ import { existsSync, readdirSync, lstatSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, readFile, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { IS_WIN } from '../lib/portable.mjs';
 import { secret, secretsDir, secretsFor, findMainRoot } from '../common/paths.mjs';
 
 const KEYS = ['CUPCAT_SECRETS', 'CUPCAT_RUNTIME', 'CATBOX_HOME', 'CATBOX_STAGING', 'CATBOX_TEST', 'CUPCAT_MAIN_ROOT'];
@@ -26,7 +27,7 @@ test('钥匙放平台运行目录的 secrets/media；旧位置的文件和目录
     const f = secret('tablet-key');
     assert.equal(f, path.join(home, 'secrets', 'media', 'tablet-key'));
     assert.equal(await readFile(f, 'utf8'), 'k1\n');
-    assert.equal((await stat(f)).mode & 0o777, 0o600);
+    if (!IS_WIN) assert.equal((await stat(f)).mode & 0o777, 0o600);   // Windows 没有这套权限位
     assert.ok(!existsSync(path.join(old, 'tablet-key')), '旧的删了');
     assert.equal(await readFile(path.join(secret('push'), 'bilibili.key'), 'utf8'), 'live');
     assert.ok(!existsSync(path.join(old, 'push')));

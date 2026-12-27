@@ -1,0 +1,43 @@
+// 起服务的脚本（scripts/start.mjs）：macOS、Windows 都用它。临时数据目录、临时端口，真起一次，数据页打得开；再起一次说已经在跑
+import './isolate.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { killTree } from '../lib/portable.mjs';
+
+const script = path.join(import.meta.dirname, '..', 'scripts', 'start.mjs');
+const freePort = () => new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
+const exited = child => new Promise(r => child.exitCode != null || child.signalCode ? r() : child.once('exit', r));
+
+test('node scripts/start.mjs：数据目录是自媒体对话，数据页打得开；已经在跑就不再起一份', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-start-'));
+  await mkdir(path.join(dir, '.catbox')); await writeFile(path.join(dir, '.catbox', 'chat.json'), '{"id":"media","template":"media"}');
+  const port = await freePort();
+  const env = { ...process.env, CUPCAT_PORT: String(port), CUPCAT_SITE_PORT: String(await freePort()), CUPCAT_TEST: '1', CUPCAT_OBS: '0' };
+  for (const k of ['CUPCAT_MAIN_ROOT', 'CUPCAT_RUNTIME', 'CUPCAT_SECRETS', 'INTERACTION_STORE_DB']) delete env[k];
+  const start = () => { const c = spawn(process.execPath, [script, 'server'], { cwd: dir, env, detached: true, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); c.out = ''; for (const s of [c.stdout, c.stderr]) s.setEncoding('utf8').on('data', d => { c.out += d; }); return c; };
+  const child = start();
+  try {
+    let status = 0;
+    for (let i = 0; i < 150 && status !== 200 && child.exitCode == null; i++) {
+      status = await fetch(`http://127.0.0.1:${port}/accounts`, { signal: AbortSignal.timeout(2000) }).then(r => r.status, () => 0);
+      if (status !== 200) await new Promise(r => setTimeout(r, 200));
+    }
+    assert.equal(status, 200, child.out);
+    assert.ok(existsSync(path.join(dir, '.local', 'media')), '数据放在这段对话里');
+    const again = start(); await exited(again);
+    assert.equal(again.exitCode, 0, again.out); assert.match(again.out, /已经在跑/);
+  } finally { killTree(child.pid); await exited(child); }
+});
+
+test('template.json 里交给 shell 跑的命令，{template} 都在双引号里：Windows 上换成 C:\\… 以后，bash 会吃掉没加引号的反斜杠', async () => {
+  const m = JSON.parse(await readFile(path.join(import.meta.dirname, '..', '..', 'template.json'), 'utf8'));
+  const commands = [...m.services.map(s => s.command), m.list, m.inventory].filter(c => c?.includes('{template}'));
+  assert.ok(commands.length >= 4);
+  for (const c of commands) assert.doesNotMatch(c.replace(/"[^"]*"/g, ''), /\{template\}/, c);
+});

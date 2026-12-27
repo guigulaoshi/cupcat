@@ -12,7 +12,7 @@ import { findMainRoot } from '../common/paths.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
 
-const pick = list => list.find(p => p && existsSync(path.join(p, 'scripts', 'start.sh'))) || '';
+const pick = list => list.find(p => p && existsSync(path.join(p, 'scripts', 'start.mjs'))) || '';
 export const SKILL = pick([env.CUPCAT_SKILL, path.resolve(here, '..')]);
 export const EXTENSION = SKILL ? path.join(SKILL, 'extension') : '';
 export const APP_DIR = here;

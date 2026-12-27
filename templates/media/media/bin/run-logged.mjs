@@ -24,7 +24,7 @@ function flush() {
   return busy;
 }
 
-const child = spawn(process.execPath, [entry, ...args], { stdio: ['inherit', 'pipe', 'pipe'], env: process.env });
+const child = spawn(process.execPath, [entry, ...args], { stdio: ['inherit', 'pipe', 'pipe'], windowsHide: true, env: process.env });
 child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
 child.stdout.on('data', t => { process.stdout.write(t); take('info', t); });
 child.stderr.on('data', t => { process.stderr.write(t); take('error', t); });

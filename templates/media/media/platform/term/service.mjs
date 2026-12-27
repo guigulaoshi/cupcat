@@ -3,7 +3,7 @@
 // 命令行 Agent（claude、codex、agy……）原样在里面以交互模式运行。
 // 网页（term.html，xterm.js）只是窗口：关掉页面、切到别的页，会话照跑；再接上时补上最近的屏幕内容；几个窗口可以接同一个会话。
 // 单独一个进程：和主服务互不拖累（重启主服务不打断对话）。只听 127.0.0.1，要口令（运行目录 term.json，只有本人读得到）。
-// 这个进程要由自媒体应用带起来（scripts/start.sh）：macOS 的“辅助功能”“屏幕录制”权限是按“谁带起来的”算的，
+// 这个进程要由自媒体应用带起来（scripts/start.mjs）：macOS 的“辅助功能”“屏幕录制”权限是按“谁带起来的”算的，
 // 从别的程序里起它，里面的 Agent 操作电脑的权限就算到那个程序头上（实测）。
 import http from 'node:http';
 import { spawn } from 'node:child_process';

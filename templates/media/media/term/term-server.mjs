@@ -1,6 +1,6 @@
 // 自媒体的对话服务：平台的对话服务（platform/term/service.mjs）配上自媒体的规矩——条目编号（p:项目、v:会话）、
 // 一条在哪个目录、开什么命令去问主服务（edit-projects.mjs 的 resolve）、对话里新开了一段报给主服务记下、贴进来的文件存进视频项目的 drafts/。
-// 由自媒体应用经 scripts/start.sh 带起来（Agent 操作电脑的权限按谁带起来的算）。
+// 由自媒体应用经 scripts/start.mjs 带起来（Agent 操作电脑的权限按谁带起来的算）。
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { realpathSync } from 'node:fs';

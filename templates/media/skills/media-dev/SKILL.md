@@ -28,7 +28,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 
 ## 启动、打包、重开、测试
 
-- 服务、终端服务由 CatBox 平台按需起（模板 `template.json` 的 `services`：打开自媒体的页时端口没人听就跑 `scripts/start.sh server` / `scripts/start.sh term`），前台跑、不自己脱离，平台整组起停；退出 CatBox 应用就跟着停（正在直播时退出，外壳先拦一下问要不要退）。服务、终端服务的输出进自媒体数据库 `app_logs`（来源 `server`、`term`，只留 14 天，`bin/run-logged.mjs`）；看日志：`sqlite3 .local/media/media.sqlite3 "SELECT logged_at, level, message FROM app_logs WHERE source = 'server' ORDER BY id DESC LIMIT 50"`，或设置里的「数据库」页。`app/` 自己的错（模块装不上、设置读写失败、读数没交给服务、Agent 接口开不了）写在 `~/Library/Application Support/CatBox/chats/media/app.log`。
+- 服务、终端服务由 CatBox 平台按需起（模板 `template.json` 的 `services`：打开自媒体的页时端口没人听就跑 `scripts/start.mjs server` / `scripts/start.mjs term`），前台跑、不自己脱离，平台整组起停；退出 CatBox 应用就跟着停（正在直播时退出，外壳先拦一下问要不要退）。服务、终端服务的输出进自媒体数据库 `app_logs`（来源 `server`、`term`，只留 14 天，`bin/run-logged.mjs`）；看日志：`sqlite3 .local/media/media.sqlite3 "SELECT logged_at, level, message FROM app_logs WHERE source = 'server' ORDER BY id DESC LIMIT 50"`，或设置里的「数据库」页。`app/` 自己的错（模块装不上、设置读写失败、读数没交给服务、Agent 接口开不了）写在 `~/Library/Application Support/CatBox/chats/media/app.log`。
 - 改了 `app/`：CatBox 应用重开才换上：请用户自己退出再打开（见下一条）；不用打包，CatBox 应用直接从仓库装 `app/shell.mjs`。改了 `web/`：页面里刷新。改了 `extension/`：两秒内自己刷新用到它的直播间。改了服务代码或 `config/profile.json`：重启服务一律用 `node ~/CatBox/platform/bin/svc-restart.mjs 4319`（或 `POST /api/procs/restart { port: 4319 }`，直播中自动拒绝，也可在 CatBox「开发 › 后台」停了再起）；**严禁手写 `lsof -ti tcp:4319` 直接 `kill`**（不带 `-sTCP:LISTEN` 会把连着 4319 的 CatBox 外壳网络进程一起杀掉）。
 - **直播中不重开 CatBox 应用、不重启服务。** 查在不在播（`curl -s http://127.0.0.1:4319/api/live`）和重启、请用户重开必须在同一步里，不能查完去编译、跑测试再动手。重开应用会断开所有对话，不在对话里替用户重开：查过没在播，就请用户自己退出 CatBox 再打开，做法照 `catbox-restart`；在播时用户退出，外壳会先弹窗问（模板 `template.json` 的 `busy` 指着 `/api/live`）。
 - 测试：`npm test` 跑不开浏览器的那些，约半分钟跑完，改完代码都跑；`npm run test:ui` 跑界面测试（`test/ui-*.test.mjs`：起假服务、用无界面 Chrome 真开页面，一分多钟），改了 `web/` 或页面要用的接口再跑；`npm run test:all` 是全部。都不联网、不碰真数据（`test/isolate.mjs`：数据库和各个目录换成临时的，不读这台电脑上真的对话记录）。`npm run test:phone` 测手机那一头：`test/ui-m-edit.test.mjs` 用无界面 Chrome 按手机屏幕开手机剪辑网页，经 `test/phone-project.mjs` 起这份代码的临时服务（临时数据库、假项目），点项目、预览两个版本、发布、素材，不碰真手机和正在用的服务。合进 `main` 前 `npm test` 和 `npm run test:phone` 都要跑过。各技能目录里的 Python 测试（`test_*.py`）由 `test/python.test.mjs` 一起跑。界面测试没有 Chrome 会跳过，跳过不等于过了（`CUPCAT_CHROME` 可指别的 Chromium）；用户正在用电脑时只跑改到的那个界面测试文件，整套会同时开十来个无界面 Chrome。测试一律不出声、不抢前台焦点：界面测试（`test/browser.mjs`）优先自动调用纯命令行版 `chrome-headless-shell` 在后台静默运行（不激活 macOS GUI 应用、不抢焦点、不跳程序坞图标），都带 `--mute-audio`，测试进程退出时连浏览器一起收掉；要合成语音就用 `say -o` 写成文件，不直接念。测试测的是功能要达到的结果（用户要什么），不查源码里有没有某一行字；单个测试超过两三秒先想办法把等待时间做成可以传的参数。
@@ -158,7 +158,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 
 ## 应用和系统的坑
 
-- macOS 的摄像头、麦克风、辅助功能、屏幕录制权限按“谁带起来的”算：服务、终端服务、抠像器由 CatBox 平台经 `start.sh` 带起来，权限给 CatBox。改了 `term/term-server.mjs` 要重启时在 CatBox「开发 › 后台」停了再起，不在别处起；重启会断掉里面的 Agent，先看有没有人在用。
+- macOS 的摄像头、麦克风、辅助功能、屏幕录制权限按“谁带起来的”算：服务、终端服务、抠像器由 CatBox 平台经 `start.mjs` 带起来，权限给 CatBox。改了 `term/term-server.mjs` 要重启时在 CatBox「开发 › 后台」停了再起，不在别处起；重启会断掉里面的 Agent，先看有没有人在用。
 - 直播间、平台后台网页报正常 Chrome 的 User-Agent（CatBox 应用设的；带 Electron 字样时视频号登录会跳回、抖音报“访问太频繁”）。
 - 直播间网页不降速（`backgroundThrottling: false`），视频暂停并静音，不给摄像头、麦克风权限。`app/mic.mjs` 听麦克风走另一个分区，只在直播时听。
 - 数据、直播记录、设置是自媒体对话右栏的页签（`templates/media/template.json` 的 `tabs`）；「直播」页（整页是电脑直播台，写了 `keep`，开过就不收）和直播的设置是下面「直播」对话的（`templates/live/template.json`）。直播和剪辑是产生数据的入口，自媒体对话管数据：数据页、直播记录不往直播页跳。页面经 `window.webkit.messageHandlers.shell` 发 `{ op: 'mode', mode, item }` 换页：`app/host.mjs` 把人带到那段对话的那个页签（哪段、哪页在 `app/goto.mjs`）；`mode: 'edit'` 带 `item: 'p:<项目>'` 的带到那支视频的「剪辑」。页签从藏着到露出来，`host.mjs` 调那一页的 `window.cupcatShown()`。

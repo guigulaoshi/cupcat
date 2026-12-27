@@ -133,8 +133,12 @@ def connect(db_path: Path, *, readonly: bool = False) -> sqlite3.Connection:
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 5000")
     if not readonly:
-        connection.execute("PRAGMA journal_mode = WAL")
-        migrate(connection)
+        try:
+            connection.execute("PRAGMA journal_mode = WAL")
+            migrate(connection)
+        except BaseException:
+            connection.close()  # 没迁成就放开库文件：不关的话 Windows 上这个文件一直被占着
+            raise
     return connection
 
 

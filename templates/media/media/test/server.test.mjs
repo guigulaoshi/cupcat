@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import { createApp, THEME_LAYOUT } from '../server.mjs';
 import { normalizeProfile, loadProfile, importProfile, DEFAULT_PROFILE } from '../common/profile.mjs';
@@ -339,7 +340,7 @@ test('主播资料：名牌、标题、报名、数字雨汉字、直播间地�
   assert.deepEqual([odd.rooms.douyin, odd.rooms.bilibili, odd.paper.head], ['https://live.douyin.com/', 'https://live.bilibili.com/42', '直播日报'], '不是 https 的地址不要');
   const pdir = await mkdtemp(path.join(tmpdir(), 'profile-')), pdb = path.join(pdir, 'store.sqlite3');
   assert.deepEqual(loadProfile({ db: pdb }), d, '库里没有：默认值');
-  const example = new URL('../config/profile.example.json', import.meta.url).pathname;
+  const example = fileURLToPath(new URL('../config/profile.example.json', import.meta.url));
   assert.equal(await importProfile({ db: pdb, file: example }), true, '库里没有就从文件导进去');
   assert.equal(loadProfile({ db: pdb }).paper.head, '直播日报', '样板文件读得通');
   assert.equal(await importProfile({ db: pdb, file: example }), false, '只导一次');

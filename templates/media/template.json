@@ -93,20 +93,20 @@
     {
       "name": "自媒体服务",
       "port": 4319,
-      "command": "CATBOX_CONNECTIONS=1 zsh {template}/media/scripts/start.sh server"
+      "command": "node \"{template}/media/scripts/start.mjs\" server --connections"
     },
     {
       "name": "终端服务",
       "port": 4359,
-      "command": "zsh {template}/media/scripts/start.sh term"
+      "command": "node \"{template}/media/scripts/start.mjs\" term"
     },
     {
       "name": "录音室",
       "port": 64979
     }
   ],
-  "list": "node {template}/media/bin/videos.mjs",
-  "inventory": "node {template}/media/bin/inventory.mjs",
+  "list": "node \"{template}/media/bin/videos.mjs\"",
+  "inventory": "node \"{template}/media/bin/inventory.mjs\"",
   "test": {
     "command": "npm test",
     "push": "npm run test:all",

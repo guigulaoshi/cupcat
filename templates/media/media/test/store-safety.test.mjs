@@ -9,6 +9,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { python } from '../lib/portable.mjs';
 import { ingest, readState, stateRecord } from '../common/db.mjs';
 import { setting } from '../common/settings.mjs';
 import { createLiveStore } from '../live/live-store.mjs';
@@ -117,7 +118,8 @@ test('读库时写库的进程正锁着：等它放开再读到真的值，不�
   const dir = await tmp(t), db = path.join(dir, 'a.sqlite3'), held = path.join(dir, 'held');
   await ingest([stateRecord('settings', 'locked', { v: 1 })], { db });
   // 另一个进程独占锁着库：锁上以后留个记号，标准输入一关才放开
-  const holder = spawn('python3', ['-c', `import sqlite3, sys\nc = sqlite3.connect(${JSON.stringify(db)}, isolation_level=None)\nc.execute('PRAGMA locking_mode = EXCLUSIVE')\nc.execute('BEGIN EXCLUSIVE')\nopen(${JSON.stringify(held)}, 'w').close()\nsys.stdin.read()\nc.execute('COMMIT')\nc.close()\n`], { stdio: ['pipe', 'ignore', 'inherit'] });
+  const [py, ...pre] = python();
+  const holder = spawn(py, [...pre, '-c', `import sqlite3, sys\nc = sqlite3.connect(${JSON.stringify(db)}, isolation_level=None)\nc.execute('PRAGMA locking_mode = EXCLUSIVE')\nc.execute('BEGIN EXCLUSIVE')\nopen(${JSON.stringify(held)}, 'w').close()\nsys.stdin.read()\nc.execute('COMMIT')\nc.close()\n`], { stdio: ['pipe', 'ignore', 'inherit'] });
   const holderGone = new Promise(r => holder.once('exit', r));
   // 读的放在另一个 Node 进程里（读库是同步的，会卡住它自己）：开读之前先说一声，这边听到了才叫锁库的放开——读的时候库一定还锁着
   const code = `import { readState } from ${JSON.stringify(pathToFileURL(path.join(MEDIA, 'common', 'db.mjs')).href)}; console.log('reading'); console.log(JSON.stringify(readState({ db: ${JSON.stringify(db)}, namespace: 'settings', key: 'locked' })));`;
