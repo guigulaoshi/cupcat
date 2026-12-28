@@ -2,27 +2,30 @@
 // 脱离 CatBox 照旧目录。JS（tool-dirs.mjs）和 Python（tool_dirs.py）同一套规则；登记表、模型清单、降噪脚本都走它。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { catboxRoot, legacyPath, toolPath, markTool, TOOL_DIRS } from '../engine/tools/tool-dirs.mjs';
-import { python } from '../engine/tools/portable.mjs';
+import { catboxRoot, legacyPath, toolPath, markTool, venvRel, TOOL_DIRS } from '../engine/tools/tool-dirs.mjs';
+import { checkModels, forMachine } from '../engine/tools/models.mjs';
+import { IS_WIN, python } from '../engine/tools/portable.mjs';
 
 const tpl = fileURLToPath(new URL('..', import.meta.url));
+// 虚拟环境里的命令照这台电脑的位置
+const bin = name => (IS_WIN ? ['Scripts', `${name}.exe`] : ['bin', name]);
 const put = (f, body = '') => { mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, body); };
 
 // 假的 CatBox：主目录和工作树里都有 platform/tools.json，tools/ 只在主目录；另有一个旧布局的工作区
 function fake() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'vibecut-tools-'));
+  const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'vibecut-tools-')));
   const cb = path.join(dir, 'CatBox'), wt = path.join(cb, '.worktrees', 'w'), ws = path.join(dir, 'ws');
   put(path.join(cb, 'platform', 'tools.json'), '{}');
   put(path.join(wt, 'platform', 'tools.json'), '{}');
   put(path.join(cb, 'tools', 'deepfilternet3', 'deep-filter'), 'x');
   put(path.join(cb, 'tools', 'demucs', 'hub', 'checkpoints', 'w.th'), 'x');
-  put(path.join(ws, '.local', 'audio-tools', 'clearvoice', 'venv', 'bin', 'python'), 'x');
-  put(path.join(ws, '.local', 'audio-tools', 'venv', 'bin', 'demucs'), 'x');
+  put(path.join(ws, '.local', 'audio-tools', 'clearvoice', 'venv', ...bin('python')), 'x');
+  put(path.join(ws, '.local', 'audio-tools', 'venv', ...bin('demucs')), 'x');
   return { dir, cb, wt, ws };
 }
 
@@ -40,10 +43,10 @@ test('找工具：tools/ 下有用 tools/，没有看旧目录，都没有在 Ca
   try {
     const at = (rel, root = cb) => toolPath(rel, { root, workspaces: [ws] });
     assert.equal(at('deepfilternet3/deep-filter'), path.join(cb, 'tools', 'deepfilternet3', 'deep-filter'));
-    assert.equal(at('clearvoice/venv/bin/python'), path.join(ws, '.local', 'audio-tools', 'clearvoice', 'venv', 'bin', 'python'));
+    assert.equal(at('clearvoice/venv/bin/python'), path.join(ws, '.local', 'audio-tools', 'clearvoice', 'venv', ...bin('python')));
     // 同一个工具一部分在 tools/、一部分还在旧目录（Demucs 的权重和 venv）
     assert.equal(at('demucs'), path.join(cb, 'tools', 'demucs'));
-    assert.equal(at('demucs/venv/bin/demucs'), path.join(ws, '.local', 'audio-tools', 'venv', 'bin', 'demucs'));
+    assert.equal(at('demucs/venv/bin/demucs'), path.join(ws, '.local', 'audio-tools', 'venv', ...bin('demucs')));
     // 都没有：装到 tools/，不新建工作区的 .local
     assert.equal(at('fish-s2/model'), path.join(cb, 'tools', 'fish-s2', 'model'));
     assert.equal(at('silero-vad/v.jit', ''), path.join(ws, '.local', 'ai-cut', 'models', 'v.jit'));
@@ -98,8 +101,8 @@ print(json.dumps(out))`;
     assert.deepEqual(got, {
       root: cb, none: null,
       df3: path.join(cb, 'tools', 'deepfilternet3'),
-      cv: path.join(ws, '.local', 'audio-tools', 'clearvoice', 'venv', 'bin', 'python'),
-      venv: path.join(ws, '.local', 'audio-tools', 'venv', 'bin', 'demucs'),
+      cv: path.join(ws, '.local', 'audio-tools', 'clearvoice', 'venv', ...bin('python')),
+      venv: path.join(ws, '.local', 'audio-tools', 'venv', ...bin('demucs')),
       new: path.join(cb, 'tools', 'fish-s2', 'model'),
       old: path.join(ws, '.local', 'ai-cut', 'models', 'v.jit'),
     });
@@ -107,19 +110,18 @@ print(json.dumps(out))`;
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
-test('降噪脚本在 CatBox 的工作树里认主目录 tools/deepfilternet3，缺了报这个位置，不新建 .local', t => {
+test('降噪脚本在 CatBox 的工作树里认主目录 tools/deepfilternet3，缺了报这个位置，不新建 .local', () => {
   const [cmd, ...pre] = python();
-  if (spawnSync(cmd, [...pre, '-c', 'import fcntl'], { encoding: 'utf8' }).status !== 0) return t.skip('降噪脚本只在有 fcntl 的系统上跑');
   const { dir, cb, wt } = fake();
   try {
     const vc = path.join(wt, 'templates', 'vibecut');
     cpSync(path.join(tpl, 'scripts'), path.join(vc, 'scripts'), { recursive: true });
-    cpSync(path.join(tpl, 'engine', 'tool-dirs.json'), path.join(vc, 'engine', 'tool-dirs.json'));
+    for (const f of ['tool-dirs.json', 'models.json']) cpSync(path.join(tpl, 'engine', f), path.join(vc, 'engine', f));
     const run = name => spawnSync(cmd, [...pre, path.join(vc, 'scripts', name), '--check'], { encoding: 'utf8', cwd: dir, env: { ...process.env, VIBECUT_WORKSPACE: '' } });
     const df = run('denoise_speech.py');
     assert.notEqual(df.status, 0);
     assert.match(df.stderr, new RegExp(`${path.join(cb, 'tools', 'deepfilternet3').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`), '假的 deep-filter 哈希不对，报出的是主目录 tools/ 那份');
-    run('fix_wind_breath.py');
+    assert.match(run('fix_wind_breath.py').stderr, /ClearerVoice 未安装/, '起得来，只是没装模型');
     for (const d of [cb, wt]) assert.equal(existsSync(path.join(d, '.local')), false, `${d} 下不新建 .local`);
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
@@ -133,4 +135,55 @@ test('登记表和模型清单里的工具路径都走 ${tool:…} / tool，写�
   for (const n of names) assert.ok(TOOL_DIRS[n], `${n} 没登记在 tool-dirs.json`);
   for (const m of models) assert.ok(m.tool || m.path, `${m.id} 没写位置`);
   assert.ok(models.every(m => !String(m.path || '').includes('audio-tools')), '模型清单里还有写死 .local/audio-tools 的');
+});
+
+test('虚拟环境里的命令：Windows 上在 Scripts 里带 .exe；别的路径不动', () => {
+  assert.equal(venvRel('demucs/venv/bin/demucs', true), 'demucs/venv/Scripts/demucs.exe');
+  assert.equal(venvRel('venv/bin/python', true), 'venv/Scripts/python.exe');
+  assert.equal(venvRel('demucs/venv/bin/demucs', false), 'demucs/venv/bin/demucs');
+  assert.equal(venvRel('demucs/hub/bin/x', true), 'demucs/hub/bin/x');
+});
+
+test('降噪程序各系统一份：Mac、Windows、Linux 都有，JS 和 Python 取的是同一份；没有的系统说清楚', () => {
+  const models = JSON.parse(readFileSync(path.join(tpl, 'engine', 'models.json'), 'utf8')), m = models.find(x => x.id === 'deepfilternet3');
+  assert.deepEqual(checkModels(models), []);
+  for (const at of ['darwin-arm64', 'darwin-x64', 'win32-x64', 'win32-arm64', 'linux-x64', 'linux-arm64']) assert.match(forMachine(m, at).url, /^https:/, at);
+  assert.equal(forMachine(m, 'win32-x64').tool, 'deepfilternet3/deep-filter.exe');
+  assert.equal(forMachine(m, 'aix-ppc64').unsupported, 'aix-ppc64');
+  assert.match(checkModels([{ ...m, builds: { x: { url: 'http://a', sha256: '1', size: 0 } } }]).join(), /url.*sha256.*size/);
+  const [cmd, ...pre] = python();
+  const r = spawnSync(cmd, [...pre, '-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import tool_dirs as t; print(json.dumps(t.model_builds("deepfilternet3")))', path.join(tpl, 'scripts')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const [mine, same] = JSON.parse(r.stdout);
+  assert.ok(same.some(b => b.sha256 === forMachine(m).sha256));
+  assert.equal(mine.tool, forMachine(m).tool);
+});
+
+test('Python 的文件锁两边通用：占着时另一个进程等着，放开了接着来', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vibecut-lock-')), log = path.join(dir, 'log.txt');
+  const code = `import sys, time; sys.path.insert(0, sys.argv[1])
+from file_lock import file_lock
+for i in range(5):
+    with file_lock(sys.argv[2]):
+        open(sys.argv[3], 'a').write('(')
+        time.sleep(0.02)
+        open(sys.argv[3], 'a').write(')')`;
+  try {
+    const [cmd, ...pre] = python();
+    const codes = await Promise.all([1, 2, 3].map(() => new Promise(done => spawn(cmd, [...pre, '-c', code, path.join(tpl, 'scripts'), path.join(dir, 'sub', 'a.lock'), log], { stdio: ['ignore', 'ignore', 'inherit'] }).on('close', done))));
+    assert.deepEqual(codes, [0, 0, 0]);
+    assert.equal(readFileSync(log, 'utf8'), '()'.repeat(15), '占着的时候没有别人进来');
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('登记表里直接跑的一段代码不把路径拼进去：Windows 的反斜杠会被当成转义，路径走参数', () => {
+  const reg = JSON.parse(readFileSync(path.join(tpl, 'features', 'registry.json'), 'utf8')), bad = [];
+  for (const f of reg.features) for (const c of [f.check?.command, f.check?.deepCommand]) if (Array.isArray(c)) c.forEach((x, i) => { if (/^-[ce]$/.test(c[i - 1] || '') && x.includes('${')) bad.push(f.id); });
+  assert.deepEqual(bad, []);
+});
+
+test('自定义命令按空格拆开，带空格的路径用双引号括起来', async () => {
+  const { splitCommand } = await import('../engine/plugins/lib.mjs');
+  assert.deepEqual(splitCommand('"C:\\Program Files\\nodejs\\node.exe" "D:\\我的 脚本\\a.mjs" --x 1'), ['C:\\Program Files\\nodejs\\node.exe', 'D:\\我的 脚本\\a.mjs', '--x', '1']);
+  assert.deepEqual(splitCommand('node  a.mjs'), ['node', 'a.mjs']);
 });

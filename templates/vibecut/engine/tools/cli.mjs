@@ -24,6 +24,7 @@ import { findMainRoot } from '../core/root.mjs';
 import { readFableCut } from './fablecut.mjs';
 import { check } from '../core/invariants.mjs';
 import { withToolPath } from '../../compat/deps.mjs';
+import { fileOf } from './portable.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -313,7 +314,7 @@ export const hashFile = file => new Promise((resolve, reject) => {
   createReadStream(file).on('error', reject).on('data', d => h.update(d)).on('end', () => resolve(h.digest('hex')));
 });
 // 素材的本机文件路径（file: 地址或者直接写的绝对路径），别的回 null
-const localPath = url => url?.startsWith('file:') ? fileURLToPath(url) : url?.startsWith('/') ? url : null;
+const localPath = fileOf;
 // 素材表里有没有同样内容的：先比地址，再比指纹（表里没记指纹的、文件一样大的当场算）；文件已经不在了的不算
 async function sameContent(p, m, size) {
   const byUrl = Object.entries(p.media).find(([, x]) => x.url === m.url);
@@ -511,7 +512,7 @@ async function main(argv) {
   }
   if (cmd === 'verify') {
     if (!args[0]) throw new Error('要给成片的路径');
-    const r = await verifyExport(file, path.resolve(args[0]));
+    const r = await verifyExport(file, path.resolve(args[0]), { checkCover: !opts['no-cover'] });
     if (!r.ok) { console.error(r.reason); return 1; }
     console.log(`成片是从工程当前版本（${r.rev}）导出的`);
     return 0;

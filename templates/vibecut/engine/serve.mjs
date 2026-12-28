@@ -1,7 +1,7 @@
 // 剪辑的页面和核心库怎么送给浏览器：/vibecut/ 是页面，/vibecut/web/* 和 /vibecut/core/* 是脚本和样式，只送这两个目录里的文件；/vibecut/file 送工程引用的素材（handleFile），/vibecut/thumbs 送素材的缩略图拼图（handleThumbs），/vibecut/wave 送素材的波形（handleWave）；
 // /vibecut/doc 读写工程文件、/vibecut/watch 盯着工程文件和锁（handleDoc）；/vibecut/deliver 和 /vibecut/cover 送这支视频的封面和文案，/vibecut/final 送这一版导出的成片（handleDeliver）。
 // 自媒体服务和测试里的假服务都用这一个 handle。
-import { readFile, stat, mkdir, rename, writeFile, realpath } from 'node:fs/promises';
+import { readFile, stat, mkdir, writeFile, realpath } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import os from 'node:os';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { fromOtio } from './core/otio.mjs';
 import { writeDoc, lockState, revOf, StaleError, LockedError } from './store.mjs';
 import { finalPath, readFinal, whole } from './tools/deliver.mjs';
-import { renameRetry } from './tools/portable.mjs';
+import { fileOf, nativePath, renameRetry } from './tools/portable.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
@@ -48,7 +48,7 @@ const refuse = res => { res.writeHead(403, { 'Content-Type': 'text/plain; charse
 export async function handleFile(req, res, url, allowed) {
   if (req.method !== 'GET' || url.pathname !== '/vibecut/file') return false;
   if (!fromHere(req)) return refuse(res);
-  const file = url.searchParams.get('path') || '';
+  const file = nativePath(url.searchParams.get('path'));
   const open = cors(req);
   if (!path.isAbsolute(file) || !(await allowed(file))) { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', ...open }); res.end('没有这个文件'); } return true; }
   let size;
@@ -73,13 +73,12 @@ function sendRange(req, res, file, size, open = {}) {
   return true;
 }
 
-// 工程里引用的素材在本机的路径（给 handleFile 的 allowed 用）
+// 工程里引用的素材在本机的路径（给 handleFile 的 allowed 用），照这个系统的写法；页面、猫窝拼来的地址进门时也先换成这个写法（nativePath）
 export function mediaPaths(p) {
   const out = new Set();
   for (const m of Object.values(p.media)) {
-    const url = m?.url || '';
-    // 地址写坏的那一条跳过，不连累别的素材
-    if (url.startsWith('file:')) { try { out.add(fileURLToPath(url)); } catch { /* 不是本机文件的地址 */ } } else if (path.isAbsolute(url)) out.add(url);
+    const file = fileOf(m?.url);   // 地址写坏的那一条是 null，不连累别的素材
+    if (file) out.add(file);
   }
   return out;
 }
@@ -92,7 +91,7 @@ const making = new Map();
 export async function handleThumbs(req, res, url, allowed) {
   if (req.method !== 'GET' || url.pathname !== '/vibecut/thumbs') return false;
   if (!fromHere(req)) return refuse(res);
-  const file = url.searchParams.get('path') || '', step = Number(url.searchParams.get('step')), w = Number(url.searchParams.get('w')), h = Number(url.searchParams.get('h'));
+  const file = nativePath(url.searchParams.get('path')), step = Number(url.searchParams.get('step')), w = Number(url.searchParams.get('w')), h = Number(url.searchParams.get('h'));
   const bad = () => { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('没有这个文件'); } return true; };
   if (!path.isAbsolute(file) || !(step > 0) || !(Number.isInteger(w) && w > 0 && w <= 512) || !(Number.isInteger(h) && h > 0 && h <= 512) || !(await allowed(file))) return bad();
   let info;
@@ -117,7 +116,7 @@ async function sprite(file, out, step, w, h) {
   const n = Math.max(1, Math.ceil(seconds / step)), rows = Math.ceil(n / THUMB_COLS), part = `${out}.part.jpg`;
   if (n > THUMB_MOST) throw new Error('张数太多');
   await run('ffmpeg', ['-y', '-v', 'error', ...(seconds > 300 ? ['-skip_frame', 'nokey'] : []), '-i', file, '-an', '-vf', `fps=1/${step}:round=down,scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},tile=${THUMB_COLS}x${rows}`, '-frames:v', '1', '-q:v', '5', part]);
-  await rename(part, out);
+  await renameRetry(part, out);
 }
 
 // 波形：/vibecut/wave?path=<本机路径>。回一串字节，每 1/WAVE_RATE 秒一个，是那一小段声音最响处（0 到 255，线性）；没有声音的回 404。
@@ -127,7 +126,7 @@ const WAVE_HZ = 8000;
 export async function handleWave(req, res, url, allowed) {
   if (req.method !== 'GET' || url.pathname !== '/vibecut/wave') return false;
   if (!fromHere(req)) return refuse(res);
-  const file = url.searchParams.get('path') || '';
+  const file = nativePath(url.searchParams.get('path'));
   const bad = () => { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('没有声音'); } return true; };
   if (!path.isAbsolute(file) || !(await allowed(file))) return bad();
   let info;
@@ -166,7 +165,7 @@ function peaks(file, out) {
       try {
         await mkdir(path.dirname(out), { recursive: true });
         await writeFile(`${out}.part`, Buffer.from(bytes));
-        await rename(`${out}.part`, out);
+        await renameRetry(`${out}.part`, out);
         resolve();
       } catch (e) { reject(e); }
     });
@@ -183,7 +182,7 @@ const WATCH_MS = 250, DOC_MAX = 64 << 20;
 export async function handleDoc(req, res, url, allowed) {
   if (url.pathname !== '/vibecut/doc' && url.pathname !== '/vibecut/watch') return false;
   if (!fromHere(req)) return refuse(res);
-  const file = url.searchParams.get('path') || '';
+  const file = nativePath(url.searchParams.get('path'));
   const open = url.pathname === '/vibecut/watch' ? cors(req) : {};
   const say = (code, body, type = 'text/plain; charset=utf-8', more = {}) => { if (res.destroyed || res.writableEnded) return true; res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', ...open, ...more }); res.end(body); return true; };
   if (!path.isAbsolute(file) || !(await allowed(file))) return say(404, '没有这个工程');
@@ -347,7 +346,7 @@ export async function handleDeliver(req, res, url, allowed) {
   if (!['/vibecut/deliver', '/vibecut/cover', '/vibecut/final', '/vibecut/final/file'].includes(url.pathname)) return false;
   if (req.method !== 'GET' && !(req.method === 'PUT' && url.pathname === '/vibecut/deliver')) return false;
   if (!fromHere(req)) return refuse(res);
-  const doc = url.searchParams.get('path') || '';
+  const doc = nativePath(url.searchParams.get('path'));
   const say = (code, body, type = 'text/plain; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); return true; };
   if (!path.isAbsolute(doc) || !(await allowed(doc))) return say(404, '没有这个工程');
   if (url.pathname.startsWith('/vibecut/final')) {
@@ -371,7 +370,11 @@ export async function handleDeliver(req, res, url, allowed) {
     return say(200, JSON.stringify(saved), 'application/json; charset=utf-8');
   }
   if (url.pathname === '/vibecut/deliver') {
-    const covers = m.covers.map((c, i) => ({ name: c.name, url: `/vibecut/cover?path=${encodeURIComponent(doc)}&i=${i}` }));
+    const covers = await Promise.all(m.covers.map(async (c, i) => {
+      const info = m.dir ? await stat(path.join(m.dir, c.path)).catch(() => null) : null;
+      const v = info?.isFile() ? `&v=${Math.round(info.mtimeMs)}-${info.size}` : '';
+      return { name: c.name, url: `/vibecut/cover?path=${encodeURIComponent(doc)}&i=${i}${v}` };
+    }));
     return say(200, JSON.stringify({ covers, copy: m.copy, tags: m.tags, plan: m.plan }), 'application/json; charset=utf-8');
   }
   const c = m.covers[Number(url.searchParams.get('i'))];

@@ -1,4 +1,4 @@
-// 手机端纯录音页（/edit/cut/recorder 手机访问时）：只录音频、不申请摄像头，录完上传到本项目的 sources/（服务端自动转为 m4a），提词稿占满中间、能看能改（停手自动存回这个视频的文案），录音的几样在最下面一条，录好的在「已录音频」页签里试听。
+// 手机端纯录音页（/edit/cut/recorder 手机访问时）：只录音频、不申请摄像头，录完自动上传到本项目的 sources/ 并登记进剪辑素材（弹 toast 提示），提词稿占满中间、能看能改（停手自动存回这个视频的文案），录音与浮窗提词在最下面一条。
 const $ = i => document.getElementById(i);
 const BASE = (/^\/svc\/\d+/.exec(location.pathname) || [''])[0];
 const here = new URLSearchParams(location.search);
@@ -16,6 +16,7 @@ const I18N = {
     ready: '',
     uploading: '正在上传…',
     saved: '已保存',
+    savedToAssets: '已存到剪辑素材里',
     uploadFailed: '上传失败',
     uploadCancelled: '已取消上传',
     uploadAgain: '重新上传',
@@ -56,9 +57,6 @@ const I18N = {
     scriptClash: '这份稿子刚在别处改过',
     scriptTheirs: '用改过的',
     scriptMine: '留我写的',
-    takesHeading: '已录音频',
-    listLoadFail: '暂时读不到音频列表',
-    noTakes: '还没有录音',
     offline: '连不上电脑',
   },
   en: {
@@ -69,6 +67,7 @@ const I18N = {
     ready: '',
     uploading: 'Uploading…',
     saved: 'Saved',
+    savedToAssets: 'Saved to edit media',
     uploadFailed: 'Upload failed',
     uploadCancelled: 'Upload cancelled',
     uploadAgain: 'Upload again',
@@ -109,9 +108,6 @@ const I18N = {
     scriptClash: 'This script was just changed elsewhere',
     scriptTheirs: 'Use that version',
     scriptMine: 'Keep mine',
-    takesHeading: 'Recordings',
-    listLoadFail: 'Unable to load recordings',
-    noTakes: 'No recordings yet',
     offline: 'Cannot reach computer',
   },
 };
@@ -127,13 +123,11 @@ const t = (key, ...args) => {
   return typeof v === 'function' ? v(...args) : v;
 };
 
-const AUDIO_EXT = /\.(m4a|mp3|wav|aac|ogg|opus|webm)$/i;
 const pad = n => String(n).padStart(2, '0');
 const fmtClock = sec => {
   const s = Math.max(0, Math.floor(sec || 0)), m = Math.floor(s / 60);
   return `${pad(m)}:${pad(s % 60)}`;
 };
-const fmtSize = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round((n || 0) / 1e3))} KB`;
 const stamp = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
@@ -142,8 +136,17 @@ const stamp = () => {
 let rec = null, stream = null, ctx = null, analyser = null, raf = 0, timer = 0;
 let activeAt = 0, elapsed = 0, chunks = [], uploading = false;
 let statusKey = 'ready';
-let listStateKey = '';
-let takeCount = 0;
+let toastTimer = 0, toastKey = '';
+
+function showToast(key) {
+  const box = $('toast');
+  if (!box) return;
+  toastKey = key;
+  box.textContent = t(key);
+  box.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { box.hidden = true; toastKey = ''; }, 3000);
+}
 
 function setStatus(key, isRec = false) {
   statusKey = key;
@@ -176,17 +179,13 @@ function applyLang() {
   $('up-retry').textContent = t('uploadAgain');
   $('up-cancel').textContent = t('cancel');
   $('float').textContent = t('floatBtn');
+  $('script-box')?.setAttribute('aria-label', t('scriptTab'));
   $('script-body')?.setAttribute('placeholder', t('scriptPlaceholder'));
   if ($('font-label')) $('font-label').textContent = t('fontLabel');
   $('font')?.setAttribute('aria-label', t('fontAria'));
-  $('tab-script').textContent = t('scriptTab');
-  $('tab-takes').textContent = takeCount ? `${t('takesHeading')} ${takeCount}` : t('takesHeading');
   $('script-save').textContent = t('scriptSave');
+  if (toastKey && $('toast') && !$('toast').hidden) $('toast').textContent = t(toastKey);
   renderScript();
-  if (listStateKey) {
-    const empty = $('list').querySelector('p.empty');
-    if (empty) empty.textContent = t(listStateKey);
-  }
 }
 const TONE_VARS = {
   light: { '--bg': '#fff', '--ink': '#14151a', '--mute': '#7b7f8c', '--line': '#e7e8ec', '--wash': '#f4f5f7', '--honey': '#f5b92e', '--honey-ink': '#8a5600', '--rec': '#e5342b', '--saved': '#24724e' },
@@ -293,9 +292,16 @@ async function uploadAudio(blob, filename, take) {
   if (got.ok) {
     sent.add(take); unkept.delete(take); setError('');
     setStatus('saved', false);
+    showToast('savedToAssets');
     $('time').textContent = '00:00'; elapsed = 0; activeAt = 0;
     void takes.drop(take).catch(() => {}).then(() => disown(take));
-    void loadFiles();
+    // 同步登记进剪辑工程的素材表（尚未建工程的新项目也由服务端直接从 sources/ 列出）
+    void fetch(withBase('/edit/cut/assets'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+      body: JSON.stringify({ id, names: [got.name] }),
+      signal: AbortSignal.timeout(120000),
+    }).catch(() => {});
     return true;
   }
   keep({ take, blob, filename, cancelled: got.why === 'cancel' });
@@ -398,9 +404,8 @@ setFont((() => { try { return localStorage.getItem('mobile-audio-font') || '26';
 
 // 单一版本提词稿状态。
 const script = { text: '', savedText: '', from: '', rev: '', loaded: false, partial: false, loading: false,
-  loadFailed: false, saveFailed: false, saving: null, timer: 0, clash: null, scrollTop: 0 };
-const tabs = { script: 'tab-script', takes: 'tab-takes' };
-let activeTab = 'script', scriptSeq = 0;
+  loadFailed: false, saveFailed: false, saving: null, timer: 0, clash: null };
+let scriptSeq = 0;
 const scriptBy = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
 const floatOk = (() => {
   try {
@@ -574,69 +579,13 @@ window.addEventListener('online', () => { void resaveScript(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) flushScripts();
   else if (isDirty()) void resaveScript();
-  else if (activeTab === 'script') void loadScript();
+  else void loadScript();
 });
 window.addEventListener('pagehide', flushScripts);
 
-function showEmptyList(key) {
-  listStateKey = key;
-  const p = document.createElement('p');
-  p.className = 'empty';
-  p.textContent = t(key);
-  $('list').replaceChildren(p);
-}
-
-async function loadFiles() {
-  if (!id) return;
-  const box = $('list');
-  try {
-    const r = await fetch(withBase(`/api/edit/files?id=${encodeURIComponent(id)}`));
-    if (!r.ok) { showEmptyList('listLoadFail'); return; }
-    const j = await r.json();
-    const takes = (j.files || [])
-      .filter(f => f.path.startsWith('sources/') && AUDIO_EXT.test(f.path))
-      .sort((a, b) => (b.at || 0) - (a.at || 0));
-    takeCount = takes.length; applyLang();
-    if (!takes.length) { showEmptyList('noTakes'); return; }
-    listStateKey = '';
-    box.replaceChildren(...takes.map(f => {
-      const row = document.createElement('div'); row.className = 'take';
-      const top = document.createElement('div'); top.className = 'take-top';
-      const b = document.createElement('b'); b.setAttribute('translate', 'no'); b.textContent = f.path.slice('sources/'.length);
-      const s = document.createElement('span'); s.textContent = fmtSize(f.size);
-      top.append(b, s);
-      const a = document.createElement('audio');
-      a.controls = true; a.preload = 'metadata';
-      a.src = withBase(`/edit/cut/file/${encodeURIComponent(id)}/${f.path.split('/').map(encodeURIComponent).join('/')}`);
-      row.append(top, a);
-      return row;
-    }));
-  } catch {
-    showEmptyList('offline');
-  }
-}
-
-function showTab(which) {
-  if (activeTab === which) return;
-  const box = $('script-body');
-  if (activeTab === 'script') script.scrollTop = box.scrollTop;
-  activeTab = which;
-  for (const [key, tab] of Object.entries(tabs)) $(tab).setAttribute('aria-selected', String(key === which));
-  $('script-box').hidden = which !== 'script';
-  $('takes-box').hidden = which !== 'takes';
-  renderScript();
-  if (which === 'takes' && isDirty()) void saveScript();
-  if (which === 'script') {
-    box.scrollTop = script.scrollTop;
-    void loadScript();
-  }
-}
-
-for (const [key, tab] of Object.entries(tabs)) $(tab).onclick = () => showTab(key);
 // 交给安卓浮窗的是已确认保存的文案。
 $('float').onclick = async () => {
   if ($('float').disabled || rec || opening || uploading) return;
-  if (activeTab !== 'script') showTab('script');
   floating = true;
   renderScript();
   try {
@@ -677,4 +626,3 @@ window.addEventListener('beforeunload', e => {
 
 applyLang();
 void loadScript();
-void loadFiles();

@@ -5,7 +5,7 @@
 import http from 'node:http';
 import { createReadStream, existsSync, realpathSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { pipeline } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { writeDoc } from './engine/store.mjs';
 import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from './engine/serve.mjs';
 import { createRecorderServer } from './src/voice-recorder.mjs';
 import { withToolPath } from './compat/deps.mjs';
-import { IS_WIN, strayNetPath } from './engine/tools/portable.mjs';
+import { IS_WIN, strayNetPath, tagResponse } from './engine/tools/portable.mjs';
 
 withToolPath();
 
@@ -59,11 +59,18 @@ async function ensureDoc(projectDir) {
 }
 
 async function findPreviewVideo(projectDir) {
+  const realRoot = await realpath(projectDir).catch(() => '');
+  if (!realRoot) return '';
+  const same = IS_WIN ? v => v.toLowerCase() : v => v;
+  const prefix = same(realRoot + path.sep);
   for (const sub of ['final', path.join('project', '.cache'), 'drafts']) {
     const dir = path.join(projectDir, sub);
     const names = await readdir(dir).catch(() => []);
-    const mp4 = names.find(n => /\.mp4$/i.test(n) && !n.startsWith('.'));
-    if (mp4) return path.join(dir, mp4);
+    for (const n of names) {
+      if (!/\.mp4$/i.test(n) || n.startsWith('.')) continue;
+      const full = await realpath(path.join(dir, n)).catch(() => '');
+      if (full && same(full).startsWith(prefix)) return full;
+    }
   }
   return '';
 }
@@ -80,7 +87,7 @@ function filmHtml(projectName, hasVideo, stream, lang) {
   const en = lang === 'en';
   const title = projectName.replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
   return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${title} · ${en ? 'Preview' : '预览'}</title><style>
-:root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(16px + var(--safe-top, 0px)) calc(16px + var(--safe-right, 0px)) calc(16px + var(--safe-bottom, 0px)) calc(16px + var(--safe-left, 0px));font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:canvas;color:canvastext}
+:root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(16px + max(env(safe-area-inset-top, 0px), var(--safe-top, 0px))) calc(16px + max(env(safe-area-inset-right, 0px), var(--safe-right, 0px))) calc(16px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) calc(16px + max(env(safe-area-inset-left, 0px), var(--safe-left, 0px)));font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:canvas;color:canvastext}
 video{max-width:100%;max-height:76dvh;border-radius:12px;background:#000}p{margin:0;opacity:.72}a{color:inherit}
 </style></head><body>${hasVideo ? `<video controls playsinline preload="metadata" src="${stream}"></video>` : `<p>${en ? 'No finished video yet. Export one to final/*.mp4, then refresh to play it.' : '暂无可预览成片，导出到 final/*.mp4 后刷新即可播放。'}</p>`}<p translate="no">${title}</p>${LANG_SWITCH}${SAFE}</body></html>`;
 }
@@ -116,16 +123,53 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     return !hasSecretSeg(file.slice(d.length + 1));
   });
 
-  // 录音服务一个项目一份：开了别的项目，这个项目录到一半的不断。几个请求同时进来只起一份，没起成的下次再起
+  // 录音服务一个项目一份：开了别的项目，这个项目录到一半的不断。几个请求同时进来只起一份，没起成的下次再起；按项目目录算稳定编号挂载在同端口 /recorder/<id>/ 下（经 /svc/ 反代也能直接访问）
   const recorders = new Map();
+  const recorderById = new Map();
   function ensureRecorder(dir) {
     if (!recorders.has(dir)) {
+      const id = createHash('sha256').update(dir).digest('hex').slice(0, 12);
       const token = randomBytes(16).toString('hex');
-      const job = createRecorderServer({ projectDir: dir, token, port: 0 }).then(server => ({ server, token }));
+      const job = createRecorderServer({ projectDir: dir, token, port: 0 }).then(server => ({ id, server, token }));
       recorders.set(dir, job);
-      job.catch(() => recorders.delete(dir));
+      recorderById.set(id, job);
+      job.catch(() => { recorders.delete(dir); recorderById.delete(id); });
     }
     return recorders.get(dir);
+  }
+  async function proxyRecorder(req, res, url, id, subPath) {
+    const job = recorderById.get(id);
+    if (!job) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('未找到录音室'); return; }
+    const { server: rec } = await job;
+    const recPort = rec.address()?.port;
+    const upOrigin = `http://127.0.0.1:${recPort}`;
+    const headers = { ...req.headers, host: `127.0.0.1:${recPort}` };
+    if (headers.origin) headers.origin = upOrigin;
+    delete headers['accept-encoding'];
+    await new Promise(resolve => {
+      const up = http.request({
+        hostname: '127.0.0.1',
+        port: recPort,
+        method: req.method,
+        path: `${subPath}${url.search}`,
+        headers,
+      }, upRes => {
+        const outHeaders = { ...upRes.headers };
+        if (multi && typeof outHeaders['content-security-policy'] === 'string') {
+          outHeaders['content-security-policy'] = outHeaders['content-security-policy'].replace(/frame-ancestors\s+[^;]+/i, "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*");
+        }
+        res.writeHead(upRes.statusCode || 502, outHeaders);
+        pipeline(upRes, res, () => resolve());
+      });
+      up.on('error', () => {
+        if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('录音室暂时不可用'); }
+        else res.destroy();
+        resolve();
+      });
+      req.on('aborted', () => { up.destroy(); resolve(); });
+      if (req.method === 'GET' || req.method === 'HEAD') up.end();
+      else pipeline(req, up, () => {});
+    });
   }
   // 看片、录音这些页的地址带着是哪个项目（dir）：几个项目同时开着各看各的；没带的是最近打开的那个
   const dirOf = url => { const d = url.searchParams.get('dir') || ''; return d && opened.has(path.resolve(d)) ? path.resolve(d) : projectDir; };
@@ -158,6 +202,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
 
   // 哪个请求出了没料到的错都只坏它自己：记日志、回一句话，服务照常
   const server = http.createServer((req, res) => {
+    tagResponse(res);
     route(req, res).catch(e => {
       console.error(`请求出错 ${req.method} ${String(req.url).split('?')[0]}：${e?.stack || e}`);
       if (res.headersSent) { res.destroy(); return; }
@@ -241,16 +286,27 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     }
 
     if (req.method === 'GET' && url.pathname === '/recorder') {
-      const { server: rec, token } = await ensureRecorder(dirOf(url));
-      const recPort = rec.address()?.port;
+      const { id, token } = await ensureRecorder(dirOf(url));
       const qs = new URLSearchParams({ key: token });
       if (isPhone) qs.set('phone', '1');
       for (const k of ['lang', 'tone']) {
         const v = url.searchParams.get(k);
         if (v) qs.set(k, v);
       }
-      res.writeHead(302, { Location: `http://127.0.0.1:${recPort}/?${qs}` });
+      res.writeHead(302, { Location: `/recorder/${id}/?${qs}` });
       res.end();
+      return;
+    }
+
+    const recMatch = /^\/recorder\/([0-9a-f]{12})(\/.*)?$/.exec(url.pathname);
+    if (recMatch) {
+      const [, recId, tail] = recMatch;
+      if (!tail) {
+        res.writeHead(302, { Location: `/recorder/${recId}/${url.search}` });
+        res.end();
+        return;
+      }
+      await proxyRecorder(req, res, url, recId, tail);
       return;
     }
 

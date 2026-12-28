@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { fromFableCut } from '../../../vibecut/engine/core/fablecut.mjs';
 import { check, roundTrip } from '../../../vibecut/engine/core/invariants.mjs';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
@@ -314,4 +315,43 @@ test('edit-projects.running() 从 CatBox 对话列表按项目相对路径识别
   } finally {
     fakeCatbox.close();
   }
+});
+
+// 真实发出来的地址：猫窝照 template.json 拼的工程地址（{dir} 后面接 /project/剪辑.otio，Windows 上正反斜杠混着），页面从 file:// 取的素材路径（Windows 上是 C:/…）
+test('照猫窝拼的工程地址、页面取的素材路径来读：工程、存一步、素材、成片信息都认得；别的主机的网络路径不去碰', async () => {
+  const { localPath } = await import('../../../vibecut/engine/web/preview.js');
+  const { createProject } = await import('../../../vibecut/engine/core/model.mjs');
+  const { toOtioString } = await import('../../../vibecut/engine/core/otio.mjs');
+  const root = await import('node:fs/promises').then(async f => f.realpath(await mkdtemp(path.join(tmpdir(), 'edit-engine-url-'))));
+  const home = path.join(root, 'videos', '项目 戊'), clip = path.join(home, 'sources', '素材 1.mp4');
+  await mkdir(path.join(home, 'project'), { recursive: true }); await mkdir(path.dirname(clip), { recursive: true });
+  await writeFile(clip, 'video-bytes');
+  const p = createProject({ name: '项目 戊' });
+  p.media.m1 = { name: '素材 1.mp4', url: pathToFileURL(clip).href, duration: 30, video: true, audio: true, width: 1080, height: 1920 };
+  await writeFile(path.join(home, 'project', DOC_NAME), toOtioString(p));
+  const bee = createEditEngine({ mainRoot: root, dirFor: async () => null, fablecutDb: path.join(root, 'no.db') });
+  const server = http.createServer(async (req, res) => { if (!(await bee.handle({ req, res, url: new URL(req.url, 'http://127.0.0.1'), send: (code, body) => { res.writeHead(code); res.end(JSON.stringify(body)); } }))) { res.writeHead(404); res.end(); } });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`, win = process.platform === 'win32';
+  try {
+    const tab = JSON.parse(await readFile(new URL('../../../vibecut/template.json', import.meta.url), 'utf8')).tabs.find(t => t.id === 'edit');
+    for (const dir of win ? [home, home.replace(/^./, c => c.toLowerCase()), home.replaceAll('\\', '/')] : [home]) {
+      const file = new URL(tab.url.replace('{dir}', encodeURIComponent(dir))).searchParams.get('file');
+      const got = await fetch(`${base}/vibecut/doc?path=${encodeURIComponent(file)}`);
+      assert.equal(got.status, 200, file);
+      const text = await got.text();
+      assert.equal((await fetch(`${base}/vibecut/deliver?path=${encodeURIComponent(file)}`)).status, 200);
+      assert.equal((await fetch(`${base}/vibecut/doc?path=${encodeURIComponent(file)}`, { method: 'PUT', headers: { 'If-Match': got.headers.get('etag') }, body: text })).status, 200, '存一步');
+      const src = localPath(Object.values(fromOtio(JSON.parse(text)).media)[0]);
+      const media = await fetch(`${base}/vibecut/file?path=${encodeURIComponent(src)}`);
+      assert.equal(media.status, 200, src); assert.equal(await media.text(), 'video-bytes');
+    }
+    const at = Date.now();
+    for (const bad of ['\\\\192.0.2.1\\share\\a\\project\\剪辑.otio', '//192.0.2.1/share/a/project/剪辑.otio']) for (const api of ['doc', 'deliver', 'file']) assert.equal((await fetch(`${base}/vibecut/${api}?path=${encodeURIComponent(bad)}`)).status, 404);
+    assert.ok(Date.now() - at < 5000, '没去连那台主机');
+  } finally { server.closeAllConnections?.(); server.close(); }
+});
+test('页面取素材的本机路径：Windows 盘符、网络盘、Mac 路径都对，网上的地址不算', async () => {
+  const { localPath } = await import('../../../vibecut/engine/web/preview.js');
+  for (const [url, want] of [['file:///C:/a%20b/%E7%89%87.mp4', 'C:/a b/片.mp4'], ['C:\\a\\b.mp4', 'C:\\a\\b.mp4'], ['file://nas/share/a.mp4', '//nas/share/a.mp4'], ['file:///Users/x/a.mp4', '/Users/x/a.mp4'], ['/Users/x/a.mp4', '/Users/x/a.mp4'], ['https://example.com/a.mp4', null]]) assert.equal(localPath({ url }), want, url);
 });

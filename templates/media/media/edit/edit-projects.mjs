@@ -16,7 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import { strayNetPath } from '../lib/portable.mjs';
+import { IS_WIN, strayNetPath } from '../lib/portable.mjs';
 import { makeThumb } from './edit-files.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
@@ -353,7 +353,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       await mkdir(dir, { recursive: true });
       await symlink(have, want);
       const side = have.slice(0, -6);
-      if (await stat(side).then(i => i.isDirectory(), () => false)) await symlink(side, path.join(dir, cli)).catch(() => {});
+      if (await stat(side).then(i => i.isDirectory(), () => false)) await symlink(path.resolve(side), path.join(dir, cli), IS_WIN ? 'junction' : 'dir').catch(() => {});
       logs.at = 0;
     } catch {}
   }

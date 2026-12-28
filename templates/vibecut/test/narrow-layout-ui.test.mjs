@@ -8,7 +8,7 @@ import { createStandaloneServer } from '../server.mjs';
 import { createProject, makeItem } from '../engine/core/model.mjs';
 import { toOtio } from '../engine/core/otio.mjs';
 
-const { openBrowser } = await import(new URL('../../../platform/test/_browser.mjs', import.meta.url)).catch(() => ({}));
+import { openBrowser } from './_browser.mjs';
 const browser = openBrowser ? await openBrowser() : null;
 test.after(() => browser?.close());
 

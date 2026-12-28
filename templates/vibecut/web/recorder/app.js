@@ -325,7 +325,8 @@ async function firstChunk(id) {
 }
 async function api(route, options = {}) {
   // 连不上、超时、回来的不是 JSON（反代的错误页）：都只说一句看得懂的，不露原始报错
-  const response = await fetch(route, { ...options, headers: { ...(projectIdentity ? { 'X-Recorder-Project': projectIdentity } : {}), ...options.headers }, signal: AbortSignal.timeout(options.timeout || 30000) }).catch(() => { throw new Error(t('errLoad')); });
+  const target = typeof route === 'string' && route.startsWith('/') ? route.slice(1) : route;
+  const response = await fetch(target, { ...options, headers: { ...(projectIdentity ? { 'X-Recorder-Project': projectIdentity } : {}), ...options.headers }, signal: AbortSignal.timeout(options.timeout || 30000) }).catch(() => { throw new Error(t('errLoad')); });
   const data = await response.json().catch(() => ({}));
   // 服务端的话是中文，英文界面换成通用的一句；status、data 给调用的人看是哪种错
   if (!response.ok) throw Object.assign(new Error(data.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(data.error)) ? data.error : t('actionFail')), { status: response.status, data });
@@ -689,13 +690,13 @@ function player(take) {
   const remove = document.createElement('button'); remove.textContent = t('del'); remove.className = 'text-button danger'; remove.setAttribute('aria-label', t('delAria', take.name));
   const rowError = document.createElement('p'); rowError.className = 'row-error'; rowError.setAttribute('role', 'alert'); rowError.hidden = true;
   heading.append(title, remove);
-  const audio = document.createElement(take.video ? 'video' : 'audio'); audio.preload = 'metadata'; if (take.video) { audio.className = 'take-video'; audio.playsInline = true; } audio.src = '/audio/' + take.id;
+  const audio = document.createElement(take.video ? 'video' : 'audio'); audio.preload = 'metadata'; if (take.video) { audio.className = 'take-video'; audio.playsInline = true; } audio.src = 'audio/' + take.id;
   const canvas = document.createElement('canvas'); canvas.className = 'waveform'; canvas.setAttribute('aria-label', t('waveformAria', take.name));
   const seek = document.createElement('input'); seek.type = 'range'; seek.min = '0'; seek.max = String(take.duration); seek.step = '.01'; seek.value = '0'; seek.setAttribute('aria-label', t('progressAria', take.name));
   const controls = document.createElement('div'); controls.className = 'play-controls';
   const play = document.createElement('button'); play.textContent = t('play'); play.className = 'play'; play.setAttribute('aria-label', t('playAria', take.name));
   const time = document.createElement('span'); time.className = 'play-time';
-  const download = document.createElement('a'); download.dataset.i18n = 'download'; download.textContent = t('download'); download.href = '/audio/' + take.id + '?download'; download.download = take.name;
+  const download = document.createElement('a'); download.dataset.i18n = 'download'; download.textContent = t('download'); download.href = 'audio/' + take.id + '?download'; download.download = take.name;
   controls.append(play, time, download); item.append(heading, rowError, ...(take.video ? [audio] : []), canvas, seek, controls, ...(take.video ? [] : [audio]));
   let frameId, dragging = false, pendingSeek = null, deleting = false;
   const update = () => {

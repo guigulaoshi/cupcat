@@ -6,7 +6,8 @@ import { existsSync } from 'node:fs';
 import { CHROME, sleep, serve, browser } from './browser.mjs';
 import { until } from './until.mjs';
 
-const inner = `(() => { const w = document.querySelector('iframe[src^="/studio"]')?.contentWindow; return w ? { lang: w.cupcatLang?.(), obs: w.document.body.innerText.includes('打开 OBS') } : null; })()`;
+// 框里正在换页时还没有 body：回 null，等下一眼
+const inner = `(() => { const w = document.querySelector('iframe[src^="/studio"]')?.contentWindow; return w?.document?.body ? { lang: w.cupcatLang?.(), obs: w.document.body.innerText.includes('打开 OBS') } : null; })()`;
 
 test('直播台跟着直播页和外壳的语言', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
   const site = await serve(), b = await browser();
@@ -43,7 +44,7 @@ test('直播页转发 safe 安全区和语言给直播台，子框重load后也�
   const site = await serve(), b = await browser();
   const readSafe = `(() => {
     const w = document.querySelector('iframe[src^="/studio"]')?.contentWindow;
-    if (!w) return null;
+    if (!w?.document?.body) return null;   // 框里正在换页，还没有 body：等下一眼
     const root = w.document.documentElement, cs = w.getComputedStyle(w.document.body), bar = w.document.querySelector('.bar');
     return {
       lang: w.cupcatLang?.(),

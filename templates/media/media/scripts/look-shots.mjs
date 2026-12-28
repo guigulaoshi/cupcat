@@ -6,8 +6,9 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { svcPort } from '../lib/portable.mjs';
 
-const base = process.argv[2] || 'http://127.0.0.1:4319';
+const base = process.argv[2] || `http://127.0.0.1:${svcPort(4319)}`;
 const out = path.join(import.meta.dirname, '..', 'assets', 'looks');
 const CHROME = process.env.CUPCAT_CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const THEMES = ['matrix', 'board', 'mirror', 'night', 'noir', 'paper', 'retro', 'tv'];   // 透明背景没有截图（背景是真实的房间，格子里是一张示意）

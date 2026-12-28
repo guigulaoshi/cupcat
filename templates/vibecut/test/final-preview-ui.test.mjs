@@ -16,7 +16,7 @@ import { revOf } from '../engine/store.mjs';
 import { finalPath } from '../engine/tools/deliver.mjs';
 import { STAMP_KEY } from '../engine/tools/export.mjs';
 
-const { openBrowser } = await import(new URL('../../../platform/test/_browser.mjs', import.meta.url)).catch(() => ({}));
+import { openBrowser } from './_browser.mjs';
 const ff = await new Promise(r => execFile('ffmpeg', ['-version'], e => r(!e)));
 const browser = ff && openBrowser ? await openBrowser() : null;
 test.after(() => browser?.close());

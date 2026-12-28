@@ -3,7 +3,8 @@
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { renameRetry } from '../lib/portable.mjs';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
@@ -21,7 +22,7 @@ async function remuxMp4(dir) {
   try {
     const bin = process.env.VIBECUT_FFMPEG || process.env.FFMPEG || 'ffmpeg';
     await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', m3u8, '-c', 'copy', '-bsf:a', 'aac_adtstoasc', '-movflags', '+faststart', tmp], { timeout: 60000, windowsHide: true }, e => e ? reject(e) : resolve()));
-    await rename(tmp, out);
+    await renameRetry(tmp, out);
     return true;
   } catch {
     await rm(tmp, { force: true }).catch(() => {});
@@ -38,7 +39,7 @@ async function makePoster(dir) {
   try {
     const bin = process.env.VIBECUT_FFMPEG || process.env.FFMPEG || 'ffmpeg';
     await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', src, '-frames:v', '1', '-q:v', '4', tmp], { timeout: 15000, windowsHide: true }, e => e ? reject(e) : resolve()));
-    await rename(tmp, out);
+    await renameRetry(tmp, out);
     return true;
   } catch {
     await rm(tmp, { force: true }).catch(() => {});

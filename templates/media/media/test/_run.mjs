@@ -4,19 +4,40 @@
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { IS_WIN } from '../lib/portable.mjs';
 
-// Windows 上只支持「数据」页（直播、对话、终端和这里的剪辑没支持）：测那几块的文件不跑，照实打出来。
-// 支持了哪一块，就把它的文件从这里去掉
-const NOT_ON_WINDOWS = /^(agent|agent-steady|agents|term|clips|final-guard|engine-agent|engine-deliver)\.test\.mjs$/;
-const UI_ON_WINDOWS = /^ui-(accounts-i18n|douyin|loading|readers|settings-switch|studio|studio-en-hints|tone|wall)\.test\.mjs$/;
+// Windows 上只跳过明确不支持的模块（直播、独立应用内嵌对话与终端、手机端），并且每条必须写明原因；
+// 凡是不在名单里的新测试（含界面测试）默认都在 Windows 上跑，防止对外宣称支持的功能静悄悄漏测。
+// 支持了哪一块，就把它的文件从这里去掉。
+export const WIN_SKIP_FILES = {
+  'agent.test.mjs': '独立应用内嵌 Agent 对话仅支持 macOS',
+  'agent-steady.test.mjs': '独立应用内嵌 Agent 对话仅支持 macOS',
+  'agents.test.mjs': '独立应用内嵌 Agent 对话仅支持 macOS',
+  'term.test.mjs': '独立应用终端仅支持 macOS',
+  'clips.test.mjs': '直播录像剪辑仅支持 macOS',
+  'final-guard.test.mjs': '直播与独立应用归档守卫仅支持 macOS',
+  'ui-agent-chat.test.mjs': '独立应用内嵌 Agent 对话页仅支持 macOS',
+  'ui-film.test.mjs': '直播提词录像仅支持 macOS',
+  'ui-film-native.test.mjs': '直播提词原生录像仅支持 macOS',
+  'ui-film-recover.test.mjs': '直播提词录像恢复仅支持 macOS',
+  'ui-film-states.test.mjs': '直播提词录像状态仅支持 macOS',
+  'ui-float-prompter.test.mjs': '手机浮窗提词仅在手机与 macOS 测',
+  'ui-lang-nested.test.mjs': '直播页嵌套直播台仅支持 macOS',
+  'ui-m-edit.test.mjs': '手机端剪辑页（--phone 档）',
+  'ui-mobile-audio-upload.test.mjs': '手机端录音上传页',
+  'phone-shoot.test.mjs': '手机端拍摄（--phone 档）',
+};
+
 const PHONE = ['ui-m-edit.test.mjs', 'phone-shoot.test.mjs'];
 
-const dir = import.meta.dirname, flags = ['--all', '--ui', '--phone'], has = f => process.argv.includes(f);
-const wanted = f => has('--all') || (has('--phone') ? PHONE.includes(f) : has('--ui') ? f.startsWith('ui-') : !/^(ui|phone)-/.test(f));
-const here = f => !IS_WIN || (/^(ui|phone)-/.test(f) ? UI_ON_WINDOWS.test(f) : !NOT_ON_WINDOWS.test(f));
-const all = readdirSync(dir).filter(f => f.endsWith('.test.mjs') && wanted(f)).sort(), files = all.filter(here), left = all.filter(f => !here(f));
-if (left.length) console.log(`Windows 上只支持「数据」页，这 ${left.length} 个测试文件不跑：${left.join('、')}`);
-if (!files.length) process.exit(0);
-const r = spawnSync(process.execPath, ['--import', './test/_tmp.mjs', '--test', '--test-timeout=600000', ...process.argv.slice(2).filter(a => !flags.includes(a)), ...files.map(f => path.join('test', f))], { cwd: path.dirname(dir), stdio: 'inherit', env: { ...process.env, CATBOX_API: 'http://127.0.0.1:9' } });
-process.exit(r.status ?? 1);
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const dir = import.meta.dirname, flags = ['--all', '--ui', '--phone'], has = f => process.argv.includes(f);
+  const wanted = f => has('--all') || (has('--phone') ? PHONE.includes(f) : has('--ui') ? f.startsWith('ui-') : !/^(ui|phone)-/.test(f));
+  const here = f => !IS_WIN || !Object.hasOwn(WIN_SKIP_FILES, f);
+  const all = readdirSync(dir).filter(f => f.endsWith('.test.mjs') && wanted(f)).sort(), files = all.filter(here), left = all.filter(f => !here(f));
+  if (left.length) console.log(`Windows 上只支持「数据」页和剪辑，这 ${left.length} 个测试文件按名单跳过：${left.map(f => `${f}（${WIN_SKIP_FILES[f]}）`).join('、')}`);
+  if (!files.length) process.exit(0);
+  const r = spawnSync(process.execPath, ['--import', './test/_tmp.mjs', '--test', '--test-timeout=600000', ...process.argv.slice(2).filter(a => !flags.includes(a)), ...files.map(f => path.join('test', f))], { cwd: path.dirname(dir), stdio: 'inherit', env: { ...process.env, CATBOX_API: 'http://127.0.0.1:9' } });
+  process.exit(r.status ?? 1);
+}

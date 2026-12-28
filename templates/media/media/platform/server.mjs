@@ -28,7 +28,29 @@ export function createPlatform({ registries = [], devices, term, gates = [], app
     // 编码坏的（%E0%A4%A 这种）也算无效：各 App 解地址时不会再抛
     try { url = new URL(req.url || '/', 'http://127.0.0.1'); decodeURIComponent(url.pathname); }
     catch { return send(400, { error: '请求地址无效' }); }
-    const body = () => new Promise((resolve, reject) => { const chunks = []; let size = 0; req.on('data', c => { const buf = Buffer.isBuffer(c) ? c : Buffer.from(c); size += buf.length; if (size > 12000000) { chunks.length = 0; reject(new Error('请求太大')); return; } chunks.push(buf); }); req.on('end', () => { const data = Buffer.concat(chunks).toString('utf8'); try { resolve((data ? JSON.parse(data) : null) ?? {}); } catch { reject(new Error('请求格式不正确')); } }); req.on('error', reject); });
+    const body = () => new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      let failed = false;
+      req.on('data', c => {
+        if (failed) return;
+        const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+        size += buf.length;
+        if (size > 12000000) {
+          failed = true;
+          chunks.length = 0;
+          reject(new Error('请求太大'));
+          return;
+        }
+        chunks.push(buf);
+      });
+      req.on('end', () => {
+        if (failed) return;
+        const data = Buffer.concat(chunks).toString('utf8');
+        try { resolve((data ? JSON.parse(data) : null) ?? {}); } catch { reject(new Error('请求格式不正确')); }
+      });
+      req.on('error', err => { if (!failed) { failed = true; reject(err); } });
+    });
     // 新地址（/api/<部分>/…）换回各 App 认的老地址；外面的门也照老地址查
     const old = oldAddress(registries, url.pathname);
     if (old) url.pathname = old;

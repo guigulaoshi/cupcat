@@ -24,7 +24,8 @@ async function open(t, answers, query = '&lang=zh') {
     let rawBody = '';
     if (req.method === 'POST') { for await (const c of req) rawBody += c; }
     else req.resume();
-    const make = answers[url.pathname], got = make ? await make(url, req, rawBody) : { code: 404 };
+    const make = answers[url.pathname], got = make ? await make(url, req, rawBody, res) : { code: 404 };
+    if (res.writableEnded || res.headersSent) return;
     if (got === null) return req.socket.destroy();
     json(got.code ? {} : got, got.code || 200);
   });
@@ -226,4 +227,70 @@ test('发布卡片：同名的另一条视频定了时，不当成这一条的�
   sessions = [{ id: 'v:1', title: '样片', scheduled: true, when }];
   await rows(3);
   await until(`document.querySelectorAll('#publish .p-st-row').length === 1`, '只有一条同名的才认');
+});
+
+test('预览缓冲与成片下载进度条：缓冲显示百分比与细条；点存到手机流式显示百分比/MB、可取消、完成提示；安卓事件与英文模式不剩中文', { skip }, async t => {
+  let releaseChunk = null, reqCount = 0;
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ready('k'),
+    '/edit/cut/export': () => ({ status: 'done', name: '样片.mp4', size: 20480, url: '/dl/final.mp4' }),
+    '/dl/final.mp4': (_u, req, _b, res) => {
+      reqCount++;
+      res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '20480' });
+      res.write(Buffer.alloc(10240, 1));
+      releaseChunk = () => { if (!res.writableEnded) { res.write(Buffer.alloc(10240, 2)); res.end(); } };
+      res.on('close', () => { releaseChunk = null; });
+    },
+  }, '&lang=zh');
+
+  await until(`document.getElementById('export').textContent === '存到手机'`, '已导出成片');
+
+  // 1. 预览缓冲进度：模拟已缓冲 3s / 6s（50%）并在等待缓冲状态
+  await ed.run(`(() => {
+    const v = document.getElementById('v');
+    Object.defineProperty(v, 'buffered', { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 3 }) });
+    want = true; stalled = true;
+    v.dispatchEvent(new Event('progress'));
+  })()`);
+  await until(`document.getElementById('buf-text').textContent === '正在缓冲 50%' && document.querySelector('#buf-bar i').style.width === '50%'`, '缓冲遮罩显示 50% 进度条');
+  assert.equal(await ed.run(`!document.getElementById('v-buf').hidden && document.querySelector('#v-buf i').style.width === '50%'`), true, '播放器底部细缓冲条显示 50%');
+
+  // 2. 浏览器流式下载：第一块 50% 停住，能看到百分比/MB 与取消按钮；放完后显示已存到手机
+  await ed.run(`document.getElementById('export').click()`);
+  await until(`!document.getElementById('dl-box').hidden && /正在下载 50%/.test(document.getElementById('dl-text').textContent) && document.querySelector('#dl-bar i').style.width === '50%'`, '流式下载 50% 进度');
+  assert.equal(await ed.run(`!document.getElementById('dl-cancel').hidden`), true, '下载中显示取消按钮');
+  releaseChunk();
+  await until(`document.getElementById('dl-text').textContent === '已存到手机' && document.querySelector('#dl-bar i').style.width === '100%'`, '下载完成提示');
+
+  // 3. 再次点击并在中途取消
+  await ed.run(`document.getElementById('export').click()`);
+  await until(`!document.getElementById('dl-box').hidden && !document.getElementById('dl-cancel').hidden && /正在下载 50%/.test(document.getElementById('dl-text').textContent)`, '第二次下载到 50%');
+  await ed.run(`document.getElementById('dl-cancel').click()`);
+  await until(`document.getElementById('dl-box').hidden && !document.getElementById('export').disabled`, '取消后收起进度条并恢复按钮');
+  assert.equal(reqCount, 2);
+
+  // 4. 英文模式 + 安卓原生桥接进度事件：无残留中文、无横向溢出、按钮不折行
+  const en = await open(t, {
+    '/edit/cut/stream': () => ready('k'),
+    '/edit/cut/export': () => ({ status: 'done', name: 'demo.mp4', size: 10 * 1024 * 1024, url: '/dl/demo.mp4' }),
+    '/dl/demo.mp4': (_u, _req, _b, res) => { res.writeHead(200, { 'Content-Type': 'video/mp4' }); res.end('ok'); },
+  }, '&lang=en');
+  await en.until(`/Save to phone/.test(document.getElementById('export').textContent)`, '英文模式成片就绪');
+  await en.ed.run(`(() => {
+    window.CatboxAndroid = {};
+    const v = document.getElementById('v');
+    Object.defineProperty(v, 'buffered', { configurable: true, get: () => ({ length: 1, start: () => 0, end: () => 3 }) });
+    want = true; stalled = true;
+    v.dispatchEvent(new Event('progress'));
+  })()`);
+  await en.until(`/Buffering 50%/.test(document.getElementById('buf-text').textContent)`, '英文缓冲进度');
+  await en.ed.run(`document.getElementById('export').click()`);
+  await en.until(`!document.getElementById('dl-box').hidden && /Saving to phone/.test(document.getElementById('dl-text').textContent)`, '安卓降级展示带大小的不定进度条');
+  await en.ed.run(`window.dispatchEvent(new CustomEvent('catbox-download', { detail: { state: 'downloading', loaded: 5 * 1024 * 1024, total: 10 * 1024 * 1024 } }))`);
+  await en.until(`/Downloading 50%/.test(document.getElementById('dl-text').textContent)`, '安卓事件更新英文下载进度');
+  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  assert.deepEqual(left, [], `英文模式下载与缓冲进度不应有残留中文: ${left.join(', ')}`);
+  assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
+  await en.ed.run(`window.dispatchEvent(new CustomEvent('catbox-download', { detail: { state: 'done', loaded: 10 * 1024 * 1024, total: 10 * 1024 * 1024 } }))`);
+  await en.until(`/Saved to phone/.test(document.getElementById('dl-text').textContent)`, '安卓事件完成提示');
 });

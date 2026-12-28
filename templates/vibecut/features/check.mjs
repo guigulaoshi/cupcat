@@ -14,6 +14,7 @@ import {command,python,which as findOnPath} from '../engine/tools/portable.mjs';
 import {fileURLToPath} from 'node:url';
 import { realpathSync } from 'node:fs';
 import {toolPath} from '../engine/tools/tool-dirs.mjs';
+import {forMachine} from '../engine/tools/models.mjs';
 import {findMainRoot} from '../engine/core/root.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url));
@@ -58,9 +59,19 @@ function run(argv,cwd,timeoutSeconds=60){
  return {ok:r.status===0,code:r.status,error:r.error?.message,tail:out.split('\n').slice(-4).join('\n')};
 }
 
+// 依赖写 model 的：位置、大小、sha256 照模型清单里这台电脑那一份（各系统的文件不一样）
+const modelList=JSON.parse(readFileSync(join(here,'../engine/models.json'),'utf8'));
+function fromModels(d){
+ if(!d.model)return d;
+ const m=modelList.find(x=>x.id===d.model),b=m&&forMachine(m);
+ if(!b)return {...d,none:`模型清单里没有 ${d.model}`};
+ if(b.unsupported)return {...d,none:`没有这台电脑（${b.unsupported}）能用的版本`};
+ return {...d,path:toolPath(b.tool,{workspaces:toolWorkspaces}),sha256:b.sha256,sizeBytes:b.size};
+}
 async function checkFeature(raw,{deep}){
  const f=expand(raw),items=[];
- for(const d of f.dependencies||[]){
+ for(const d of (f.dependencies||[]).map(fromModels)){
+  if(d.none){items.push({dep:d.name,ok:false,detail:d.none});continue;}
   if(d.kind==='command'){
    const p=which(d.command);
    if(!p){items.push({dep:d.name,ok:false,detail:`找不到命令 ${d.command}`});continue;}

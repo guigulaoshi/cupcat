@@ -5,7 +5,7 @@
 // 响度目标：交付清单 project/deliverables.json 的 loudness（{ lufs, tp, tolerance? }）优先，没写就取时间轴上用着的响度插件做的声音记下的参数；
 //   都没有就不导，要求先把响度做进工程。工程里本来就没有声音的不查响度。
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readDoc } from '../store.mjs';
@@ -14,12 +14,15 @@ import { audioClips, totalFrames } from '../core/render.mjs';
 import { children, works } from './plugins.mjs';
 import { evenSize, exportProject, mediaFile, STAMP_KEY, tmpFor } from './export.mjs';
 import { mixSounds, RATE } from './mix.mjs';
+import { renameRetry } from './portable.mjs';
 
 export const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/, LABELS = '剪辑版本.json', DELIVERABLES = 'deliverables.json';
 // 文件名里不能有的字换成减号
 export const safeName = s => String(s).replace(/[\\/:*?"<>|\x00-\x1f]/g, '-').trim();
 // 响度允许差多少（LU）
 const LUFS_TOLERANCE = 1;
+// 第 0 帧与成品封面的 SSIM 相似度门槛（同图经 H.264 yuv420p 压缩一般 >= 0.96，不同画面或换版封面明显偏低）
+export const COVER_SSIM_MIN = 0.9;
 
 // idle 毫秒没有新输出就当卡住，停掉报错（整片解码时 ffmpeg 一直在报进度）
 const run = (cmd, args, { idle = 120000 } = {}) => new Promise((resolve, reject) => {
@@ -74,8 +77,88 @@ export async function readFinal(mp4) {
 // 帧数对得上工程（差一帧以内）
 export const whole = (p, frames) => Math.abs(frames - totalFrames(p)) <= 1;
 
-// 核对成片是不是从工程当前版本导出的：回 { ok, reason, rev, stamp }
-export async function verifyExport(doc, mp4) {
+// 查找与当前工程版本及画幅匹配的成品封面：{ file, rel }；项目尚无成品封面时返回 null
+export async function findCover(doc, project) {
+  const file = path.resolve(doc), projectDir = path.dirname(file), home = path.dirname(projectDir);
+  if (path.basename(projectDir) !== 'project' || !DOC.test(path.basename(file))) return null;
+  const variant = path.basename(file).slice(3, -5).replace(/^\./, '');
+  const portrait = (project?.height || 0) >= (project?.width || 0);
+  const ratio = (project?.width && project?.height) ? project.width / project.height : 0;
+  const candidates = [];
+  const push = rel => {
+    const clean = String(rel || '').trim();
+    if (!clean || clean.includes('\\') || clean.split('/').some(x => !x || x.startsWith('.'))) return;
+    if (!/\.(png|jpe?g|webp)$/i.test(clean)) return;
+    const abs = path.resolve(home, clean);
+    if (!abs.startsWith(home + path.sep)) return;
+    if (!candidates.some(c => c.file === abs)) candidates.push({ file: abs, rel: clean });
+  };
+  // 1. 优先读 project/deliverables.json 里登记的封面（按版本语言与画幅比例排序）
+  let manifest = null;
+  try { manifest = JSON.parse(await readFile(path.join(projectDir, DELIVERABLES), 'utf8')); } catch { /* 没写清单 */ }
+  const listed = Array.isArray(manifest?.covers) ? manifest.covers.filter(c => c && typeof c.path === 'string') : [];
+  if (listed.length) {
+    const score = c => {
+      const label = `${c.name || ''} ${c.path}`;
+      let s = 0;
+      if (variant && new RegExp(`(^|[^a-z])${variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z]|$)`, 'i').test(label)) s += 20;
+      else if (!variant && /(^|[^a-z])en([^a-z]|$)|英文/i.test(label)) s -= 15;
+      if (portrait) {
+        if (/3[:x×]4|竖版/i.test(label)) s += 10;
+        else if (/16[:x×]9|4[:x×]3|横版/i.test(label)) s -= 10;
+      } else {
+        if (ratio >= 1.5 && /16[:x×]9/i.test(label)) s += 10;
+        else if (ratio > 0 && ratio < 1.5 && /4[:x×]3/i.test(label)) s += 10;
+        else if (/横版/i.test(label)) s += 6;
+        else if (/3[:x×]4|竖版/i.test(label)) s -= 10;
+      }
+      return s;
+    };
+    for (const c of [...listed].sort((a, b) => score(b) - score(a))) push(c.path);
+  }
+  // 2. 兜底查 final/ 固定封面文件名
+  const defaults = portrait
+    ? (variant ? [`final/封面-${variant}-3x4.png`, `final/封面-3x4-${variant}.png`, 'final/封面-3x4.png', 'final/封面.png'] : ['final/封面-3x4.png', 'final/封面.png'])
+    : (ratio >= 1.5 ? ['final/封面-16x9.png', 'final/封面-4x3.png', 'final/封面.png'] : ['final/封面-4x3.png', 'final/封面-16x9.png', 'final/封面.png']);
+  for (const rel of defaults) push(rel);
+
+  for (const cand of candidates) {
+    if (!(await exists(cand.file))) continue;
+    // 核对候选封面确为可读图片，且当工程有明确画幅时比例一致（避免拿横版封面或占位假文件去比竖屏成片）
+    const dim = await run(ffprobe(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', cand.file])
+      .then(r => JSON.parse(r.stdout)?.streams?.[0], () => null);
+    if (!(dim?.width > 0 && dim?.height > 0)) continue;
+    if (ratio > 0) {
+      const cRatio = dim.width / dim.height;
+      if (Math.abs(cRatio - ratio) / ratio > 0.2) continue;
+    }
+    return cand;
+  }
+  return null;
+}
+
+// 比对成片第 0 帧与成品封面（统一缩放到 <=320 宽的 yuv420p 后计算 SSIM）：回 { ok, ssim, detail }
+export async function checkCoverFrame0(mp4, coverFile, { rel = path.basename(coverFile), minSsim = COVER_SSIM_MIN } = {}) {
+  const fc = "[0:v]select=eq(n\\,0),scale='min(320,iw)':-2:flags=area,format=yuv420p[a];[1:v][a]scale2ref=flags=area[b0][a2];[b0]format=yuv420p[b];[a2][b]ssim";
+  let stderr = '';
+  try {
+    ({ stderr } = await run(ffmpeg(), ['-hide_banner', '-i', mp4, '-i', coverFile, '-filter_complex', fc, '-frames:v', '1', '-f', 'null', '-']));
+  } catch (e) {
+    return { ok: false, ssim: NaN, detail: `第 0 帧与封面不一致（比对 ${rel} 失败：${e.message}）` };
+  }
+  const m = /SSIM[^\n]*All:([\d.]+)/.exec(stderr);
+  const ssim = m ? Number(m[1]) : NaN;
+  const ok = Number.isFinite(ssim) && ssim >= minSsim;
+  return {
+    ok, ssim,
+    detail: ok
+      ? `与 ${rel} 一致（SSIM ${ssim.toFixed(3)}）`
+      : `第 0 帧与封面不一致（对比 ${rel}，SSIM ${Number.isFinite(ssim) ? ssim.toFixed(3) : '量不出'} < ${minSsim}）`,
+  };
+}
+
+// 核对成片是不是从工程当前版本导出的：回 { ok, reason, rev, stamp }；checkCover 为 true 时一并核对第 0 帧与成品封面一致
+export async function verifyExport(doc, mp4, { checkCover = false } = {}) {
   let rev, project;
   try { ({ rev, project } = await readDoc(path.resolve(doc))); } catch (e) { return { ok: false, reason: `读不了工程 ${doc}：${e.code === 'ENOENT' ? '没有这个文件' : e.message}` }; }
   if (!(await exists(mp4))) return { ok: false, rev, reason: `没有这个成片：${mp4}` };
@@ -84,6 +167,13 @@ export async function verifyExport(doc, mp4) {
   if (!stamp) return { ok: false, rev, stamp, reason: '成片里没有版本标记：不是从剪辑工程直接导出的，或导出后又另外处理过；先用 deliver 从工程重新导出' };
   if (stamp !== rev) return { ok: false, rev, stamp, reason: `成片不是从工程当前版本导出的（成片是 ${stamp} 版，工程现在是 ${rev} 版）：工程导出后改过，先用 deliver 重新导出` };
   if (!whole(project, frames)) return { ok: false, rev, stamp, reason: `成片不完整（${frames} 帧，工程 ${totalFrames(project)} 帧）：先用 deliver 重新导出` };
+  if (checkCover) {
+    const cover = await findCover(doc, project);
+    if (cover) {
+      const c = await checkCoverFrame0(mp4, cover.file, { rel: cover.rel });
+      if (!c.ok) return { ok: false, rev, stamp, reason: `${c.detail}；把对应封面放到时间轴第 0 帧后用 deliver 重新导出` };
+    }
+  }
   return { ok: true, rev, stamp, reason: '' };
 }
 
@@ -215,12 +305,19 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
   try {
     await exportProject(project, tmp, { rev, progress });
     const checks = checkDelivery(project, rev, await readStamp(tmp).catch(() => ''), await measure(tmp), target);
+    const cover = await findCover(file, project);
+    if (cover) {
+      const c = await checkCoverFrame0(tmp, cover.file, { rel: cover.rel });
+      checks.push({ name: '第 0 帧封面', ok: c.ok, detail: c.detail });
+    } else {
+      checks.push({ name: '第 0 帧封面', ok: true, detail: '项目尚无对应成品封面，跳过' });
+    }
     const now = (await readDoc(file).catch(() => ({ rev: '' }))).rev;
     if (now !== rev) checks.push({ name: '导出期间没改工程', ok: false, detail: `导出时是 ${rev} 版，现在是 ${now || '读不了'}` });
     log(`交付检查（${path.basename(out)}）\n${report(checks)}`);
     const failed = checks.filter(c => !c.ok);
     if (failed.length) throw new Error(`交付检查没过，final 没换：${failed.map(c => `${c.name}（${c.detail}）`).join('；')}`);
-    await rename(tmp, out);
+    await renameRetry(tmp, out);
     log(`交付好了 ${out}（工程版本 ${rev}）`);
     return { out, rev, skipped: false, checks };
   } finally { await rm(tmp, { force: true }).catch(() => {}); works.delete(tmp); }

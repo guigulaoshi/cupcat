@@ -10,7 +10,7 @@ import { createProject, makeItem } from '../engine/core/model.mjs';
 import { toOtioString, fromOtio } from '../engine/core/otio.mjs';
 import { apply } from '../engine/core/ops.mjs';
 
-const { openBrowser } = await import(new URL('../../../platform/test/_browser.mjs', import.meta.url)).catch(() => ({}));
+import { openBrowser } from './_browser.mjs';
 const browser = openBrowser ? await openBrowser() : null;
 const skip = !browser && '没有无头浏览器';
 test.after(() => browser?.close());

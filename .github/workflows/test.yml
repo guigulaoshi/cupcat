@@ -1,14 +1,18 @@
 name: test
-# 发布前候选版先推到 release-check/<版本> 分支，这里全过才进主分支；别人的改动走 PR
+# 发布前候选版先推到 release-check/<版本> 分支，这里全过才进主分支；合并到 main 和 PR 也会跑
 on:
   push:
-    branches: ['release-check/**']
+    branches: [main, 'release-check/**']
   pull_request:
 permissions:
   contents: read
 jobs:
   studio:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
       run:
@@ -18,7 +22,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: brew install ffmpeg
+      - if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - if: runner.os == 'Windows'
+        run: |
+          choco install ffmpeg -y
+          if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -m pip install tzdata } else { python -m pip install tzdata }
       - run: npm test
   editor:
     strategy:
@@ -38,5 +47,7 @@ jobs:
       - if: runner.os == 'macOS'
         run: brew install ffmpeg
       - if: runner.os == 'Windows'
-        run: choco install ffmpeg -y
+        run: |
+          choco install ffmpeg -y
+          if (Get-Command py -ErrorAction SilentlyContinue) { py -3 -m pip install tzdata } else { python -m pip install tzdata }
       - run: npm test

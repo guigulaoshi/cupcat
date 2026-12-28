@@ -7,9 +7,9 @@
 """
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,15 +20,15 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from file_lock import file_lock  # noqa: E402
 from tool_dirs import tool_path, mark_tool  # noqa: E402
 
 # CatBox 里在总目录 tools/clearvoice/，脱离 CatBox 在工作区 .local/audio-tools/clearvoice/（规则见 tool_dirs.py）
 TOOL = tool_path('clearvoice')
-VENV_PY = TOOL / 'venv/bin/python'
+VENV_PY = tool_path('clearvoice/venv/bin/python')
 CKPT = TOOL / 'checkpoints/MossFormer2_SE_48K/last_best_checkpoint.pt'
 CKPT_SHA256 = '03692b9f773bbd6bb43b9c5a41f96b1e28affd66e13796b7bec66ad3d8b227c6'
 CLEARVOICE_VERSION = '0.1.2'
-PYTHON_FOR_VENV = '/opt/homebrew/bin/python3.12'
 SR = 48000
 
 RUNNER = r'''
@@ -51,9 +51,7 @@ def digest(path):
 @contextlib.contextmanager
 def lock():
     mark_tool(TOOL)
-    TOOL.mkdir(parents=True, exist_ok=True)
-    with open(TOOL / '.lock', 'a', encoding='utf-8') as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with file_lock(TOOL / '.lock'):
         yield
 
 
@@ -61,10 +59,22 @@ def run(args, **kw):
     return subprocess.run(args, check=True, capture_output=True, **kw)
 
 
+def python_for_venv():
+    """ClearerVoice 要 Python 3.12：先认现在跑着的，再找 python3.12，Windows 上经 py 启动器找。"""
+    if sys.version_info[:2] == (3, 12):
+        return [sys.executable]
+    found = shutil.which('python3.12') or next((p for p in ['/opt/homebrew/bin/python3.12', '/usr/local/bin/python3.12'] if Path(p).exists()), None)
+    if found:
+        return [found]
+    if shutil.which('py') and subprocess.run(['py', '-3.12', '--version'], capture_output=True).returncode == 0:
+        return ['py', '-3.12']
+    raise SystemExit('要先装 Python 3.12（macOS：brew install python@3.12；Windows：winget install Python.Python.3.12）。')
+
+
 def setup():
     with lock():
         if not VENV_PY.exists():
-            run([PYTHON_FOR_VENV, '-m', 'venv', str(TOOL / 'venv')])
+            run([*python_for_venv(), '-m', 'venv', str(TOOL / 'venv')])
         run([str(VENV_PY), '-m', 'pip', 'install', '-q', '--upgrade', 'pip'])
         run([str(VENV_PY), '-m', 'pip', 'install', '-q', f'clearvoice=={CLEARVOICE_VERSION}'])
         if not CKPT.exists():

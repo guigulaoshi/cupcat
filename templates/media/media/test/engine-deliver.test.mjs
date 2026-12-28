@@ -104,6 +104,36 @@ test('交付：没有响度目标不导；做了响度导到 final/、检查全�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('第 0 帧封面一致性检查：有成品竖版封面但第 0 帧不一致时 deliver 与 verify 均拦下，放对第 0 帧后通过', { skip }, async () => {
+  const { root, home, doc, clip } = await project();
+  const final = path.join(home, 'final', '样片.mp4');
+  const cover = path.join(home, 'final', '封面-3x4.png');
+  try {
+    await ok('run', doc, 'loudness', clip, '--lufs', '-16', '--tp', '-1.5');
+    // 先生成一张与口播画面完全不同的竖版成品封面（testsrc2 彩条图）
+    await new Promise((res, rej) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=240x320:duration=1', '-frames:v', '1', cover], e => e ? rej(e) : res()));
+    // 工程第 0 帧还没放封面：deliver 必须拦下且不生成 final/样片.mp4
+    let r = await cli('deliver', doc);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /第 0 帧与封面不一致/);
+    assert.match(r.out, /不过 +第 0 帧封面：第 0 帧与封面不一致/);
+    assert.deepEqual((await readdir(path.join(home, 'final'))).sort(), ['封面-3x4.png']);
+
+    // 把封面放到覆盖轨第 0 帧（时长 1 帧）：deliver 与 verify 均通过
+    const { media: [coverId] } = JSON.parse(await ok('media', doc, cover));
+    await ok('do', doc, JSON.stringify({ type: 'add', item: { kind: 'image', media: coverId, duration: 1 }, newTrack: { type: 'video' }, at: 0 }));
+    const out = await ok('deliver', doc);
+    assert.match(out, /过 +第 0 帧封面：与 final\/封面-3x4\.png 一致（SSIM 0\.9/);
+    assert.equal((await cli('verify', doc, final)).code, 0);
+
+    // 覆盖更新同名封面但未重导：verify 立刻拦下
+    await new Promise((res, rej) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=yellow:size=240x320:duration=1', '-frames:v', '1', cover], e => e ? rej(e) : res()));
+    r = await cli('verify', doc, final);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /第 0 帧与封面不一致/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test('导到一半被杀、取消：原来的成片一个字节不动，不留半截；标记对但帧数不够的不认；同时交付两次都成', { skip }, async () => {
   const { root, home, doc, clip } = await project();
   const dir = path.join(home, 'final'), final = path.join(dir, '样片.mp4');

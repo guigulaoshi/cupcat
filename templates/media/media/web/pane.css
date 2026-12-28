@@ -80,7 +80,7 @@ button.mat-link:hover { border-color: var(--edge); background: var(--wash); }
 .mat-empty-title { color: var(--ink); font-size: 16px; font-weight: 600; }
 .mat-none { color: var(--mute); }
 .mat-reader { max-width: 860px; margin: 0 auto; padding: 0 20px 40px; }
-.mat-bar { position: sticky; top: var(--safe-top, 0px); display: flex; align-items: center; gap: 12px; padding: 12px 0; background: var(--paper); border-bottom: 1px solid var(--line); z-index: 1; }
+.mat-bar { position: sticky; top: var(--safe-top, 0px); display: flex; align-items: center; gap: 12px; padding: 12px var(--safe-exit, 0px) 12px 0; background: var(--paper); border-bottom: 1px solid var(--line); z-index: 1; }
 .mat-back { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: none; cursor: pointer; white-space: nowrap; }
 .mat-back:hover { background: var(--wash); }
 .mat-bar b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

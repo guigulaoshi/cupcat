@@ -6,13 +6,14 @@
 // 版权：别人的图、视频在直播里放，版权方照样可能投诉（YouTube 直播会被 Content ID 静音、下架、给频道记警告，别的平台可能判搬运）。
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
-import { mkdir, readdir, stat, unlink, rename, open } from 'node:fs/promises';
+import { mkdir, readdir, stat, unlink, open } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
 import path from 'node:path';
+import { renameRetry } from '../lib/portable.mjs';
 
 const LIMIT = 40e6;   // 一张图最大多少字节
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
@@ -81,7 +82,7 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
     let got = 0;
     try { for await (const chunk of body) { got += chunk.length; if (got > LIMIT) throw new Error('图太大'); await handle.write(chunk); } }
     catch (e) { await handle.close(); await unlink(tmp).catch(() => {}); throw e; }
-    await handle.close(); await rename(tmp, path.join(dir, file)); fresh = file; await prune();
+    await handle.close(); await renameRetry(tmp, path.join(dir, file)); fresh = file; await prune();
     return outward(remember({ id, kind: 'image', title: clip(String(name || '').replace(/\.\w+$/, ''), 80) || '贴进来的图片', local: true, file }));
   }
   // 贴进来的 YouTube 链接：问 oEmbed 要标题、作者（问不到就叫“YouTube 视频”），封面走本机转一手。之后点「上屏」才放。
@@ -187,13 +188,13 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
 }
 
 // 本机文件按请求的范围给（视频要能拖进度、浏览器要先读文件尾）。
-export async function sendFile(req, res, file, kind) {
+export async function sendFile(req, res, file, kind, { noStore = false } = {}) {
   let info; try { info = await stat(file); } catch { res.writeHead(404); return res.end(); }
   const type = kind || TYPES[path.extname(file).slice(1)] || 'application/octet-stream', range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   // 每次都问一下变没变（no-cache + Last-Modified）：换了背景图、视频，OBS 里的网页马上拿到新的；没变就回 304，不重传
-  // （不然换了背景图，OBS 还拿着缓存里的旧图，版面却照新图摆，整个就乱了）
-  const modified = info.mtime.toUTCString(), head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache', 'Last-Modified': modified, 'X-Content-Type-Options': 'nosniff' };
-  if (req.headers['if-modified-since'] && !req.headers.range && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(req.headers['if-modified-since']) / 1000)) { res.writeHead(304, head); return res.end(); }
+  // （不然换了背景图，OBS 还拿着缓存里的旧图，版面却照新图摆，整个就乱了）；noStore 时彻底禁缓存（避免同名封面覆盖后读到旧图）
+  const modified = info.mtime.toUTCString(), head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': noStore ? 'no-store' : 'no-cache', ...(noStore ? {} : { 'Last-Modified': modified }), 'X-Content-Type-Options': 'nosniff' };
+  if (!noStore && req.headers['if-modified-since'] && !req.headers.range && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(req.headers['if-modified-since']) / 1000)) { res.writeHead(304, head); return res.end(); }
   const pipe = opts => { if (res.destroyed) return; const s = createReadStream(file, opts); s.on('error', () => { if (!res.headersSent) res.writeHead(404); res.end(); }); res.on('close', () => s.destroy()); s.pipe(res); };
   if (range && (range[1] || range[2])) {
     let start = range[1] ? Number(range[1]) : info.size - Number(range[2]), end = range[1] && range[2] ? Number(range[2]) : info.size - 1;

@@ -265,8 +265,8 @@ test('推送中途断连并回 503：自动退避重连后对齐版本，外部�
   for (let i = 0; i < 50 && (await ed.inflight()).watch > 0; i++) await new Promise(r => setTimeout(r, 20));
   // 期间后台改工程改变磁盘 rev
   await cli('do', file, '{"type":"split","ids":[],"at":200}');
-  // 页面应自动重连并同步最新 rev 与工程内容
-  await until('vibecut.project.tracks.find(t => t.role === "main").items.length === 4');
+  // 页面应自动重连并同步最新 rev 与工程内容，且等 cli 的宽限锁解开再拖
+  await until('vibecut.project.tracks.find(t => t.role === "main").items.length === 4 && !vibecut.locked');
   for (let i = 0; i < 50 && (await ed.inflight()).watch < 1; i++) await new Promise(r => setTimeout(r, 40));
   assert.equal((await ed.inflight()).watch, 1);
   // 未选中文字片段 c7 首次拖拽，必须一次停住、不撞 409 弹回

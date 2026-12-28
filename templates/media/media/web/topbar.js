@@ -7,8 +7,8 @@
 // - 嵌在 CatBox 里（自媒体项目右栏的页签）：不要齿轮。颜色、语言、存储、服务、Agent 归 CatBox 的「平台」管，自媒体自己的设置是右栏顶上的「设置」页签（地址带 #settings）
 window.inCupcat = (() => {
   try {
-    // 父页面是猫窝：这一套的主服务口和对外口（服务发这个脚本时写进 __catboxPorts，换了端口另装的一套认自己的），外加试用版的 4510
-    const ports = [...(window.__catboxPorts || [4500, 4502]), 4510].map(String);
+    // 父页面是猫窝：这一套的主服务口和对外口（服务发这个脚本时写进 __catboxPorts，换了端口另装的一套或试用版认自己的）
+    const ports = (window.__catboxPorts || [4500, 4502]).map(String);
     if ([...(location.ancestorOrigins || [])].some(o => ports.includes(/^https?:\/\/[^/]+:(\d+)$/.exec(o)?.[1]))) return true;
     return window.parent !== window && /^\/svc\/\d+\//.test(location.pathname);
   } catch { return false; }

@@ -72,7 +72,7 @@ test('剧本一 口播：界面上切两刀删掉中间那句废话，Agent 降�
   p = await until(file, q => mainTrack(q).items.length === 2, '删掉中间那段');
   assert.deepEqual(mainTrack(p).items.map(c => [c.start, c.duration, c.in]), [[0, 60, 0], [60, 90, 90]]);
   // Agent：降噪（假工具，把声音压一半）、加字幕
-  process.env.VIBECUT_DENOISE = `${process.execPath} ${path.join(dir, 'fake-denoise.mjs')}`;
+  process.env.VIBECUT_DENOISE = `"${process.execPath}" "${path.join(dir, 'fake-denoise.mjs')}"`;
   await writeFile(path.join(dir, 'fake-denoise.mjs'), `import { execFileSync } from 'node:child_process'; import { writeFileSync } from 'node:fs'; const a = process.argv.slice(2), opt = k => a[a.indexOf(k) + 1]; execFileSync('ffmpeg', ['-y', '-v', 'error', '-i', opt('--input'), '-af', 'volume=.5', '-ar', '48000', opt('--output')]); writeFileSync(opt('--report'), '{}');\n`);
   const models = path.join(dir, 'models.json'), fakeModel = path.join(dir, 'df3.bin');
   await writeFile(fakeModel, '假模型');

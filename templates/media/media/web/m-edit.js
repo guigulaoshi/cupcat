@@ -264,9 +264,10 @@ function reframe() { if (pick) showTab(); }
 // —— 素材 ——
 const GROUPS = [['final', '成片'], ['drafts', '待审'], ['sources', '原片和上传的']];
 const size = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`;
-const fileUrl = (id, rel) => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+const fileStamp = f => (f && (f.at != null || f.size != null) ? `${Math.round(Number(f.at) || 0)}-${Number(f.size) || 0}` : '');
+const fileUrl = (id, rel, v = '') => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
 const VIDEO_FILE = /\.(mp4|m4v|mov|webm)$/i;
-const fileThumb = url => `${url}?thumb=1`;
+const fileThumb = url => `${url}${url.includes('?') ? '&' : '?'}thumb=1`;
 async function files() {
   const box = $('filelist');
   // 先转圈；读失败写「没连上」加「重试」，不说「已经没有项目目录」
@@ -284,26 +285,27 @@ async function files() {
     out.push(el('h2', '', label));
     for (const f of mine) {
       const b = el('button', 'file'); b.type = 'button';
+      const v = fileStamp(f);
       if (VIDEO_FILE.test(f.path)) {
         b.classList.add('file-video');
         const tile = el('span', 'file-thumb');
         tile.setAttribute('aria-hidden', 'true');
         const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
         img.onerror = () => img.remove();
-        img.src = fileThumb(fileUrl(id, f.path));
+        img.src = fileThumb(fileUrl(id, f.path, v));
         tile.append(img);
         b.append(tile);
       }
       b.append(el('span', 'n', f.path.slice(dir.length + 1)), el('span', 's', size(f.size)));
-      b.onclick = () => show(id, f.path);
+      b.onclick = () => show(id, f.path, v);
       out.push(b);
     }
   }
   box.replaceChildren(...(out.length ? out : [el('p', 'empty', '还没有素材')]));
 }
 // 看一个素材：视频、声音、图片在这一页里放（不自动播放），别的交给手机浏览器（下载）
-function show(id, rel) {
-  const url = fileUrl(id, rel), stage = $('viewer').querySelector('.stage');
+function show(id, rel, v = '') {
+  const url = fileUrl(id, rel, v), stage = $('viewer').querySelector('.stage');
   let m;
   if (VIDEO_FILE.test(rel)) { m = el('video'); m.controls = true; m.playsInline = true; m.preload = 'metadata'; m.poster = fileThumb(url); }
   else if (/\.(m4a|mp3|wav|aac|ogg|opus)$/i.test(rel)) { m = el('audio'); m.controls = true; m.preload = 'metadata'; }
@@ -336,19 +338,28 @@ function upload(file, name, audio, id = pick) {
 async function pump() {
   if (busy) return;
   busy = true;
-  while (queue.length) {
-    const job = queue.shift();
-    job.pct.textContent = '0%';
-    job.sending = window.sendFile({ id: job.id, file: job.file, name: job.name, audio: job.audio, onProgress: p => { job.bar.value = p; job.pct.textContent = `${Math.round(p * 100)}%`; } });
-    const got = await job.sending.done;
-    job.sending = null;
-    if (got.ok) { job.li.remove(); if (pick === job.id && tab === 'files') files(); }
-    else if (got.why !== 'cancel') {
-      job.bar.value = 0; job.retry.hidden = false; job.pct.classList.add('bad');
-      job.pct.textContent = { stall: '没有进度，停下了', offline: '断开了，没传上' }[got.why] || got.error || '没传上';
+  try {
+    while (queue.length) {
+      const job = queue.shift();
+      job.pct.textContent = '0%';
+      let got;
+      try {
+        job.sending = window.sendFile({ id: job.id, file: job.file, name: job.name, audio: job.audio, onProgress: p => { job.bar.value = p; job.pct.textContent = `${Math.round(p * 100)}%`; } });
+        got = await job.sending.done;
+      } catch {
+        got = { ok: false };
+      } finally {
+        job.sending = null;
+      }
+      if (got?.ok) { job.li.remove(); if (pick === job.id && tab === 'files') files(); }
+      else if (got?.why !== 'cancel') {
+        job.bar.value = 0; job.retry.hidden = false; job.pct.classList.add('bad');
+        job.pct.textContent = { stall: '没有进度，停下了', offline: '断开了，没传上' }[got?.why] || got?.error || '没传上';
+      }
     }
+  } finally {
+    busy = false;
   }
-  busy = false;
 }
 $('pick').onchange = e => { for (const f of e.target.files) upload(f, f.name, false); e.target.value = ''; };
 $('recfile').onchange = e => { for (const f of e.target.files) upload(f, `录音-${stamp()}${(f.name.match(/\.\w+$/) || ['.m4a'])[0]}`, true); e.target.value = ''; };

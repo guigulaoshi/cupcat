@@ -105,7 +105,7 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
     const userAgent = await run('navigator.userAgent');
     await send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: lang });
   }
-  const open = async (url, width = 1512, height = 950, ready = `!!document.querySelector('.zone') && !document.getElementById('zones').hidden`) => { await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await send('Page.navigate', { url }); for (let i = 0; i < 60; i++) { await sleep(100); if (await run(ready).catch(() => false)) return; } throw new Error('直播台页面没加载出来'); };
+  const open = async (url, width = 1512, height = 950, ready = `!!document.querySelector('.zone') && !document.getElementById('zones').hidden`) => { await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await run('window.__navOld = 1').catch(() => {}); await send('Page.navigate', { url }); for (let i = 0; i < 60; i++) { await sleep(100); if (await run(`!window.__navOld && (${ready})`).catch(() => false)) return; } throw new Error('直播台页面没加载出来'); };
   // 真的按下、移动、松开鼠标（页面收到的是和人拖一样的指针事件）。
   const drag = async (x, y, dx) => { await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); for (let i = 1; i <= 6; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx * i / 6, y, button: 'left' }); await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y, button: 'left', clickCount: 1 }); };
   // 真的按一下 Esc。

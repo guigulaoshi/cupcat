@@ -16,11 +16,17 @@ const cutDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cu
 test('录音页：上传卡住能取消，留着的这一段能重新上传', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'audio-up-'));
   let hang = true, drops = 0, saved = 0;
+  const addedAssets = [];
   const cut = createEditCut({ dirFor: async () => ({ dir }), vibecutFor: async () => null, sendFile: () => {} });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(cutDir, path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/recorder') { req.headers['user-agent'] = 'Android Mobile'; return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) }); }
+    if (url.pathname === '/edit/cut/assets' && req.method === 'POST') {
+      let b = ''; for await (const d of req) b += d;
+      addedAssets.push(JSON.parse(b));
+      return json({ added: 1 });
+    }
     if (url.pathname === '/api/edit/upload') {
       if (url.searchParams.has('drop')) { drops++; return json({ dropped: true }); }
       if (req.headers['x-cupcat'] !== '1') return json({}, 403);
@@ -69,8 +75,12 @@ test('录音页：上传卡住能取消，留着的这一段能重新上传', { 
     assert.equal(saved, 0);
     await ed.run(`document.getElementById('up-retry').click()`);
     await until(`document.getElementById('status').textContent === 'Saved'`, '重新上传存好了');
+    await until(`!document.getElementById('toast').hidden && document.getElementById('toast').textContent === 'Saved to edit media'`, '弹出已存到剪辑素材提示');
+    assert.equal(await ed.run(`document.getElementById('tab-takes')`), null, '不再有已录音频页签');
     assert.equal(saved, 1);
     assert.equal(await ed.run(`document.getElementById('up-retry').hidden`), true);
+    for (let i = 0; i < 40 && !addedAssets.length; i++) await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual(addedAssets, [{ id: 'p:x', names: ['take.m4a'] }], '录完上传后自动调用 /edit/cut/assets 登记进剪辑素材');
   } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });
 

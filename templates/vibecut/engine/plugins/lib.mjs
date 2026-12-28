@@ -15,8 +15,9 @@ export async function read() {
 export const done = result => console.log(JSON.stringify(result));
 // 跑一个工具，出错把它最后几行话带出来
 export const run = (cmd, args, env = {}) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 26, env: { ...process.env, ...env } }, (e, stdout, stderr) => e ? reject(new Error(String(stderr || e.message).trim().split('\n').slice(-3).join(' '))) : resolve(stdout)));
-// 命令写在环境变量里时按空格拆开（测试用假工具），没写用 fallback
-export const command = (env, fallback) => process.env[env] ? process.env[env].split(' ') : fallback;
+// 命令写在环境变量里时按空格拆开，带空格的路径用双引号括起来；没写用 fallback
+export const splitCommand = text => [...String(text).matchAll(/"([^"]*)"|\S+/g)].map(m => m[1] ?? m[0]);
+export const command = (env, fallback) => process.env[env] ? splitCommand(process.env[env]) : fallback;
 // 仓库主目录（模型、Python 环境都在它的 .local 下）和剪辑技能的脚本
 export const root = findMainRoot();
 export const script = name => fileURLToPath(new URL(`../../scripts/${name}`, import.meta.url));

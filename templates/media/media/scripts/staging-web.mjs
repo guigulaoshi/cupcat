@@ -5,9 +5,11 @@ import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { svcPort } from '../lib/portable.mjs';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const port = Number(process.argv[2] || 4519);
+const upstream = svcPort(4319);
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 // /accounts → web/accounts.html，/topbar.js → web/topbar.js；工作树里没有的照转
 async function local(p) {
@@ -22,7 +24,7 @@ http.createServer(async (req, res) => {
   const mine = req.method === 'GET' ? await local(req.url.split('?')[0]).catch(() => '') : '';
   if (mine) { res.writeHead(200, { 'Content-Type': TYPES[path.extname(mine)], 'Cache-Control': 'no-store' }); return res.end(await readFile(mine).catch(() => '')); }
   if (!['GET', 'HEAD'].includes(req.method)) { req.resume(); res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' }); return res.end(JSON.stringify({ error: '试用版只看不改' })); }
-  const up = http.request({ host: '127.0.0.1', port: 4319, path: req.url, method: req.method, headers: { ...req.headers, host: '127.0.0.1:4319' } }, r => {
+  const up = http.request({ host: '127.0.0.1', port: upstream, path: req.url, method: req.method, headers: { ...req.headers, host: `127.0.0.1:${upstream}` } }, r => {
     const h = { ...r.headers }; delete h['x-frame-options'];
     if (h['content-security-policy']) h['content-security-policy'] = String(h['content-security-policy']).replace(/frame-ancestors[^;]*;?/g, '');
     res.writeHead(r.statusCode, h); r.pipe(res);

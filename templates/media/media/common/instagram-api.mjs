@@ -147,11 +147,14 @@ export function createInstagramApi({ dir, fetch: get = fetch, now = Date.now } =
     let list;
     try { list = await posts(id, key); } catch (e) { if (e.dead) throw e; return { ...out, videosError: e.message }; }
     // 单独一条问不到（比如转成专业号以前发的）不影响别的；全都问不到多半是钥匙少了一项权限，要说出来
-    const recent = list.slice(0, INSIGHTS), numbers = new Map(); let failed = null;
-    for (let i = 0; i < recent.length; i += TOGETHER) await Promise.all(recent.slice(i, i + TOGETHER).map(async m => {
-      try { numbers.set(m.id, readInsights(await api(`${encodeURIComponent(m.id)}/insights`, { metric: 'views,shares,saved' }, key))); } catch (e) { failed = e; }
-    }));
-    if (failed?.dead) throw failed;
+    const recent = list.slice(0, INSIGHTS), numbers = new Map(); let failed = null, deadErr = null;
+    for (let i = 0; i < recent.length; i += TOGETHER) {
+      await Promise.all(recent.slice(i, i + TOGETHER).map(async m => {
+        try { numbers.set(m.id, readInsights(await api(`${encodeURIComponent(m.id)}/insights`, { metric: 'views,shares,saved' }, key))); }
+        catch (e) { if (e.dead) deadErr ||= e; else failed = e; }
+      }));
+      if (deadErr) throw deadErr;
+    }
     if (failed && !numbers.size) out.videosError = `播放、分享、收藏没读到（${failed.message}）`;
     out.videos = list.map(m => toPost(m, numbers.get(m.id))).filter(Boolean);
     return out;

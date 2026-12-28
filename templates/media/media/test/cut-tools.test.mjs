@@ -6,7 +6,7 @@ import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createProject, makeItem } from '../../../vibecut/engine/core/model.mjs';
@@ -44,13 +44,40 @@ test('素材清单：用上的在前、标出用没用；在项目里的给地�
     const list = await tools.media('p:样片');
     assert.deepEqual(list.map(m => [m.name, m.kind, m.used]), [['口播', 'video', true], ['配图', 'image', false]]);
     assert.ok(Math.abs(list[0].duration - 1) < 0.2, `时长按秒给，不是帧数：${list[0].duration}`);
-    assert.equal(list[1].url, `/edit/cut/file/${encodeURIComponent('p:样片')}/sources/${encodeURIComponent('配图.png')}`);
+    assert.match(list[1].url, new RegExp(`^/edit/cut/file/${encodeURIComponent('p:样片')}/sources/${encodeURIComponent('配图.png')}\\?v=\\d+-\\d+$`));
     assert.equal(await tools.media('p:没有'), null);
     // 手机传了一个新文件
     await sh(['-f', 'lavfi', '-i', 'color=c=blue:size=64x64', '-frames:v', '1', path.join(dir, 'sources', '外拍.png')]);
     assert.deepEqual(await tools.add('p:样片', ['外拍.png', '../别处.png', '不存在.png']), { added: 1 });
     assert.ok((await tools.media('p:样片')).some(m => m.name === '外拍' && !m.used), '默认那版加上了');
     assert.ok((await readDoc(en)).project.media && Object.values((await readDoc(en)).project.media).some(m => m.name === '外拍'), '英文版也加上了');
+    // 还没登记进工程表的 sources/ 新录音也会自动出现在素材列表里（且不与已有工程素材重复）
+    await writeFile(path.join(dir, 'sources', '配音-新.m4a'), 'audio');
+    const merged = await tools.media('p:样片');
+    assert.ok(merged.some(m => m.name === '配音-新' && m.kind === 'audio' && !m.used), 'sources/ 里的未登记录音自动合并进素材表');
+    assert.equal(merged.filter(m => m.name === '口播').length, 1, '已在工程素材表里的不重复列出');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('尚无剪辑工程的新项目：素材列表直接列出 sources/ 里的文件与录音，add() 不再返回 null', async () => {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cut-tools-new-')));
+  const dir = path.join(root, 'videos', '新片');
+  await mkdir(path.join(dir, 'sources'), { recursive: true });
+  await writeFile(path.join(dir, 'sources', '配音-01.m4a'), 'a');
+  await writeFile(path.join(dir, 'sources', '外拍.mp4'), 'v');
+  await writeFile(path.join(dir, 'sources', '.part-tmp.mp4'), 'ignore');
+  await writeFile(path.join(dir, 'sources', 'notes.txt'), 'ignore');
+  const outside = path.join(root, 'secret.png');
+  await writeFile(outside, 'secret');
+  await symlink(outside, path.join(dir, 'sources', '越界.png')).catch(() => {});
+  try {
+    const tools = createCutTools({ dirFor: async id => (id === 'p:新片' ? { dir } : null), versions: async () => [] });
+    const list = await tools.media('p:新片');
+    assert.deepEqual(list.map(m => [m.name, m.kind, m.used]), [['配音-01', 'audio', false], ['外拍', 'video', false]]);
+    assert.match(list[0].url, new RegExp(`^/edit/cut/file/${encodeURIComponent('p:新片')}/sources/${encodeURIComponent('配音-01.m4a')}\\?v=\\d+-\\d+$`));
+    assert.deepEqual(await tools.add('p:新片', ['配音-01.m4a', '不存在.m4a']), { added: 1 });
+    assert.equal(await tools.media('p:不存在'), null);
+    assert.equal(await tools.add('p:不存在', ['配音-01.m4a']), null);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

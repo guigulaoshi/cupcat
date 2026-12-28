@@ -63,7 +63,7 @@ test('顶栏认得换了端口的猫窝，不认别套的', async () => {
     };
     assert.equal(inside('http://127.0.0.1:5500'), true);
     assert.equal(inside('https://host.example:5502'), true);
-    assert.equal(inside('http://127.0.0.1:4510'), true);
+    assert.equal(inside('http://127.0.0.1:4510'), false);
     assert.equal(inside('http://127.0.0.1:4500'), false);
     assert.equal(inside('http://127.0.0.1:8080'), false);
   } finally {

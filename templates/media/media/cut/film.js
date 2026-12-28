@@ -7,13 +7,16 @@ const note = document.getElementById('note');
 const vtabs = document.getElementById('vtabs');
 const reload = document.getElementById('reload');
 const buf = document.getElementById('buf'), bufText = document.getElementById('buf-text');
+const bufBar = document.getElementById('buf-bar'), bufFill = bufBar?.firstElementChild;
+const vBuf = document.getElementById('v-buf'), vBufFill = vBuf?.firstElementChild;
+const dlBox = document.getElementById('dl-box'), dlText = document.getElementById('dl-text'), dlBar = document.getElementById('dl-bar'), dlFill = dlBar?.firstElementChild, dlCancel = document.getElementById('dl-cancel');
 const BASE = (/^\/svc\/\d+/.exec(location.pathname) || [''])[0];
 const here = new URLSearchParams(location.search);
 const id = here.get('id') || '';
 let variant = here.get('variant') || '';
 // turn：换一次版本加一；回话晚到、已经换了版本的不要
 let turn = 0, exportState = null, audioHint = '', audioCheckedKey = '';
-let key = '', timer = 0, fallbackLoaded = false, preferMp4 = false;
+let key = '', timer = 0, fallbackLoaded = false, preferMp4 = false, streamDuration = 0;
 // want：用户按了播放、还想看（暂停或切走就不想了）；stalled：播放器在等数据；rewind：刚换上新视频，开播前回到开头；making：电脑正在生成时的进度那句
 let want = false, stalled = false, rewind = false, making = '';
 
@@ -48,16 +51,52 @@ v.addEventListener('error', () => {
   schedule(Math.min(8000, 500 * 2 ** (tries - 1)));
 });
 v.addEventListener('timeupdate', () => { if (tries && v.currentTime > brokeAt + 3) tries = 0; });
-// 缓冲遮罩：想看但画面还没动起来时显示（还没有视频、在等数据、在跳）
+// 读取视频已缓冲比例（0–100，量不出时返回 -1）
+function bufferedPct() {
+  const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : streamDuration;
+  if (!dur || !v.buffered?.length) return -1;
+  const cur = v.currentTime || 0;
+  let end = 0;
+  for (let i = 0; i < v.buffered.length; i++) {
+    const s = v.buffered.start(i), e = v.buffered.end(i);
+    if (cur >= s - 0.5 && cur <= e + 0.5) { end = Math.max(end, e); }
+    else if (e > end) end = e;
+  }
+  return Math.max(0, Math.min(100, Math.round((end / dur) * 100)));
+}
+function paintBufBar() {
+  const pct = v.getAttribute('src') ? bufferedPct() : -1;
+  if (vBuf && vBufFill) {
+    const showThin = pct >= 0 && pct < 100 && !!v.getAttribute('src') && !document.body.classList.contains('empty');
+    vBuf.hidden = !showThin;
+    if (showThin) vBufFill.style.width = `${pct}%`;
+  }
+  if (!buf.hidden && bufBar && bufFill) {
+    const none = !v.getAttribute('src');
+    if (pct >= 0 && !none) {
+      bufBar.hidden = false; bufBar.classList.remove('indet'); bufFill.style.width = `${pct}%`;
+    } else {
+      bufBar.hidden = false; bufBar.classList.add('indet'); bufFill.style.width = '';
+    }
+  }
+  return pct;
+}
+// 缓冲遮罩：想看但画面还没动起来时显示（还没有视频、在等数据、在跳），并展示已缓冲进度条
 function showBuf() {
   const none = !v.getAttribute('src');
   const on = want && (none || stalled || v.seeking || !!v.error);
   buf.hidden = !on;
-  if (on) bufText.textContent = !making ? '正在缓冲…' : none ? making : `正在缓冲 · ${making}`;
+  const pct = paintBufBar();
+  if (on) {
+    const head = !none && pct >= 0 ? `正在缓冲 ${pct}%` : '正在缓冲…';
+    bufText.textContent = !making ? head : none ? making : pct >= 0 ? `正在缓冲 ${pct}% · ${making}` : `正在缓冲 · ${making}`;
+  }
 }
 // 边出边放的片单播放器会从最新那段开始：换了新视频以后一律回到开头再放
 const toStart = () => { if (back && v.readyState >= 1) { const at = back; back = 0; if (Math.abs(v.currentTime - at) > 0.5) v.currentTime = Math.min(at, v.duration || at); } if (rewind && v.readyState >= 1) { rewind = false; if (v.currentTime > 0.2) v.currentTime = 0; } };
-v.addEventListener('loadedmetadata', toStart);
+v.addEventListener('loadedmetadata', () => { toStart(); showBuf(); });
+v.addEventListener('progress', () => { showBuf(); });
+v.addEventListener('emptied', () => { paintBufBar(); });
 v.addEventListener('play', () => { want = true; toStart(); if (!v.currentSrc) { stalled = true; void tick(false); } showBuf(); });
 // 出错时播放器自己会停：不算用户按的暂停，重接上还要接着放
 v.addEventListener('pause', () => { if (!v.currentSrc || v.ended || v.error || mending) return showBuf(); want = false; stalled = false; showBuf(); });
@@ -114,9 +153,9 @@ async function loadVariants() {
       if (x.label || x.id) b.setAttribute('translate', 'no');
       b.onclick = () => {
         if (x.id === variant) return;
-        turn++; exportState = null; audioHint = ''; audioCheckedKey = ''; exportBtn.hidden = true;
+        turn++; exportState = null; audioHint = ''; audioCheckedKey = ''; exportBtn.hidden = true; streamDuration = 0;
         variant = x.id; key = ''; fallbackLoaded = false; preferMp4 = false; back = 0; tries = 0; making = '';
-        away(); v.removeAttribute('src'); v.controls = false; v.style.aspectRatio = '';
+        away(); cancelDownload(); v.removeAttribute('src'); v.controls = false; v.style.aspectRatio = '';
         if (id) v.poster = withBase(`/api/edit/thumb?id=${encodeURIComponent(id)}&size=big`); else v.removeAttribute('poster');
         v.load();
         for (const btn of vtabs.querySelectorAll('button')) btn.setAttribute('aria-selected', String(btn === b));
@@ -183,6 +222,7 @@ async function tick(retry) {
     return;
   }
   v.hidden = false; document.body.classList.remove('empty');
+  if (s.duration > 0) streamDuration = s.duration;
   if (s.width && s.height) v.style.aspectRatio = `${s.width} / ${s.height}`;
   if (s.posterUrl) {
     const nextPoster = withBase(s.posterUrl);
@@ -248,7 +288,7 @@ async function loadAssets() {
     if (m.url && (m.kind === 'image' || m.kind === 'video')) {
       const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
       img.onerror = () => img.remove();
-      img.src = withBase(m.kind === 'video' ? `${m.url}?thumb=1` : m.url);
+      img.src = withBase(m.kind === 'video' ? `${m.url}${m.url.includes('?') ? '&' : '?'}thumb=1` : m.url);
       ico.append(img);
     }
     const text = el('div', 'a-text'), name = el('div', 'a-name', m.name);
@@ -392,9 +432,105 @@ pickInput.onchange = () => {
   paintSum();
 };
 
-// —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器下载） ——
+// —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器流式下载并展示实时进度条） ——
 const exportBtn = document.getElementById('export');
-let exportTimer = 0, savingExport = false;
+let exportTimer = 0, savingExport = false, dlAbort = null, dlHideTimer = 0, dlUrl = '';
+const isAndroidApp = () => { try { return !!(window.CatboxAndroid || window.top?.CatboxAndroid); } catch { return false; } };
+function setDlProgress({ text = '', pct = -1, indet = false, cancelable = false, autoHideMs = 0 } = {}) {
+  clearTimeout(dlHideTimer);
+  if (!dlBox) return;
+  if (!text) { dlBox.hidden = true; dlCancel.hidden = true; return; }
+  dlBox.hidden = false;
+  dlText.textContent = text;
+  dlCancel.hidden = !cancelable;
+  dlBar.classList.toggle('indet', !!indet);
+  dlFill.style.width = indet ? '' : `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+  if (autoHideMs > 0) dlHideTimer = setTimeout(() => { if (!savingExport) dlBox.hidden = true; }, autoHideMs);
+}
+function cancelDownload() {
+  if (dlAbort) { dlAbort.abort(); dlAbort = null; }
+  savingExport = false;
+  dlUrl = '';
+  setDlProgress({});
+}
+if (dlCancel) dlCancel.onclick = () => { cancelDownload(); if (exportState) paintExport(exportState); };
+function onNativeDownload(d) {
+  if (!d || !dlUrl) return;
+  if (d.url && !d.url.includes(dlUrl)) return;
+  const loaded = Number(d.loaded) || 0, total = Number(d.total) || Number(exportState?.size) || 0;
+  if (d.state === 'done') {
+    savingExport = false; dlUrl = '';
+    setDlProgress({ text: '已存到手机', pct: 100, autoHideMs: 3000 });
+    if (exportState) paintExport(exportState);
+  } else if (d.state === 'failed' || d.state === 'cancelled') {
+    savingExport = false; dlUrl = '';
+    setDlProgress(d.state === 'failed' ? { text: '下载没成，再试一次', pct: 0, autoHideMs: 4000 } : {});
+    if (exportState) paintExport(exportState);
+  } else if (total > 0) {
+    const pct = Math.min(100, Math.round((loaded / total) * 100));
+    setDlProgress({ text: `正在下载 ${pct}% · ${fmtSize(loaded)} / ${fmtSize(total)}`, pct });
+  } else if (loaded > 0) {
+    setDlProgress({ text: `正在下载 · ${fmtSize(loaded)}`, indet: true });
+  }
+}
+window.addEventListener('catbox-download', e => onNativeDownload(e.detail));
+window.addEventListener('message', e => { if (e.data?.catbox === 'download') onNativeDownload(e.data); });
+async function startDownload(s) {
+  if (savingExport || !s?.url) return;
+  savingExport = true;
+  exportBtn.disabled = true;
+  const rawUrl = withBase(`${s.url}?download=1`), name = s.name || 'video.mp4', expectedSize = Number(s.size) || 0;
+  dlUrl = s.url;
+  markSavedExport(s);
+  paintExport(s);
+  // 安卓 App 内：WebView DownloadListener 只认 HTTP URL（Saver.save 存进相册），保持直链触发并展示下载中进度条；若新版 App 回传 catbox-download 事件会自动切换精确进度
+  if (isAndroidApp() || typeof ReadableStream === 'undefined' || typeof URL?.createObjectURL !== 'function') {
+    setDlProgress({ text: expectedSize > 0 ? `正在存到手机（${fmtSize(expectedSize)}）…` : '正在存到手机…', indet: true });
+    const a = el('a'); a.href = rawUrl; a.download = name; document.body.append(a); a.click(); a.remove();
+    dlHideTimer = setTimeout(() => { savingExport = false; if (exportState) paintExport(exportState); setDlProgress({ text: '已存到手机', pct: 100, autoHideMs: 2500 }); }, 3500);
+    return;
+  }
+  const ctrl = new AbortController();
+  dlAbort = ctrl;
+  setDlProgress({ text: expectedSize > 0 ? `正在下载 0% · 0 KB / ${fmtSize(expectedSize)}` : '正在下载 0%', pct: 0, cancelable: true });
+  try {
+    const r = await fetch(rawUrl, { signal: ctrl.signal });
+    if (!r.ok) throw new Error(String(r.status));
+    const total = Number(r.headers.get('content-length')) || expectedSize;
+    let blob;
+    if (r.body?.getReader) {
+      const reader = r.body.getReader(), parts = [];
+      let loaded = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value);
+        loaded += value.byteLength;
+        if (total > 0) {
+          const pct = Math.min(100, Math.round((loaded / total) * 100));
+          setDlProgress({ text: `正在下载 ${pct}% · ${fmtSize(loaded)} / ${fmtSize(total)}`, pct, cancelable: true });
+        } else {
+          setDlProgress({ text: `正在下载 · ${fmtSize(loaded)}`, indet: true, cancelable: true });
+        }
+      }
+      blob = new Blob(parts, { type: r.headers.get('content-type') || 'video/mp4' });
+    } else {
+      blob = await r.blob();
+    }
+    if (ctrl.signal.aborted) return;
+    const objUrl = URL.createObjectURL(blob);
+    const a = el('a'); a.href = objUrl; a.download = name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+    dlAbort = null; savingExport = false; dlUrl = '';
+    setDlProgress({ text: '已存到手机', pct: 100, autoHideMs: 3000 });
+    if (exportState) paintExport(exportState);
+  } catch (err) {
+    dlAbort = null; savingExport = false; dlUrl = '';
+    if (err?.name === 'AbortError') { setDlProgress({}); }
+    else { setDlProgress({ text: '下载没成，再试一次', pct: 0, autoHideMs: 4000 }); }
+    if (exportState) paintExport(exportState);
+  }
+}
 const EXPORT_SAVED_KEY = 'cupcat.savedExports';
 const exportSig = s => (s?.url ? `${s.url}|${s.size || 0}|${s.mtime || 0}` : '');
 const readSavedExports = () => { try { const j = JSON.parse(localStorage.getItem(EXPORT_SAVED_KEY) || '{}'); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
@@ -481,13 +617,7 @@ async function exportCheck() {
 }
 exportBtn.onclick = async () => {
   if (exportState?.status === 'done' && exportState.url) {
-    if (savingExport) return;
-    savingExport = true;
-    exportBtn.disabled = true;
-    markSavedExport(exportState);
-    const a = el('a'); a.href = withBase(`${exportState.url}?download=1`); a.download = exportState.name || ''; document.body.append(a); a.click(); a.remove();
-    paintExport(exportState);
-    setTimeout(() => { savingExport = false; if (exportState) paintExport(exportState); }, 1500);
+    void startDownload(exportState);
     return;
   }
   exportBtn.disabled = true;

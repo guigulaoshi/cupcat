@@ -11,10 +11,10 @@ export function side(p) {
   return other ? `${location.protocol}//${other}:${location.port}${p}` : p;
 }
 
-// 素材在本机的路径：file:// 地址或本机绝对路径；Windows 的 file:///C:/a 是 C:/a（不是 /C:/a），C:\a 这样的路径也认；不在本机的回 null
+// 素材在本机的路径：file:// 地址或本机绝对路径；Windows 的 file:///C:/a 是 C:/a（不是 /C:/a），C:\a 这样的路径也认；file://主机/共享/a 是网络盘上的 //主机/共享/a；不在本机的回 null
 export function localPath(m) {
   const url = m?.url || '';
-  if (url.startsWith('file:')) { const p = decodeURIComponent(new URL(url).pathname); return /^\/[A-Za-z]:\//.test(p) ? p.slice(1) : p; }
+  if (url.startsWith('file:')) { const u = new URL(url), p = decodeURIComponent(u.pathname); return u.host ? `//${u.host}${p}` : /^\/[A-Za-z]:\//.test(p) ? p.slice(1) : p; }
   return url.startsWith('/') || /^[A-Za-z]:[\\/]/.test(url) ? url : null;
 }
 

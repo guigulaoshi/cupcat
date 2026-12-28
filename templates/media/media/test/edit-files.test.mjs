@@ -70,3 +70,22 @@ test('只有声音的 webm（录像机的配音）算音频：清单、详情都
     assert.ok(await files.thumb('p1', '口播-1.webm'));
   } finally { await rm(top, { recursive: true, force: true }); }
 });
+
+test('普通图片跨平台统一走 ffmpeg 出缩略图、ffprobe 探测宽高', { skip: !HAS_FFMPEG && '没有 ffmpeg' }, async () => {
+  const top = await mkdtemp(path.join(tmpdir(), 'cupcat-files-img-')), dir = path.join(top, '图集');
+  try {
+    await mkdir(dir);
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=640x360:d=0.1', '-frames:v', '1', path.join(dir, 'cover.png')]);
+    const files = createEditFiles({ dirFor: async () => ({ dir }), cacheDir: path.join(top, 'cache') });
+    const info = await files.info('p1', 'cover.png');
+    assert.equal(info.kind, 'image');
+    assert.equal(info.width, 640);
+    assert.equal(info.height, 360);
+    const thumbPath = await files.thumb('p1', 'cover.png', 320);
+    assert.ok(thumbPath, '应通过 ffmpeg 生成缩略图');
+    const out = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', thumbPath], { encoding: 'utf8' });
+    const s = JSON.parse(out).streams[0];
+    assert.equal(s.width, 320);
+    assert.equal(s.height, 180);
+  } finally { await rm(top, { recursive: true, force: true }); }
+});

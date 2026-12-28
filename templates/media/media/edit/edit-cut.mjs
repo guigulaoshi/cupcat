@@ -101,7 +101,11 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
         for (const f of ['text', 'desc', 'description']) if (typeof d[f] === 'string') add(r.target ? `${r.target} ${f}` : f, d[f]);
       }
     }
-    return { dir: where.dir, covers, copy, views, tags, plan: cleanPlan(m.plan) };
+    const stampedCovers = await Promise.all(covers.map(async c => {
+      const info = await stat(path.join(where.dir, c.path)).catch(() => null);
+      return { ...c, v: info?.isFile() ? `${Math.round(info.mtimeMs)}-${info.size}` : '' };
+    }));
+    return { dir: where.dir, covers: stampedCovers, copy, views, tags, plan: cleanPlan(m.plan) };
   }
   // 项目目录里的一个文件（不许出目录、不许点开头的）
   async function inProject(dir, rel) {
@@ -208,6 +212,17 @@ body.assets .stage,body.assets .bar,body.publish .stage,body.publish .bar,body.p
 .stage{position:relative;display:flex;flex-direction:column;min-height:0;background:#000;margin:0 calc(0px - var(--safe-right, 0px)) 0 calc(0px - var(--safe-left, 0px));padding:0 var(--safe-right, 0px) 0 var(--safe-left, 0px)}
 #buf{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(0,0,0,.5);color:#fff;font-size:14px;text-align:center;padding:0 24px;pointer-events:none}
 #buf .cb-loading{min-height:0}#buf .cb-loading::before{width:40px;height:40px}
+.buf-bar{width:min(220px,70%);height:4px;border-radius:99px;background:rgba(255,255,255,.24);overflow:hidden}
+.buf-bar i,.v-buf i{display:block;height:100%;background:var(--honey);width:0;transition:width .18s linear}
+.buf-bar.indet i,.dl-box .a-bar.indet i{width:38%;animation:cb-slide 1.2s ease-in-out infinite}
+@keyframes cb-slide{0%{transform:translateX(-110%)}100%{transform:translateX(280%)}}
+.v-buf{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.16);pointer-events:none;overflow:hidden}
+.dl-box{padding:0 16px 10px;flex:none}
+.dl-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;color:var(--mute)}
+.dl-head span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dl-head .a-act{padding:2px 6px;font-size:12.5px}
+.dl-box .a-bar{margin-top:5px;border-radius:99px;overflow:hidden}
+body.assets .dl-box,body.publish .dl-box{display:none!important}
 video{display:block;width:100%;height:auto;max-height:calc(100dvh - 150px - var(--safe-top, 0px) - var(--safe-bottom, 0px));min-height:0;object-fit:contain;object-position:top center}
 video:fullscreen{max-height:none;object-position:center}
 .bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));border-top:1px solid var(--line);flex:none}
@@ -224,24 +239,21 @@ ${LOADING_CSS}
 </style></head><body class="empty">
 <div id="cards" role="tablist"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button><button type="button" role="tab" data-card="publish" aria-selected="false">发布</button></div>
 <div id="vtabs" role="tablist" hidden></div>
-<div class="stage"><video id="v" playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span></div></div>
+<div class="stage"><video id="v" playsinline preload="none"></video><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading" aria-label="正在缓冲"></span><span id="buf-text">正在缓冲…</span><div id="buf-bar" class="buf-bar" hidden><i></i></div></div><div id="v-buf" class="v-buf" aria-hidden="true" hidden><i></i></div></div>
 <div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button><button id="export" type="button" hidden>导出高清版</button></div>
+<div id="dl-box" class="dl-box" hidden><div class="dl-head"><span id="dl-text" role="status" aria-live="polite"></span><button id="dl-cancel" type="button" class="a-act" hidden>取消</button></div><div id="dl-bar" class="a-bar"><i></i></div></div>
 <p id="export-why" role="status" hidden></p>
 <div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
 <div id="publish" role="tabpanel"></div>
 <script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
-  // 手机录音页：上方切换提词稿与已录音频，文案工具靠着编辑区，录音和浮窗提词放在底部。
+  // 手机录音页：提词稿占满中间，文案工具靠着编辑区，录音和浮窗提词放在底部，录完自动存进剪辑素材并弹提示。
   const mobileAudio = (tone, lang = '') => {
     const en = lang === 'en';
     return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
 <style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif}[hidden]{display:none!important}
 body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding:var(--safe-top, 0px) var(--safe-right, 0px) 0 var(--safe-left, 0px)}
-.head{padding:12px 16px 4px;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head{padding:12px 16px 8px;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badge{font-size:12.5px;border-radius:99px;color:var(--mute);white-space:nowrap}.badge:not(:empty){padding:3px 10px}.recording .badge{background:var(--rec);color:#fff}
-.tabs{display:flex;gap:4px;margin:4px 14px 8px;padding:4px;border-radius:12px;background:var(--wash);flex:none;align-items:center}
-.tabs button{flex:1;min-height:40px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--mute);font:inherit;font-size:13.5px;padding:4px 6px;cursor:pointer;white-space:nowrap}
-.tabs button[aria-selected="true"]{border-color:var(--line);background:var(--bg);color:var(--ink);font-weight:650}
-.tabs button:disabled{opacity:.55}
 .panel{flex:1;min-height:0;display:flex;flex-direction:column}
 #script-box{border-top:1px solid var(--line)}
 .script-bar{flex:none;display:flex;align-items:center;gap:8px;padding:6px 14px;border-bottom:1px solid var(--line)}
@@ -251,10 +263,6 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding:va
 #script-save:not(:disabled){background:var(--honey);color:#14151a;border-color:var(--honey);font-weight:600}
 .font{display:flex;flex:none;align-items:center;gap:4px;white-space:nowrap;font-size:12px;color:var(--mute)}.font input{width:clamp(42px,15vw,84px);margin:0;accent-color:var(--honey)}
 #script-body{flex:1;min-height:0;width:100%;margin:0;padding:12px 16px 16px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-weight:500;line-height:1.65;overflow-y:auto}#script-body::placeholder{color:var(--mute);font-weight:400}
-#takes-box{overflow-y:auto;padding:4px 16px 16px}
-.take{border-bottom:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}
-.take-top{display:flex;justify-content:space-between;gap:8px;font-size:13.5px}.take-top b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.take-top span{color:var(--mute);flex:none}
-.take audio{width:100%;height:38px}.empty{margin:12px 0;color:var(--mute);font-size:13.5px}
 .deck{flex:none;border-top:1px solid var(--line);background:var(--wash);margin:0 calc(0px - var(--safe-right, 0px)) 0 calc(0px - var(--safe-left, 0px));padding:8px calc(14px + var(--safe-right, 0px)) calc(8px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) calc(14px + var(--safe-left, 0px));display:flex;flex-direction:column}
 .deck-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .deck-feedback:has(.badge:not(:empty),#up-retry:not([hidden])),.deck > #error,.deck > #progress{margin-bottom:6px}
@@ -268,14 +276,11 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding:va
 .btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;min-height:40px;padding:6px 12px;cursor:pointer;white-space:nowrap;flex:none}.btn:disabled{opacity:.55}
 #float{border-color:var(--honey);color:var(--honey-ink)}
 .err{margin:0;color:var(--rec);font-size:13px}.prog{width:100%;accent-color:var(--honey)}
+.toast{position:fixed;left:50%;bottom:calc(92px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));transform:translateX(-50%);max-width:calc(100vw - 32px);padding:8px 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:13.5px;font-weight:500;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;z-index:20}
 ${LOADING_CSS}
 </style></head><body>
 <header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1></header>
-<nav class="tabs" role="tablist">
-  <button id="tab-script" type="button" role="tab" aria-selected="true" aria-controls="script-box">${en ? 'Script' : '提词稿'}</button>
-  <button id="tab-takes" type="button" role="tab" aria-selected="false" aria-controls="takes-box">${en ? 'Recordings' : '已录音频'}</button>
-</nav>
-<section id="script-box" class="panel" role="tabpanel" aria-labelledby="tab-script">
+<section id="script-box" class="panel" aria-label="${en ? 'Script' : '提词稿'}">
   <div class="script-bar">
     <span id="script-note" class="script-note" role="status"></span>
     <label class="font"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label>
@@ -285,7 +290,6 @@ ${LOADING_CSS}
   <div id="script-loading">${loading(en ? 'Loading' : '正在读')}</div>
   <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Script' : '提词稿'}"></textarea>
 </section>
-<section id="takes-box" class="panel" role="tabpanel" aria-labelledby="tab-takes" hidden><div id="list">${loading(en ? 'Loading' : '正在读')}</div></section>
 <section id="deck" class="deck" aria-label="${en ? 'Audio recording' : '纯录音'}">
   <progress id="progress" class="prog" max="1" value="0" hidden></progress>
   <p id="error" class="err" role="alert" hidden></p>
@@ -299,12 +303,13 @@ ${LOADING_CSS}
     <button id="toggle" class="rec" type="button" aria-label="${en ? 'Start recording' : '开始录音'}">${en ? 'Start recording' : '开始录音'}</button>
   </div>
 </section>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/mobile-audio.js"></script></body></html>`;
   };
   // 「发布」那一页：上面三版封面并排（一样高、按比例分满一行，名字写在底下），下面是文案——标题最大，各平台的配文一条一块，最后是标签；
   // 每块右上角「复制」，字也能直接选中。发布照这一页原样填，不另加字（见 templates/media/skills/publish/SKILL.md）
   function sheet(id, m, tone) {
-    const fileUrl = rel => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+    const fileUrl = (rel, v = '') => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
     const dark = tone === 'dark', title = m.copy.find(c => c.name === '标题'), rest = m.copy.filter(c => c !== title);
     const copyBtn = text => `<button type="button" class="cp" data-text="${esc(text)}">复制</button>`;
     return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>发布</title><style>
@@ -322,17 +327,19 @@ figcaption { margin-top: 8px; color: var(--mute); font-size: 13px; text-align: c
 .cp { position: absolute; top: 10px; right: 10px; font: inherit; font-size: 12.5px; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
 .cp:hover { border-color: var(--ink); } .cp[data-done] { background: var(--honey); border-color: var(--honey); color: #14151a; }
 </style></head><body>
-<section><div class="covers">${m.covers.length ? m.covers.map(c => `<figure><img src="${esc(fileUrl(c.path))}" alt="${esc(c.name)}"><figcaption>${esc(c.name)}</figcaption></figure>`).join('') : '<p class="none">还没有封面</p>'}</div></section>
+<section><div class="covers">${m.covers.length ? m.covers.map(c => `<figure><img src="${esc(fileUrl(c.path, c.v))}" alt="${esc(c.name)}"><figcaption>${esc(c.name)}</figcaption></figure>`).join('') : '<p class="none">还没有封面</p>'}</div></section>
 <section>${title ? `<div class="block title"><h3>标题</h3><p>${esc(title.text)}</p>${copyBtn(title.text)}</div>` : ''}${rest.map(c => `<div class="block"><h3>${esc(c.name)}</h3><p>${esc(c.text)}</p>${copyBtn(c.text)}</div>`).join('')}${!m.copy.length ? '<p class="none">还没有文案</p>' : ''}${m.tags?.length ? `<div class="block"><h3>标签</h3><div class="tags">${m.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>${copyBtn(m.tags.join(' '))}</div>` : ''}</section>
 <script>for (const img of document.querySelectorAll('figure img')) { const fit = () => { if (img.naturalHeight) img.parentNode.style.flexGrow = img.naturalWidth / img.naturalHeight; }; img.complete ? fit() : img.addEventListener('load', fit); }
 document.addEventListener('click', e => { const b = e.target.closest('.cp'); if (!b) return; navigator.clipboard.writeText(b.dataset.text).then(() => { b.dataset.done = ''; b.textContent = '已复制'; setTimeout(() => { delete b.dataset.done; b.textContent = '复制'; }, 1500); }, () => {}); });</script>
 </body></html>`;
   }
 
+  const FRAME_CSP = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";
+
   async function page(res, id) {
     let html = await readFile(path.join(vendorDir, 'index.html'), 'utf8');
     html = html.replace('<head>', `<head>${PAGE_HEAD}`).replace('</head>', '<link rel="stylesheet" href="/edit/cut/web/cut.css"></head>');
-    res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+    res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': FRAME_CSP });
     res.end(html);
   }
 
@@ -380,20 +387,20 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         if (!file) { send(404, { error: '没有这个文件' }); return true; }
         if (url.searchParams.get('thumb') === '1') {
           const image = await fileThumb(id, relative);
-          if (image) await sendFile(req, res, image, 'image/jpeg');
+          if (image) await sendFile(req, res, image, 'image/jpeg', { noStore: true });
           else send(404, { error: '这个文件没有缩略图' });
           return true;
         }
         // 手机「存到手机」：带 download=1 的当附件发，App 和浏览器才会存下来而不是打开播放
         if (url.searchParams.get('download') === '1') res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`);
-        await sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()] || (/\.(mp4|m4v)$/i.test(file) ? 'video/mp4' : /\.mov$/i.test(file) ? 'video/quicktime' : 'application/octet-stream'));
+        await sendFile(req, res, file, TYPES[path.extname(file).toLowerCase()] || (/\.(mp4|m4v)$/i.test(file) ? 'video/mp4' : /\.mov$/i.test(file) ? 'video/quicktime' : 'application/octet-stream'), { noStore: true });
         return true;
       }
       // 手机 App 的「成片」与「发布」：能放的视频（Agent 加的视频标签、final/ 里的、drafts/ 第一层最近几个）、封面、文案、标签、排期，都是 JSON
       if (p === '/edit/cut/deliver' && req.method === 'GET') {
         const id = url.searchParams.get('id') || '', m = await manifest(id);
         if (!m) { send(200, { videos: [], covers: [], copy: [], tags: [], plan: cleanPlan(null), missing: true }); return true; }
-        const fileUrl = rel => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}`;
+        const fileUrl = (rel, v = '') => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
         const VIDEO = /\.(mp4|m4v|mov)$/i, videos = [], seen = new Set();
         const add = (name, rel, at = 0) => { if (!seen.has(rel)) { seen.add(rel); videos.push({ name, url: fileUrl(rel), at }); } };
         for (const v of m.views.filter(v => v.type === 'video')) add(v.name, v.path);
@@ -406,7 +413,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
           }
           for (const g of got.sort((a, b) => b.at - a.at).slice(0, most)) add(g.n.replace(VIDEO, ''), `${sub}/${g.n}`, Math.round(g.at));
         }
-        send(200, { videos, covers: m.covers.map(c => ({ name: c.name, url: fileUrl(c.path) })), copy: m.copy, tags: m.tags, plan: m.plan });
+        send(200, { videos, covers: m.covers.map(c => ({ name: c.name, url: fileUrl(c.path, c.v) })), copy: m.copy, tags: m.tags, plan: m.plan });
         return true;
       }
       // 手机「发布」写回 project/deliverables.json：{ id, title?, titleEn?, tags?, plan? }，只改传入的字段
@@ -427,7 +434,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       }
       if (p === '/edit/cut/sheet' && req.method === 'GET') {
         const id = url.searchParams.get('id') || '', m = (await manifest(id)) || { covers: [], copy: [], tags: [] };
-        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP });
         res.end(sheet(id, m, url.searchParams.get('tone')));
         return true;
       }
@@ -445,7 +452,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         const rawTone = url.searchParams.get('tone');
         const initTone = rawTone === 'dark' || rawTone === 'light' ? ` data-tone="${rawTone}"` : '';
         const bgCss = 'color-scheme:light dark;background:#fff;color:#6c7080}@media(prefers-color-scheme:dark){html:not([data-tone=light]),html:not([data-tone=light]) body{background:#16171c;color:#9a9cab}}html[data-tone=dark],html[data-tone=dark] body{background:#16171c;color:#9a9cab}html[data-tone=light],html[data-tone=light] body{background:#fff;color:#6c7080';
-        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"${initTone}><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;${bgCss}}</style><p>${esc(text)}</p><script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='tone'&&(e.data.tone==='dark'||e.data.tone==='light'))document.documentElement.dataset.tone=e.data.tone;});</script></html>`); };
+        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"${initTone}><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;${bgCss}}</style><p>${esc(text)}</p><script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='tone'&&(e.data.tone==='dark'||e.data.tone==='light'))document.documentElement.dataset.tone=e.data.tone;});</script></html>`); };
         if (!where) { page(404, lang === 'en' ? 'No local project directory for this item' : '这一条本机没有项目目录'); return true; }
         if (isMobileReq(req, url)) {
           res.writeHead(200, {
@@ -477,8 +484,11 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       // 视频、图片包一层页面放（不自动播放）
       if (p.startsWith('/edit/cut/show/') && req.method === 'GET') {
         const [id, ...parts] = rel.slice('show/'.length).split('/');
-        const src = `/edit/cut/file/${encodeURIComponent(id)}/${parts.map(encodeURIComponent).join('/')}`, video = /\.(mp4|m4v|mov|webm)$/i.test(parts.at(-1) || '');
-        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        const where = await dirFor(id), file = where ? await inProject(where.dir, parts.join('/')) : null;
+        const info = file ? await stat(file).catch(() => null) : null;
+        const v = info?.isFile() ? `?v=${Math.round(info.mtimeMs)}-${info.size}` : '';
+        const src = `/edit/cut/file/${encodeURIComponent(id)}/${parts.map(encodeURIComponent).join('/')}${v}`, video = /\.(mp4|m4v|mov|webm)$/i.test(parts.at(-1) || '');
+        res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP });
         res.end(`<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#000;display:grid;place-items:center}video,img{max-width:100%;max-height:100%}</style>${video ? `<video src="${esc(src)}" controls preload="metadata"></video>` : `<img src="${esc(src)}" alt="">`}`);
         return true;
       }
@@ -660,7 +670,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       if (rel === '') {
         const id = url.searchParams.get('id') || '';
         if (!(await vibecutFor(id))) {
-          res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store' });
+          res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP });
           res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;background:${url.searchParams.get('tone') === 'dark' ? '#16171c' : '#fff'}"></body>`);
           return true;
         }

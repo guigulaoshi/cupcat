@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """口播降噪：本机离线跑 DeepFilterNet3，第一次用先跑 --setup。"""
 import argparse
-import contextlib
-import fcntl
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
-import platform
 import re
 import subprocess
 import tempfile
@@ -22,13 +19,14 @@ for _stream in (sys.stdout, sys.stderr):
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from tool_dirs import tool_path, mark_tool  # noqa: E402
+from file_lock import file_lock as lock  # noqa: E402
+from tool_dirs import tool_path, mark_tool, model_builds  # noqa: E402
 
 # CatBox 里在总目录 tools/deepfilternet3/，脱离 CatBox 在工作区 .local/audio-tools/deepfilternet3/（规则见 tool_dirs.py）
+# 各系统用哪个文件、校验值照模型清单 engine/models.json；同一台电脑上装着的是别的芯片的版本（转译着跑）也认
 CACHE = tool_path('deepfilternet3')
-BIN = CACHE / 'deep-filter'
-URL = 'https://github.com/Rikorose/DeepFilterNet/releases/download/v0.5.6/deep-filter-0.5.6-aarch64-apple-darwin'
-SHA256 = '4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081'
+BUILD, SAME_SYSTEM = model_builds('deepfilternet3')
+BIN = CACHE / (BUILD or {'tool': 'deep-filter'})['tool'].split('/')[-1]
 
 
 def digest(path):
@@ -43,22 +41,22 @@ def run(args):
     return subprocess.run(args, check=True, capture_output=True, text=True, encoding='utf-8', errors='replace')
 
 
-@contextlib.contextmanager
-def lock(path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, 'a', encoding='utf-8') as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        yield
+def need_build():
+    if not BUILD:
+        raise RuntimeError(f'No pinned DeepFilterNet3 build for this computer ({sys.platform}).')
+    return BUILD
 
 
 def check_binary():
-    if not BIN.is_file() or digest(BIN) != SHA256:
+    need_build()
+    have = digest(BIN) if BIN.is_file() else ''
+    if have not in [b['sha256'] for b in SAME_SYSTEM]:
         raise RuntimeError(f'Shared binary missing or hash mismatch at {BIN}; coordinator must run --setup.')
+    return have
 
 
 def setup():
-    if (platform.system(), platform.machine()) != ('Darwin', 'arm64'):
-        raise RuntimeError('Pinned runtime currently supports Apple Silicon macOS only.')
+    build = need_build()
     mark_tool(CACHE)
     with lock(CACHE / 'setup.lock'):
         if BIN.exists():
@@ -66,8 +64,8 @@ def setup():
         else:
             temp = CACHE / 'deep-filter.download'
             try:
-                urllib.request.urlretrieve(URL, temp)
-                if digest(temp) != SHA256:
+                urllib.request.urlretrieve(build['url'], temp)
+                if digest(temp) != build['sha256']:
                     raise RuntimeError('Official binary checksum does not match pinned release.')
                 temp.chmod(0o755)
                 os.replace(temp, BIN)
@@ -123,7 +121,7 @@ def sync_checks(reference, output):
 
 
 def process(args):
-    check_binary()  # Deliberately never downloads or installs during processing.
+    binary_sha256 = check_binary()  # Deliberately never downloads or installs during processing.
     source = args.input.resolve()
     if any(p and p.suffix.lower() != '.wav' for p in [args.output, args.normalized_output]):
         raise ValueError('Audio output paths must end in .wav (24-bit PCM).')
@@ -164,7 +162,7 @@ def process(args):
                 raise RuntimeError('Runtime did not confirm DeepFilterNet3.')
             cleaned = w / 'clean.wav'
             encode(w / 'enhanced/padded.wav', cleaned, f'atrim=end_sample={count},asetpts=PTS-STARTPTS')
-            record = {'model': 'DeepFilterNet3', 'runtime': '0.5.6', 'binary_sha256': SHA256,
+            record = {'model': 'DeepFilterNet3', 'runtime': '0.5.6', 'binary_sha256': binary_sha256,
                       'source': str(source), 'source_sha256': digest(source), 'sample_rate': 48000,
                       'channels': channels, 'samples': count, 'duration': count/48000,
                       'atten_lim_db': args.atten_lim_db, 'post_filter': False,

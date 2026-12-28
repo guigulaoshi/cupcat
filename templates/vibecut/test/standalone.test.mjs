@@ -59,16 +59,25 @@ test('standalone server: health, desktop vibecut, doc GET/PUT, mobile film & rec
     for (const text of [await filmIn('?lang=en', 'zh-CN'), await filmIn('', 'fr-FR')]) { assert.match(text, /<html lang="en">/); assert.match(text, /No finished video yet/); assert.doesNotMatch(text, /[\u4e00-\u9fff]/); }
     assert.match(await filmIn('', 'zh-CN,zh;q=0.9'), /暂无可预览成片/);
 
-    // /recorder?phone=1&lang=zh&tone=dark 自动拉起独立录音室并重定向，保留 lang/tone；两个请求同时进来只起一份，转去同一个地址、同一个口令
+    // /recorder?phone=1&lang=zh&tone=dark 在同端口下挂载 /recorder/<id>/ 并重定向，保留 lang/tone；两个请求同时进来只起一份，转去同一个地址、同一个口令，且子资源和 API 都能同端口访问
     const [rec, rec2] = await Promise.all([1, 2].map(() => fetch(`${base}/recorder?phone=1&lang=zh&tone=dark`, { redirect: 'manual' })));
     assert.equal(rec.status, 302);
     const recLoc = rec.headers.get('location') || '';
+    assert.match(recLoc, /^\/recorder\/[0-9a-f]{12}\/\?/);
     assert.match(recLoc, /phone=1/);
     assert.match(recLoc, /lang=zh/);
     assert.match(recLoc, /tone=dark/);
     assert.equal(rec2.headers.get('location'), recLoc, '同时进来的两个请求拿到同一个录音室和口令');
-    const recPage = await fetch(recLoc);
+    const recPage = await fetch(new URL(recLoc, base));
     assert.equal(recPage.status, 200);
+    const recCookie = (recPage.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(recCookie, '同端口反代应透传 Set-Cookie');
+    const recBase = new URL(recLoc, base).pathname;
+    const recCss = await fetch(`${base}${recBase}style.css`, { headers: { Cookie: recCookie } });
+    assert.equal(recCss.status, 200, '同端口反代子资源应可读');
+    const recCtx = await fetch(`${base}${recBase}api/context`, { headers: { Cookie: recCookie } });
+    assert.equal(recCtx.status, 200, '同端口反代 API 应可读');
+    assert.equal((await recCtx.json()).projectDir, dir);
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -166,14 +175,25 @@ test('多项目模式：看片、录音各认各的项目；开别的项目不�
     const first = await rec(dirs[0]);
     const other = await rec(dirs[1]);
     await fetch(`${base}/open?dir=${encodeURIComponent(dirs[1])}`, phone);
-    assert.notEqual(new URL(first).port, new URL(other).port);
-    assert.equal((await fetch(first)).status, 200, '开了别的项目，a 的录音页还在');
+    assert.match(first, /^\/recorder\/[0-9a-f]{12}\/\?/);
+    assert.match(other, /^\/recorder\/[0-9a-f]{12}\/\?/);
+    assert.notEqual(new URL(first, base).pathname, new URL(other, base).pathname);
+    assert.equal((await fetch(new URL(first, base))).status, 200, '开了别的项目，a 的录音页还在');
     assert.equal(await rec(dirs[0]), first);
-    // 交付清单里有空的一条照样读得出别的
+    // 交付清单里有空的一条照样读得出别的；同名封面覆盖后 URL 指纹变化、返回新内容且禁缓存
     const doc = path.join(dirs[0], 'project', '剪辑.otio');
+    await wf(path.join(dirs[0], 'final', 'a.png'), 'old-cover');
     await wf(path.join(dirs[0], 'project', 'deliverables.json'), JSON.stringify({ covers: [null, { name: '封面', path: 'final/a.png' }], copy: [null, { name: '标题', text: '甲' }] }));
     const got = await (await fetch(`${base}/vibecut/deliver?path=${encodeURIComponent(doc)}`)).json();
     assert.deepEqual([got.covers.length, got.copy.map(c => c.text)], [1, ['甲']]);
+    assert.match(got.covers[0].url, /&v=\d+-\d+$/);
+    const rOld = await fetch(`${base}${got.covers[0].url}`);
+    assert.equal(rOld.headers.get('cache-control'), 'no-store');
+    assert.equal(await rOld.text(), 'old-cover');
+    await wf(path.join(dirs[0], 'final', 'a.png'), 'new-cover-v2');
+    const got2 = await (await fetch(`${base}/vibecut/deliver?path=${encodeURIComponent(doc)}`)).json();
+    assert.notEqual(got2.covers[0].url, got.covers[0].url, '同名封面覆盖后 URL 应变化');
+    assert.equal(await (await fetch(`${base}${got2.covers[0].url}`)).text(), 'new-cover-v2');
     // 打开时建不了工程（project 是个文件）：这个请求报错，服务还在
     const bad = path.join(top, 'c');
     await mk(path.join(bad, '.catbox'), { recursive: true }); await wf(path.join(bad, '.catbox', 'chat.json'), '{}'); await wf(path.join(bad, 'project'), '');
@@ -188,4 +208,33 @@ test('素材地址写坏的一条跳过，别的照认', async () => {
   const { mediaPaths } = await import('../engine/serve.mjs');
   const good = path.resolve('/tmp/a.mp4');
   assert.deepEqual([...mediaPaths({ media: { m1: { url: 'file://%zz/%' }, m2: null, m3: { url: good } } })], [good]);
+});
+
+test('/stream 拒绝指向项目目录外的软链 mp4，并携带 X-Catbox-Set 标记', async t => {
+  const { mkdir: mk, symlink, writeFile: wf } = await import('node:fs/promises');
+  const top = await mkdtemp(path.join(os.tmpdir(), 'vibecut-stream-sym-'));
+  const proj = path.join(top, 'proj');
+  await mk(path.join(proj, 'final'), { recursive: true });
+  const outside = path.join(top, 'secret.mp4');
+  await wf(outside, 'secret-outside-video');
+  await symlink(outside, path.join(proj, 'final', 'leak.mp4'));
+  const prevSet = process.env.CATBOX_SET;
+  process.env.CATBOX_SET = 'test-set-tag';
+  t.after(() => { if (prevSet === undefined) delete process.env.CATBOX_SET; else process.env.CATBOX_SET = prevSet; });
+  const app = await createStandaloneServer({ dir: proj, port: 0 });
+  const base = `http://127.0.0.1:${app.port}`;
+  try {
+    const h = await fetch(`${base}/api/health`);
+    assert.equal(h.headers.get('x-catbox-set'), 'test-set-tag');
+    const st = await fetch(`${base}/stream`);
+    assert.equal(st.status, 404, '越界软链 mp4 不应被 /stream 读取');
+    // 同目录存在合法 mp4 时应跳过越界软链并正常播放合法 mp4
+    await wf(path.join(proj, 'final', 'z-real.mp4'), 'real-video');
+    const ok = await fetch(`${base}/stream`);
+    assert.equal(ok.status, 200);
+    assert.equal(await ok.text(), 'real-video');
+  } finally {
+    await app.close();
+    await rm(top, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 });

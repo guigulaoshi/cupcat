@@ -6,7 +6,7 @@
 // 版本记在自定义标签里（use_metadata_tags）：导出后另用 ffmpeg 处理过的成片默认不带过去，核对时就不认。
 // 用法：node engine/tools/export.mjs 工程.otio 成片.mp4；素材按工程里素材的 url（file:// 或本机绝对路径）找。
 import { spawn, execFile } from 'node:child_process';
-import { readFile, readdir, rename, stat, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { readFile, readdir, stat, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -20,6 +20,7 @@ import { end } from '../core/model.mjs';
 import { mixSounds, RATE } from './mix.mjs';
 import { readPipe } from './pipe.mjs';
 import { children, works } from './plugins.mjs';
+import { fileOf, renameRetry } from './portable.mjs';
 import { revOf } from '../store.mjs';
 
 // 成片里记工程版本的标签名
@@ -50,8 +51,8 @@ async function sweep(dir, prefix) {
 // 素材在本机的路径
 export function mediaFile(p, id) {
   const url = p.media[id]?.url || '';
-  if (url.startsWith('file:')) return fileURLToPath(url);
-  if (path.isAbsolute(url)) return url;
+  const file = fileOf(url);
+  if (file) return file;
   throw new Error(`素材 ${id} 找不到本机文件`);
 }
 
@@ -230,7 +231,7 @@ const within = (promise, ms, what) => { let timer; return Promise.race([promise,
 export async function settleList(out) {
   const left = `${out}.tmp`;
   // 一直有人读着就一直改不了名（读的常常就是这个进程自己）：直接把内容写进去，读着也写得进
-  if (await stat(left).then(() => true, () => false)) await rename(left, out).catch(async () => { await writeFile(out, await readFile(left)); await rm(left, { force: true }); });
+  if (await stat(left).then(() => true, () => false)) await renameRetry(left, out).catch(async () => { await writeFile(out, await readFile(left)); await rm(left, { force: true }); });
   if (!(await readFile(out, 'utf8')).includes('#EXT-X-ENDLIST')) throw new Error('导出失败：播放清单没写完整');
 }
 
@@ -351,7 +352,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
       if (code !== 0) throw broken();
       break;
     }
-    if (to !== out) await rename(to, out);
+    if (to !== out) await renameRetry(to, out);
     if (preview) await settleList(out);
     progress(1);
     return out;

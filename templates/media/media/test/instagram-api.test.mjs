@@ -85,6 +85,24 @@ test('Instagram：一条问不到不影响别的；全都问不到说出来；�
   assert.deepEqual([c.fans, c.videos, /busy/.test(c.videosError)], [42, undefined, true]);
 });
 
+test('Instagram：批量拉 insights 时遇到 190 授权失效立刻中止后续批次，不被普通错覆盖', async () => {
+  const posts = Array.from({ length: 10 }, (_, i) => ({ ...media, id: String(200 + i) }));
+  let asked = 0, release;
+  const gate = new Promise(r => { release = r; });
+  const routes = {
+    '/me/media': () => reply({ data: posts }),
+    ...Object.fromEntries(posts.map((m, idx) => [`/${m.id}/insights`, async () => {
+      asked++;
+      if (idx === 1) { release(); return refuse(190, `token revoked ${KEY}`); }
+      if (idx === 4) { await gate; await Promise.resolve(); return refuse(100, 'ordinary error'); }
+      return reply({ data: [{ name: 'views', values: [{ value: 1 }] }] });
+    }])),
+  };
+  const { ig } = await setup(routes, fresh);
+  await assert.rejects(ig.collect(), e => e.dead === true && /授权失效了/.test(e.message) && !e.message.includes(KEY));
+  assert.equal(asked, 5, '第 1 批出现 190 后立即中止，不发第 2 批请求');
+});
+
 test('Instagram：钥匙满 7 天就续；续不上照旧用原来的', async () => {
   const old = { ...fresh, renewed_at: NOW - 8 * DAY };
   const ok = await setup({}, old);

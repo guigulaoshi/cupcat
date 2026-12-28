@@ -6,6 +6,8 @@
 import json
 import os
 from pathlib import Path
+import platform
+import re
 
 HERE = Path(__file__).resolve().parent
 TOOL_DIRS = json.loads((HERE.parent / 'engine' / 'tool-dirs.json').read_text(encoding='utf-8'))['tools']
@@ -42,8 +44,24 @@ def legacy_path(rel):
     return Path(t.get('legacy') or f'.local/audio-tools/{name}', *rest)
 
 
+def venv_rel(rel, win=os.name == 'nt'):
+    """清单里虚拟环境的命令都写 venv/bin/<名>；Windows 上在 venv/Scripts/<名>.exe。"""
+    return re.sub(r'(^|/)venv/bin/([^/.]+)$', r'\1venv/Scripts/\2.exe', rel) if win else rel
+
+
+def model_builds(model_id):
+    """模型清单（engine/models.json）里这一条在这台电脑上的那份，和同一个系统别的芯片的：(这台的或 None, [同系统的…])。"""
+    models = json.loads((HERE.parent / 'engine' / 'models.json').read_text(encoding='utf-8'))
+    m = next(x for x in models if x['id'] == model_id)
+    system = {'Darwin': 'darwin', 'Windows': 'win32', 'Linux': 'linux'}.get(platform.system(), platform.system().lower())
+    arch = {'aarch64': 'arm64', 'arm64': 'arm64', 'x86_64': 'x64', 'amd64': 'x64'}.get(platform.machine().lower(), platform.machine().lower())
+    builds = {k: {**{x: y for x, y in m.items() if x != 'builds'}, **b} for k, b in m['builds'].items()}
+    return builds.get(f'{system}-{arch}'), [b for k, b in builds.items() if k.startswith(f'{system}-')]
+
+
 def tool_path(rel, root=..., workspace=None):
     """rel 是「工具名/工具里的路径」；root 是 CatBox 总目录（None 表示不在 CatBox），workspace 是旧布局的工作区。"""
+    rel = venv_rel(rel)
     root = catbox_root() if root is ... else root
     fresh = Path(root, 'tools', *[x for x in rel.split('/') if x]) if root else None
     if fresh and fresh.exists():

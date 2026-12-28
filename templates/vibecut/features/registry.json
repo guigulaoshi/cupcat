@@ -184,10 +184,8 @@
         {
           "name": "deep-filter（DeepFilterNet3 内置）",
           "kind": "model",
-          "version": "0.5.6 aarch64-apple-darwin",
-          "path": "${tool:deepfilternet3/deep-filter}",
-          "sha256": "4601e7f4e4c03e59a4c5b5000216ef3add3e808799cfccd95e14e83ea4611081",
-          "sizeBytes": 27877081,
+          "version": "0.5.6",
+          "model": "deepfilternet3",
           "license": "MIT / Apache-2.0",
           "source": "https://github.com/Rikorose/DeepFilterNet/releases/tag/v0.5.6"
         },
@@ -216,7 +214,7 @@
         "timeoutSeconds": 60
       },
       "limits": [
-        "仅 Apple Silicon macOS",
+        "macOS、Windows、Linux（Intel / ARM 64 位）都有对应版本，首次用先跑 --setup",
         "拒绝覆盖已有输出",
         "不做真实听审"
       ],
@@ -338,7 +336,8 @@
         "command": [
           "python3",
           "-c",
-          "import numpy, torch; torch.jit.load('${tool:silero-vad/silero-vad-6.2.0.jit}', map_location='cpu'); print('silero vad loads, torch', torch.__version__)"
+          "import sys, numpy, torch; torch.jit.load(sys.argv[1], map_location='cpu'); print('silero vad loads, torch', torch.__version__)",
+          "${tool:silero-vad/silero-vad-6.2.0.jit}"
         ],
         "timeoutSeconds": 120
       },

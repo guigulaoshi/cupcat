@@ -178,12 +178,11 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.match(page.html, /<textarea id="script-body"/);
     assert.doesNotMatch(page.html, /<section id="script-box"[^>]*hidden/);
     assert.match(page.html, /id="script-loading"/);
-    // 提词稿占满中间（默认页签），录好的在另一个页签，录音的几样在最下面一条
-    assert.match(page.html, /id="tab-script"[^>]*aria-selected="true"/);
-    assert.doesNotMatch(page.html, /id="tab-en"/);
+    // 提词稿占满中间，不再有「已录音频」页签，录音栏在最下面，带 toast 提示
+    assert.doesNotMatch(page.html, /id="tab-takes"|id="takes-box"|id="tab-script"|id="tab-en"/);
     assert.match(page.html, /id="script-save"[^>]*>保存/);
-    assert.match(page.html, /<section id="takes-box"[^>]*hidden/);
-    assert.ok(page.html.indexOf('id="deck"') > page.html.indexOf('id="takes-box"'), '录音栏在最下面');
+    assert.match(page.html, /id="toast"[^>]*hidden/);
+    assert.ok(page.html.indexOf('id="deck"') > page.html.indexOf('id="script-box"'), '录音栏在最下面');
     assert.ok(page.html.indexOf('id="float"') > page.html.indexOf('id="deck"'), '浮窗在录音栏内');
     // 没有稿子：存到 project/文案.txt
     assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: '', rev: '' });
@@ -347,6 +346,77 @@ test('手机「发布」读写交付清单（GET/POST /edit/cut/deliver）：只
     await writeFile(path.join(dir, 'project', 'deliverables.json'), '{坏掉');
     assert.equal((await call('POST', '/edit/cut/deliver', { id: 'p1', title: '不盖' })).code, 409);
     assert.equal(await readFile(path.join(dir, 'project', 'deliverables.json'), 'utf8'), '{坏掉');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('同名封面覆盖后：/edit/cut/deliver 和 /edit/cut/sheet 的 URL 指纹变化，/edit/cut/file/ 返回 no-store 且不走 304', async () => {
+  const { sendFile } = await import('../live/dj.mjs');
+  const http = await import('node:http');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cut-cover-cache-'));
+  try {
+    await mkdir(path.join(dir, 'project'), { recursive: true });
+    await mkdir(path.join(dir, 'final'), { recursive: true });
+    const coverPath = path.join(dir, 'final', '封面-3x4.png');
+    await writeFile(coverPath, 'cover-v1');
+    await writeFile(path.join(dir, 'project', 'deliverables.json'), JSON.stringify({
+      covers: [{ name: '竖版 3:4', path: 'final/封面-3x4.png' }],
+    }));
+    const thumbPath = path.join(dir, 'final', 'thumb.jpg');
+    await writeFile(thumbPath, 'thumb-v1');
+    const cut = createEditCut({
+      vibecutFor: async () => null,
+      dirFor: async id => (id === 'p1' ? { dir } : null),
+      fileThumb: async () => thumbPath,
+      sendFile,
+    });
+    const server = http.createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      await cut.handle({
+        req, res, url,
+        send: (code, v) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); },
+        body: async () => ({}),
+      });
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const d1 = await (await fetch(`${base}/edit/cut/deliver?id=p1`)).json();
+      const s1 = await (await fetch(`${base}/edit/cut/sheet?id=p1`)).text();
+      assert.match(d1.covers[0].url, /\?v=\d+-\d+$/);
+      assert.ok(s1.includes(d1.covers[0].url), 'sheet 页面封面 URL 也带指纹');
+      const f1 = await fetch(`${base}${d1.covers[0].url}`, { headers: { 'If-Modified-Since': new Date(Date.now() + 60000).toUTCString() } });
+      assert.equal(f1.status, 200, '不走 304');
+      assert.equal(f1.headers.get('cache-control'), 'no-store');
+      assert.equal(await f1.text(), 'cover-v1');
+
+      await writeFile(coverPath, 'cover-v2-longer');
+      const d2 = await (await fetch(`${base}/edit/cut/deliver?id=p1`)).json();
+      assert.notEqual(d2.covers[0].url, d1.covers[0].url, '覆盖同名封面后 URL 指纹变化');
+      const f2 = await fetch(`${base}${d2.covers[0].url}`);
+      assert.equal(await f2.text(), 'cover-v2-longer');
+      const showHtml = await (await fetch(`${base}/edit/cut/show/p1/final/${encodeURIComponent('封面-3x4.png')}`)).text();
+      assert.ok(showHtml.includes(d2.covers[0].url), '/edit/cut/show/ 页面图片 URL 也带指纹');
+      const th = await fetch(`${base}/edit/cut/file/p1/final/${encodeURIComponent('封面-3x4.png')}?thumb=1`, { headers: { 'If-Modified-Since': new Date(Date.now() + 60000).toUTCString() } });
+      assert.equal(th.status, 200);
+      assert.equal(th.headers.get('cache-control'), 'no-store');
+
+      // 动态 HTML 响应统一带 frame-ancestors CSP
+      const wantCsp = "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*";
+      for (const u of [
+        `${base}/edit/cut/sheet?id=p1`,
+        `${base}/edit/cut/recorder?id=missing`,
+        `${base}/edit/cut/show/p1/final/${encodeURIComponent('封面-3x4.png')}`,
+        `${base}/edit/cut/?id=p1`,
+      ]) {
+        const r = await fetch(u);
+        assert.match(r.headers.get('content-security-policy') || '', new RegExp(wantCsp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), u);
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

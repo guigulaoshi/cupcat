@@ -9,7 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createStandaloneServer } from '../server.mjs';
 
-const { openBrowser } = await import(new URL('../../../platform/test/_browser.mjs', import.meta.url)).catch(() => ({}));
+import { openBrowser } from './_browser.mjs';
 const ffmpeg = process.env.VIBECUT_FFMPEG || process.env.FFMPEG || 'ffmpeg';
 const hasFfmpeg = (() => { try { execFileSync(ffmpeg, ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 const browser = openBrowser && hasFfmpeg ? await openBrowser() : null;

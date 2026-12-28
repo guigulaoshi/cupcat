@@ -16,6 +16,7 @@ import { writeDoc } from '../../../vibecut/engine/store.mjs';
 import { readFableCut, versionsOf } from '../../../vibecut/engine/tools/fablecut.mjs';
 import { nameOk, nestedVideoDirs, projectKeyFromDir } from '../common/paths.mjs';
 import { isMobileReq } from './edit-cut.mjs';
+import { foldPath, nativePath, strayNetPath } from '../lib/portable.mjs';
 
 export const DOC_NAME = '剪辑.otio', LABELS = '剪辑版本.json';
 const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/;
@@ -34,6 +35,8 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     const proj = path.dirname(file);
     if (path.basename(proj) !== 'project') return false;
     const home = path.dirname(proj), root = await videos();
+    // 别的主机的网络路径不去碰（下面的 realpath 会先去连那台主机）；videos 自己在网络盘上的照常
+    if (strayNetPath(file, [root, path.join(mainRoot, 'videos')])) return false;
     let base = home, parts = [];
     while (parts.length < 4 && base !== path.dirname(base)) {
       parts.unshift(path.basename(base)); base = path.dirname(base);
@@ -52,7 +55,7 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     const mark = `${info.size}:${info.mtimeMs}`, hit = seen.get(file);
     if (hit?.mark === mark) return hit.paths;
     try {
-      const paths = mediaPaths(fromOtio(JSON.parse(await readFile(file, 'utf8'))));
+      const paths = new Set([...mediaPaths(fromOtio(JSON.parse(await readFile(file, 'utf8'))))].map(p => foldPath(p)));
       seen.set(file, { mark, paths });
       return paths;
     } catch {
@@ -69,7 +72,8 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     }
   }
   async function mediaOk(f) {
-    for (const file of seen.keys()) if ((await mediaOf(file)).has(f)) return true;
+    const key = foldPath(f);
+    for (const file of seen.keys()) if ((await mediaOf(file)).has(key)) return true;
     // 服务重启后内存里的 seen 是空的，但开着的剪辑页面还会来读素材：按素材所在项目（再兜底扫 videos/ 下的工程）补登记一次
     const root = await videos();
     const rel = path.relative(root, f);
@@ -77,14 +81,14 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
       const top = rel.split(path.sep)[0];
       if (nameOk(top)) {
         await scanProjectDocs(path.join(root, top));
-        for (const file of seen.keys()) if ((await mediaOf(file)).has(f)) return true;
+        for (const file of seen.keys()) if ((await mediaOf(file)).has(key)) return true;
       }
     }
     // 有些素材在项目目录之外（例如直播录像、共享素材），或在下级视频对话里：补扫一遍 videos/ 下各层的工程文件
     const homes = [...(await readdir(root).catch(() => [])).filter(nameOk).map(name => path.join(root, name)), ...(await nestedVideoDirs(root)).map(x => x.dir)];
     for (const home of homes) {
       await scanProjectDocs(home);
-      for (const file of seen.keys()) if ((await mediaOf(file)).has(f)) return true;
+      for (const file of seen.keys()) if ((await mediaOf(file)).has(key)) return true;
     }
     return false;
   }
@@ -173,7 +177,7 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     if (!url.pathname.startsWith('/vibecut/')) return false;
     // 手机端打开「剪辑」不进桌面多轨时间轴，直接跳到极简低清预览页（/edit/cut/film）
     if (req.method === 'GET' && url.pathname === '/vibecut/' && isMobileReq(req, url)) {
-      const file = url.searchParams.get('file') || '';
+      const file = nativePath(url.searchParams.get('file'));
       if (await docOk(file)) {
         const key = projectKeyFromDir(await videos(), path.dirname(path.dirname(await realpath(file).catch(() => file))));
         const base = path.basename(file), variant = base === DOC_NAME ? '' : base.slice(3, -5).replace(/^\./, '');

@@ -10,7 +10,7 @@ import { createRecorderServer } from '../src/voice-recorder.mjs';
 import { createProject, makeItem } from '../engine/core/model.mjs';
 import { toOtio } from '../engine/core/otio.mjs';
 
-const { openBrowser } = await import(new URL('../../../platform/test/_browser.mjs', import.meta.url)).catch(() => ({}));
+import { openBrowser } from './_browser.mjs';
 const browser = openBrowser ? await openBrowser() : null;
 const skip = !browser && '没有无头浏览器';
 const hold = () => { let release; const held = new Promise(r => { release = r; }); return { held, release }; };

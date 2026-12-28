@@ -5,7 +5,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 
 # 自媒体开发
 
-一个本机服务（`server.mjs`）出页面，页面是 CatBox 里「自媒体」对话右栏的页（模板 `template.json` 的 `tabs`）；页面做不了的（直播间网页、平台后台网页、听麦克风）由 `app/` 挂在 CatBox 的 Mac 应用里跑（模板 `template.json` 的 `app` 指到 `app/shell.mjs`，CatBox 那边的约定见 CatBox 仓库 `AGENTS.md` 的 `app`）。行为细节以代码和 `test/` 为准，这里只写代码里看不出来的约定、边界和坑。程序说明见 [README.md](../../media/README.md)。
+一个本机服务（`server.mjs`）出页面，页面是 CatBox 里「自媒体」对话右栏的页（模板 `template.json` 的 `tabs`）；页面做不了的（直播间网页、平台后台网页、听麦克风）由 `app/` 挂在 CatBox 的 Mac 应用里跑（模板 `template.json` 的 `app` 指到 `app/shell.mjs`，CatBox 那边的约定见 `platform/docs/templates.md`）。行为细节以代码和 `test/` 为准，这里只写代码里看不出来的约定、边界和坑。程序说明见 [README.md](../../media/README.md)。
 
 ## 有哪几页
 
@@ -13,6 +13,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 | --- | --- | --- |
 | 电脑直播 | 直播台：OBS 预览、推流、摄像头和麦克风、滤镜、DJ 台、信息流，发言拖到预览上就上屏 | `web/studio.*`、`live/room.mjs`、`live/obs.mjs`、`live/outputs.mjs`、`live/dj.mjs`、`live/tts.mjs`、`live/matte.mjs`、`app/rooms.mjs` |
 | 数据 | 各平台粉丝和每条视频的数、同一视频合成一张卡、日历、平台后台网页 | `web/accounts.*`、`web/calendar.js`、`manage/accounts.mjs`、`common/db.mjs`、`common/youtube-api.mjs`、`app/accounts.mjs`、`app/scripts/` |
+| 人设画像 | 只读展示本对话的人设与语气画像（`.catbox/docs/人设与语气画像.md`） | `web/persona.*` |
 | 直播记录 | 每场人数走势、评论、礼物、转写；信息流里「提取口播」一个标签，录像回放（首尾相接的文件算一段）、开始、进度、候选、剪这条都在里面 | `web/lives.*`、`live/lives.mjs`、`live/live-store.mjs`、`live/recorder.mjs`、`live/clips.mjs` |
 | 剪辑 | 左栏视频清单，中栏命令行 Agent 的对话或终端，右栏剪辑 | `web/edit.*`、`edit/edit-projects.mjs`、`edit/edit-engine.mjs`、`templates/vibecut/engine/`、`edit/edit-chat.mjs`、`edit/edit-cut.mjs`、`term/`、`platform/agent/` |
 | 设置 | 通用、平台、Agent；各 Tab 自己的设置；规范、数据库、文件、日志、服务、插件和模型 | `web/settings.js`、`common/platforms.mjs`、`platform/agent/agents.mjs`、`common/prefs.mjs`、`manage/skills.mjs`、`manage/db-browse.mjs`、`manage/tools.mjs`、`platform/services.mjs`、`edit/plugins-list.mjs` |
@@ -100,7 +101,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 - 平台后台每次读的结果在 `platform_reads`；应用自己的状态（认视频进度、剪辑页新开的项目）在 `app_state`。
 - 同一视频的各平台对照：一组是 `works` 里的一支作品（`group_key` 是组号），组里的帖子 `posts.work_id` 指向它，随认视频整套换；组里有帖子已经挂在某支作品下（比如对上了视频项目）就沿用那支。
 - 备份：自媒体数据库不另备，随 CatBox 每小时快照走（`template.json` 的 `backup.keep` 声明 `.local` 里不可再生的，快照前平台拷进对话的 `.catbox/keep/`）；`.local` 里新加不可再生的东西同一轮补进 `keep`。恢复：停服务，从快照取 `.catbox/keep/local/` 里那份拷回 `.local/` 原位置。
-- Drive、Photos、YouTube 和 Instagram 在 CatBox 里统一用平台「设置 › 连接」授权和取令牌；`template.json` 的 `connections` 声明使用的连接。自媒体设置显示平台连接状态，旧的 `/api/drive/auth`、`/api/youtube/auth` 和 `/api/instagram/auth` 会引到平台设置。独立运行时读钥匙目录里的 `youtube-client.json`、`drive-token.json`、`youtube-token.json`。Instagram 的钥匙独立运行时由用户在本机 `/api/instagram/auth` 贴进来，存钥匙目录的 `instagram-token.json`，自己续期。视频原片传 Photos 用 `bin/backup.mjs photos` 和归档的 `bin/archive-video.mjs`（`manage/google-photos.mjs` 传进应用建的备份相册），做法见 [备份和清理](../backup/SKILL.md)。
+- Drive、Photos、YouTube 和 Instagram 在 CatBox 里统一用平台「设置 › 连接」授权和取令牌；`template.json` 的 `connections` 声明使用的连接。自媒体设置显示平台连接状态，旧的 `/api/drive/auth`、`/api/youtube/auth` 和 `/api/instagram/auth` 会引到平台设置。独立运行时读钥匙目录里的 `youtube-client.json`、`drive-token.json`、`youtube-token.json`。Instagram 的钥匙独立运行时由用户在本机 `/api/instagram/auth` 贴进来，存钥匙目录的 `instagram-token.json`，自己续期。视频成片传 Photos（`bin/backup.mjs photos`），原片与录屏传 Drive，归档统一走 `bin/archive-video.mjs`（`manage/google-photos.mjs` 传进应用建的备份相册），做法见 [备份和清理](../backup/SKILL.md)。
 
 ## 直播中的边界
 
@@ -162,7 +163,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 - macOS 的摄像头、麦克风、辅助功能、屏幕录制权限按“谁带起来的”算：服务、终端服务、抠像器由 CatBox 平台经 `start.mjs` 带起来，权限给 CatBox。改了 `term/term-server.mjs` 要重启时在 CatBox「开发 › 后台」停了再起，不在别处起；重启会断掉里面的 Agent，先看有没有人在用。
 - 直播间、平台后台网页报正常 Chrome 的 User-Agent（CatBox 应用设的；带 Electron 字样时视频号登录会跳回、抖音报“访问太频繁”）。
 - 直播间网页不降速（`backgroundThrottling: false`），视频暂停并静音，不给摄像头、麦克风权限。`app/mic.mjs` 听麦克风走另一个分区，只在直播时听。
-- 数据、直播记录、设置是自媒体对话右栏的页签（`templates/media/template.json` 的 `tabs`）；「直播」页（整页是电脑直播台，写了 `keep`，开过就不收）和直播的设置是下面「直播」对话的（`templates/live/template.json`）。直播和剪辑是产生数据的入口，自媒体对话管数据：数据页、直播记录不往直播页跳。页面经 `window.webkit.messageHandlers.shell` 发 `{ op: 'mode', mode, item }` 换页：`app/host.mjs` 把人带到那段对话的那个页签（哪段、哪页在 `app/goto.mjs`）；`mode: 'edit'` 带 `item: 'p:<项目>'` 的带到那支视频的「剪辑」。页签从藏着到露出来，`host.mjs` 调那一页的 `window.cupcatShown()`。
+- 数据、人设画像、直播记录、设置是自媒体对话右栏的页签（`templates/media/template.json` 的 `tabs`）；「直播」页（整页是电脑直播台，写了 `keep`，开过就不收）和直播的设置是下面「直播」对话的（`templates/live/template.json`）。直播和剪辑是产生数据的入口，自媒体对话管数据：数据页、直播记录不往直播页跳。页面经 `window.webkit.messageHandlers.shell` 发 `{ op: 'mode', mode, item }` 换页：`app/host.mjs` 把人带到那段对话的那个页签（哪段、哪页在 `app/goto.mjs`）；`mode: 'edit'` 带 `item: 'p:<项目>'` 的带到那支视频的「剪辑」。页签从藏着到露出来，`host.mjs` 调那一页的 `window.cupcatShown()`。
 - 窗口不在当前桌面时后台截图是一片深色、动画不走帧，不是页面坏了。
 - 转写用 FunASR（CatBox 里在总目录 `tools/funasr`，脱离 CatBox 在主目录 `.local/audio-tools/funasr`，起来二三十秒），没装好退回 whisper（`CUPCAT_ASR=whisper` 强制）。抖音要开着直播间网页才算在播、才转写。
 - 自媒体标志只有模板的 `icon.svg` 一份（左栏用的就是它）；`media/web/icon.svg` 是指过去的软链，网页图标从这里读，不另放一份。应用图标是 CatBox 的（CatBox 的 `web/logo.svg`）。

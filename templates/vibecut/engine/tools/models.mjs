@@ -2,6 +2,7 @@
 // 用之前 ensureModel 查一遍：文件在、大小对就直接用；不在就下，先下成 .part，大小和 sha256 都对了才改成正式的名字，不对就删掉 .part 报错。
 // 许可不允许商用的不收（清单里有一条 commercial 不是 true，整份清单不认）。VIBECUT_MODELS 可以换一份清单（测试用）。
 // 位置写 tool 或 path：tool 是「工具名/工具里的路径」，照 tool-dirs.mjs 找（CatBox 里在总目录 tools/<名>/，脱离 CatBox 在工作区的旧目录），下载也落到那里；
+// 各系统的文件不一样的（可执行程序）写 builds：{ "系统-芯片": { url, sha256, size, tool? } }，读清单时换成这台电脑那一份；没有这台的，用到时说清楚。
 // path 是相对仓库主目录的路径（工作树共用主目录那份），写绝对路径也行。
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
@@ -13,6 +14,9 @@ import { toolPath, markTool } from './tool-dirs.mjs';
 import { renameRetry } from './portable.mjs';
 
 const LIST = fileURLToPath(new URL('../models.json', import.meta.url));
+const MACHINE = `${process.platform}-${process.arch}`;
+// 有 builds 的换成这台电脑那一份；没有的带上 unsupported
+export const forMachine = (m, machine = MACHINE) => { if (!m?.builds) return m; const { builds, ...rest } = m, b = builds[machine]; return b ? { ...rest, ...b } : { ...rest, unsupported: machine }; };
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 
 // 清单的毛病，回一串
@@ -25,9 +29,13 @@ export function checkModels(list) {
     if (seen.has(m.id)) out.push(`${who} 重了`);
     seen.add(m.id);
     if ((typeof m.path !== 'string' || !m.path) && (typeof m.tool !== 'string' || !m.tool)) out.push(`${who} 没写 tool 或 path`);
-    if (typeof m.url !== 'string' || !/^https:\/\//.test(m.url)) out.push(`${who} 的 url 要是 https 地址`);
-    if (typeof m.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(m.sha256)) out.push(`${who} 的 sha256 不对`);
-    if (!Number.isInteger(m.size) || m.size <= 0) out.push(`${who} 的 size 不对`);
+    if (m.builds !== undefined && (!isObj(m.builds) || !Object.keys(m.builds).length)) out.push(`${who} 的 builds 不对`);
+    for (const [at, b] of isObj(m.builds) ? Object.entries(m.builds) : [['', m]]) {
+      const one = at ? `${who}（${at}）` : who;
+      if (typeof b?.url !== 'string' || !/^https:\/\//.test(b.url)) out.push(`${one} 的 url 要是 https 地址`);
+      if (typeof b?.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(b.sha256)) out.push(`${one} 的 sha256 不对`);
+      if (!Number.isInteger(b?.size) || b.size <= 0) out.push(`${one} 的 size 不对`);
+    }
     if (typeof m.license !== 'string' || !m.license) out.push(`${who} 没写 license`);
     if (m.commercial !== true) out.push(`${who} 的许可不允许商用（或没写 commercial: true），不收`);
   }
@@ -37,7 +45,7 @@ export function checkModels(list) {
 export async function loadModels(file = process.env.VIBECUT_MODELS || LIST) {
   const list = JSON.parse(await readFile(file, 'utf8')), bad = checkModels(list);
   if (bad.length) throw new Error(`模型清单不对：${bad.join('；')}`);
-  return list;
+  return list.map(m => forMachine(m));
 }
 export const modelPath = m => m.tool ? toolPath(m.tool) : path.isAbsolute(m.path) ? m.path : path.join(findMainRoot(), m.path);
 
@@ -45,6 +53,7 @@ export const modelPath = m => m.tool ? toolPath(m.tool) : path.isAbsolute(m.path
 export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}) {
   const m = (list || await loadModels()).find(x => x.id === id);
   if (!m) throw new Error(`模型清单里没有 ${id}`);
+  if (m.unsupported) throw new Error(`${m.name || id} 没有这台电脑（${m.unsupported}）能用的版本`);
   const file = modelPath(m), have = await stat(file).catch(() => null);
   if (have) {
     if (have.size !== m.size) throw new Error(`模型 ${id} 的大小不对（${file}：${have.size}，清单上是 ${m.size}）`);

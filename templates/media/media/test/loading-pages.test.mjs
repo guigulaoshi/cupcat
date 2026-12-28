@@ -21,7 +21,7 @@ test('手机预览、手机录音：等电脑回话、读录音列表时转圈�
   assert.match(film.headers['Content-Security-Policy'], /img-src 'self' data:/);
   for (const lang of ['zh', 'en']) {
     const rec = await page(`/edit/cut/recorder?id=p1&lang=${lang}`, phone);
-    assert.match(rec.html, /<div id="list"><div class="cb-loading"/);
+    assert.match(rec.html, /<div id="script-loading"><div class="cb-loading"/);
     assert.doesNotMatch(rec.html, /正在读取|Loading…/);
     assert.match(rec.headers['Content-Security-Policy'], /img-src 'self' data:/);
   }

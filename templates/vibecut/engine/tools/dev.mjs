@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from '../serve.mjs';
 import { solid } from './media.mjs';
 import { openPage } from './chrome.mjs';
@@ -63,7 +63,7 @@ async function demo() {
   try {
     for (const [id, name, bg, hz] of [['m1', '素材一', '#b8433a', 440], ['m2', '素材二', '#3f8a4f', 0], ['m3', '素材三', '#3a63a8', 550]]) {
       const file = await counted(page, dir, { name, bg, hz, seconds: 12 });
-      p.media[id] = { name, url: 'file://' + file, duration: 12 * FPS, video: true, audio: !!hz, width: W, height: H };
+      p.media[id] = { name, url: pathToFileURL(file).href, duration: 12 * FPS, video: true, audio: !!hz, width: W, height: H };
     }
     // 封面三版和文案：放进示例的交付清单（侧栏「发布」读它）
     await mkdir(path.join(dir, 'final'), { recursive: true });
@@ -87,7 +87,7 @@ async function demo() {
     }, null, 2));
   } finally { await page.close(); }
   const music = await solid({ dir, color: 'black', hz: 330, seconds: 12, width: W, height: H });
-  p.media.m4 = { name: '背景音乐', url: 'file://' + music, duration: 12 * FPS, video: false, audio: true, width: 0, height: 0 };
+  p.media.m4 = { name: '背景音乐', url: pathToFileURL(music).href, duration: 12 * FPS, video: false, audio: true, width: 0, height: 0 };
   p.seq = 4;
   for (const [name, a, b, media] of [['开场', 0, 90, 'm1'], ['正文', 90, 240, 'm2'], ['结尾', 240, 330, 'm3']]) p.tracks[0].items.push(makeItem(p, { name, start: a, duration: b - a, media, in: 0 }));
   // 文字一条（画面上方，能在播放器里拖着挪），字幕一条轨（四句，钉在画面下方）

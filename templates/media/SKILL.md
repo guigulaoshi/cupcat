@@ -7,7 +7,7 @@ description: 哈基杯自媒体工作台模板：多平台粉丝与互动数据�
 
 下文和各私有技能里的「自媒体对话」指用「哈基杯」模板建的那段对话。
 
-提供自媒体主控台的三个固定页签：**数据**（`http://127.0.0.1:4319/accounts`）、**直播记录**（`http://127.0.0.1:4319/lives`，每场直播的数据、录像回放和「提取口播」）、**设置**（`http://127.0.0.1:4319/settings`）。每条视频是 `videos/` 下的一段对话（模板 `vibecut`，见 `templates/vibecut/SKILL.md`）；直播是下面的一段对话（模板 `live`，见 `templates/live/SKILL.md`）。
+提供自媒体主控台的四个固定页签：**数据**（`http://127.0.0.1:4319/accounts`）、**人设画像**（`http://127.0.0.1:4319/persona`）、**直播记录**（`http://127.0.0.1:4319/lives`，每场直播的数据、录像回放和「提取口播」）、**设置**（`http://127.0.0.1:4319/settings`）。每条视频是 `videos/` 下的一段对话（模板 `vibecut`，见 `templates/vibecut/SKILL.md`）；直播是下面的一段对话（模板 `live`，见 `templates/live/SKILL.md`）。
 
 「数据」页（`http://127.0.0.1:4319/accounts`）在桌面端展示全平台粉丝、热度趋势、视频列表/日历以及各平台创作者后台标签；手机端只留「列表」「日历」两个标签并跟随系统/宿主深浅色模式，切回前台自动刷新最新数据。「人设画像」页（`http://127.0.0.1:4319/persona`）只读展示这段对话的 `.catbox/docs/人设与语气画像.md`（Agent 按往期文案总结并长期维护，代写文案前照它来；没有时显示空白默认态）。多平台数据由私有技能 `crawl` 增量采集并经 `templates/media/crawl/scripts/interaction_store.py` 写入对话 SQLite 数据库。
 

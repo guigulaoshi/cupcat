@@ -4,10 +4,12 @@
 // 图片用系统自带的 sips 缩到 320 像素，视频用 ffmpeg 取第一秒附近的一帧（太短的取第一帧）；同时最多做两张。
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { access, mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { access, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { IS_MAC, renameRetry } from '../lib/portable.mjs';
 
 export const IMAGE = /\.(jpe?g|png|webp|gif|heic|heif|tiff?|bmp)$/i;
+const HEIC = /\.(heic|heif)$/i;
 export const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i;
 export const AUDIO = /\.(wav|m4a|mp3|aac|flac|ogg)$/i;
 const TEXT = /\.(txt|md|json|srt|vtt|otio|html|css|js|mjs|csv)$/i;
@@ -22,12 +24,24 @@ const draw = async (src, out, px, ffmpeg) => {
   if (VIDEO.test(src)) {
     try { await run(ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); if (!(await stat(out)).size) throw new Error('空的'); }
     catch { await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); }
-  } else await run('/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', src, '--out', out]);
+    return;
+  }
+  if (IS_MAC && HEIC.test(src)) {
+    await run('/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', src, '--out', out]);
+    return;
+  }
+  try {
+    await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', `scale='min(${px},iw)':'min(${px},ih)':force_original_aspect_ratio=decrease`, out]);
+    if (!(await stat(out)).size) throw new Error('空的');
+  } catch (e) {
+    if (!IS_MAC) throw e;
+    await run('/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', src, '--out', out]);
+  }
 };
 // 做一张小图存到 out：先做到临时文件、做完再改名，做到一半的、超时被杀的不会被当成做好的小图。make：测试换掉真的做法
 export async function makeThumb(src, out, px, { ffmpeg = 'ffmpeg', make = draw } = {}) {
   const tmp = `${out.slice(0, -4)}.${randomBytes(4).toString('hex')}.tmp.jpg`;
-  try { await make(src, tmp, px, ffmpeg); await rename(tmp, out); } finally { await rm(tmp, { force: true }); }
+  try { await make(src, tmp, px, ffmpeg); await renameRetry(tmp, out); } finally { await rm(tmp, { force: true }); }
 }
 
 export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', make = null, probe = null, sendFile }) {
@@ -68,12 +82,24 @@ export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe =
   const slot = () => (running < 2 ? (running++, Promise.resolve()) : new Promise(r => waiting.push(r)));
   const done = () => { const next = waiting.shift(); if (next) next(); else running--; };
   const read = (bin, args) => new Promise((ok, fail) => execFile(bin, args, { timeout: 15000, maxBuffer: 4 << 20 }, (e, out) => (e ? fail(e) : ok(String(out)))));
-  // 详情里的画面、声音参数：视频音频问 ffprobe，图片问 sips（HEIC 这类 ffprobe 读不准）
+  // 详情里的画面、声音参数：视频音频和普通图片跨平台统一问 ffprobe，仅 macOS 上的 HEIC/HEIF（或 ffprobe 不支持时）才问 sips
+  const probeImageBySips = async file => {
+    const out = await read('/usr/bin/sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
+    const n = k => Number(out.match(new RegExp(`${k}: (\\d+)`))?.[1]) || 0;
+    return { width: n('pixelWidth'), height: n('pixelHeight') };
+  };
+  const probeImageByFfprobe = async file => {
+    const j = JSON.parse(await read(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-print_format', 'json', '-show_streams', file]));
+    const v = (j.streams || [])[0];
+    if (!v || !(v.width > 0) || !(v.height > 0)) throw new Error('读不到图片尺寸');
+    const rot = Math.abs(Number(v.side_data_list?.find(d => 'rotation' in d)?.rotation || v.tags?.rotate || 0)) % 180 === 90;
+    return { width: rot ? v.height : v.width, height: rot ? v.width : v.height };
+  };
   const probeMedia = probe || (async (file, kind) => {
     if (kind === 'image') {
-      const out = await read('/usr/bin/sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', file]);
-      const n = k => Number(out.match(new RegExp(`${k}: (\\d+)`))?.[1]) || 0;
-      return { width: n('pixelWidth'), height: n('pixelHeight') };
+      if (IS_MAC && HEIC.test(file)) return probeImageBySips(file);
+      try { return await probeImageByFfprobe(file); }
+      catch (e) { if (IS_MAC) return probeImageBySips(file); throw e; }
     }
     const j = JSON.parse(await read(ffprobe, ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file]));
     const v = (j.streams || []).find(x => x.codec_type === 'video' && !x.disposition?.attached_pic), a = (j.streams || []).find(x => x.codec_type === 'audio');
