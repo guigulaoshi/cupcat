@@ -22,6 +22,7 @@ import { isMobileReq } from './edit/edit-cut.mjs';
 import { phoneKey as makePhoneKey, phoneTls } from './edit/phone.mjs';
 import { createManagePart, registry as manageRegistry } from './manage/part.mjs';
 import { createYoutubeApi } from './common/youtube-api.mjs';
+import { createInstagramApi } from './common/instagram-api.mjs';
 import { createAgents } from './platform/agent/agents.mjs';
 import { createPlatformChats } from './common/platform-chat.mjs';
 import { createPlatforms } from './common/platforms.mjs';
@@ -43,7 +44,7 @@ const pages = { '/m/edit': 'web/m-edit.html', '/m-edit.js': 'web/m-edit.js', '/m
 export const registry = {
   name: 'common',
   label: '公共',
-  api: ['/api/agents', '/api/agents/preview', '/api/agents/test', '/api/agents/try', '/api/lan', '/api/platforms', '/api/prefs', '/api/services', '/api/youtube/'],
+  api: ['/api/agents', '/api/agents/preview', '/api/agents/test', '/api/agents/try', '/api/instagram/', '/api/lan', '/api/platforms', '/api/prefs', '/api/services', '/api/youtube/'],
   pages: ['/icon.svg', '/loading.css', '/loading.svg', '/places.js', '/topbar.js', '/lang.js', '/lang-en.js', '/platforms.js', '/settings', '/settings-page.js', '/settings-page.css'],
   settings: ['agents', 'profile', 'app', 'lan'],
   state: ['own'],
@@ -79,11 +80,13 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   const platforms = createPlatforms({ store: profileStore || setting('profile', { db: accountsDb }), apis });
   // YouTube、Drive 走官方接口：凭据和钥匙放仓库主目录的 .local（在工作树里跑也一样，工作树清掉了不用重新授权）
   // 测试里换了 dataFile 的，凭据和钥匙也放那个临时目录（不碰真的钥匙、不去问谷歌）
-  const youtubeDir = process.env.CUPCAT_YOUTUBE_DIR || (path.resolve(dataFile) === path.resolve(runtime, 'studio-session.json') ? secretsFor('youtube-client.json', 'youtube-token.json', 'drive-token.json') : localDir);
+  const youtubeDir = process.env.CUPCAT_YOUTUBE_DIR || (path.resolve(dataFile) === path.resolve(runtime, 'studio-session.json') ? secretsFor('youtube-client.json', 'youtube-token.json', 'drive-token.json', 'instagram-token.json') : localDir);
   const port = Number(process.env.CUPCAT_PORT || svcPort(4319));
   // 发布记录（accounts.mjs）：各平台视频和粉丝的数、哪几条是同一个视频、日历
   const youtube = createYoutubeApi({ dir: youtubeDir, redirect: `http://127.0.0.1:${port}/api/youtube/callback` });
   apis.youtube = youtube;
+  const instagram = createInstagramApi({ dir: youtubeDir });
+  apis.instagram = instagram;
   // 剪辑部分（edit/part.mjs）：剪辑页、手机剪辑
   const editPart = createEditPart({ db: accountsDb, localDir, agents, sendFile, bus, phoneKey, phoneCert, mainRoot: editRoot });
   const phone = editPart.phone;
@@ -162,6 +165,7 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
     ctx => agents.handle(ctx),
     ctx => platforms.handle({ ...ctx, raw: raw(ctx.res) }),
     ctx => youtube.handle(ctx),
+    ctx => instagram.handle(ctx),
     ctx => prefs.handle(ctx),
     ctx => services.handle(ctx),
     ctx => lanApi(ctx),

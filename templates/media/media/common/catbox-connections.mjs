@@ -23,6 +23,14 @@ export async function catboxGoogleToken(scopes, fetcher) {
   return result.access_token;
 }
 
+// Instagram 的钥匙由平台保管和续期，每次读数前取一次，这边不存：{ access_token, api（该问哪个接口）, user_id }。没连接、失效时平台回一句原因
+export async function catboxInstagramToken(fetcher) {
+  if (!enabled()) return null;
+  const result = await request('/api/connections/token?id=instagram', fetcher);
+  if (!result.access_token) throw new Error('CatBox 没有返回 Instagram 钥匙');
+  return result;
+}
+
 // 平台连接列表里 Google 一个范围一行（google:drive / google:photos / google:youtube，每行 scope 单数）；
 // 老格式是一行 id === 'google' 带 scopes 数组。两种都认，找不到回 null
 export function googleScope(list, scope) {

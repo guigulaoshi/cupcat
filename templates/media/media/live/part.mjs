@@ -26,7 +26,7 @@ import { runtime, nameOk, secret } from '../common/paths.mjs';
 import { renameRetry } from '../lib/portable.mjs';
 
 // 话题没有默认的：主播自己写了、或从信息流挑了一条上屏，画面上才有字。
-export const STALE_SOURCE = 15000, ONLINE_HOLD = 15000, PUPPET = /^\/puppet\/[a-zA-Z_]{1,40}\.png$/, LOGO = /^\/logo\/(douyin|bilibili|xiaohongshu|weixin|youtube|tiktok)\.png$/;
+export const STALE_SOURCE = 15000, ONLINE_HOLD = 15000, PUPPET = /^\/puppet\/[a-zA-Z_]{1,40}\.png$/, LOGO = /^\/logo\/(douyin|bilibili|xiaohongshu|weixin|youtube|tiktok|instagram)\.png$/;
 // 只在调试时关掉：后台标签页也照读（抖音页面在后台不出弹幕，只有声音）。
 const FOLLOW_VISIBLE = process.env.CUPCAT_FOLLOW_VISIBLE !== '0';
 

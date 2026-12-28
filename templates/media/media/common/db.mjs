@@ -17,7 +17,7 @@ export const STORE_SCRIPT = path.join(here, '..', 'crawl', 'scripts', 'interacti
 // 写进库的账号名（account_key）：服务从主播资料里拿（profile 的 account，没写就用名牌），这里只是没传时的默认值
 export const DEFAULT_ACCOUNT = 'me';
 // 这边的平台名 → 数据库里的 source（视频号在库里叫 wechat）
-export const SOURCE = { douyin: 'douyin', weixin: 'wechat', xiaohongshu: 'xiaohongshu', bilibili: 'bilibili', youtube: 'youtube', tiktok: 'tiktok' };
+export const SOURCE = { douyin: 'douyin', weixin: 'wechat', xiaohongshu: 'xiaohongshu', bilibili: 'bilibili', youtube: 'youtube', tiktok: 'tiktok', instagram: 'instagram' };
 const PLATFORM = Object.fromEntries(Object.entries(SOURCE).map(([p, s]) => [s, p]));
 // 这边的字段 → 数据库里的指标名（和抓取技能一致；视频号的“喜欢”记在 favorite_count）
 const METRIC = { play: 'view_count', like: 'like_count', comment: 'comment_count', share: 'share_count', collect: 'favorite_count', coin: 'coin_count', danmaku: 'danmaku_count' };

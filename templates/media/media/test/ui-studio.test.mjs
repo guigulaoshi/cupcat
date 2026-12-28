@@ -966,7 +966,7 @@ test('设置页（/settings）是单页且平台信息只读；直播页（/live
     assert.equal(await b.run(`document.querySelectorAll('.setnav, nav').length`), 0, '单页没有左栏 tab');
     assert.equal(await b.run(`document.querySelectorAll('input').length`), 0, '平台账号信息只读，没有手工输入框');
     const names = await b.run(`[...document.querySelectorAll('.plat .pname b')].map(x => x.textContent)`);
-    assert.deepEqual(names, ['抖音', 'B站', '小红书', '视频号', 'YouTube', 'TikTok', '微博', 'X', 'Instagram', 'Reddit', 'itch.io', 'GitHub', 'Hacker News']);
+    assert.deepEqual(names, ['抖音', 'B站', '小红书', '视频号', 'YouTube', 'TikTok', 'Instagram', '微博', 'X', 'Reddit', 'itch.io', 'GitHub', 'Hacker News']);
     assert.equal(await b.run(`document.body.textContent.includes('自媒体')`), false, '不出现自媒体');
     assert.equal(await b.run(`document.body.textContent.includes('https://www.douyin.com/user/demo')`), false, '主页不铺长链接文字');
     assert.equal(await b.run(`document.body.textContent.includes('https://live.douyin.com/123456')`), false, '直播间不铺长链接文字');

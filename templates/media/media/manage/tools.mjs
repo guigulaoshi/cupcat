@@ -142,6 +142,7 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
   await dep('设置', '换 Agent 的交接', '换对话 Agent 时整理出来的各个对话，新 Agent 开头读一遍', '只在本机', R('agent-handoff'));
   await dep('密钥', '推流码', '各平台的推流码，转推进程的记录', '只在本机', S('push'));
   await dep('密钥', 'YouTube 授权', '', '只在本机', S('youtube-token.json'));
+  await dep('密钥', 'Instagram 授权', '', '只在本机', S('instagram-token.json'));
   await dep('密钥', '平板钥匙', '', '只在本机', S('tablet-key'));
   await dep('密钥', '手机钥匙和证书', '', '只在本机', S('phone-key'));
   await dep('密钥', 'Agent 操作网页的口令', '', '每次开 CatBox 应用重写', app('CatBox/chats/media/control.json'));

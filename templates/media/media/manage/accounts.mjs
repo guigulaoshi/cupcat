@@ -12,16 +12,16 @@ import { usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { groupRecord, ingest, platformReadRecord, readGroupsDb, readPlatformReads, readState, readVideos, stateRecord, toRecords } from '../common/db.mjs';
 import { jsonFrom } from '../platform/agent/agents.mjs';
 
-export const PLATFORM_NAMES = { douyin: '抖音', weixin: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok' };
+export const PLATFORM_NAMES = { douyin: '抖音', weixin: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' };
 // 一轮读数最长多久（应用 --all 时一个平台最多十分钟，六个平台）
 const ROUND_MS = 70 * 60e3;
 const BATCH = 50, NEAR = 5 * 864e5;   // 一批交给 Agent 多少条；带上这批前后几天里已经认好的组
 const COVER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
-const COVER_HOSTS = /(^|\.)(douyinpic\.com|hdslb\.com|xhscdn\.com|qpic\.cn|sinaimg\.cn|video\.qq\.com|ytimg\.com|tiktokcdn\.com|tiktokcdn-us\.com)$/;
+const COVER_HOSTS = /(^|\.)(douyinpic\.com|hdslb\.com|xhscdn\.com|qpic\.cn|sinaimg\.cn|video\.qq\.com|ytimg\.com|tiktokcdn\.com|tiktokcdn-us\.com|cdninstagram\.com|fbcdn\.net)$/;
 
 // db：自媒体数据库；cacheDir：本机缓存；ask(prompt)：叫 Agent；agentName()：现在用的 Agent 叫什么；
 // lives：直播记录（日历用）；account：数据库里的账号名；hints：这位创作者发视频的习惯（给 Agent 的线索，写在主播资料里）。
-// apis：走官方接口读数的平台（现在只有 youtube，见 youtube-api.mjs）：授权过了就用接口读到的那一份顶替应用从网页读的
+// apis：走官方接口读数的平台（youtube、instagram，见 common/ 里的 youtube-api.mjs、instagram-api.mjs）：授权过了就用接口读到的那一份顶替应用从网页读的
 // collectHours()：CatBox 定时任务「抓各平台数据」隔几小时（0 是没开），太久没读到时顶栏报警用
 export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Agent', lives, plans = null, account, hints = '', apis = {}, collectHours = async () => 0, log = (...a) => console.log(...a) }) {
   // 认同一个视频：几个平台各发一次的同一个视频要把数据汇在一起，哪几条是同一个交给 Agent 判断。对照表是
@@ -76,7 +76,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
         const prompt = [
           '下面是同一个创作者在抖音、视频号、小红书、B站发的视频，每行一条：编号 | 平台 | 发布时间（北京时间）| 时长 | 标题 | 简介。',
           '同一个视频（同一段内容）往往在几个平台各发一次。线索：',
-          '- 时长：同一个视频各平台的时长基本一样，差一两秒以内是很强的证据（0 秒表示没读到，视频号读不到时长）。',
+          '- 时长：同一个视频各平台的时长基本一样，差一两秒以内是很强的证据（0 秒表示没读到，视频号、Instagram 读不到时长）。',
           '- 时间：同一个视频各平台一般在一两天之内先后发出。',
           '- 标题：各平台的标题、简介常常写得完全不一样，视频号经常不写标题、只写话题或什么都不写。标题不同不代表不是同一个视频，要结合时长和时间看；反过来标题相似但时长差很多的不是同一个。',
           ...(hints ? [`- 这位创作者的习惯：${hints}`] : []),
@@ -115,7 +115,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       let reviewError = '';
       const save = async (error = reviewError) => { state = { groups, judged: [...judged], at: Date.now(), error }; if (!force) await saveGroups(state); };
       const askJson = async prompt => jsonFrom(await ask(prompt));
-      const HINTS = `线索：时长差一两秒以内是很强的证据（0 秒表示没读到，视频号读不到时长）；同一个视频各平台一般在一两天之内先后发出；各平台标题常常写得完全不一样，视频号经常不写标题或只写话题；标题相似但时长差很多的不是同一个。${hints ? `这位创作者的习惯：${hints}` : ''}`;
+      const HINTS = `线索：时长差一两秒以内是很强的证据（0 秒表示没读到，视频号、Instagram 读不到时长）；同一个视频各平台一般在一两天之内先后发出；各平台标题常常写得完全不一样，视频号经常不写标题或只写话题；标题相似但时长差很多的不是同一个。${hints ? `这位创作者的习惯：${hints}` : ''}`;
       // 平时（不是全部重认）只复查这次新认的视频前后一周的，每次复查全部历史要十几分钟；全部重认时全看
       const newAts = todo.map(v => v.at), nearNew = g => force || newAts.some(t => Math.abs(atOf(g) - t) <= WEEK);
       const singles = groups.filter(g => g.length === 1 && byId.has(g[0]) && nearNew(g)).sort((a, b) => atOf(b) - atOf(a));
@@ -167,14 +167,14 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
   }
 
   // 视频封面：平台的图有防盗链，页面直接打不开；这里用 curl 代取（Node 自己去取抖音的图连不上），存在 covers/，同一张图只取一次。
-  // 只代取几个平台图床的 https 地址；抖音地址问号后面是会变的签名，按去掉问号的地址认是不是同一张，别的平台按完整地址认。
+  // 只代取几个平台图床的 https 地址；抖音、Instagram 地址问号后面是会变的签名，按去掉问号的地址认是不是同一张，别的平台按完整地址认。
   // 回图的内容；地址不是平台图床的回 false，取不到回 null。
   const coverJobs = new Map();   // 正在取的：同一张图同时来几个请求只取一次
   async function cover(u) {
     let at;
     try { at = new URL(u); } catch { return false; }
     if (at.protocol !== 'https:' || !COVER_HOSTS.test(at.hostname)) return false;   // 不是平台图床的地址：不代取
-    const key = /douyinpic\.com$/.test(at.hostname) ? u.split('?')[0] : u, file = path.join(coverDir, `${createHash('sha1').update(key).digest('hex')}.img`);
+    const key = /(douyinpic|cdninstagram)\.com$|fbcdn\.net$/.test(at.hostname) ? u.split('?')[0] : u, file = path.join(coverDir, `${createHash('sha1').update(key).digest('hex')}.img`);
     try { return await readFile(file); } catch { /* 还没取过 */ }
     if (!coverJobs.has(file)) {
       coverJobs.set(file, (async () => {
@@ -193,8 +193,8 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
   // 定时发布的只要还没到时间的（到了时间还标着定时，是改期或删了，不显示）。
   // 日历里每个平台带上这五项数：页面用它们算这个平台的热度
   const METRIC_FIELDS = ['play', 'like', 'comment', 'share', 'collect'];
-  const TITLE_FIRST = ['douyin', 'bilibili', 'xiaohongshu', 'weixin', 'youtube', 'tiktok'];   // 标题先用抖音、B站的（视频号常常不写标题）
-  const COVER_FIRST = ['douyin', 'xiaohongshu', 'weixin', 'tiktok', 'bilibili', 'youtube'];   // 封面先用竖的，B站的是横的放最后
+  const TITLE_FIRST = ['douyin', 'bilibili', 'xiaohongshu', 'weixin', 'youtube', 'tiktok', 'instagram'];   // 标题先用抖音、B站的（视频号常常不写标题）
+  const COVER_FIRST = ['douyin', 'xiaohongshu', 'weixin', 'tiktok', 'instagram', 'bilibili', 'youtube'];   // 封面先用竖的，B站的是横的放最后
   async function posted(now = Date.now()) {
     const byId = new Map();
     for (const [p, m] of Object.entries(loadVideos())) if (PLATFORM_NAMES[p]) for (const v of Object.values(m)) if (!v.scheduled || v.at > now - 3600e3) byId.set(v.id, { ...v, p });
@@ -270,7 +270,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       const since = list.filter(x => !x.error && x.login !== false && x.fans != null).at(-1)?.at || 0;
       const one = (kind, title, what, fix, more = {}) => out.push({ id: `${p}:${kind}`, platform: p, name, kind, title, what, fix, at: last.at, since, ...more });
       if (last.login === false) one('login', `${name}登录失效了`, `刷新数据时${name}后台跳到了登录页，这次没读到新数据，页面上还是上一次读到的。`, `打开${name}后台重新登录，登好以后回到列表点「刷新数据」。`, { action: 'open' });
-      else if (last.via === 'api' && last.error && /授权/.test(last.error)) one('auth', `${name}授权失效了`, `用官方接口读${name}的数据被拒绝了（${last.error.replace(/^.*授权失效了[:：]\s*/, '')}）。`, usesCatboxConnections() ? '打开下面的地址进入 CatBox「设置 › 连接」重新授权，再回到列表点「刷新数据」。' : `在主浏览器里打开下面的地址，在授权页上点「允许」，然后回到列表点「刷新数据」。`, { action: 'copy', url: `${base}/api/${p}/auth` });
+      else if (last.via === 'api' && last.error && /授权/.test(last.error)) one('auth', `${name}授权失效了`, `用官方接口读${name}的数据被拒绝了（${last.error.replace(/^.*授权失效了[:：]\s*/, '')}）。`, usesCatboxConnections() ? `打开下面的地址进入 CatBox「设置 › 连接」${p === 'instagram' ? '重新粘贴一把钥匙' : '重新授权'}，再回到列表点「刷新数据」。` : p === 'instagram' ? '打开下面的地址，重新贴一把 Instagram 钥匙，然后回到列表点「刷新数据」。' : `在主浏览器里打开下面的地址，在授权页上点「允许」，然后回到列表点「刷新数据」。`, { action: 'copy', url: `${base}/api/${p}/auth` });
       else if (last.error && last.fans == null) {
         let n = 0; for (let i = list.length - 1; i >= 0 && list[i].error && list[i].fans == null && list[i].login !== false; i--) n++;
         if (n >= 2) one('read', `${name}的数据读不到`, `连着 ${n} 次没读到（${String(last.error).slice(0, 120)}），页面上还是上一次读到的。`, last.via === 'api' ? `过一会儿再点「刷新数据」；还读不到就让 Agent 查接口。` : `打开${name}后台看页面是不是正常；正常就回到列表点「刷新数据」，还读不到多半是后台改版了，让 Agent 修读数脚本。`, last.via === 'api' ? {} : { action: 'open' });
