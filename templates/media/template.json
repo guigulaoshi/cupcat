@@ -168,7 +168,7 @@
   "inventory": "node \"{template}/media/bin/inventory.mjs\"",
   "test": {
     "command": "npm test",
-    "push": "npm run test:all",
+    "push": "npm run test:all && node ../../../platform/bin/pack-check.mjs media -- npm --prefix media test && node ../../../platform/bin/pack-check.mjs media -- node --test --test-timeout=600000 media/test/ui-cards.test.mjs",
     "cwd": "{template}/media"
   },
   "backup": {

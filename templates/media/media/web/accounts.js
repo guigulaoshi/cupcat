@@ -317,7 +317,7 @@ async function watchMatch() {
   if (m?.running) matchTimer = setTimeout(watchMatch, 5000);
 }
 
-// —— 可选卡片：cards/<编号>/card.js 一张一个，约定见 CatBox 的 platform/docs/cards.md ——
+// —— 可选卡片和功能包：cards/<编号>/ 一个一个目录，约定见 CatBox 的 platform/docs/cards.md ——
 // 交给卡片的：stats() 现在的数（latest 各平台最近一次读数和视频，groups 合好的视频、不含还没发的）、onStats(fn) 数变了叫一声（回取消用的函数）、
 // trend(box, …) 时序图、moving(groups, pick) 前 10 天的移动窗口，和写数、画平台用的几样小工具。
 var STATS = { latest: {}, groups: [] };
@@ -327,8 +327,8 @@ function cardBoard() {
   if (board) { for (const fn of statsFns) fn(); return board; }
   board = el('div', 'overview-grid'); board.id = 'overview';
   // 经猫窝转发时这一页在 /svc/<端口>/ 下面：卡片目录按这一页的地址算
-  cardKit = window.createCards({ root: board, button: cardButton, api: '/api/accounts/cards', assets: new URL('accounts/cards', location.href).pathname, headers: { 'X-Cupcat': '1' }, lang: () => window.cupcatLang?.() || 'zh',
-    ctx: { el, big, dot, heatOf, moving, trend, platforms: PLATS, names: NAMES, color: COLOR, today: () => dayOf(Date.now()), stats: () => STATS, onStats: fn => { statsFns.add(fn); return () => statsFns.delete(fn); } } });
+  cardKit = window.createCards({ root: board, button: cardButton, api: '/api/accounts/cards', assets: new URL('accounts/cards', location.href).pathname, packs: '/api/accounts/packs', headers: { 'X-Cupcat': '1' }, lang: () => window.cupcatLang?.() || 'zh',
+    ctx: { el, big: n => window.cupcatT?.(big(n)) ?? big(n), dot, heatOf, moving, trend, platforms: PLATS, names: NAMES, color: COLOR, today: () => dayOf(Date.now()), stats: () => STATS, onStats: fn => { statsFns.add(fn); return () => statsFns.delete(fn); } } });
   new MutationObserver(() => cardKit.relang()).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
   return board;
 }

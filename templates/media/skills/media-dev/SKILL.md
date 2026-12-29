@@ -12,7 +12,7 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 | 页 | 管什么 | 代码 |
 | --- | --- | --- |
 | 电脑直播 | 直播台：OBS 预览、推流、摄像头和麦克风、滤镜、DJ 台、信息流，发言拖到预览上就上屏 | `web/studio.*`、`live/room.mjs`、`live/obs.mjs`、`live/outputs.mjs`、`live/dj.mjs`、`live/tts.mjs`、`live/matte.mjs`、`app/rooms.mjs` |
-| 数据 | 各平台粉丝和每条视频的数、同一视频合成一张卡、日历、平台后台网页 | `web/accounts.*`、`web/calendar.js`、`cards/`、`manage/accounts.mjs`、`manage/growth.mjs`、`common/db.mjs`、`common/youtube-api.mjs`、`app/accounts.mjs`、`app/scripts/` |
+| 数据 | 各平台粉丝和每条视频的数、同一视频合成一张卡、日历、平台后台网页 | `web/accounts.*`、`web/calendar.js`、`cards/`、`manage/accounts.mjs`、`manage/pack-shared.mjs`、`common/db.mjs`、`common/youtube-api.mjs`、`app/accounts.mjs`、`app/scripts/` |
 | 人设画像 | 只读展示本对话的人设与语气画像（`.catbox/docs/人设与语气画像.md`） | `web/persona.*` |
 | 直播记录 | 每场人数走势、评论、礼物、转写；信息流里「提取口播」一个标签，录像回放（首尾相接的文件算一段）、开始、进度、候选、剪这条都在里面 | `web/lives.*`、`live/lives.mjs`、`live/live-store.mjs`、`live/recorder.mjs`、`live/clips.mjs` |
 | 剪辑 | 左栏视频清单，中栏命令行 Agent 的对话或终端，右栏剪辑 | `web/edit.*`、`edit/edit-projects.mjs`、`edit/edit-engine.mjs`、`templates/vibecut/engine/`、`edit/edit-chat.mjs`、`edit/edit-cut.mjs`、`term/`、`platform/agent/` |
@@ -135,8 +135,8 @@ description: 开发和维护 CatBox 里「自媒体」项目（代码在 templat
 - 读法在 `app/scripts/collect-<平台>.js`（`grab`）、`videos-<平台>.js`（`grabVideos`），页面改版照着改。B站优先走创作中心同源接口 `/x/web/index/stat`（兜底页面文字和公开接口 `api.bilibili.com/x/relation/stat`），作品走 `/x/web/archives`；小红书接口要签名，只能读页面；视频号数据在 iframe 和影子 DOM 里，翻页链接要在应用自己的脚本环境里找；视频管理页上的时间是本机时间，按本机时间算发布时刻，作品编号（`weixin:<数>`）还用当北京时间算出的那个数，不换。找不到先换个找法，再下“这个平台没有”的结论。
 - 读之前等网页停在不是登录页的地方，最多一分钟（小红书打开后先跳登录页，过一会儿自己续上登录跳回来），一分钟还在登录页就记登录失效、不再重开；一直在加载的页面最多等十秒。读到一半整页跳走了，等它停下来重读（`app/page-wait.mjs`）。
 - 读不到不等于没有：落在登录页或读一半出错先重试一次；失败沿用上次的数，只更新不删，不判“没登录”。要人处理的问题统一汇到 `/api/problems`，在顶栏警告里报；每条有「已解决」，点了记进 `app_state`（`problems/dismissed`，记下这条问题的 `at`），同一个问题下一回又出了再报。
-- 往「数据」页加统计、图表，一律做成 `cards/` 下一张默认关闭的可选卡片（约定见 CatBox 的 `platform/docs/cards.md`；交给卡片的工具见 `web/accounts.js` 的 `cardBoard`），不直接往页面上加；视频列表、日历固定保留。卡片自己的数据单开接口，打开了才算。
-- 涨粉和转粉率只用自己存的历史（`manage/growth.mjs`），不用各平台后台的近期数；没读数的日子不补，历史不够写「数据还不够」。
+- 往「数据」页加统计、图表，一律做成 `cards/` 下一个默认关闭的功能包（约定见 CatBox 的 `platform/docs/cards.md`；交给界面的工具见 `web/accounts.js` 的 `cardBoard`，后台读公共数据经 `manage/pack-shared.mjs`），计算、接口、翻译都放在它自己的文件夹里，不往页面、公共代码和 `lang-en.js` 里加；视频列表、日历固定保留。改完跑 `node platform/bin/pack-check.mjs media -- npm --prefix media test`，逐个拿掉都要照常过。
+- 涨粉和转粉率只用自己存的历史（`cards/growth/`、`cards/conversion/`），不用各平台后台的近期数；没读数的日子不补，历史不够写「数据还不够」。
 - 粉丝数 0 是真的 0（新号），照样存；没找到粉丝数才算没读到。网页读到 0、上次却不止几个的，当没读全。
 - 视频不见了、没过审、有地区不能看由 `manage/video-watch.mjs` 判断，每个平台的状态在 `app_state`（`video_watch/平台`）。没读全的那次不判断、不改状态；第一次读只记底，不报不见了；视频号没有视频编号，不判断不见了。
 - 一个平台读完就交一个（`partial`），一轮读完再交一次（这时才问官方接口、认新视频）；一轮的读数记同一个时刻。一个平台读超时（平时三分钟，`--all` 十五分钟）就关掉它的网页、记下错误接着读下一个：已经读到的粉丝留着，停在登录页的记成登录失效；错误里只记停在哪个域名和路径。有平台没交上的，等用户下次叫刷新再读。全部交齐后再由服务查询已授权的官方接口平台。服务日志里每个平台记一行读到了什么；「抓各平台数据」开着、超过两个间隔没读到，顶栏报好久没读到（间隔照那条任务的 `when` 算）。

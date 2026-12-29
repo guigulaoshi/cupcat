@@ -20,10 +20,11 @@ export async function readPersona(mainRoot) {
   return { text, at: info?.isFile() ? Math.round(info.mtimeMs) : 0 };
 }
 
-// 「数据」页的可选卡片：一张一个目录（约定见 CatBox 的 platform/docs/cards.md）
+// 「数据」页的可选卡片和功能包：一个一个目录（约定见 CatBox 的 platform/docs/cards.md）
 export const CARDS_DIR = path.join(import.meta.dirname, '..', 'cards');
-const CARD_FILE = /^\/accounts\/cards\/([a-z0-9][a-z0-9-]{0,40})\/([\w-]+\.(js|svg|png|webp))$/;
-const CARD_TYPES = { js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp' };
+const CARD_FILE = /^\/accounts\/cards\/([a-z0-9][a-z0-9-]{0,40})\/([\w-]+\.(js|json|css|svg|png|webp))$/;
+const PACK_API = /^\/api\/accounts\/packs\/([a-z0-9][a-z0-9-]{0,40})(\/.*)?$/;
+const CARD_TYPES = { js: 'text/javascript; charset=utf-8', json: 'application/json; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp' };
 
 export const registry = {
   name: 'manage',
@@ -69,7 +70,8 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
   const accounts = createAccounts({ db, cacheDir: localDir, ask, agentName: async () => (await agents.current()).name, lives: { list: () => bus.call('live.lives') }, plans: at => bus.call('edit.plans', at), account: me.account, hints: me.matchHints, apis, collectHours });
   // 用户挑的卡片和顺序：在对话里跟着对话走（进快照、换设备一致），独立运行、测试、试用版放本机数据目录
   const inChat = path.resolve(localDir) === path.resolve(mainRoot, '.local', 'media') && existsSync(path.join(mainRoot, '.catbox', 'chat.json'));
-  const cards = createCards({ dir: CARDS_DIR, file: inChat ? path.join(mainRoot, '.catbox', 'cards.json') : path.join(localDir, 'cards.json'), page: 'stats' });
+  process.env.CUPCAT_PACK_DB = db;   // 功能包在自己的进程里读库（pack-shared.mjs），照这里用的这一份
+  const cards = createCards({ dir: CARDS_DIR, file: inChat ? path.join(mainRoot, '.catbox', 'cards.json') : path.join(localDir, 'cards.json'), page: 'stats', shared: path.join(import.meta.dirname, 'pack-shared.mjs'), chat: inChat ? mainRoot : '' });
   bus.provide('manage.published', async () => (await accounts.posted()).videos);
 
   async function handle({ req, res, url, send, body, remote }) {
@@ -87,9 +89,17 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
       return true;
     }
     if (url.pathname === '/api/accounts/cards') { const r = await cards.handle(req.method, req.method === 'POST' ? await body() : null); send(r.status, r.body); return true; }
+    // 功能包自己的接口：各跑各的进程，坏了只坏自己（写的请求进来时已经查过请求标记）
+    const pack = PACK_API.exec(url.pathname);
+    if (pack) {
+      if (!['GET', 'POST'].includes(req.method)) { send(405, { error: '不支持的方法' }); return true; }
+      const r = await cards.call(pack[1], { method: req.method, path: pack[2] || '/', query: Object.fromEntries(url.searchParams), body: req.method === 'POST' ? await body() : null });
+      send(r.status, r.body);
+      return true;
+    }
     const card = req.method === 'GET' && CARD_FILE.exec(url.pathname);
     if (card) {
-      const file = await readFile(path.join(CARDS_DIR, card[1], card[2])).catch(() => null);
+      const at = await cards.asset(card[1], card[2]), file = at && await readFile(at).catch(() => null);
       if (!file) { send(404, { error: '没有这个文件' }); return true; }
       res.writeHead(200, { 'Content-Type': CARD_TYPES[card[3]], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.end(file);
@@ -110,5 +120,5 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
     }
     return false;
   }
-  return { handle, start: () => tools.start(), close: () => {} };
+  return { handle, start: () => tools.start(), close: () => cards.close() };
 }

@@ -1,13 +1,17 @@
 // 由 platform/web/cards.js 同步来的拷贝，别在这里改：改源头后跑 node platform/bin/portable-sync.mjs
 // 可选卡片的页面一半：按用户的选择画卡片，「编辑卡片」里开关、排序。服务端一半是 lib/cards.mjs，约定见 docs/cards.md。
-// createCards({ root, button, api, assets, ctx, headers, lang })
+// 开关里也管功能包（带后台接口、每晚任务的）：打开前说明会跑什么、缺什么，关了能删数据。
+// createCards({ root, button, api, assets, packs, ctx, headers, lang })
 //   root 放卡片的容器；button 打开编辑的按钮（有没看过的新卡片时带 data-cards-fresh）；api 取和存设置的地址；assets 卡片目录的地址；
+//   packs 功能包自己接口的地址（后面接 /<编号>/<路径>），卡片里用 ctx.api(路径, { method, body }) 调；ctx.t(中文) 照它自己的 lang.json 翻译；
 //   ctx 交给每张卡的东西（取数据的函数之类）；headers 存的时候多带的请求头；lang 返回 'zh' 或 'en' 的函数。
 // 关掉的卡片不载入、不取数据；一张卡出错只影响它自己。模板用的是同步过去的拷贝（platform/lib/portable.json）。
 (() => {
   const WORDS = {
-    zh: { title: '编辑卡片', done: '完成', up: '上移', down: '下移', drag: '拖动排序', fresh: '新', broken: '这张卡片暂时显示不了', none: '卡片都关着，点「编辑卡片」打开', fail: '没存上，稍后再试', offline: '没连上，稍后再试', retry: '重试' },
-    en: { title: 'Edit cards', done: 'Done', up: 'Move up', down: 'Move down', drag: 'Drag to reorder', fresh: 'New', broken: 'This card can’t be shown right now', none: 'All cards are off. Turn some on in Edit cards', fail: 'Couldn’t save. Try again later', offline: 'Couldn’t connect. Try again later', retry: 'Retry' },
+    zh: { title: '编辑卡片', done: '完成', up: '上移', down: '下移', drag: '拖动排序', fresh: '新', broken: '这张卡片暂时显示不了', none: '卡片都关着，点「编辑卡片」打开', fail: '没存上，稍后再试', offline: '没连上，稍后再试', retry: '重试',
+      local: '本机写的', wipe: '删除数据', wipeAsk: '删掉「{}」存的数据？删了找不回来。', yes: '打开', del: '删除', no: '取消', openAsk: '打开「{}」？', isLocal: '这是在这台电脑上写的，没有随版本审过，能在你的电脑上运行代码。', tasks: '打开后会在后台跑：', ai: '用 AI 额度', noai: '不用 AI', service: '用到时会在后台开一个服务，闲了自动关。', alone: '后台任务在 CatBox 里才会按时跑；单独用时，打开这一页会补跑，要用 AI 的不跑。', lack: '还缺：', install: '去安装', connect: '到「设置 › 连接」授权', nightly: '每天半夜', daily: '每天 {}', weekly: '每{} {}', days: ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] },
+    en: { title: 'Edit cards', done: 'Done', up: 'Move up', down: 'Move down', drag: 'Drag to reorder', fresh: 'New', broken: 'This card can’t be shown right now', none: 'All cards are off. Turn some on in Edit cards', fail: 'Couldn’t save. Try again later', offline: 'Couldn’t connect. Try again later', retry: 'Retry',
+      local: 'Made here', wipe: 'Delete data', wipeAsk: 'Delete the data saved by “{}”? This can’t be undone.', yes: 'Turn on', del: 'Delete', no: 'Cancel', openAsk: 'Turn on “{}”?', isLocal: 'This was made on this computer and hasn’t been reviewed with a release. It can run code on your computer.', tasks: 'Runs in the background once on:', ai: 'uses AI quota', noai: 'no AI', service: 'Starts a background service when needed and stops it when idle.', alone: 'Background tasks run on schedule only inside CatBox. On its own, opening this page catches up; tasks that need AI don’t run.', lack: 'Still missing:', install: 'Install', connect: 'Authorize it in Settings › Connections', nightly: 'every night', daily: 'daily at {}', weekly: 'every {} at {}', days: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] },
   };
   const CSS = `
 .cards-dlg { width: min(520px, calc(100vw - 24px)); max-height: min(80dvh, 720px); padding: 0; border: 1px solid var(--line, #d9dbe1); border-radius: 14px; background: var(--paper, var(--bg, Canvas)); color: var(--ink, CanvasText); overflow: hidden; }
@@ -25,6 +29,10 @@
 .cards-dlg .cards-grip { touch-action: none; cursor: grab; color: var(--mute, GrayText); }
 .cards-move { display: flex; flex-direction: column; } .cards-dlg .cards-move button { min-height: 26px; }
 .cards-dlg input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--honey, #f5b92e); }
+.cards-tag { margin-left: 6px; padding: 0 6px; border: 1px solid var(--line, #d9dbe1); border-radius: 99px; color: var(--mute, GrayText); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.cards-dlg .cards-wipe { min-height: 26px; margin: 2px 0 0 -8px; color: var(--bad, #c62828); font-size: 12.5px; }
+.cards-ask { padding: 14px 16px; overflow-y: auto; font-size: 14px; line-height: 1.55; } .cards-ask p { margin: 0 0 10px; } .cards-ask ul { margin: 0 0 10px; padding-left: 20px; }
+.cards-acts { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line, #d9dbe1); } .cards-dlg .cards-yes { padding: 0 16px; background: var(--honey, #f5b92e); color: #14151a; font-weight: 600; }
 .cards-err { padding: 8px 14px; color: var(--bad, #c62828); font-size: 13px; } .cards-err:empty { display: none; }
 .card-slot > h2 { margin: 0 0 8px; font-size: 15px; } .card-msg { padding: 18px 0; color: var(--mute, GrayText); font-size: 13.5px; }
 .card-wait { display: grid; place-items: center; min-height: 96px; } .card-wait::before { content: ""; width: 20px; height: 20px; border: 2.4px solid rgb(245 185 46 / .24); border-top-color: #f5b92e; border-radius: 50%; animation: cards-spin .9s linear infinite; }
@@ -36,9 +44,9 @@
   const style = () => { if (styled) return; styled = true; try { const s = new CSSStyleSheet(); s.replaceSync(CSS); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; } catch { const s = document.createElement('style'); s.textContent = CSS; document.head.append(s); } };
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) { e.textContent = text; e.translate = false; } return e; };   // 字都是选好语言的，页面自己的翻译不再碰
 
-  window.createCards = ({ root, button, api, assets, ctx = {}, headers = {}, lang = () => (document.documentElement.lang === 'en' ? 'en' : 'zh') }) => {
+  window.createCards = ({ root, button, api, assets, packs = '', ctx = {}, headers = {}, lang = () => (document.documentElement.lang === 'en' ? 'en' : 'zh') }) => {
     style();
-    const w = k => WORDS[lang() === 'en' ? 'en' : 'zh'][k], nameOf = c => (lang() === 'en' ? c.en.name : c.name), textOf = c => (lang() === 'en' ? c.en.description : c.description);
+    const w = (k, ...a) => { const s = WORDS[lang() === 'en' ? 'en' : 'zh'][k]; return a.length ? s.replace(/\{\}/g, () => a.shift()) : s; }, nameOf = c => (lang() === 'en' ? c.en.name : c.name), textOf = c => (lang() === 'en' ? c.en.description : c.description);
     const live = new Map();   // 编号 → { slot, stop }
     let cards = [], dlg = null, list = null, err = null, line = Promise.resolve(), asked = 0, saving = 0;
     const base = String(assets).replace(/\/$/, '');
@@ -55,9 +63,20 @@
       live.set(c.id, x);
       // 载入、取数据、画，哪一步不成都只在这张卡里说一句
       (async () => {
-        const mod = await import(`${base}/${c.id}/card.js`);
+        const en = lang() === 'en', dict = c.lang && en ? await fetch(`${base}/${c.id}/lang.json`, { signal: halt.signal }).then(r => (r.ok ? r.json() : {})) : {};
+        const mod = await import(`${base}/${c.id}/card.js${c.v ? `?v=${c.v}` : ''}`);
         if (halt.signal.aborted) return;
-        const got = await mod.default(body, { ...ctx, id: c.id, lang: lang() === 'en' ? 'en' : 'zh', signal: halt.signal });
+        const got = await mod.default(body, {
+          ...ctx, id: c.id, lang: en ? 'en' : 'zh', signal: halt.signal,
+          t: (s, ...a) => { const said = String(dict[s] ?? s); return a.length ? said.replace(/\{\}/g, () => a.shift()) : said; },
+          async api(at = '', { method = 'GET', body: send } = {}) {
+            await line;   // 刚点开的：先等「打开」存下，不然服务端当它还关着
+            const r = await fetch(`${packs}/${c.id}/${String(at).replace(/^\//, '')}`, { method, signal: halt.signal, ...(send === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(send) }) });
+            const j = await r.json().catch(() => null);
+            if (!r.ok) throw Object.assign(new Error(j?.error || `${c.id} ${r.status}`), { status: r.status, body: j });
+            return j;
+          },
+        });
         if (typeof got === 'function') { if (halt.signal.aborted) got(); else undo = got; }
         wait.remove();
       })().catch(e => {
@@ -71,7 +90,7 @@
       return x;
     }
     function draw() {
-      const want = cards.filter(c => c.on);
+      const want = cards.filter(c => c.on && c.ui !== false);
       for (const id of [...live.keys()]) if (!want.some(c => c.id === id)) stop(id);
       root.querySelector(':scope > .card-msg')?.remove(); root.querySelector(':scope > .card-wait')?.remove();
       let prev = null;
@@ -87,7 +106,7 @@
     const ask = async (method, body) => {
       const r = await fetch(api, method === 'GET' ? { cache: 'no-store' } : { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
       const j = await r.json().catch(() => null);
-      if (!r.ok || !Array.isArray(j?.cards)) throw new Error(`卡片设置 ${r.status}`);
+      if (!r.ok || !Array.isArray(j?.cards)) throw Object.assign(new Error(`卡片设置 ${r.status}`), { said: r.status < 500 || r.status === 502 ? j?.error : '', ask: j?.ask });
       return j.cards;
     };
     async function load() {
@@ -110,11 +129,40 @@
       saving++; asked++;
       if (err) err.textContent = '';
       line = line.then(() => ask('POST', change)).then(got => { if (--saving === 0) { cards = got; draw(); } }, e => {
-        console.error(e); saving--;
-        if (err) err.textContent = w('fail');
+        saving--;
+        if (e.ask) askOpen(e.ask, change); else { console.error(e); if (err) err.textContent = (lang() !== 'en' && e.said) || w('fail'); }
         if (!saving) void load();
       });
       return line;
+    }
+    const whenOf = t => { const [m, h, , , d] = t.split(' '), hm = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`; return t === 'nightly' ? w('nightly') : d === '*' ? w('daily', hm) : w('weekly', w('days')[d % 7], hm); };
+    // 弹一个确认框：lines 是正文里的几段，点了确认才做
+    function confirm(title, lines, yes, act) {
+      const d = el('dialog', 'cards-dlg'), top = el('div', 'cards-top'), body = el('div', 'cards-ask'), acts = el('div', 'cards-acts'), no = el('button', '', w('no')), ok = el('button', 'cards-yes', yes);
+      no.type = ok.type = 'button'; no.onclick = () => d.close(); ok.onclick = () => { d.close(); act(); };
+      d.onclose = () => d.remove(); d.setAttribute('aria-label', title);
+      top.append(el('span', '', title)); body.append(...lines); acts.append(no, ok); d.append(top, body, acts); document.body.append(d); d.showModal(); no.focus();
+    }
+    // 打开前要用户点头的：后台会跑什么、几点、花不花 AI 额度，缺什么，是不是本机写的
+    function askOpen(asks, change) {
+      const lines = [];
+      for (const a of asks) {
+        if (a.local) lines.push(el('p', '', w('isLocal')));
+        if (a.tasks.length) { const ul = el('ul'); for (const t of a.tasks) ul.append(el('li', '', `${nameOf(t)}（${whenOf(t.when)}，${w(t.ai ? 'ai' : 'noai')}）`.replace(/（(.*)）$/, (m, x) => (lang() === 'en' ? ` (${x.replace('，', ', ')})` : m)))); lines.push(el('p', '', w('tasks')), ul); }
+        if (a.service) lines.push(el('p', '', w('service')));
+        if (a.alone && a.tasks.length) lines.push(el('p', '', w('alone')));
+        if (a.lacking.length) {
+          const ul = el('ul');
+          for (const x of a.lacking) {
+            const li = el('li', '', x.name);
+            if (x.kind === 'connection') li.append(el('small', '', ` ${w('connect')}`));
+            else if (!a.alone && window.parent !== window) { const b = el('button', '', w('install')); b.type = 'button'; b.onclick = () => window.parent.postMessage({ catbox: 'popup', title: x.name, url: `/raw/catbox/tabs/need/index.html?${new URLSearchParams({ tools: x.id, lang: lang() === 'en' ? 'en' : 'zh' })}` }, '*'); li.append(' ', b); }
+            ul.append(li);
+          }
+          lines.push(el('p', '', w('lack')), ul);
+        }
+      }
+      confirm(w('openAsk', asks.map(nameOf).join('、')), lines, w('yes'), () => { for (const a of asks) { const c = cards.find(x => x.id === a.id); if (c) c.on = true; } draw(); if (dlg?.open) drawList(); void save({ ...change, confirm: [...(change.confirm || []), ...asks.map(a => a.id)] }); });
     }
     function move(id, to) {
       const from = cards.findIndex(c => c.id === id);
@@ -129,10 +177,18 @@
         li.dataset.card = c.id;
         grip.type = 'button'; grip.tabIndex = -1; grip.setAttribute('aria-label', `${w('drag')}：${nameOf(c)}`);
         img.src = `${base}/${c.id}/${c.preview}`; img.alt = ''; img.loading = 'lazy'; img.onerror = () => { img.style.visibility = 'hidden'; };
-        const nm = el('b', '', nameOf(c)); if (c.fresh) nm.append(el('span', 'cards-new', w('fresh')));
+        const nm = el('b', '', nameOf(c)); if (c.fresh) nm.append(el('span', 'cards-new', w('fresh'))); if (c.local) nm.append(el('span', 'cards-tag', w('local')));
         sw.type = 'checkbox'; sw.setAttribute('role', 'switch'); sw.checked = c.on; sw.id = `cards-sw-${c.id}`; what.htmlFor = sw.id;
-        sw.onchange = () => { c.on = sw.checked; draw(); void save({ on: { [c.id]: c.on } }); };
+        sw.onchange = () => {
+          // 要用户点头的先不画成开着，等确认了再开
+          if (sw.checked && (c.local || c.tasks?.length)) { sw.checked = false; void save({ on: { [c.id]: true } }); return; }
+          // 存过一次后清单换成了新的，这一行手里还是旧的：两边都改，才当场画得出来
+          c.on = sw.checked; const now = cards.find(x => x.id === c.id); if (now) now.on = c.on;
+          draw(); void save({ on: { [c.id]: c.on } }).then(() => { if (dlg?.open) drawList(); });
+        };
         what.append(nm, el('small', '', textOf(c)));
+        const cell = el('div'); cell.append(what);
+        if (c.hasData && !c.on) { const b = el('button', 'cards-wipe', w('wipe')); b.type = 'button'; b.onclick = () => confirm(w('wipe'), [el('p', '', w('wipeAsk', nameOf(c)))], w('del'), () => { c.hasData = false; drawList(); void save({ wipe: c.id }).then(() => { if (dlg?.open) drawList(); }); }); cell.append(b); }
         for (const [key, sign, to] of [['up', '↑', i - 1], ['down', '↓', i + 1]]) {
           const b = el('button', '', sign); b.type = 'button'; b.dataset.move = key; b.disabled = to < 0 || to >= cards.length;
           b.setAttribute('aria-label', `${w(key)}：${nameOf(c)}`);
@@ -140,7 +196,7 @@
           mv.append(b);
         }
         grip.onpointerdown = e => dragStart(e, li, c.id, grip);
-        li.append(grip, img, what, mv, sw);
+        li.append(grip, img, cell, mv, sw);
         return li;
       }));
       if (focus) { const [id, key] = focus.split('/'), li = list.querySelector(`[data-card="${id}"]`), b = li?.querySelector(`[data-move="${key}"]`); (b && !b.disabled ? b : li?.querySelector('[data-move]:not(:disabled)'))?.focus(); }
@@ -190,7 +246,7 @@
     }
     button?.addEventListener('click', open);
     // 在别处改过（另一台设备、Agent）：回到这一页时取一次
-    const back = () => { if (!document.hidden && !saving) void load(); };
+    const back = () => { if (!document.hidden) void (saving ? line.then(load) : load()); };   // 正在存的等存完再取，不丢掉这一次
     document.addEventListener('visibilitychange', back);
     addEventListener('message', e => { if (e.source === window.parent && e.data?.catbox === 'shown' && e.data.on) back(); });
     void load();

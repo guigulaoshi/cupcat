@@ -536,6 +536,7 @@ test('直播台：栏边不切东西——阴影、焦点框都不被左栏、�
     await b.open(site.url);
     const states = {};
     states.平时 = await b.run(CLIP_SCAN);
+    await waitFor(() => b.run(`!document.getElementById('lensbtn').disabled`), '摄像头控制台按钮就绪');
     await b.run(`document.getElementById('lensbtn').click()`); await waitFor(() => b.run(`!document.getElementById('console').hidden`), '摄像头控制台打开'); await still(b, '摄像头控制台'); states.摄像头控制台 = await b.run(CLIP_SCAN); await b.run(`document.body.click()`);
     await b.run(`document.querySelector('.push img[alt="B站"]').closest('li').querySelector('.helpbtn').click()`); await waitFor(() => b.run(`!!document.querySelector('.helppop:not([hidden])')`), '「?」说明打开'); await still(b, '「?」说明'); states.说明 = await b.run(CLIP_SCAN); await b.run(`document.body.click()`);
     await b.run(`events.close(); obs = { ...obs, connected: true, wide: true }; paintCamera()`); await still(b, '换成横屏'); states.横屏 = await b.run(CLIP_SCAN);

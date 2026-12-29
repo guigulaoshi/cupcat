@@ -1,11 +1,12 @@
-// 涨粉曲线和转粉率（manage/growth.mjs）：用自己存的历史算，数据不够不硬算
+// 涨粉曲线和转粉率两个功能包的计算（cards/growth/api.mjs、cards/conversion/api.mjs）：用自己存的历史算，数据不够不硬算
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { conversion, dayOf, growth } from '../manage/growth.mjs';
+import { conversion } from '../cards/conversion/api.mjs';
+import { dayOf, growth } from '../cards/growth/api.mjs';
 import { ingest, readFollowers, readViews, toRecords } from '../common/db.mjs';
 
 const DAY = 864e5, T = new Date(2026, 5, 1, 12).getTime();

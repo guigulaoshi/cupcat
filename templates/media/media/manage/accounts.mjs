@@ -9,8 +9,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { usesCatboxConnections } from '../common/catbox-connections.mjs';
-import { groupRecord, ingest, platformReadRecord, readGroupsDb, readFollowers, readPlatformReads, readState, readVideos, readViews, stateRecord, toRecords } from '../common/db.mjs';
-import { conversion, growth } from './growth.mjs';
+import { groupRecord, ingest, platformReadRecord, readGroupsDb, readPlatformReads, readState, readVideos, stateRecord, toRecords } from '../common/db.mjs';
 import { videoProblem, watchVideos } from './video-watch.mjs';
 import { jsonFrom } from '../platform/agent/agents.mjs';
 
@@ -331,9 +330,6 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
         res.end(image);
         return true;
       }
-      // 可选卡片「涨粉曲线」「转粉率」的数据：打开了卡片才来要
-      case 'GET /api/accounts/growth': return reply(200, { platforms: growth(readFollowers({ db })) });
-      case 'GET /api/accounts/conversion': return reply(200, { platforms: conversion(readFollowers({ db }), readViews({ db })) });
       case 'GET /api/calendar': return reply(200, await calendar());
       case 'GET /api/accounts/match': return reply(200, await matchStatus());
       case 'POST /api/accounts/match': return reply(200, await matchVideos(!!(await body()).force));

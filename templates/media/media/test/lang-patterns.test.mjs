@@ -127,11 +127,11 @@ test('接了 lang.js 的页面，页面和脚本里写的每个字都有英文',
     files.add(page);
     for (const f of scripts) if (!/\/(lang|lang-en|cards)\.js$|\/vendor\//.test(f) && existsSync(new URL(f, root))) files.add(f);
   }
-  // 可选卡片（卡片自己画的字走这里的词典；公用的 web/cards.js 自带中英文，不查）
+  // 可选卡片（带 lang.json 的查它自己的词典，别的走这里的；公用的 web/cards.js 自带中英文，不查）
   for (const d of readdirSync(new URL('cards/', root), { withFileTypes: true })) if (d.isDirectory()) files.add(`cards/${d.name}/card.js`);
-  const missing = [];
+  const missing = [], own = f => { const at = new URL(f.replace(/[^/]+$/, 'lang.json'), root); return f.startsWith('cards/') && existsSync(at) ? Object.keys(JSON.parse(readFileSync(at, 'utf8'))) : []; };
   for (const f of files) {
-    const all = f.endsWith('.html') ? pageStrings(read(f)) : scriptStrings(read(f)), spare = SPARE[f] || [];
+    const all = f.endsWith('.html') ? pageStrings(read(f)) : scriptStrings(read(f)), spare = [...(SPARE[f] || []), ...own(f)];
     assert.deepEqual(spare.filter(x => !all.includes(x)), [], `${f} 里已经没有这些字，从 SPARE 去掉`);
     for (const text of all) if (!spare.includes(text) && fills(text).every(x => /[㐀-鿿]/.test(deep(x)))) missing.push(`${f}：${text.replaceAll(HOLE, '…')}`);
   }
