@@ -90,3 +90,31 @@ test('设置里的 Agent：没读到之前转圈；再打开时旧数据晚到�
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
 });
+
+test('设置页与齿轮弹窗：所有平台（含无 png 的微博/X/Reddit/itch.io/GitHub/HN）都有彩色图标，无灰块占位', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
+  const site = await serve(), b = await browser(), base = site.url.replace(/\/studio$/, '');
+  const checkIcons = (rowSel, nameSel) => `(() => {
+    const rows = [...document.querySelectorAll('${rowSel}')];
+    const missing = rows.filter(r => !r.querySelector('${nameSel} img, ${nameSel} svg.platbadge')).map(r => r.textContent.trim());
+    const blanks = rows.filter(r => r.querySelector('${nameSel} i')).map(r => r.textContent.trim());
+    const badges = rows.filter(r => r.querySelector('${nameSel} svg.platbadge')).map(r => { const rc = r.querySelector('${nameSel} svg.platbadge').getBoundingClientRect(); return rc.width >= 16 && rc.height >= 16; });
+    return { total: rows.length, missing, blanks, badgeCount: badges.length, badgesOk: badges.every(Boolean) };
+  })()`;
+  try {
+    await b.open(`${base}/settings?lang=en`, 1280, 900, `document.querySelectorAll('.plat').length >= 13`);
+    const pageRes = await b.run(checkIcons('.plat', '.pname'));
+    assert.equal(pageRes.missing.length, 0);
+    assert.equal(pageRes.blanks.length, 0);
+    assert.ok(pageRes.badgeCount >= 6 && pageRes.badgesOk, '后 6 个平台渲染了 SVG 彩色徽章');
+    assert.deepEqual(b.errors, []);
+
+    await b.open(`${base}/lives?lang=en`, 1280, 900, `!!document.getElementById('gear') && typeof window.cupcatOpenSettings === 'function'`);
+    await b.run(`void window.cupcatOpenSettings('platforms')`);
+    await until(() => b.run(`document.querySelectorAll('.platrow:not(.plathead)').length >= 13`), '齿轮平台画出来');
+    const modalRes = await b.run(checkIcons('.platrow:not(.plathead)', '.platname'));
+    assert.equal(modalRes.missing.length, 0);
+    assert.equal(modalRes.blanks.length, 0);
+    assert.ok(modalRes.badgeCount >= 6 && modalRes.badgesOk, '齿轮弹窗里也有 SVG 彩色徽章');
+    assert.deepEqual(b.errors, []);
+  } finally { await b.close(); await site.done(); }
+});

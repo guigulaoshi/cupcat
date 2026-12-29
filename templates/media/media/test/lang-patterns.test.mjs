@@ -125,8 +125,10 @@ test('接了 lang.js 的页面，页面和脚本里写的每个字都有英文',
     if (page === 'web/wall.html') continue;   // 投在直播画面上给观众看的
     assert.ok(scripts.some(f => f.endsWith('/lang.js')), `${page} 没引 lang.js`);
     files.add(page);
-    for (const f of scripts) if (!/\/(lang|lang-en)\.js$|\/vendor\//.test(f) && existsSync(new URL(f, root))) files.add(f);
+    for (const f of scripts) if (!/\/(lang|lang-en|cards)\.js$|\/vendor\//.test(f) && existsSync(new URL(f, root))) files.add(f);
   }
+  // 可选卡片（卡片自己画的字走这里的词典；公用的 web/cards.js 自带中英文，不查）
+  for (const d of readdirSync(new URL('cards/', root), { withFileTypes: true })) if (d.isDirectory()) files.add(`cards/${d.name}/card.js`);
   const missing = [];
   for (const f of files) {
     const all = f.endsWith('.html') ? pageStrings(read(f)) : scriptStrings(read(f)), spare = SPARE[f] || [];

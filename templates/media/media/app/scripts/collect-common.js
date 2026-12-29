@@ -30,7 +30,8 @@ const WINDOW = Date.now() - (typeof days === 'number' ? days : 31) * 864e5;   //
 const pollVideos = async grab => { let list = []; for (let t = 0; t < 30; t++) { try { list = await grab(); } catch { list = []; } if (list.length) return list.filter(v => v.at >= WINDOW).slice(0, 2000); await sleep(500); } return list; };
 const clean = t => String(t || '').replace(/https?:\/\/\S+/g, '').replace(/[​-‏﻿]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[\ud800-\udbff]$/, '');
 const deepLines = () => { let t = document.body?.innerText || ''; const walk = r => { for (const e of r.querySelectorAll('*')) if (e.shadowRoot) { const b = e.shadowRoot.querySelector('body'); t += '\n' + (b?.innerText || ''); walk(e.shadowRoot); } }; walk(document); return t.split('\n').map(x => x.trim()).filter(Boolean); };
-// 等数出来：页面常常先出一排 0、近期数据晚一步到，所以粉丝数大于 0、近期数据（有的话）也出来了才算读完；最多等 15 秒，到了就交现有的
+// 等数出来：页面常常先出一排 0、近期数据晚一步到，所以粉丝数大于 0、近期数据（有的话）也出来了才算读完；最多等 15 秒，到了就交现有的。
+// 等满了粉丝数还明明白白是 0 的，就是真的 0（新开的号）；根本没找到粉丝数的才算没读到
 const poll = async grab => {
   let r = {}, best = null;
   for (let t = 0; t < 30; t++) {
@@ -41,5 +42,6 @@ const poll = async grab => {
     await sleep(500);
   }
   if (best) return { ...best, url: location.href };
+  if (r.fans === 0) return { ...r, url: location.href };
   return { ...r, fans: null, error: r.error || '没读到粉丝数（可能没登录，或者页面改版了）', url: location.href };
 };

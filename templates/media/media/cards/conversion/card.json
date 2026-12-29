@@ -1,0 +1,15 @@
+{
+  "name": "转粉率",
+  "description": "每涨 1 个粉丝约要多少次播放，只和这个平台自己之前比",
+  "en": {
+    "name": "Views per new follower",
+    "description": "Roughly how many views each new follower takes, compared only with the same platform’s earlier period"
+  },
+  "preview": "preview.svg",
+  "data": [
+    "每次读数存下的粉丝数",
+    "每条视频的播放历史"
+  ],
+  "title": false,
+  "order": 5
+}

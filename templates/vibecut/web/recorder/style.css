@@ -94,6 +94,7 @@ h2 { margin: 0; font-size: 15px; font-weight: 700; }
 #count { font-size: 13px; color: var(--mute); white-space: nowrap; }
 .takes p { font-size: 13px; color: var(--mute); }
 #empty:empty, #notice:empty { display: none; }
+#list { overflow: hidden; }   /* 左滑露出的删除键藏在行的右边 */
 .take { border-top: 1px solid var(--line); padding: 12px 0 14px; }
 .take-heading { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
 .take h3 { margin: 0; font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

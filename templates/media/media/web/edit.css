@@ -75,6 +75,9 @@ button.edsec:hover { color: var(--ink); }
 
 /* 中栏顶上一条：选中的这条视频叫什么；终端框在它下面 */
 #editterm .midbar { position: absolute; top: 0; left: 0; right: 0; height: 40px; display: flex; align-items: center; padding: 0 18px; box-shadow: inset 0 -1px 0 var(--line); background: var(--paper); }
+#editterm .midbar[hidden] { display: none; }
+#editterm .editempty { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; color: var(--mute); font-size: 14px; }
+#editterm .editempty[hidden] { display: none; }
 #editterm .midtitle { margin: 0; min-width: 0; font-size: 15px; font-weight: 700; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #editterm > iframe.term, #editterm > .revive { top: 40px; }
 /* 嵌进来的框高度写 auto 只有 150px：要明写减掉标题栏的高度 */

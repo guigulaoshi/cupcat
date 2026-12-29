@@ -24,11 +24,14 @@ const tools = document.createElement('div'); tools.className = 'tools';
 const tool = (text, op, title) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.title = title; b.dataset.op = op; b.onclick = () => deck?.postMessage({ op, tab }); return b; };
 tools.append(tool('刷新数据', 'collect', '去各平台后台慢慢读一遍（几分钟；读完半小时内不再读）'));
 tools.hidden = !deck;
+// 「编辑卡片」：汇总页上面放哪几张卡片（cards.js），只在汇总的标签里有
+const cardTools = document.createElement('div'); cardTools.className = 'tools cardtools';
+const cardButton = document.createElement('button'); cardButton.type = 'button'; cardButton.textContent = '编辑卡片'; cardTools.append(cardButton);
 $('acctabs').replaceChildren(...TABS.map(([key, name]) => {
   const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.tab = key;
   if (LOGOS.has(key)) { const img = document.createElement('img'); img.src = `/logo/${key}.png`; img.alt = ''; b.append(img); }
   b.append(name); b.onclick = () => pick(key); return b;
-}), tools);
+}), tools, cardTools);
 $('slotnote').hidden = !!deck;
 const NAMES = Object.fromEntries(ALL_TABS);
 
@@ -41,6 +44,7 @@ function pick(key) {
   $('summary').hidden = !sum; $('slotnote').hidden = sum || !!deck;
   document.body.classList.toggle('backend', !sum);
   for (const b of tools.children) b.hidden = (b.dataset.op === 'collect') !== sum;
+  cardTools.hidden = !sum;
   // 平台后台：上面一条后退、回首页、地址、刷新，和这个平台常去的地方
   $('accbar').hidden = sum || !deck; $('accurl').value = urls[key] || ''; $('accplaces').cupcatPaint?.();
   if (sum) loadSummary();   // 左栏在别的标签下也在，开页面时下面另读一次
@@ -133,24 +137,6 @@ async function loadSummary(force = false) {
   // 页面上不写“更新于……”，什么时候读的数放在「刷新数据」的鼠标提示里
   { const b = document.querySelector('#acctabs .tools [data-op=collect]'); if (b) b.title = stamp ? `上次读数：${when(stamp)}` : '去各平台后台把数读一遍'; }
 
-  // —— 顶部三联概览卡之一：全网粉丝（总粉丝 + 各平台横向比例条） ——
-  const fans = PLATS.map(p => ({ p, v: L[p]?.fans || 0 })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
-  const total = fans.reduce((n, x) => n + x.v, 0), most = Math.max(1, ...fans.map(x => x.v));
-  const s1 = el('section', 'block overview-card fansblock'), head1 = el('div', 'card-head');
-  head1.append(el('h2', '', '全网粉丝'), el('b', 'card-num', total ? big(total) : '—'));
-  s1.append(head1);
-  // 一个平台一根条，和视频卡里的条一个样：粗一点、上下贴着，数字写在条上
-  const chart = el('div', 'fanchart');
-  for (const x of fans) {
-    const pct = x.v / most * 100, row = el('div', 'fanrow'), bar = el('span', 'cbar'), fill = el('i'), num = el('b', '', big(x.v)), name = el('span', 'fname');
-    name.append(dot(x.p), NAMES[x.p]);
-    fill.style.width = `${pct}%`; fill.style.minWidth = '1px'; fill.style.background = COLOR[x.p]; bar.append(fill);   // 按真实比例画，几十个粉丝的平台和几万的比就只有一个像素
-    if (pct >= 45) { num.className = 'in'; num.style.color = `var(--pc-${x.p}-ink)`; fill.append(num); } else { num.className = 'out'; num.style.left = `calc(${pct}% + 5px)`; bar.append(num); }
-    row.append(name, bar); row.title = `${NAMES[x.p]} ${x.v.toLocaleString('zh-CN')} 粉丝，占全平台 ${Math.round(x.v / total * 100)}%`;
-    chart.append(row);
-  }
-  s1.append(chart);
-  // 读不到时沿用上次的数，不另写说明小字
   // Agent 正在认的时候，还没认过的新视频先不出卡（免得没合好就先露出来）：认完页面刷新一次再一起出来；
   // 不在认（比如认失败了）才把没认的显示成“待认”，数据不丢
   USUAL = usual(L);
@@ -193,12 +179,10 @@ async function loadSummary(force = false) {
     if (g.scheduled && g.at > Date.now() - 3600e3) { if (!schedBox) { schedBox = el('div', 'schedbox'); s3.append(schedBox); } schedBox.append(card); } else s3.append(card);
   }
 
-  // 上下布局：顶部全网粉丝 / 热度 / 发布频次三卡并排，下方每期视频列表（或日历）
+  // 上下布局：顶部可选卡片，下方每期视频列表（或日历）。卡片那一块只建一次，重画时原样挪过来，告诉各张卡数变了
+  STATS = { latest: L, groups: allGroups.filter(g => !g.scheduled) };
   const right = el('div', 'col right');
-  const overview = el('div', 'overview-grid');
-  overview.id = 'overview';
-  overview.append(s1, ...trendBlocks(allGroups.filter(g => !g.scheduled)));
-  right.append(overview, s3);
+  right.append(cardBoard(), s3);
   $('sumright').replaceChildren(right);
   right.scrollTop = keep;
   fitNums(right);
@@ -333,59 +317,65 @@ async function watchMatch() {
   if (m?.running) matchTimer = setTimeout(watchMatch, 5000);
 }
 
-// 左栏粉丝下面：热度曲线，十天移动窗口平均，能左右拖着看完所有日子。
-// 每天一个点：前 10 天里（含当天）发的视频（只算发了三个平台以上的）的平均热度（同一个视频各平台合在一起算，按最早发的那天算日子）；那 10 天一个都没发就断开。
-// 默认显示最近一个月；按住左右拖（或者触控板左右滑）看更早的；鼠标移上去写那天的日期和数。
+// —— 可选卡片：cards/<编号>/card.js 一张一个，约定见 CatBox 的 platform/docs/cards.md ——
+// 交给卡片的：stats() 现在的数（latest 各平台最近一次读数和视频，groups 合好的视频、不含还没发的）、onStats(fn) 数变了叫一声（回取消用的函数）、
+// trend(box, …) 时序图、moving(groups, pick) 前 10 天的移动窗口，和写数、画平台用的几样小工具。
+var STATS = { latest: {}, groups: [] };
+const statsFns = new Set();
+let board = null, cardKit = null;
+function cardBoard() {
+  if (board) { for (const fn of statsFns) fn(); return board; }
+  board = el('div', 'overview-grid'); board.id = 'overview';
+  // 经猫窝转发时这一页在 /svc/<端口>/ 下面：卡片目录按这一页的地址算
+  cardKit = window.createCards({ root: board, button: cardButton, api: '/api/accounts/cards', assets: new URL('accounts/cards', location.href).pathname, headers: { 'X-Cupcat': '1' }, lang: () => window.cupcatLang?.() || 'zh',
+    ctx: { el, big, dot, heatOf, moving, trend, platforms: PLATS, names: NAMES, color: COLOR, today: () => dayOf(Date.now()), stats: () => STATS, onStats: fn => { statsFns.add(fn); return () => statsFns.delete(fn); } } });
+  new MutationObserver(() => cardKit.relang()).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+  return board;
+}
+
+// 时序图：每天一个点；默认显示最近一个月，按住左右拖（或触控板左右滑）看更早的，双击回到最近一个月；鼠标移上去写那天的日期和数。
+// 几张图看的是同一段时间，拖一张别的跟着走。图下面不写操作说明。
 const DAY = 864e5, WIN = 10;
 let heatEnd = null;   // 现在显示到哪一天（拖过就记着，重画时不跳回去）
-// 左栏的时序图：热度、发布频次两张，都是每天一个点、前 10 天的移动窗口；默认显示最近一个月，按住左右拖（或触控板左右滑）看更早的，双击回到最近一个月。
-// 两张图看的是同一段时间，拖一张另一张跟着走。图下面不写操作说明。
-// - 热度：只算发了三个平台以上的视频（只发一两个平台的多是商单，不算），前 10 天发的视频的平均热度，那 10 天没发就断开。
-// - 发布频次：前 10 天发了几个视频（同一个视频各平台算一个，单平台的也算），没发就是 0。
-const TRENDS = [];
+const TRENDS = new Set();
 const redrawTrends = (() => { let frame = 0; return () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; for (const t of TRENDS) t(); }); }; })();   // 拖的时候一帧最多重画一次
-function trendBlocks(groups) {
-  TRENDS.length = 0;
-  const dayOf = at => Math.floor((at - new Date(at).getTimezoneOffset() * 6e4) / DAY);   // 本地日期的第几天
+const dayOf = at => Math.floor((at - new Date(at).getTimezoneOffset() * 6e4) / DAY);   // 本地日期的第几天
+// 前 10 天（含当天）的移动窗口：每天一个 { d, vals }，vals 是那 10 天里每个视频的 pick(g)（同一个视频各平台合在一起，按最早发的那天算日子）
+function moving(groups, pick) {
   if (!groups.length) return [];
-  const first = dayOf(Math.min(...groups.map(g => g.at))), last = dayOf(Date.now());
-  const window = (list, pick) => { const perDay = new Map(); for (const g of list) { const d = dayOf(g.at); perDay.set(d, [...(perDay.get(d) || []), pick(g)]); } const out = []; for (let d = first; d <= last; d++) { const vals = []; for (let k = d - WIN + 1; k <= d; k++) vals.push(...(perDay.get(k) || [])); out.push({ d, vals }); } return out; };
-  const multi = groups.filter(g => new Set(g.items.map(v => v.p)).size >= 3);
-  const heat = window(multi, heatOf).map(({ d, vals }) => ({ d, v: vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null, n: vals.length }));
-  const freq = window(groups, () => 1).map(({ d, vals }) => ({ d, v: vals.length, n: vals.length }));
-  const latestHeat = [...heat].reverse().find(p => p.v != null)?.v;
-  const latestFreq = freq.at(-1)?.v;
-  return [
-    trendBlock('热度', heat, { first, last, cls: 'is-heat', badge: latestHeat != null ? big(Math.round(latestHeat)) : '—', tip: p => (p.v == null ? '前 10 天没发视频' : `前 10 天 ${p.n} 个视频，平均热度 ${big(Math.round(p.v))}`) }),
-    trendBlock('发布频次', freq, { first, last, badge: latestFreq != null ? `${latestFreq} 条/10天` : '—', tip: p => `前 10 天发了 ${p.n} 个视频`, gapless: true }),
-  ];
+  const first = dayOf(Math.min(...groups.map(g => g.at))), last = dayOf(Date.now()), perDay = new Map(), out = [];
+  for (const g of groups) { const d = dayOf(g.at); perDay.set(d, [...(perDay.get(d) || []), pick(g)]); }
+  for (let d = first; d <= last; d++) { const vals = []; for (let k = d - WIN + 1; k <= d; k++) vals.push(...(perDay.get(k) || [])); out.push({ d, vals }); }
+  return out;
 }
-function trendBlock(name, series, { first, last, cls = '', badge = '', tip: tipText, gapless = false }) {
-  const box = el('section', `block overview-card heatblock ${cls}`.trim());
+// 画进 box，回收拾用的函数。series：每天一条、日子连着的 { d, v }，v 是 null 的那天没有数；badge 写在标题右边（字或元素）；tip(p) 是提示里的话；
+// gapless：没有数当 0；join：没有数的日子不超过这么多天就把两头连起来，再长断开
+function trend(box, name, series, { badge = '', tip: tipText, gapless = false, join = 0 }) {
+  if (!series.length) return () => {};
+  const first = series[0].d, last = series.at(-1).d;
   const at = d => series[d - first];
   const W = 260, H = 132, pad = { l: 34, r: 6, t: 8, b: 20 }, span = 30, svgNS = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'heatsvg'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `${name}，前 10 天移动窗口的曲线`);
   const tip = el('div', 'heattip'); tip.hidden = true;
   const head = el('div', 'card-head');
   head.append(el('h2', '', name));
-  if (badge) head.append(el('span', 'card-sub', badge));
-  box.append(head);
+  if (badge) head.append(badge instanceof Node ? badge : el('span', 'card-sub', badge));
   const wrap = el('div', 'heatwrap'); wrap.append(svg, tip);
   if (heatEnd == null || heatEnd > last) heatEnd = last;
   const mk = (tag, attrs) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
   function draw() {
     const end = Math.min(last, Math.max(first + Math.min(span, last - first), heatEnd)), start = Math.max(first, end - span);
-    const vis = series.slice(Math.max(0, start - first), end - first + 1), top = Math.max(1, ...vis.map(p => p.v || 0)) * 1.1;
-    const x = d => pad.l + (d - start) / Math.max(1, end - start) * (W - pad.l - pad.r), y = v => pad.t + (1 - v / top) * (H - pad.t - pad.b);
+    const vis = series.slice(Math.max(0, start - first), end - first + 1), top = Math.max(1, ...vis.map(p => p.v || 0)) * 1.1, low = Math.min(0, ...vis.map(p => p.v || 0)) * 1.1;
+    const x = d => pad.l + (d - start) / Math.max(1, end - start) * (W - pad.l - pad.r), y = v => pad.t + (1 - (v - low) / (top - low)) * (H - pad.t - pad.b);
     const parts = [];
-    for (const f of [0, .5, 1]) { const yy = y(top / 1.1 * f); parts.push(mk('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, class: 'hgrid' })); const t = mk('text', { x: pad.l - 4, y: yy + 3, class: 'hylabel' }); t.textContent = big(Math.round(top / 1.1 * f)); parts.push(t); }
+    for (const v of low < 0 ? [low / 1.1, 0, top / 1.1] : [0, top / 2.2, top / 1.1]) { const yy = y(v); parts.push(mk('line', { x1: pad.l, x2: W - pad.r, y1: yy, y2: yy, class: 'hgrid' })); const t = mk('text', { x: pad.l - 4, y: yy + 3, class: 'hylabel' }); t.textContent = big(Math.round(v)); parts.push(t); }
     // 月份刻度：每个月 1 号一道，标“月”，1 月标年份
     // 横轴：一个月的窗口每周一个日子（1、8、15、22 号），月初写“几月”
     for (let d = start; d <= end; d++) { const dt = new Date(d * DAY + new Date().getTimezoneOffset() * 6e4 + DAY / 2), dd = dt.getDate(); if (![1, 8, 15, 22].includes(dd)) continue; const m = dt.getMonth() + 1; const t = mk('text', { x: x(d), y: H - 6, class: 'hxlabel' }); t.textContent = dd === 1 ? (m === 1 ? `${String(dt.getFullYear()).slice(2)}年` : `${m}月`) : `${m}/${dd}`; parts.push(t); }
     // 曲线和下面一层淡色（热度：没发视频的那几天断开）
     let path = '', area = '', run = [];
     const flush = () => { if (run.length > 1) { path += 'M' + run.map(p => `${x(p.d).toFixed(1)},${y(p.v).toFixed(1)}`).join('L'); area += `M${x(run[0].d).toFixed(1)},${y(0)}L` + run.map(p => `${x(p.d).toFixed(1)},${y(p.v).toFixed(1)}`).join('L') + `L${x(run.at(-1).d).toFixed(1)},${y(0)}Z`; } run = []; };
-    for (const p of vis) { if (p.v == null && !gapless) flush(); else run.push({ d: p.d, v: p.v || 0 }); } flush();
+    for (const p of vis) { if (p.v != null || gapless) { if (run.length && p.d - run.at(-1).d > join + 1) flush(); run.push({ d: p.d, v: p.v || 0 }); } } flush();
     parts.push(mk('path', { d: area, class: 'harea' }), mk('path', { d: path, class: 'hline' }));
     const cursor = mk('line', { y1: pad.t, y2: H - pad.b, class: 'hcursor', visibility: 'hidden' }), dotEl = mk('circle', { r: 3, class: 'hdot', visibility: 'hidden' });
     parts.push(cursor, dotEl);
@@ -402,7 +392,7 @@ function trendBlock(name, series, { first, last, cls = '', badge = '', tip: tipT
     };
     svg.onpointerleave = () => { tip.hidden = true; cursor.setAttribute('visibility', 'hidden'); dotEl.setAttribute('visibility', 'hidden'); };
   }
-  TRENDS.push(draw);
+  TRENDS.add(draw);
   // 左右拖：按住往右拖看更早的；几张图一起动
   let dragging = null;
   const clampEnd = v => Math.round(Math.min(last, Math.max(first + Math.min(span, last - first), v)));
@@ -413,7 +403,8 @@ function trendBlock(name, series, { first, last, cls = '', badge = '', tip: tipT
   svg.addEventListener('wheel', e => { if (Math.abs(e.deltaX) < Math.abs(e.deltaY)) return; e.preventDefault(); heatEnd = clampEnd(heatEnd + e.deltaX / 3); redrawTrends(); }, { passive: false });
   svg.ondblclick = () => { heatEnd = last; redrawTrends(); };
   draw();
-  box.append(wrap); return box;
+  box.replaceChildren(head, wrap);
+  return () => { TRENDS.delete(draw); };
 }
 
 // 右栏滚动时，滚动条旁边浮出一个小标签写着现在滚到哪天发的视频；位置跟着滚动条走，停下一秒后淡出

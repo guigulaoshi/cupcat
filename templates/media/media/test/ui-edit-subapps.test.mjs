@@ -224,3 +224,25 @@ test('对话页底下选 Agent 和模型：剪辑页把这一段能选的模型�
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
 });
+
+test('剪辑页无视频项目时：隐藏空的标题栏与孤立箭头，居中显示空白默认态（中英文）', { skip: !existsSync(CHROME) }, async () => {
+  const site = await serve(), b = await browser();
+  try {
+    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      try { localStorage.removeItem('cupcat-edit-session'); } catch {}
+      const real = window.fetch.bind(window), json = v => new Response(JSON.stringify(v), { headers: { 'Content-Type': 'application/json' } });
+      window.fetch = async (u, o) => {
+        const x = new URL(u, location.href);
+        if (x.pathname === '/api/edit/sessions') return json({ sessions: [], next: null });
+        if (x.pathname.startsWith('/api/edit/')) return json({});
+        return real(u, o);
+      };
+    })()` });
+    for (const [lang, want] of [['zh', '还没有视频项目'], ['en', 'No video projects yet']]) {
+      await b.open(`${site.url.replace('/studio', '/edit')}?lang=${lang}`, 1280, 820, `document.querySelector('#editterm .editempty') && !document.querySelector('#editterm .editempty').hidden`);
+      assert.equal(await b.run(`getComputedStyle(document.querySelector('#editterm .midbar')).display`), 'none', `${lang} 隐藏空标题栏`);
+      assert.equal(await b.run(`document.querySelector('#editterm .editempty').textContent.trim()`), want);
+      assert.deepEqual(b.errors, []);
+    }
+  } finally { await b.close(); await site.done(); }
+});

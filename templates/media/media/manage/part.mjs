@@ -1,8 +1,10 @@
 // 管理部分：发布记录（各平台的数、日历）、设置里的「数据库」「文件」「规范」、自媒体数据库的备份。给别的部分登记一件事：已发布的视频（manage.published，剪辑清单用）；
 // 日历上排好还没发的问剪辑部分要（edit.plans）。
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { createCards } from '../lib/cards.mjs';
 import { createAccounts } from './accounts.mjs';
 import { tables as dbTables, query as dbQuery } from './db-browse.mjs';
 import { createTools } from './tools.mjs';
@@ -18,11 +20,16 @@ export async function readPersona(mainRoot) {
   return { text, at: info?.isFile() ? Math.round(info.mtimeMs) : 0 };
 }
 
+// 「数据」页的可选卡片：一张一个目录（约定见 CatBox 的 platform/docs/cards.md）
+export const CARDS_DIR = path.join(import.meta.dirname, '..', 'cards');
+const CARD_FILE = /^\/accounts\/cards\/([a-z0-9][a-z0-9-]{0,40})\/([\w-]+\.(js|svg|png|webp))$/;
+const CARD_TYPES = { js: 'text/javascript; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', webp: 'image/webp' };
+
 export const registry = {
   name: 'manage',
   label: '管理',
   api: ['/api/accounts/', '/api/calendar', '/api/problems', '/api/problems/dismiss', '/api/db/tables', '/api/db/query', '/api/backup', '/api/backup/connect', '/api/connections', '/api/drive/', '/api/tools', '/api/skills', '/api/skills/doc', '/api/persona'],
-  pages: ['/accounts', '/accounts.js', '/accounts.css', '/calendar.js', '/calendar.css', '/settings.js', '/settings.css', '/persona', '/persona.js'],
+  pages: ['/accounts', '/accounts.js', '/accounts.css', '/cards.js', '/accounts/cards/', '/calendar.js', '/calendar.css', '/settings.js', '/settings.css', '/persona', '/persona.js'],
   settings: ['manage'],
   state: ['video_groups'],
   tables: ['accounts', 'works', 'posts', 'work_log', 'app_records', 'people', 'comments', 'conversations', 'messages', 'metrics', 'platform_reads', 'crawl_checkpoints'],
@@ -60,6 +67,9 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
   };
   // 发布记录（accounts.mjs）：各平台视频和粉丝的数、哪几条是同一个视频、日历（日历上的直播问直播部分要）
   const accounts = createAccounts({ db, cacheDir: localDir, ask, agentName: async () => (await agents.current()).name, lives: { list: () => bus.call('live.lives') }, plans: at => bus.call('edit.plans', at), account: me.account, hints: me.matchHints, apis, collectHours });
+  // 用户挑的卡片和顺序：在对话里跟着对话走（进快照、换设备一致），独立运行、测试、试用版放本机数据目录
+  const inChat = path.resolve(localDir) === path.resolve(mainRoot, '.local', 'media') && existsSync(path.join(mainRoot, '.catbox', 'chat.json'));
+  const cards = createCards({ dir: CARDS_DIR, file: inChat ? path.join(mainRoot, '.catbox', 'cards.json') : path.join(localDir, 'cards.json'), page: 'stats' });
   bus.provide('manage.published', async () => (await accounts.posted()).videos);
 
   async function handle({ req, res, url, send, body, remote }) {
@@ -74,6 +84,15 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
     // 「人设画像」页：没有这份文件回空文本（页面显示空白默认态）
     if (req.method === 'GET' && url.pathname === '/api/persona') {
       send(200, await readPersona(mainRoot));
+      return true;
+    }
+    if (url.pathname === '/api/accounts/cards') { const r = await cards.handle(req.method, req.method === 'POST' ? await body() : null); send(r.status, r.body); return true; }
+    const card = req.method === 'GET' && CARD_FILE.exec(url.pathname);
+    if (card) {
+      const file = await readFile(path.join(CARDS_DIR, card[1], card[2])).catch(() => null);
+      if (!file) { send(404, { error: '没有这个文件' }); return true; }
+      res.writeHead(200, { 'Content-Type': CARD_TYPES[card[3]], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(file);
       return true;
     }
     if (await tools.handle({ req, url, send })) return true;

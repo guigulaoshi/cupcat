@@ -265,7 +265,7 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
         headers['Content-Length'] = end - start + 1; res.writeHead(code, headers); if (req.method === 'HEAD') return res.end();
         return await pipeline(createReadStream(file, { start, end }), res);
       }
-      const asset = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/loading.svg': 'loading.svg' }[url.pathname]; if (req.method !== 'GET' || !asset) throw fault('找不到页面', 404);
+      const asset = { '/': 'index.html', '/app.js': 'app.js', '/swipe.js': 'swipe.js', '/style.css': 'style.css', '/loading.svg': 'loading.svg' }[url.pathname]; if (req.method !== 'GET' || !asset) throw fault('找不到页面', 404);
       const type = asset.endsWith('.html') ? 'text/html' : asset.endsWith('.js') ? 'text/javascript' : asset.endsWith('.svg') ? 'image/svg+xml' : 'text/css';
       res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'Permissions-Policy': 'microphone=(self), camera=(self)', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors ${frameAncestors}` }); res.end(await readFile(path.join(webDir, asset)));
     } catch (error) {

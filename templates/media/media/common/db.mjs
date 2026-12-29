@@ -38,7 +38,7 @@ export function toRecords(stats, at = Date.now(), { account = DEFAULT_ACCOUNT } 
   const out = [], observed = iso(at);
   for (const [p, snap] of Object.entries(stats || {})) {
     const source = SOURCE[p]; if (!source || !snap || typeof snap !== 'object') continue;
-    if (Number.isFinite(snap.fans) && snap.fans > 0) out.push({ record_type: 'metric', source, account_key: account, subject_kind: 'account', subject_external_id: 'self', metric_name: 'follower_count', value: snap.fans, observed_at: observed, raw: { by: 'cupcat-accounts' } });
+    if (Number.isFinite(snap.fans) && snap.fans >= 0) out.push({ record_type: 'metric', source, account_key: account, subject_kind: 'account', subject_external_id: 'self', metric_name: 'follower_count', value: snap.fans, observed_at: observed, raw: { by: 'cupcat-accounts' } });
     for (const v of Array.isArray(snap.videos) ? snap.videos : []) {
       if (!v || typeof v.id !== 'string' || !v.id.startsWith(`${p}:`) || !Number.isFinite(v.at)) continue;
       const ext = externalId(v.id);
@@ -122,6 +122,29 @@ export function readVideos({ db = storeDb() } = {}) {
     const names = Object.values(METRIC);
     for (const row of d.prepare(`SELECT source, subject_external_id, metric_name, value FROM (SELECT a.platform AS source, m.subject_id AS subject_external_id, m.name AS metric_name, m.value, ROW_NUMBER() OVER (PARTITION BY m.account_id, m.subject_id, m.name ORDER BY m.last_observed_at DESC, m.id DESC) AS rn FROM metrics m JOIN accounts a ON a.id = m.account_id WHERE m.subject_kind = 'video' AND a.platform IN ${inSources} AND m.name IN (${names.map(() => '?').join(',')})) WHERE rn = 1`).all(...sources, ...names)) {
       const v = byKey.get(`${row.source}|${row.subject_external_id}`); if (v) v[FIELD[row.metric_name]] = row.value;
+    }
+    return out;
+  } finally { d.close(); }
+}
+
+// 粉丝历史：{ 平台: [{ from, to, value }] }，从早到晚，数没变的一段算一条。只要账号总数（self），不要按周期存的那些
+export function readFollowers({ db = storeDb() } = {}) {
+  let d; try { d = open(db); } catch (e) { if (absent(db, e)) return {}; throw e; }
+  try {
+    const out = {};
+    for (const r of d.prepare(`SELECT a.platform AS source, m.value, m.first_observed_at AS f, m.last_observed_at AS l FROM metrics m JOIN accounts a ON a.id = m.account_id WHERE m.subject_kind = 'account' AND m.subject_id = 'self' AND m.name = 'follower_count' AND a.platform IN ${inSources} ORDER BY m.first_observed_at, m.id`).all(...sources)) (out[PLATFORM[r.source]] ||= []).push({ from: Date.parse(r.f), to: Date.parse(r.l), value: r.value });
+    return out;
+  } finally { d.close(); }
+}
+// 每条视频的播放历史：{ 平台: [{ at 发布时间, rows: [{ from, to, value }] }] }，只算「数据」页上列的那些视频
+export function readViews({ db = storeDb() } = {}) {
+  let d; try { d = open(db); } catch (e) { if (absent(db, e)) return {}; throw e; }
+  try {
+    const out = {}, byPost = new Map();
+    for (const r of d.prepare(`SELECT p.id, a.platform AS source, p.published_at, m.value, m.first_observed_at AS f, m.last_observed_at AS l FROM posts p JOIN accounts a ON a.id = p.account_id JOIN metrics m ON m.account_id = p.account_id AND m.subject_kind = 'video' AND m.subject_id = p.external_id AND m.name = 'view_count' WHERE p.kind = 'video' AND a.platform IN ${inSources} AND p.metadata_json LIKE '%"cupcat_id"%' ORDER BY m.first_observed_at, m.id`).all(...sources)) {
+      let v = byPost.get(r.id);
+      if (!v) { v = { at: Date.parse(r.published_at), rows: [] }; byPost.set(r.id, v); (out[PLATFORM[r.source]] ||= []).push(v); }
+      v.rows.push({ from: Date.parse(r.f), to: Date.parse(r.l), value: r.value });
     }
     return out;
   } finally { d.close(); }

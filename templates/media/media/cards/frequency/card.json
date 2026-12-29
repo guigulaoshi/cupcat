@@ -1,0 +1,15 @@
+{
+  "name": "发布频次",
+  "description": "前 10 天发了几个视频",
+  "en": {
+    "name": "Posting frequency",
+    "description": "Videos posted in the previous 10 days"
+  },
+  "preview": "preview.svg",
+  "data": [
+    "各平台视频的发布时间"
+  ],
+  "title": false,
+  "on": true,
+  "order": 3
+}

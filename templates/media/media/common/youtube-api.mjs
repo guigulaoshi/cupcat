@@ -4,7 +4,8 @@
 // - 授权用的应用凭据（谷歌云里建的“桌面应用”OAuth 客户端，下载下来的 JSON）放 dir/youtube-client.json；钥匙放 dir/youtube-token.json。
 //   都在仓库主目录的 .local/media/（不进 Git；在工作树里跑也存到主目录，工作树清掉了钥匙还在）。
 // - 只要两项只读权限：youtube.readonly（频道订阅数、作品列表和每条的播放、点赞、评论）、yt-analytics.readonly（近 28 天的观看次数、观看时长、涨粉）。
-// - 读出来的样子和网页读数脚本（collect-youtube.js、videos-youtube.js）的一样：{ fans, period, top, stats, videos: [{ id: 'youtube:编号', dur, title, alt, cover, at, scheduled, play, like, comment }] }。
+// - 读出来的样子和网页读数脚本（collect-youtube.js、videos-youtube.js）的一样：{ fans, period, top, stats, videos: [{ id: 'youtube:编号', dur, title, alt, cover, at, scheduled, play, like, comment }] }；
+//   接口多给的：没过审的带 rejected、why，有地区不能看的带 blocked（一句话）；上传列表读到底了带 full。
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -20,6 +21,14 @@ export function seconds(iso) {
   const m = /^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(String(iso || ''));
   return m ? (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0) : 0;
 }
+// 被拒的原因（status.rejectionReason）
+const REJECTED = { claim: '版权认领', copyright: '侵犯版权', duplicate: '重复上传', inappropriate: '内容不合适', legal: '法律原因', length: '时长超限', termsOfUse: '违反服务条款', trademark: '侵犯商标', uploaderAccountClosed: '账号已关闭', uploaderAccountSuspended: '账号被停用' };
+// 哪些地区不能看（contentDetails.regionRestriction：allowed 是只有这些能看，空的就是都不能看；blocked 是这些不能看）；不受限回空
+export function regionLimit(r) {
+  const some = list => `${list.slice(0, 5).join(', ')}${list.length > 5 ? '…' : ''}`;
+  if (Array.isArray(r?.allowed)) return r.allowed.length ? `只有 ${r.allowed.length} 个地区能看（${some(r.allowed)}）` : '所有地区都不能看';
+  return r?.blocked?.length ? `${r.blocked.length} 个地区不能看（${some(r.blocked)}）` : '';
+}
 // 接口给的一条作品换成发布记录用的样子；私享、不公开的不算（和工作室网页读的一样），定时发布的算（publishAt 在以后）
 export function toVideo(v, now = Date.now()) {
   const s = v.status || {}, sn = v.snippet || {}, st = v.statistics || {};
@@ -28,7 +37,9 @@ export function toVideo(v, now = Date.now()) {
   const n = x => (x == null ? undefined : +x);
   const at = planned || Date.parse(sn.publishedAt);
   if (!Number.isFinite(at)) return null;
-  return { id: `youtube:${v.id}`, dur: seconds(v.contentDetails?.duration), title: String(sn.title || '').trim(), alt: String(sn.description || '').trim(), cover: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`, at, scheduled: !!planned, play: n(st.viewCount), like: n(st.likeCount), comment: n(st.commentCount) };
+  const blocked = regionLimit(v.contentDetails?.regionRestriction);
+  const trouble = s.uploadStatus === 'rejected' ? { rejected: true, why: REJECTED[s.rejectionReason] || s.rejectionReason || '' } : blocked ? { blocked } : {};
+  return { id: `youtube:${v.id}`, dur: seconds(v.contentDetails?.duration), title: String(sn.title || '').trim(), alt: String(sn.description || '').trim(), cover: `https://i.ytimg.com/vi/${v.id}/hqdefault.jpg`, at, scheduled: !!planned, play: n(st.viewCount), like: n(st.likeCount), comment: n(st.commentCount), ...trouble };
 }
 const day = t => new Date(t).toISOString().slice(0, 10);
 
@@ -114,7 +125,7 @@ export function createYoutubeApi({ dir, redirect = `http://127.0.0.1:${svcPort(4
       const page = await api(`${DATA}/playlistItems?${new URLSearchParams({ part: 'contentDetails', playlistId: uploads, maxResults: '50', ...(token ? { pageToken: token } : {}) })}`);
       ids.push(...(page.items || []).map(i => i.contentDetails?.videoId).filter(Boolean));
       token = page.nextPageToken;
-      if (!token) break;
+      if (!token) { out.full = true; break; }   // 上传列表翻到底了：少了的就是真不在了
     }
     out.videos = [];
     for (let i = 0; i < ids.length; i += 50) {

@@ -203,6 +203,39 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.equal((await call('POST', '/edit/cut/script', { id: 'p1', text: '旧的', from: got.from, base: got.rev, by: '甲', seq: 1 })).stale, true);
     // 另一台设备手里是旧版本：不盖，交回现在的内容
     assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '盖掉', from: got.from, base: got.rev, by: '乙', seq: 9e15 }), { code: 409, conflict: true, text: '改过的稿', rev: scriptRev('改过的稿'), from: '口播稿.txt' });
+    // 脚本画面打点与剪辑指令（project/cues.json）：无素材且无指令的空点自动过滤，带 rev/base 冲突校验，损坏文件返回 500 不冒充空数组
+    assert.deepEqual(await call('GET', '/edit/cut/cues?id=p1'), { code: 200, version: 1, cues: [], rev: '' });
+    const savedCues = await call('POST', '/edit/cut/cues', {
+      id: 'p1',
+      base: '',
+      cues: [
+        { id: 'empty', offset: 1, before: 'a', after: 'b' },
+        { id: 'c1', offset: 3, time: 12.345, source: 'transcript', before: '改过的', after: '稿', media: { name: '封面.png', kind: 'image', url: '/edit/cut/file/p1/sources/a.png' } },
+        { id: 'c2', offset: 4, source: 'script', before: '改过的稿', after: '', note: '这里去网上找一张对比图' },
+      ],
+    });
+    assert.equal(savedCues.code, 200);
+    assert.equal(savedCues.cues.length, 2);
+    assert.ok(savedCues.rev);
+    assert.equal(savedCues.cues[0].time, 12.35);
+    assert.equal(savedCues.cues[0].source, 'transcript');
+    assert.equal(savedCues.cues[0].media.name, '封面.png');
+    assert.equal(savedCues.cues[1].note, '这里去网上找一张对比图');
+    assert.deepEqual((await call('GET', '/edit/cut/cues?id=p1')).cues, savedCues.cues);
+    // 过期 base 返回 409 并不覆盖磁盘
+    const clashCues = await call('POST', '/edit/cut/cues', { id: 'p1', base: 'stale-rev', cues: [{ id: 'c3', offset: 0, note: '覆盖' }] });
+    assert.equal(clashCues.code, 409);
+    assert.equal(clashCues.conflict, true);
+    assert.equal(clashCues.cues.length, 2);
+    // 超限返回 400
+    assert.equal((await call('POST', '/edit/cut/cues', { id: 'p1', base: savedCues.rev, cues: Array.from({ length: 201 }, (_, i) => ({ id: `x${i}`, offset: 0, note: 'n' })) })).code, 400);
+    // 损坏文件返回 500，绝不冒充空数组
+    await writeFile(path.join(dir, 'project', 'cues.json'), '{broken');
+    assert.equal((await call('GET', '/edit/cut/cues?id=p1')).code, 500);
+    // GET /edit/cut/transcript：无剪辑工程时返回空 segments
+    const tr0 = await call('GET', '/edit/cut/transcript?id=p1');
+    assert.equal(tr0.code, 200);
+    assert.deepEqual(tr0.segments, []);
     assert.equal(await readFile(path.join(dir, '口播稿.txt'), 'utf8'), '改过的稿');
     // 不认识的 from 不写到别处：只落 project/文案.txt
     assert.equal((await call('POST', '/edit/cut/script', { id: 'p1', text: 'x', from: '../外面.txt', seq: 30 })).from, 'project/文案.txt');

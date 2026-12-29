@@ -25,15 +25,17 @@ const list = $('editlist');
 // 终端的框点了才建，建了就留着；最多留 MAX_FRAMES 条，再多撤掉最久没看的——它的会话还在终端服务里跑着，再点开只是重新接上。
 const MAX_FRAMES = 6, panes = new Map();
 // 中栏顶上一条：选中的这条视频叫什么；点它展开这一条的本地目录、占多大、接的哪段 Agent 对话（/api/edit/info）
-const midTitle = el('h2', 'midtitle'), midBar = el('div', 'midbar'), midBtn = el('button', 'midbtn'), midInfo = el('dl', 'midinfo');
+const midTitle = el('h2', 'midtitle'), midBar = el('div', 'midbar'), midBtn = el('button', 'midbtn'), midInfo = el('dl', 'midinfo'), emptyPane = el('p', 'editempty', '还没有视频项目');
 midBtn.type = 'button'; midBtn.setAttribute('aria-expanded', 'false'); midBtn.append(midTitle, el('span', 'chev', '›'));
+midBar.hidden = true;
 midInfo.hidden = true;
+emptyPane.hidden = true;
 midBar.append(midBtn);
 // 这一段对话用哪个模型、强度：用户只选模型，底下哪家的 Agent 来跑由服务定（edit/agent-handoff.mjs 的 catalog）。
 // 选的按钮在对话页输入框下面（对话页在终端服务那边），两边经 postMessage 说：这边给 { cupcat: 'tune', models, agent, model, effort }，
 // 那边选了回 { cupcat: 'pick', agent, model, effort }；这边交给 /api/edit/model（换了一家的由服务交接），再把框换新的
 let tuneNow = null;
-$('editterm').append(midBar, midInfo);
+$('editterm').append(midBar, midInfo, emptyPane);
 const fmtSize = n => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : n > 0 ? `${Math.max(1, Math.round(n / 1e3))} KB` : '0');
 let infoFor = '';
 async function fillInfo() {
@@ -419,11 +421,15 @@ function draw() {
   if (!listed) { replaceList([listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner()]); return; }
   replaceList([...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(publishing.length ? [section('发布中'), ...publishing.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : [])]);
   list.scrollTop = at;
-  const name = items.find(x => x.id === pick)?.title || '';
+  const current = items.find(x => x.id === pick);
+  const name = current?.title || '';
+  midBar.hidden = !current;
+  emptyPane.hidden = !listed || !!current || items.length > 0;
+  if (!current && !midInfo.hidden) setInfo(false);
   const renamed = midTitle.textContent !== name, switched = infoFor !== pick;
   if (renamed) { midTitle.setAttribute('translate', 'no'); midTitle.textContent = name; midTitle.title = name; }
   infoFor = pick;
-  if ((renamed || switched) && !midInfo.hidden) void fillInfo();   // 两条同名时只看标题认不出换了
+  if (current && (renamed || switched) && !midInfo.hidden) void fillInfo();   // 两条同名时只看标题认不出换了
 }
 const get = async (offset, limit) => { try { const r = await fetch(`/api/edit/sessions?offset=${offset}&limit=${limit}`); return r.ok ? await r.json() : null; } catch { return null; } };
 // 滑到底再取下一页；这一页取完还没铺满就接着取

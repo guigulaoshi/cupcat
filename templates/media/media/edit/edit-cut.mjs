@@ -3,6 +3,7 @@
 // 把它改出来的东西（一组片段操作）交给剪辑后台，由剪辑后台校验后存成一个新版本（不可变版本，见 SKILL.md「剪辑页」）。
 // 剪辑后台的地址和口令只在服务端用，不进网页。
 import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
@@ -13,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { cleanDeliverables, cleanPlan, FINAL_COVERS, updateDeliverables } from '../../../vibecut/engine/serve.mjs';
 import { SCRIPT_FILES, createScriptFiles, findScript, scriptRev } from '../../../vibecut/src/script-file.mjs';
+import { renameRetry, withFileLock } from '../lib/portable.mjs';
 import { findMainRoot, shortName } from '../common/paths.mjs';
 import { LOADING_CSS, loading, loadingInline } from '../common/loading.mjs';
 
@@ -33,6 +35,45 @@ const PAGE_HEAD = '<script src="/edit/cut/web/boot.js"></script>';
 // 别的项目有没存完的录音时它不让切，报的话给页面（recorderSaid）。
 const RECORDER = path.resolve(here, '..', '..', 'vibecut', 'scripts', 'voice-recorder.mjs');
 const SCRIPT_MAX = 200000;
+const CUE_MAX = 200;
+const CUE_NOTE_MAX = 500;
+const normalizeCues = list => {
+  if (!Array.isArray(list)) return [];
+  const clean = [];
+  for (const item of list.slice(0, CUE_MAX)) {
+    if (!item || typeof item !== 'object') continue;
+    const note = String(item.note ?? '').trim().slice(0, CUE_NOTE_MAX);
+    const m = item.media && typeof item.media === 'object' ? item.media : null;
+    const mName = m ? String(m.name ?? '').trim().slice(0, 200) : '';
+    const mKind = m && ['image', 'video', 'audio', 'other'].includes(m.kind) ? m.kind : 'image';
+    const mUrl = m && typeof m.url === 'string' && m.url.startsWith('/edit/cut/file/') ? m.url : '';
+    if (!mName && !note) continue;
+    const rawTime = Number(item.time);
+    const hasTime = item.time != null && item.time !== '' && Number.isFinite(rawTime) && rawTime >= 0;
+    const src = item.source === 'timeline' || item.source === 'transcript' || item.source === 'script' ? item.source : '';
+    clean.push({
+      id: String(item.id || `cue-${clean.length + 1}`).slice(0, 48),
+      offset: Math.max(0, Math.min(SCRIPT_MAX, Math.round(Number(item.offset) || 0))),
+      ...(hasTime ? { time: Math.round(rawTime * 100) / 100 } : {}),
+      ...(src ? { source: src } : {}),
+      before: String(item.before ?? '').slice(-24),
+      after: String(item.after ?? '').slice(0, 24),
+      ...(mName ? { media: { name: mName, kind: mKind, ...(mUrl ? { url: mUrl } : {}) } } : {}),
+      ...(note ? { note } : {}),
+    });
+  }
+  return clean;
+};
+const cuesRev = list => (list.length ? createHash('sha1').update(JSON.stringify(list)).digest('hex').slice(0, 16) : '');
+async function readCuesFile(file) {
+  let raw;
+  try { raw = await readFile(file, 'utf8'); }
+  catch (e) { if (e.code === 'ENOENT') return { cues: [], rev: '' }; throw e; }
+  const j = JSON.parse(raw);
+  if (!j || typeof j !== 'object' || !Array.isArray(j.cues)) throw new Error('invalid cues file');
+  const cues = normalizeCues(j.cues);
+  return { cues, rev: cuesRev(cues) };
+}
 const recorderOf = async () => RECORDER;
 const openRecorder = async dir => {
   const script = await recorderOf(dir);
@@ -46,7 +87,7 @@ const recorderSaid = (text, lang) => (lang === 'en' ? (/未保存的录音/.test
 // 加进项目的文件：剪辑后台认的那几种，一个最大 8 GB
 const IMPORT_EXT = new Set(['.mp4', '.mov', '.m4v', '.webm', '.mkv', '.mp3', '.wav', '.m4a', '.aac', '.png', '.jpg', '.jpeg', '.webp']);
 const IMPORT_MAX = 8 * 1024 ** 3;
-export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, fileThumb = async () => null, streams = null, tools = null, recorder = openRecorder, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
+export function createEditCut({ vibecutFor, dirFor = async () => null, versions = async () => [], sendFile, fileThumb = async () => null, streams = null, tools = null, recorder = openRecorder, sendToChat = null, fetchImpl = fetch, vendorDir = path.join(here, 'cut/vendor/fablecut'), webDir = path.join(here, 'cut') }) {
   // 手机改稿：同一个文件排队写，记住写到第几次（seq）
   const scripts = createScriptFiles();
   // 只在 vendorDir / webDir 里面的文件
@@ -113,9 +154,19 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
     try { const root = await realpath(dir), file = await realpath(path.join(dir, rel)); return file.startsWith(root + path.sep) ? file : null; } catch { return null; }
   }
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  // 字幕轨（role: captions）上的字，按时间连起来
-  const captionText = p => p.tracks.filter(t => t.role === 'captions' && !t.hidden).flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
-    .sort((a, b) => a.start - b.start).map(c => String(c.props?.text || '').trim()).filter(Boolean).join('\n');
+  // 字幕轨（role: captions）上的字，按时间连起来；以及带精确时间戳的逐句列表
+  const captionSegments = p => {
+    const fps = Number(p?.fps) > 0 ? Number(p.fps) : 30;
+    return (p?.tracks || []).filter(t => t.role === 'captions' && !t.hidden)
+      .flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
+      .sort((a, b) => a.start - b.start)
+      .map(c => ({
+        start: Math.max(0, Math.round((Number(c.start) / fps) * 100) / 100),
+        end: Math.max(0, Math.round(((Number(c.start) + Number(c.duration || 0)) / fps) * 100) / 100),
+        text: String(c.props?.text || '').trim(),
+      })).filter(s => s.text);
+  };
+  const captionText = p => captionSegments(p).map(s => s.text).join('\n');
   // 下面两张手机页（剪辑预览、录音）全屏铺进屏幕挖孔区时按 --safe-* 让开（脚本照外壳发来的写，不全屏时是 0）：
   // 顶上和两边 body 让，底下由最下面那块自己让；底色和页面不同的条两边伸到屏幕边。页面样式里不写中文注释，会跟着发给英文界面
   // 手机端「剪辑」页（/edit/cut/film）：预览播放器贴顶，操作栏紧随其后；「素材」列工程用的素材、能从手机导入
@@ -136,9 +187,11 @@ body{display:flex;flex-direction:column;height:100dvh;padding:var(--safe-top, 0p
 #cards button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--honey);font-weight:600}
 #assets{flex:1;overflow:auto;min-height:0;padding-bottom:var(--safe-bottom, 0px)}
 .a-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
-.a-head span{color:var(--mute);font-size:13.5px}
+.a-head span{flex:1;min-width:0;color:var(--mute);font-size:13.5px}
+#import-other{border:0;background:none;color:var(--ink);font:inherit;font-size:13.5px;padding:6px 0;cursor:pointer;flex:none;white-space:nowrap}#import-other:active{opacity:.6}
 #import,#export{border:0;border-radius:99px;background:var(--honey);color:#14151a;font:inherit;font-size:13.5px;font-weight:600;padding:6px 14px;cursor:pointer;flex:none;white-space:nowrap}
 #import:disabled,#export:disabled{opacity:.6;cursor:default}
+#a-list{overflow:hidden}
 .a-row{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
 .a-ico{position:relative;width:48px;height:48px;flex:none;background:var(--wash);display:flex;align-items:center;justify-content:center;color:var(--mute);font-size:11.5px;white-space:nowrap;border-radius:6px;overflow:hidden}
 .a-ico img,.a-ico video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
@@ -151,6 +204,7 @@ body{display:flex;flex-direction:column;height:100dvh;padding:var(--safe-top, 0p
 .a-badge{flex:none;font-size:12px;color:var(--mute);white-space:nowrap}
 .a-badge.on{color:var(--honey-ink)}
 .a-act{flex:none;border:0;background:none;color:var(--ink);font:inherit;font-size:13.5px;padding:10px 6px;cursor:pointer;white-space:nowrap}
+.a-act:disabled{opacity:.6;cursor:default}.a-del{color:var(--rec)}
 .a-bar{height:3px;background:var(--line);margin-top:6px}.a-bar i{display:block;height:100%;background:var(--honey);width:0}
 .a-empty{padding:32px 16px;text-align:center;color:var(--mute)}
 body:not(.assets) #assets{display:none!important}
@@ -223,11 +277,63 @@ body.assets .stage,body.assets .bar,body.publish .stage,body.publish .bar,body.p
 .dl-head .a-act{padding:2px 6px;font-size:12.5px}
 .dl-box .a-bar{margin-top:5px;border-radius:99px;overflow:hidden}
 body.assets .dl-box,body.publish .dl-box{display:none!important}
-video{display:block;width:100%;height:auto;max-height:calc(100dvh - 150px - var(--safe-top, 0px) - var(--safe-bottom, 0px));min-height:0;object-fit:contain;object-position:top center}
+video{display:block;width:100%;height:auto;max-height:calc(60dvh - var(--safe-top, 0px));min-height:0;object-fit:contain;object-position:top center}
 video:fullscreen{max-height:none;object-position:center}
-.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));border-top:1px solid var(--line);flex:none}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 16px;border-top:1px solid var(--line);flex:none}
 #note{color:var(--mute);font-size:13.5px;min-width:0;flex:1}
-#export-why{margin:0;padding:0 16px calc(12px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));color:var(--rec);font-size:13px;flex:none}body.assets #export-why,body.publish #export-why{display:none}
+#export-why{margin:0;padding:0 16px 10px;color:var(--rec);font-size:13px;flex:none}body.assets #export-why,body.publish #export-why{display:none}
+#cues-panel{flex:1;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--line);overflow:hidden}
+body.assets #cues-panel,body.publish #cues-panel,body.empty #cues-panel{display:none!important}
+.tl-bar{flex:none;display:flex;align-items:center;gap:10px;padding:8px 16px 6px;background:var(--bg);border-bottom:1px solid var(--line)}
+.tl-clock{flex:none;font:600 11.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);min-width:3.2em;user-select:none}.tl-clock.r{text-align:right}
+.tl-track{flex:1;min-width:0;height:28px;position:relative;display:flex;align-items:center;cursor:pointer;touch-action:none}
+.tl-rail{width:100%;height:6px;border-radius:99px;background:var(--line);position:relative;overflow:hidden}
+.tl-prog{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--honey);border-radius:99px}
+.tl-head{position:absolute;top:50%;left:0;width:13px;height:13px;border-radius:50%;background:var(--ink);border:2.5px solid var(--bg);box-shadow:0 1px 4px rgba(0,0,0,.3);transform:translate(-50%,-50%);pointer-events:none;z-index:2}
+.tl-pins{position:absolute;inset:0;pointer-events:none;z-index:3}
+.tl-pin{position:absolute;top:50%;width:16px;height:24px;border:0;background:transparent;padding:0;transform:translate(-50%,-50%);cursor:pointer;pointer-events:auto;display:flex;align-items:center;justify-content:center}
+.tl-pin::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--honey);border:2px solid var(--bg);box-shadow:0 0 0 1.5px var(--honey-ink);transition:transform .12s}
+.tl-pin.active::after{transform:scale(1.3);background:var(--honey-ink)}
+.cues-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 14px;border-bottom:1px solid var(--line);background:var(--wash)}
+.cues-title{font-size:12.5px;font-weight:600;color:var(--mute);white-space:nowrap}
+.cues-acts{display:flex;align-items:center;gap:6px;flex:none}
+#cue-mark{border:1px solid var(--honey);border-radius:99px;background:var(--bg);color:var(--honey-ink);font:inherit;font-size:12.5px;font-weight:600;padding:4px 11px;cursor:pointer;white-space:nowrap;flex:none}#cue-mark:active:not(:disabled){opacity:.7}#cue-mark:disabled{opacity:.5;cursor:default}
+#cue-send{border:0;border-radius:99px;background:var(--honey);color:#14151a;font:inherit;font-size:12.5px;font-weight:600;padding:5px 12px;cursor:pointer;white-space:nowrap;flex:none}#cue-send:active:not(:disabled){opacity:.7}#cue-send:disabled{opacity:.55;cursor:default}
+#cues-list{flex:1;min-height:0;overflow-y:auto;padding:8px 12px calc(16px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));display:flex;flex-direction:column;gap:8px}
+.cues-empty{margin:auto;padding:18px 12px;text-align:center;color:var(--mute);font-size:13px;line-height:1.5}
+.cue-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);transition:border-color .12s,background .12s}
+.cue-row.active{border-color:var(--honey);background:color-mix(in srgb,var(--honey) 10%,var(--bg))}
+.cue-time{flex:none;border:1px solid var(--line);border-radius:8px;background:var(--wash);color:var(--ink);font:600 12.5px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:7px 8px;cursor:pointer;white-space:nowrap}.cue-time:active{opacity:.7}
+.cue-row.active .cue-time{border-color:var(--honey);background:var(--honey);color:#14151a}
+.cue-main{flex:1;min-width:0;border:0;background:none;color:inherit;font:inherit;padding:0;text-align:left;cursor:pointer;display:flex;align-items:center;gap:10px}
+.cue-thumb{flex:none;width:44px;height:34px;border-radius:6px;background:var(--wash);overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute)}
+.cue-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.cue-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.cue-note{font-size:13.5px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cue-sub{font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cue-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.cue-sheet{width:100%;max-width:520px;max-height:84dvh;background:var(--bg);color:var(--ink);border-radius:16px 16px 0 0;display:flex;flex-direction:column;overflow:hidden;padding-bottom:max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px));box-shadow:0 -4px 24px rgba(0,0,0,.25)}
+.cue-sheet-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.cue-sheet-head h2{margin:0;font-size:15px;font-weight:700}
+.cue-ctx{margin:0;padding:8px 16px;font-size:12.5px;color:var(--mute);background:var(--wash);border-bottom:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cue-ctx b{color:var(--honey-ink);margin-right:6px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.cue-sheet-body{flex:1;min-height:0;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:12px}
+.cue-sec-title{margin:0 0 6px;font-size:12.5px;font-weight:600;color:var(--mute)}
+.cue-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px}
+.cue-pick{border:1.5px solid var(--line);border-radius:8px;background:var(--wash);padding:0;overflow:hidden;cursor:pointer;display:flex;flex-direction:column;text-align:left;color:var(--ink)}
+.cue-pick[aria-pressed="true"]{border-color:var(--honey);box-shadow:0 0 0 1.5px var(--honey)}
+.cue-pick-img{width:100%;aspect-ratio:4/3;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--mute);overflow:hidden}
+.cue-pick-img img{width:100%;height:100%;object-fit:cover;display:block}
+.cue-pick-name{padding:4px 5px;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cue-empty{margin:0;font-size:12.5px;color:var(--mute);padding:10px 12px;border-radius:8px;background:var(--wash);display:flex;align-items:center;gap:8px}
+#cue-note-in{width:100%;min-height:72px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--wash);color:var(--ink);font:inherit;font-size:14px;resize:vertical;outline:0}#cue-note-in:focus{border-color:var(--honey);background:var(--bg)}
+.cue-hint{margin:0;font-size:12px;color:var(--mute)}
+.cue-sheet-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;border-top:1px solid var(--line)}
+.cue-sheet-foot-r{display:flex;align-items:center;gap:8px;margin-left:auto}
+.c-btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;min-height:34px;padding:5px 12px;cursor:pointer;white-space:nowrap;flex:none}.c-btn:disabled{opacity:.5;cursor:default}.c-btn:active:not(:disabled){opacity:.7}
+#cue-del{border-color:var(--rec);color:var(--rec)}
+#cue-ok:not(:disabled){background:var(--honey);border-color:var(--honey);color:#14151a;font-weight:600}
+.cue-toast{position:fixed;left:50%;bottom:calc(24px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));transform:translateX(-50%);max-width:calc(100vw - 32px);padding:8px 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:13.5px;font-weight:500;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;z-index:50}
 #export-why.fixing,#export-why.warn{color:var(--honey-ink)}
 #note.click{color:var(--ink);cursor:pointer;text-decoration:underline}
 #reload{border:1px solid var(--line);border-radius:99px;background:var(--wash);color:var(--ink);font:inherit;font-size:13px;padding:5px 12px;cursor:pointer;flex:none}
@@ -243,10 +349,13 @@ ${LOADING_CSS}
 <div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div><button id="reload" type="button" hidden>重新生成</button><button id="export" type="button" hidden>导出高清版</button></div>
 <div id="dl-box" class="dl-box" hidden><div class="dl-head"><span id="dl-text" role="status" aria-live="polite"></span><button id="dl-cancel" type="button" class="a-act" hidden>取消</button></div><div id="dl-bar" class="a-bar"><i></i></div></div>
 <p id="export-why" role="status" hidden></p>
-<div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="video/*,audio/*,image/*" hidden></div><div id="a-up"></div><div id="a-list"></div></div>
+<section id="cues-panel" aria-label="待改批注"><div class="tl-bar"><span id="tl-cur" class="tl-clock">00:00</span><div id="tl-track" class="tl-track" role="slider" aria-label="时间轴" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="tl-rail"><div id="tl-prog" class="tl-prog"></div></div><div id="tl-head" class="tl-head"></div><div id="tl-pins" class="tl-pins"></div></div><span id="tl-dur" class="tl-clock r">00:00</span></div><div class="cues-head"><span id="cues-title" class="cues-title">待改批注</span><div class="cues-acts"><button id="cue-mark" type="button" disabled>＋ 标记 00:00</button><button id="cue-send" type="button" hidden>交给 AI 改</button></div></div><div id="cues-list"></div></section>
+<div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import-other" type="button">导入其他文件</button><button id="import" type="button">从手机导入</button><input id="pick" type="file" multiple accept="image/*,video/*" hidden><input id="pick-other" type="file" multiple hidden></div><div id="a-up"></div><div id="a-list"></div></div>
 <div id="publish" role="tabpanel"></div>
-<script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
-  // 手机录音页：提词稿占满中间，文案工具靠着编辑区，录音和浮窗提词放在底部，录完自动存进剪辑素材并弹提示。
+<div id="cue-backdrop" class="cue-backdrop" hidden><div class="cue-sheet" role="dialog" aria-modal="true" aria-labelledby="cue-sheet-title"><div class="cue-sheet-head"><h2 id="cue-sheet-title">配画面 / 剪辑指令</h2><button id="cue-close" type="button" class="c-btn">关闭</button></div><p id="cue-ctx" class="cue-ctx"></p><div class="cue-sheet-body"><div><h3 class="cue-sec-title">选择素材</h3><div id="cue-assets" class="cue-grid"></div></div><div><h3 id="cue-note-lbl" class="cue-sec-title">给 AI 的剪辑指令（可选）</h3><textarea id="cue-note-in" maxlength="500" aria-labelledby="cue-note-lbl" placeholder="例如：这里换这张图、放大特写、删掉口误…"></textarea></div><p class="cue-hint">至少选一个素材，或写一句给 AI 的剪辑指令。</p></div><div class="cue-sheet-foot"><button id="cue-del" type="button" class="c-btn" hidden>取消关联</button><div class="cue-sheet-foot-r"><button id="cue-cancel" type="button" class="c-btn">取消</button><button id="cue-ok" type="button" class="c-btn" disabled>确定</button></div></div></div></div>
+<div id="cue-toast" class="cue-toast" role="status" aria-live="polite" hidden></div>
+<script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/swipe.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
+  // 手机录音页：纯粹的大字提词稿 + 底部轻录音与浮窗提词，录完自动存进剪辑素材并弹提示。
   const mobileAudio = (tone, lang = '') => {
     const en = lang === 'en';
     return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
@@ -509,7 +618,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         await streams.serve(req, res, vs[0].file, piece[2], piece[3]);
         return true;
       }
-      // 手机「素材」：这一版素材表（GET ?id=&variant=），手机传进 sources/ 的文件加进素材表（POST { id, names }）——cut-tools.mjs
+      // 手机「素材」：这一版素材表（GET ?id=&variant=），手机传进 sources/ 的文件加进素材表（POST { id, names }），左滑删除素材（POST /delete）——cut-tools.mjs
       if (p === '/edit/cut/assets' && tools) {
         if (req.method === 'GET') { const got = await tools.media(url.searchParams.get('id') || '', url.searchParams.get('variant') || ''); send(got ? 200 : 404, got ? { media: got } : { error: '这条视频还没有剪辑工程' }); return true; }
         if (req.method === 'POST') {
@@ -518,6 +627,12 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
           send(r ? 200 : 404, r || { error: '这条视频还没有剪辑工程' });
           return true;
         }
+      }
+      if (p === '/edit/cut/assets/delete' && req.method === 'POST' && tools?.remove) {
+        const got = await body();
+        const r = await tools.remove(String(got?.id || ''), String(got?.mediaId || ''));
+        send(r.ok ? 200 : (r.status || 500), r.ok ? { ok: true, removed: r.removed } : { error: r.error || '没删掉' });
+        return true;
       }
       // 手机「导出」：跟 Agent 同一条交付命令把这一版交付到 final/（GET 看进度，POST 开始导）——cut-tools.mjs
       if (p === '/edit/cut/export' && tools) {
@@ -574,6 +689,89 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         const rel = SCRIPT_FILES.includes(from) ? from : SCRIPT_FILES[0], file = path.join(where.dir, rel);
         const saved = await scripts.save(file, { text, base: String(base || ''), by: String(by || ''), seq });
         send(saved.conflict ? 409 : 200, { ...saved, from: rel });
+        return true;
+      }
+      // 已有剪辑工程的字幕轨时间戳（预览页打点时顺带记录当前秒数对应的口播语意，没有则返回空）
+      if (p === '/edit/cut/transcript' && req.method === 'GET') {
+        const id = url.searchParams.get('id') || '';
+        const where = await dirFor(id);
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
+        const vs = await versions(id), v = vs.find(x => x.id === '') || vs[0];
+        let segments = [];
+        if (v) {
+          try { segments = captionSegments(fromOtio(JSON.parse(await readFile(v.file, 'utf8')))); } catch { segments = []; }
+        }
+        send(200, { segments });
+        return true;
+      }
+      // 把当前待改批注（delta）打包发给这条视频的对话让 AI 执行，执行完后由 AI 清空已处理的 delta
+      if (p === '/edit/cut/cues/apply' && req.method === 'POST') {
+        const got = await body();
+        const where = await dirFor(String(got?.id || ''), { exact: true });
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
+        if (!sendToChat) { send(503, { error: '当前无法发给对话' }); return true; }
+        let cur;
+        try { cur = await readCuesFile(path.join(where.dir, 'project', 'cues.json')); }
+        catch { send(500, { error: '待改批注读不出来' }); return true; }
+        if (!cur.cues.length) { send(400, { error: '还没有待改批注' }); return true; }
+        const sorted = [...cur.cues].sort((a, b) => (a.time ?? 1e9) - (b.time ?? 1e9));
+        const fmtSec = sec => {
+          const s = Math.max(0, Number(sec) || 0), m = Math.floor(s / 60), rem = (s % 60).toFixed(1).padStart(4, '0');
+          return `${String(m).padStart(2, '0')}:${rem}`;
+        };
+        const lines = sorted.map((c, i) => {
+          const at = typeof c.time === 'number' ? `[${fmtSec(c.time)}]` : `[点 ${i + 1}]`;
+          const parts = [];
+          if (c.media?.name) parts.push(`素材：${c.media.name}`);
+          if (c.note) parts.push(`修改：${c.note}`);
+          if (c.after) parts.push(`（当时口播：${c.after}）`);
+          return `${i + 1}. ${at} ${parts.join(' · ')}`;
+        });
+        const text = `请按手机预览时间轴上的这 ${sorted.length} 条待改批注（delta）修改剪辑工程并重新生成预览：\n${lines.join('\n')}\n\n注：project/cues.json 只存本次待执行的修改增量（delta），改完并保存工程后请把已执行的条目从 project/cues.json 中删掉（全部改完写成 {"version":1,"cues":[]}）。`;
+        const ok = await sendToChat({ dir: where.dir, text });
+        if (!ok) { send(502, { error: '没发给对话，请稍后再试' }); return true; }
+        send(200, { ok: true, count: sorted.length });
+        return true;
+      }
+      // 脚本画面打点与剪辑指令（project/cues.json）：每个点必须至少关联一个素材或一段给 AI 的剪辑指令
+      // 仅 ENOENT 返回空数组；损坏或无权限返回 500（绝不冒充空数组导致前端保存覆盖旧数据）；POST 带 base 版本校验与文件锁
+      if (p === '/edit/cut/cues' && req.method === 'GET') {
+        const where = await dirFor(url.searchParams.get('id') || '');
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
+        try {
+          const got = await readCuesFile(path.join(where.dir, 'project', 'cues.json'));
+          send(200, { version: 1, cues: got.cues, rev: got.rev });
+        } catch {
+          send(500, { error: '画面方案读不出来' });
+        }
+        return true;
+      }
+      if (p === '/edit/cut/cues' && req.method === 'POST') {
+        const got = await body();
+        const where = await dirFor(String(got?.id || ''), { exact: true });
+        if (!where) { send(404, { error: '没有这个视频' }); return true; }
+        if (!Array.isArray(got?.cues)) { send(400, { error: '锚点格式无效' }); return true; }
+        if (got.cues.length > CUE_MAX) { send(400, { error: `最多只能打 ${CUE_MAX} 个点` }); return true; }
+        const clean = normalizeCues(got.cues);
+        const file = path.join(where.dir, 'project', 'cues.json');
+        const hasBase = typeof got.base === 'string';
+        try {
+          const result = await withFileLock(file, async () => {
+            const cur = await readCuesFile(file);
+            if (hasBase && got.base !== cur.rev) return { conflict: true, cues: cur.cues, rev: cur.rev };
+            const rev = cuesRev(clean);
+            await mkdir(path.dirname(file), { recursive: true });
+            const tmp = `${file}.${randomUUID()}.tmp`;
+            try {
+              await writeFile(tmp, JSON.stringify({ version: 1, cues: clean }, null, 2) + '\n');
+              await renameRetry(tmp, file);
+            } finally { await rm(tmp, { force: true }).catch(() => {}); }
+            return { ok: true, version: 1, cues: clean, rev };
+          });
+          send(result.conflict ? 409 : 200, result);
+        } catch {
+          send(500, { error: '没存上' });
+        }
         return true;
       }
       // 几个版本：有剪辑工程的按它的版本（剪辑版本.json），source 是 vibecut

@@ -83,3 +83,13 @@ test('YouTube：CatBox 里读取平台连接并引导到平台设置', async t =
   assert.deepEqual(await yt.status(), { client: true, authorized: true, at: 0, error: '' });
   assert.equal(await yt.authUrl(), 'http://127.0.0.1:4500/settings#conn');
 });
+
+test('YouTube 接口：没过审的带原因，有地区不能看的写明哪些', () => {
+  const make = (status, regionRestriction) => toVideo({ id: 'abc', snippet: { title: 'a', publishedAt: '2026-12-01T10:00:00Z' }, contentDetails: { duration: 'PT1M', ...(regionRestriction ? { regionRestriction } : {}) }, statistics: {}, status: { privacyStatus: 'public', ...status } });
+  const { rejected, why } = make({ uploadStatus: 'rejected', rejectionReason: 'copyright' });
+  assert.deepEqual([rejected, why], [true, '侵犯版权']);
+  assert.equal(make({}, { blocked: ['DE', 'FR'] }).blocked, '2 个地区不能看（DE, FR）');
+  assert.equal(make({}, { allowed: ['US'] }).blocked, '只有 1 个地区能看（US）');
+  assert.equal(make({}, { allowed: [] }).blocked, '所有地区都不能看');
+  assert.equal('blocked' in make({}, { blocked: [] }), false);
+});

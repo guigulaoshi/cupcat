@@ -737,6 +737,7 @@ function player(take) {
     try { await api('/api/recordings/' + take.id, { method: 'DELETE' }); await loadLibrary(); setNotice('noticeDeleted'); }
     catch (e) { deleting = false; rowError.textContent = t('errDelete', e.message); rowError.hidden = false; remove.disabled = false; remove.textContent = t('del'); }
   };
+  window.swipeDelete?.(item, remove, t('del'));   // 录音室进程还是旧的时取不到 swipe.js，列表照常显示
   requestAnimationFrame(update); return item;
 }
 async function loadLibrary() {

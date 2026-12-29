@@ -294,3 +294,135 @@ test('预览缓冲与成片下载进度条：缓冲显示百分比与细条；�
   await en.ed.run(`window.dispatchEvent(new CustomEvent('catbox-download', { detail: { state: 'done', loaded: 10 * 1024 * 1024, total: 10 * 1024 * 1024 } }))`);
   await en.until(`/Saved to phone/.test(document.getElementById('dl-text').textContent)`, '安卓事件完成提示');
 });
+
+test('预览页可视化时间轴与待改批注（delta）：轨道标记针、按当前秒数打点、交给 AI 改、读取失败防清空与保存保草稿、英文无残留中文且无溢出', { skip }, async t => {
+  const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==', 'base64');
+  let failGet = true, failPost = true, rev = '', savedCues = [], postCount = 0, applied = 0;
+  const segs = [{ start: 0, end: 4.5, text: '开场介绍' }, { start: 12, end: 18, text: '这里展示核心对比画面' }];
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ({ ...ready('k'), duration: 30 }),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/transcript': () => ({ segments: segs }),
+    '/edit/cut/assets': () => ({ media: [{ id: 'm1', name: '对比图.png', kind: 'image', url: '/edit/cut/file/p%3A%E6%A0%B7%E7%89%87/sources/demo.png' }] }),
+    '/edit/cut/file/p%3A%E6%A0%B7%E7%89%87/sources/demo.png': (_u, _req, _b, res) => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(tinyPng); },
+    '/edit/cut/cues/apply': () => { applied++; return { ok: true, count: savedCues.length }; },
+    '/edit/cut/cues': (_u, req, raw) => {
+      if (req.method === 'GET') return failGet ? { code: 500 } : { version: 1, cues: savedCues, rev };
+      postCount++;
+      if (failPost) return { code: 500 };
+      const body = JSON.parse(raw || '{}');
+      savedCues = body.cues || [];
+      rev = `rev-${postCount}`;
+      return { ok: true, version: 1, cues: savedCues, rev };
+    },
+  }, '&lang=zh');
+
+  // 顶部回归 3 张子卡（预览 / 素材 / 发布），总时长同步到时间轴
+  await until(`!document.body.classList.contains('empty') && document.getElementById('tl-dur').textContent === '00:30'`, '预览与时间轴就绪');
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#cards button')].map(b => b.textContent)`), ['预览', '素材', '发布']);
+
+  // P0：读取失败显示「重试批注」且不发起覆盖写
+  await until(`document.getElementById('cue-mark').textContent === '重试批注'`, '读取失败显示重试批注');
+  failGet = false;
+  await ed.run(`document.getElementById('cue-mark').click()`);
+  await until(`!document.getElementById('cue-mark').disabled && document.getElementById('cue-mark').textContent === '＋ 标记 00:00'`, '重试后恢复标记按钮');
+  assert.equal(postCount, 0, '读取失败期间未覆盖写');
+  assert.equal(await ed.run(`document.getElementById('cue-send').hidden`), true, '无批注时隐藏交给 AI 改按钮');
+
+  // 模拟视频停在 15 秒（50%），按钮与时间轴进度同步
+  await ed.run(`(() => { const v = document.getElementById('v'); Object.defineProperty(v, 'currentTime', { configurable: true, get: () => window.__ct ?? 15, set: x => { window.__ct = x; } }); v.dispatchEvent(new Event('timeupdate')); })()`);
+  await until(`document.getElementById('cue-mark').textContent === '＋ 标记 00:15' && document.getElementById('tl-prog').style.width === '50%'`, '按钮与时间轴进度同步');
+  await ed.run(`document.getElementById('cue-mark').click()`);
+  await until(`!document.getElementById('cue-backdrop').hidden && document.getElementById('cue-ctx').textContent.includes('这里展示核心对比画面')`, '打开抽屉并自动附带当前秒数口播上下文');
+  assert.equal(await ed.run(`document.getElementById('cue-ok').disabled`), true, '空点禁用');
+
+  // P1：保存失败不关抽屉不丢草稿，恢复后保存成功并画出时间轴标记针与「交给 AI 改」按钮
+  await ed.run(`document.querySelector('#cue-assets .cue-pick').click()`);
+  await ed.run(`(() => { const i = document.getElementById('cue-note-in'); i.value = '这里放大特写'; i.dispatchEvent(new Event('input')); document.getElementById('cue-ok').click(); })()`);
+  await until(`document.getElementById('cue-toast').textContent === '标记没存上，请重试'`, '保存失败提示');
+  assert.equal(await ed.run(`document.getElementById('cue-backdrop').hidden`), false, '失败后抽屉保持打开');
+  assert.equal(await ed.run(`document.getElementById('cue-note-in').value`), '这里放大特写', '草稿未丢失');
+  failPost = false;
+  await ed.run(`document.getElementById('cue-ok').click()`);
+  await until(`document.getElementById('cue-backdrop').hidden && document.querySelectorAll('#cues-list .cue-row').length === 1 && document.querySelectorAll('#tl-pins .tl-pin').length === 1 && !document.getElementById('cue-send').hidden`, '保存成功并渲染时间轴标记针与交给 AI 改按钮');
+  assert.equal(savedCues[0]?.time, 15, '记录精确时间点');
+
+  // 点击时间轴标记针跳回 15 秒并高亮，点击「交给 AI 改」派发 delta
+  await ed.run(`window.__ct = 0; document.querySelector('#tl-pins .tl-pin').click()`);
+  assert.equal(await ed.run(`window.__ct`), 15, '点时间轴标记针跳转播放器到对应秒数');
+  assert.equal(await ed.run(`document.querySelector('#cues-list .cue-row').classList.contains('active')`), true, '当前时间点自动高亮');
+  await ed.run(`document.getElementById('cue-send').click()`);
+  await until(`document.getElementById('cue-toast').textContent === '已交给 AI 修改，改完会自动清空'`, '一键交给 AI 改提示');
+  assert.equal(applied, 1, '已调用 /edit/cut/cues/apply');
+
+  // 英文模式验证无残留中文且无横向溢出
+  const en = await open(t, {
+    '/edit/cut/stream': () => ({ ...ready('k'), duration: 30 }),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/transcript': () => ({ segments: segs }),
+    '/edit/cut/assets': () => ({ media: [] }),
+    '/edit/cut/cues': () => ({ version: 1, cues: savedCues, rev }),
+  }, '&lang=en');
+  await en.until(`document.querySelectorAll('#cues-list .cue-row').length === 1 && /Send to AI/.test(document.getElementById('cue-send').textContent)`, '英文模式时间轴与交给 AI 改渲染完成');
+  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  assert.deepEqual(left, [], `英文模式预览时间轴不应有残留中文: ${left.join(', ')}`);
+  assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
+});
+
+test('素材删除：行上有删除按钮，左滑也露出同一个；能删未用素材；时间轴在用素材 409 拒删并提示；英文模式无残留中文且无横向溢出', { skip }, async t => {
+  let media = [
+    { id: 'm1', name: '在用口播.mp4', kind: 'video', duration: 30, used: true },
+    { id: 'source:废片.png', name: '废片', kind: 'image', duration: 0, used: false },
+  ];
+  const deleted = [];
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ready('k'),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }),
+    '/edit/cut/assets': () => ({ media }),
+    '/edit/cut/assets/delete': (_u, _req, raw) => {
+      const { mediaId } = JSON.parse(raw || '{}');
+      const hit = media.find(x => x.id === mediaId);
+      if (!hit) return { code: 404 };
+      if (hit.used) return { code: 409 };
+      deleted.push(mediaId);
+      media = media.filter(x => x.id !== mediaId);
+      return { ok: true, removed: mediaId };
+    },
+  }, '&lang=zh');
+
+  await ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
+  await until(`document.querySelectorAll('#a-list .a-row').length === 2`, '两个素材已列出');
+
+  const swipe = n => ed.run(`(() => {
+    const row = document.querySelectorAll('#a-list .a-row')[${n}];
+    const fire = (type, x) => { const t = new Touch({ identifier: 1, target: row, clientX: x, clientY: 120 }); row.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); };
+    fire('touchstart', 260); fire('touchmove', 220); fire('touchmove', 170); fire('touchend', 170);
+  })()`);
+  assert.equal(await ed.run(`[...document.querySelectorAll('#a-list .a-del')].every(b => b.offsetWidth > 0 && b.getBoundingClientRect().right <= innerWidth)`), true, '删除按钮一直看得见');
+  // 1. 左滑第一行（在用素材）露出删除键并点击 → 409 拒删并弹出提示，行不移除
+  await swipe(0);
+  await until(`'swipe' in document.querySelectorAll('#a-list .a-row')[0].dataset`, '左滑展开第一行删除键');
+  await ed.run(`document.querySelectorAll('#a-list .a-row')[0].querySelector('.swipe-key').click()`);
+  await until(`document.getElementById('cue-toast').textContent === '时间轴上正在用这个素材，不能直接删'`, '时间轴在用素材拒删提示');
+  assert.equal(await ed.run(`document.querySelectorAll('#a-list .a-row').length`), 2, '在用素材未被删除');
+
+  // 2. 直接点第二行（未用素材）上的删除按钮 → 成功删除并更新计数
+  await ed.run(`document.querySelectorAll('#a-list .a-del')[1].click()`);
+  await until(`document.querySelectorAll('#a-list .a-row').length === 1 && document.getElementById('cue-toast').textContent === '已移到电脑的废纸篓'`, '未用素材删除成功');
+  assert.deepEqual(deleted, ['source:废片.png']);
+  assert.equal(await ed.run(`document.getElementById('a-sum').textContent`), '1 个素材 · 时间轴上用了 1 个');
+
+  // 3. 英文模式验证删除按钮与空溢出
+  const en = await open(t, {
+    '/edit/cut/stream': () => ready('k'),
+    '/edit/cut/export': () => ({ status: 'idle' }),
+    '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }),
+    '/edit/cut/assets': () => ({ media }),
+  }, '&lang=en');
+  await en.ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
+  await en.until(`document.querySelector('#a-list .a-del')?.textContent === 'Delete'`, '英文模式删除键翻译正确');
+  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); return out; })()`);
+  assert.deepEqual(left, [], `英文模式素材删除不应有残留中文: ${left.join(', ')}`);
+  assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
+});

@@ -82,7 +82,7 @@
 .tooldate { color: var(--mute); text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
 /* 平台：标志、名字，右边直播、发布两列开 / 关 */
 .platrow .platname { display: flex; align-items: center; gap: 10px; width: 220px; min-width: 0; }
-.platrow .platname img { width: 22px; height: 22px; border-radius: 6px; }
+.platrow .platname img, .platrow .platname svg.platbadge { width: 22px; height: 22px; border-radius: 6px; flex: none; display: block; }
 .platrow .platname b { font-weight: 600; }
 .platrow .platcol { width: 140px; display: flex; justify-content: flex-start; }
 .platrow .platlive { width: 270px; }

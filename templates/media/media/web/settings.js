@@ -217,6 +217,53 @@ function cupcatPanel() {
     }));
   };
   const FIELDS = [['name', '显示名'], ['handle', '账号'], ['uid', '编号']];
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs) => { const n = document.createElementNS(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v)); return n; };
+  const PLAT_BADGES = {
+    weibo: { bg: '#e6162d', shapes: [
+      ['ellipse', { cx: 11, cy: 14.5, rx: 6.2, ry: 4.3, fill: '#fff' }],
+      ['circle', { cx: 10.6, cy: 14.8, r: 2.1, fill: '#e6162d' }],
+      ['circle', { cx: 9.9, cy: 14.2, r: 0.75, fill: '#fff' }],
+      ['path', { d: 'M14.2 8.2a4.6 4.6 0 0 1 4.2 4.2M14.2 5.4a7.4 7.4 0 0 1 6.8 6.8', fill: 'none', stroke: '#fff', 'stroke-width': 1.7, 'stroke-linecap': 'round' }],
+    ] },
+    x: { bg: '#14171a', ring: true, shapes: [
+      ['path', { d: 'M6.2 6h3.3l3.1 4.4L16.5 6h2l-4.9 5.6L19 18h-3.3l-3.4-4.8L8 18H6l5.2-6L6.2 6z', fill: '#fff' }],
+    ] },
+    reddit: { bg: '#ff4500', shapes: [
+      ['circle', { cx: 7.4, cy: 11.4, r: 1.7, fill: '#fff' }],
+      ['circle', { cx: 16.6, cy: 11.4, r: 1.7, fill: '#fff' }],
+      ['ellipse', { cx: 12, cy: 14, rx: 5.6, ry: 4.3, fill: '#fff' }],
+      ['path', { d: 'M12 9.8l1.2-3.6 3.1.8', fill: 'none', stroke: '#fff', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }],
+      ['circle', { cx: 16.8, cy: 7.1, r: 1.3, fill: '#fff' }],
+      ['circle', { cx: 10, cy: 13.6, r: 1, fill: '#ff4500' }],
+      ['circle', { cx: 14, cy: 13.6, r: 1, fill: '#ff4500' }],
+      ['path', { d: 'M9.8 16.1c.7.6 1.4.8 2.2.8s1.5-.2 2.2-.8', fill: 'none', stroke: '#ff4500', 'stroke-width': 1.2, 'stroke-linecap': 'round' }],
+    ] },
+    itchio: { bg: '#fa5c5c', shapes: [
+      ['path', { d: 'M6.2 9.6c0-1.4 1.1-2.4 2.5-2.4h6.6c1.4 0 2.5 1 2.5 2.4l.7 4.7c.2 1.4-.8 2.5-2.1 2.5-.8 0-1.5-.4-1.9-1.1l-.7-1.1h-3.6l-.7 1.1c-.4.7-1.1 1.1-1.9 1.1-1.3 0-2.3-1.1-2.1-2.5l.7-4.7z', fill: '#fff' }],
+      ['path', { d: 'M9.4 10.2v2.8M8 11.6h2.8', stroke: '#fa5c5c', 'stroke-width': 1.4, 'stroke-linecap': 'round' }],
+      ['circle', { cx: 15.2, cy: 10.9, r: 0.9, fill: '#fa5c5c' }],
+      ['circle', { cx: 13.9, cy: 12.4, r: 0.9, fill: '#fa5c5c' }],
+    ] },
+    github: { bg: '#24292f', ring: true, shapes: [
+      ['path', { d: 'M12 5.4a6.7 6.7 0 0 0-2.1 13.1c.3.1.5-.1.5-.3v-1.2c-1.9.4-2.3-.8-2.3-.8-.3-.8-.8-1-.8-1-.6-.4 0-.4 0-.4.7 0 1 .7 1 .7.6 1.1 1.6.8 2 .6.1-.4.2-.8.4-.9-1.5-.2-3.1-.8-3.1-3.4 0-.8.3-1.4.7-1.9-.1-.2-.3-.9.1-1.8 0 0 .6-.2 1.9.7a6.4 6.4 0 0 1 3.4 0c1.3-.9 1.9-.7 1.9-.7.4.9.1 1.6.1 1.8.4.5.7 1.1.7 1.9 0 2.6-1.6 3.2-3.1 3.4.2.2.5.6.5 1.3v1.9c0 .2.1.4.5.3A6.7 6.7 0 0 0 12 5.4z', fill: '#fff' }],
+    ] },
+    hackernews: { bg: '#ff6600', shapes: [
+      ['path', { d: 'M7.2 6.5h2.5l2.3 4.8 2.3-4.8h2.5l-3.7 7v4h-2.2v-4l-3.7-7z', fill: '#fff' }],
+    ] },
+  };
+  const platBadge = p => {
+    const spec = PLAT_BADGES[p.id];
+    const svg = svgEl('svg', { class: 'platbadge', viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+    svg.append(svgEl('rect', { x: 0.5, y: 0.5, width: 23, height: 23, rx: 5.5, fill: spec?.bg || '#6b7280', ...(spec?.ring ? { stroke: 'rgba(255,255,255,0.18)', 'stroke-width': 1 } : {}) }));
+    if (spec) for (const [tag, attrs] of spec.shapes) svg.append(svgEl(tag, attrs));
+    else {
+      const t = svgEl('text', { x: 12, y: 16.5, 'text-anchor': 'middle', fill: '#fff', 'font-size': 13, 'font-weight': 700, 'font-family': '-apple-system, sans-serif', translate: 'no' });
+      t.textContent = (p.en || p.name || p.id || '?').slice(0, 1).toUpperCase();
+      svg.append(t);
+    }
+    return svg;
+  };
   function platformList() {
     if (!plats?.all) {
       // 还没读到平台清单：转圈；读失败写「没连上」，下次进这一页再读
@@ -238,8 +285,8 @@ function cupcatPanel() {
     };
     for (const p of plats?.all || plats?.known || []) {
       const name = el('span', 'platname');
-      let img = el('i', 'platnologo');
-      if (p.logo) { img = el('img'); img.src = `/logo/${p.id}.png`; img.alt = ''; img.onerror = () => img.replaceWith(el('i', 'platnologo')); }
+      let img = platBadge(p);
+      if (p.logo) { img = el('img'); img.src = `/logo/${p.id}.png`; img.alt = ''; img.onerror = () => img.replaceWith(platBadge(p)); }
       name.append(img, el('b', '', p.name));
       const r = el('div', 'setrow platrow'); r.append(name);
       // 直播这一格三选一：关、虚拟摄像头（OBS 虚拟摄像头进平台的直播伴侣，那边推、这边读评论）、推流码（贴码由这边推）

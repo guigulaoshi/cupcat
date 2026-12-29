@@ -59,6 +59,20 @@ test('素材清单：用上的在前、标出用没用；在项目里的给地�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test('删素材：文件移到废纸篓、不从磁盘抹掉（原片没有备份）；登记过的、没登记的都一样；时间轴在用的不删', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, versions, dirFor } = await setup(), was = process.env.VIBECUT_TRASH, bin = path.join(root, 'trash');
+  process.env.VIBECUT_TRASH = bin;
+  try {
+    const tools = createCutTools({ dirFor, versions });
+    await writeFile(path.join(dir, 'sources', '配音-新.m4a'), 'audio');
+    const by = async name => (await tools.media('p:样片')).find(m => m.name === name);
+    assert.equal((await tools.remove('p:样片', (await by('口播')).id)).status, 409);
+    for (const name of ['配图', '配音-新']) assert.equal((await tools.remove('p:样片', (await by(name)).id)).ok, true);
+    assert.deepEqual((await readdir(path.join(dir, 'sources'))).filter(n => !n.startsWith('.')), ['口播.mp4']);
+    assert.deepEqual((await readdir(bin)).sort(), ['配图.png', '配音-新.m4a'].sort());
+  } finally { if (was == null) delete process.env.VIBECUT_TRASH; else process.env.VIBECUT_TRASH = was; await rm(root, { recursive: true, force: true }); }
+});
+
 test('尚无剪辑工程的新项目：素材列表直接列出 sources/ 里的文件与录音，add() 不再返回 null', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'cut-tools-new-')));
   const dir = path.join(root, 'videos', '新片');

@@ -73,3 +73,26 @@ test('小红书首页读粉丝：数在字段名上面的版式，不把下一�
   const got = await vm.runInNewContext(`(() => {\n${await script('collect-common')}\n${await script('collect-xiaohongshu')}\nreturn grab(); })()`, { document: { body: { innerText: body }, querySelectorAll: () => [] }, setTimeout, Promise, Date, Math, Map });
   assert.equal(got.fans, 12000);
 });
+
+test('粉丝是 0 的新号：等满了还是 0 就当真的 0；先出 0 后出数的拿后来的数；没找到粉丝数的照旧算没读到', async () => {
+  const common = await script('collect-common'), now = setTimeout, fast = f => now(f, 0);
+  const xhs = `(async () => {\n${common}\n${await script('collect-xiaohongshu')}\nreturn await poll(grab);\n})()`;
+  const location = { host: 'creator.xiaohongshu.com', pathname: '/new/home', href: 'https://creator.xiaohongshu.com/new/home' };
+  const run = texts => { let n = 0; const document = { get body() { return { innerText: texts[Math.min(n++, texts.length - 1)].join('\n') }; }, querySelectorAll: () => [] }; return vm.runInNewContext(xhs, { document, location, setTimeout: fast, Promise, Date, Math }); };
+  const zero = await run([['粉丝', '0']]);
+  assert.deepEqual([zero.fans, zero.error], [0, undefined]);
+  assert.equal((await run([['粉丝', '0'], ['粉丝', '0'], ['粉丝', '12']])).fans, 12);
+  const none = await run([['首页']]);
+  assert.equal(none.fans, null); assert.match(none.error, /没读到粉丝数/);
+});
+
+test('B站粉丝：接口明确给 0 算 0；没给不当成 0；接口给 0、页面上有数的信页面', async () => {
+  const now = setTimeout, code = `(async () => {\n${await script('collect-common')}\n${await script('collect-bilibili')}\nreturn await poll(grab);\n})()`;
+  const location = { host: 'member.bilibili.com', pathname: '/platform/home', href: 'https://member.bilibili.com/platform/home' };
+  const run = (stat, follower, text = '') => vm.runInNewContext(code, { location, document: { body: { innerText: text }, querySelectorAll: () => [] }, setTimeout: f => now(f, 0), Promise, Date, Math,
+    fetch: async u => ({ json: async () => (u.includes('/index/stat') ? { code: 0, data: stat } : u.includes('/nav') ? { data: { mid: 1 } } : { code: 0, data: { follower } }) }) });
+  assert.equal((await run({ total_fans: 0 }, 0)).fans, 0);
+  assert.equal((await run(null, 0)).fans, 0, '公开接口给 0 也算');
+  assert.equal((await run({ total_fans: null }, null)).fans, null);
+  assert.equal((await run({ total_fans: 0 }, 0, '粉丝总数\n35')).fans, 35);
+});

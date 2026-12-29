@@ -222,7 +222,7 @@ async function tick(retry) {
     return;
   }
   v.hidden = false; document.body.classList.remove('empty');
-  if (s.duration > 0) streamDuration = s.duration;
+  if (s.duration > 0) { streamDuration = s.duration; syncTimeline?.(); renderTimelinePins?.(); }
   if (s.width && s.height) v.style.aspectRatio = `${s.width} / ${s.height}`;
   if (s.posterUrl) {
     const nextPoster = withBase(s.posterUrl);
@@ -264,6 +264,38 @@ const aList = document.getElementById('a-list'), aSum = document.getElementById(
 const pickInput = document.getElementById('pick'), importBtn = document.getElementById('import');
 const KIND = { video: '视频', audio: '音频', image: '图片', other: '文件' };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let currentAssets = [];
+function refreshAssetSum() {
+  const used = currentAssets.filter(m => m.used).length;
+  aSum.textContent = currentAssets.length ? `${currentAssets.length} 个素材 · 时间轴上用了 ${used} 个` : '素材';
+  if (!currentAssets.length) aList.replaceChildren(el('div', 'a-empty', '还没有素材，点「从手机导入」加进来'));
+}
+async function deleteAsset(m, row, delBtn) {
+  if (!id || delBtn.disabled) return;
+  delBtn.disabled = true;
+  delBtn.textContent = '删除中…';
+  try {
+    const r = await fetch(withBase('/edit/cut/assets/delete'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+      body: JSON.stringify({ id, mediaId: m.id }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showCueToast(r.status === 409 ? '时间轴上正在用这个素材，不能直接删' : (j.error || '没删掉'));
+      delBtn.disabled = false; delBtn.textContent = '删除';
+      return;
+    }
+    row.remove();
+    currentAssets = currentAssets.filter(x => x.id !== m.id);
+    cueAssets = null;
+    refreshAssetSum();
+    showCueToast('已移到电脑的废纸篓');
+  } catch {
+    showCueToast('没删掉');
+    delBtn.disabled = false; delBtn.textContent = '删除';
+  }
+}
 async function loadAssets() {
   if (!id) return;
   if (!aList.childElementCount) aList.replaceChildren(spinner());
@@ -278,11 +310,13 @@ async function loadAssets() {
     return;
   }
   if (!list) { aList.replaceChildren(el('div', 'a-empty', '这条视频还没有剪辑工程，导入的素材会先放进素材文件夹')); aSum.textContent = '素材'; return; }
-  const used = list.filter(m => m.used).length;
-  aSum.textContent = list.length ? `${list.length} 个素材 · 时间轴上用了 ${used} 个` : '素材';
-  if (!list.length) { aList.replaceChildren(el('div', 'a-empty', '还没有素材，点「从手机导入」加进来')); return; }
+  currentAssets = list;
+  refreshAssetSum();
+  if (!list.length) return;
   aList.replaceChildren(...list.map(m => {
-    const row = el('div', 'a-row');
+    const row = el('div', 'a-row'), delBtn = el('button', 'a-act a-del', '删除');
+    delBtn.type = 'button';
+    delBtn.onclick = () => { void deleteAsset(m, row, delBtn); };
     const ico = el('div', 'a-ico', KIND[m.kind] || '文件');
     ico.setAttribute('aria-hidden', 'true');
     if (m.url && (m.kind === 'image' || m.kind === 'video')) {
@@ -295,7 +329,8 @@ async function loadAssets() {
     name.setAttribute('translate', 'no');
     text.append(name, el('div', 'a-meta', [KIND[m.kind] || '文件', m.duration ? fmtDur(m.duration) : ''].filter(Boolean).join(' · ')));
     const badge = el('span', `a-badge${m.used ? ' on' : ''}`, m.missing ? '文件不在了' : m.used ? '已用上' : '没用上');
-    row.append(ico, text, badge);
+    row.append(ico, text, badge, delBtn);
+    window.swipeDelete(row, delBtn, '删除');
     return row;
   }));
 }
@@ -423,14 +458,22 @@ async function resumeUploads() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void resumeUploads(); });
 void resumeUploads();
-importBtn.onclick = () => pickInput.click();
-pickInput.onchange = () => {
-  const files = [...pickInput.files];
-  pickInput.value = '';
+// 「从手机导入」只要图片和视频，手机直接打开照片选择器；「导入其他文件」不限类型，手机打开文件管理器
+// （写上音频这些类型，安卓 App 会先弹一个框问从哪选），选回来的再看能不能用
+const pickOther = document.getElementById('pick-other');
+const USABLE = /\.(mp4|mov|m4v|webm|mkv|m4a|mp3|wav|aac|ogg|opus|flac|png|jpe?g|webp|gif|bmp|heic)$/i;
+function importFrom(input) {
+  const files = [...input.files];
+  input.value = '';
   if (!id) return;
-  for (const f of files) addJob(f);
+  const ok = files.filter(f => /^(image|video|audio)\//.test(f.type) || USABLE.test(f.name));
+  if (ok.length < files.length) showCueToast(`${files.length - ok.length} 个文件没导入：只能用视频、图片和音频`);
+  for (const f of ok) addJob(f);
   paintSum();
-};
+}
+importBtn.onclick = () => pickInput.click();
+document.getElementById('import-other').onclick = () => pickOther.click();
+for (const input of [pickInput, pickOther]) input.onchange = () => importFrom(input);
 
 // —— 导出：这一版导成发布用的高清成片，导好了「存到手机」（App 存进相册，浏览器流式下载并展示实时进度条） ——
 const exportBtn = document.getElementById('export');
@@ -634,6 +677,364 @@ exportBtn.onclick = async () => {
 void loadVariants();
 void tick(false);
 void exportCheck();
+
+// —— 预览页可视化时间轴与待改批注（project/cues.json = 本次待执行 delta，AI 改完后自动删掉） ——
+const tlCur = document.getElementById('tl-cur');
+const tlDur = document.getElementById('tl-dur');
+const tlTrack = document.getElementById('tl-track');
+const tlProg = document.getElementById('tl-prog');
+const tlHead = document.getElementById('tl-head');
+const tlPins = document.getElementById('tl-pins');
+const cuesTitle = document.getElementById('cues-title');
+const cuesList = document.getElementById('cues-list');
+const cueMarkBtn = document.getElementById('cue-mark');
+const cueSendBtn = document.getElementById('cue-send');
+const cueBackdrop = document.getElementById('cue-backdrop');
+const cueCtx = document.getElementById('cue-ctx');
+const cueAssetsGrid = document.getElementById('cue-assets');
+const cueNoteIn = document.getElementById('cue-note-in');
+const cueDelBtn = document.getElementById('cue-del');
+const cueOkBtn = document.getElementById('cue-ok');
+const cueCloseBtn = document.getElementById('cue-close');
+const cueCancelBtn = document.getElementById('cue-cancel');
+const cueToast = document.getElementById('cue-toast');
+
+let cues = [], cuesRev = '', cuesState = id ? 'loading' : 'error', cuesSaving = false, cuesSending = false;
+let captionSegs = [], cueAssets = null, cueAssetsLoading = false, cueAssetsFailed = false;
+let editingCue = null, draftMedia = null, cueToastTimer = 0, scrubbing = false;
+
+const totalDur = () => (Number.isFinite(v.duration) && v.duration > 0 ? v.duration : streamDuration);
+const fmtMark = sec => {
+  const s = Math.max(0, Math.floor(Number(sec) || 0)), m = Math.floor(s / 60);
+  return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+};
+const cueThumbUrl = m => {
+  if (!m?.url) return '';
+  const u = withBase(m.url);
+  return m.kind === 'video' ? `${u}${u.includes('?') ? '&' : '?'}thumb=1` : u;
+};
+const captionAt = sec => {
+  if (!captionSegs.length) return '';
+  const hit = captionSegs.find(s => sec >= s.start - 0.3 && sec <= Math.max(s.end, s.start + 0.5) + 0.3);
+  if (hit) return hit.text;
+  let best = null, bestDiff = Infinity;
+  for (const s of captionSegs) { const d = Math.abs(s.start - sec); if (d < bestDiff && d <= 2.5) { bestDiff = d; best = s; } }
+  return best ? best.text : '';
+};
+function showCueToast(text) {
+  if (!cueToast) return;
+  cueToast.textContent = text;
+  cueToast.hidden = false;
+  clearTimeout(cueToastTimer);
+  cueToastTimer = setTimeout(() => { cueToast.hidden = true; }, 3000);
+}
+function syncTimeline() {
+  const dur = totalDur(), cur = Math.max(0, v.currentTime || 0);
+  const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
+  if (tlCur) tlCur.textContent = fmtMark(cur);
+  if (tlDur) tlDur.textContent = fmtMark(dur);
+  if (tlProg) tlProg.style.width = `${pct}%`;
+  if (tlHead) tlHead.style.left = `${pct}%`;
+  if (tlTrack) {
+    tlTrack.setAttribute('aria-valuemax', String(Math.round(dur)));
+    tlTrack.setAttribute('aria-valuenow', String(Math.round(cur)));
+  }
+}
+function renderTimelinePins() {
+  if (!tlPins) return;
+  const dur = totalDur();
+  if (!dur || !cues.length) { tlPins.replaceChildren(); return; }
+  tlPins.replaceChildren(...cues.filter(c => typeof c.time === 'number').map(cue => {
+    const b = el('button', 'tl-pin');
+    b.type = 'button';
+    b.dataset.cueId = cue.id;
+    const pct = Math.max(2, Math.min(98, (cue.time / dur) * 100));
+    b.style.left = `${pct}%`;
+    b.setAttribute('aria-label', '跳到这个时间点');
+    b.onclick = e => {
+      e.stopPropagation();
+      v.currentTime = cue.time;
+      syncMarkBtn(); syncTimeline(); highlightActiveCue();
+      cuesList?.querySelector(`.cue-row[data-cue-id="${cue.id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    };
+    return b;
+  }));
+}
+function syncMarkBtn() {
+  if (!cueMarkBtn) return;
+  if (cuesState === 'error' && id) {
+    cueMarkBtn.disabled = false;
+    cueMarkBtn.textContent = '重试批注';
+    if (cueSendBtn) cueSendBtn.hidden = true;
+    return;
+  }
+  cueMarkBtn.disabled = !id || cuesState !== 'ready';
+  cueMarkBtn.textContent = `＋ 标记 ${fmtMark(v.currentTime || 0)}`;
+  if (cueSendBtn) {
+    cueSendBtn.hidden = cuesState !== 'ready' || !cues.length;
+    cueSendBtn.disabled = cuesSending || cuesSaving;
+    cueSendBtn.textContent = cuesSending ? '正在发给 AI…' : '交给 AI 改';
+  }
+}
+function highlightActiveCue() {
+  if (!cuesList || !cues.length) return;
+  const cur = v.currentTime || 0;
+  let activeId = '';
+  for (const c of cues) {
+    const t = typeof c.time === 'number' ? c.time : -1;
+    if (t >= 0 && t <= cur + 0.5) activeId = c.id;
+  }
+  for (const row of cuesList.querySelectorAll('.cue-row')) row.classList.toggle('active', row.dataset.cueId === activeId);
+  if (tlPins) for (const pin of tlPins.querySelectorAll('.tl-pin')) pin.classList.toggle('active', pin.dataset.cueId === activeId);
+}
+function renderCuesList() {
+  if (!cuesList) return;
+  if (cuesTitle) cuesTitle.textContent = cues.length ? `待改批注（${cues.length}）` : '待改批注';
+  syncMarkBtn();
+  syncTimeline();
+  renderTimelinePins();
+  if (cuesState === 'loading') { cuesList.replaceChildren(spinner()); return; }
+  if (cuesState === 'error') { cuesList.replaceChildren(el('p', 'cues-empty', '待改批注没读出来，点右上角重试')); return; }
+  const sorted = [...cues].sort((a, b) => (a.time ?? 1e9) - (b.time ?? 1e9) || (a.offset ?? 0) - (b.offset ?? 0));
+  if (!sorted.length) {
+    cuesList.replaceChildren(el('p', 'cues-empty', '看预览时点上方按钮，记下这一秒要改的地方'));
+    return;
+  }
+  cuesList.replaceChildren(...sorted.map(cue => {
+    const row = el('div', 'cue-row');
+    row.dataset.cueId = cue.id;
+    const tBtn = el('button', 'cue-time', typeof cue.time === 'number' ? fmtMark(cue.time) : '--:--');
+    tBtn.type = 'button';
+    tBtn.setAttribute('aria-label', '跳到这个时间点');
+    tBtn.onclick = () => {
+      if (typeof cue.time === 'number' && Number.isFinite(cue.time)) {
+        v.currentTime = cue.time;
+        syncMarkBtn();
+        syncTimeline();
+        highlightActiveCue();
+      }
+    };
+    const main = el('button', 'cue-main');
+    main.type = 'button';
+    if (cue.media?.name) {
+      const thumb = el('div', 'cue-thumb');
+      const src = cueThumbUrl(cue.media);
+      if (src) {
+        const img = el('img'); img.src = src; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+        img.onerror = () => { img.remove(); thumb.textContent = cue.media.kind === 'video' ? '视频' : '图片'; };
+        thumb.append(img);
+      } else thumb.textContent = cue.media.kind === 'video' ? '视频' : '图片';
+      main.append(thumb);
+    }
+    const info = el('div', 'cue-info');
+    const primary = el('div', 'cue-note', cue.note || cue.media?.name || '');
+    primary.setAttribute('translate', 'no');
+    info.append(primary);
+    const subText = (cue.note && cue.media?.name) ? cue.media.name : (cue.after || '');
+    if (subText) {
+      const sub = el('div', 'cue-sub', subText);
+      sub.setAttribute('translate', 'no');
+      info.append(sub);
+    }
+    main.append(info);
+    main.onclick = () => openCueSheet(cue);
+    row.append(tBtn, main);
+    return row;
+  }));
+  highlightActiveCue();
+}
+
+async function loadCues({ silent = false } = {}) {
+  if (!id) { cuesState = 'error'; renderCuesList(); return; }
+  if (!silent) { cuesState = 'loading'; renderCuesList(); }
+  try {
+    const r = await fetch(withBase(`/edit/cut/cues?${new URLSearchParams({ id })}`));
+    if (!r.ok) throw new Error();
+    const j = await r.json();
+    if (!Array.isArray(j.cues)) throw new Error();
+    cues = j.cues; cuesRev = typeof j.rev === 'string' ? j.rev : ''; cuesState = 'ready';
+  } catch { if (!silent) cuesState = 'error'; }
+  renderCuesList();
+}
+async function loadCaptionsForCues() {
+  if (!id) return;
+  try {
+    const r = await fetch(withBase(`/edit/cut/transcript?${new URLSearchParams({ id })}`));
+    if (!r.ok) return;
+    const j = await r.json();
+    if (Array.isArray(j.segments)) captionSegs = j.segments;
+  } catch { /* 可选上下文，读不到静默忽略 */ }
+}
+async function persistCues(next, okText) {
+  if (!id || cuesState !== 'ready' || cuesSaving) return false;
+  cuesSaving = true; syncCueOk(); if (cueDelBtn) cueDelBtn.disabled = true;
+  try {
+    const r = await fetch(withBase('/edit/cut/cues'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+      body: JSON.stringify({ id, base: cuesRev, cues: next }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.conflict && Array.isArray(j.cues)) {
+      cues = j.cues; cuesRev = typeof j.rev === 'string' ? j.rev : '';
+      renderCuesList(); showCueToast('别处刚改过标记，已刷新，请再点确定');
+      return false;
+    }
+    if (!r.ok || !Array.isArray(j.cues)) throw new Error();
+    cues = j.cues; cuesRev = typeof j.rev === 'string' ? j.rev : '';
+    renderCuesList();
+    if (okText) showCueToast(okText);
+    return true;
+  } catch {
+    showCueToast('标记没存上，请重试');
+    return false;
+  } finally {
+    cuesSaving = false; syncCueOk(); if (cueDelBtn) cueDelBtn.disabled = false;
+  }
+}
+async function loadCueAssets() {
+  if (!id || cueAssetsLoading) return;
+  cueAssetsLoading = true; cueAssetsFailed = false; renderCueAssets();
+  try {
+    const r = await fetch(withBase(`/edit/cut/assets?${new URLSearchParams({ id, variant })}`));
+    if (r.ok) { const j = await r.json(); cueAssets = Array.isArray(j.media) ? j.media.filter(m => m.kind === 'image' || m.kind === 'video') : []; }
+    else if (r.status === 404) cueAssets = [];
+    else cueAssetsFailed = true;
+  } catch { cueAssetsFailed = true; }
+  finally { cueAssetsLoading = false; renderCueAssets(); }
+}
+function syncCueOk() {
+  if (!cueOkBtn) return;
+  const noteVal = (cueNoteIn?.value || '').trim();
+  cueOkBtn.textContent = cuesSaving ? '正在保存…' : '确定';
+  cueOkBtn.disabled = cuesSaving || (!draftMedia?.name && !noteVal);
+}
+function renderCueAssets() {
+  if (!cueAssetsGrid) return;
+  if (cueAssetsLoading && !cueAssets) {
+    const w = el('div', 'cue-empty'); w.append(spinner()); cueAssetsGrid.replaceChildren(w); return;
+  }
+  if (cueAssetsFailed && !cueAssets) {
+    const w = el('div', 'cue-empty', '素材列表没读出来');
+    const retry = el('button', 'c-btn', '重试'); retry.type = 'button'; retry.onclick = () => { void loadCueAssets(); };
+    w.append(retry); cueAssetsGrid.replaceChildren(w); return;
+  }
+  const list = cueAssets || [];
+  if (!list.length) { cueAssetsGrid.replaceChildren(el('p', 'cue-empty', '还没有素材，可直接写剪辑指令或先去「素材」导入')); return; }
+  cueAssetsGrid.replaceChildren(...list.map(m => {
+    const b = el('button', 'cue-pick'); b.type = 'button';
+    b.setAttribute('aria-pressed', String(draftMedia?.name === m.name));
+    const box = el('div', 'cue-pick-img');
+    const src = cueThumbUrl(m);
+    if (src) {
+      const img = el('img'); img.src = src; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      img.onerror = () => { img.remove(); box.textContent = m.kind === 'video' ? '视频' : '图片'; };
+      box.append(img);
+    } else box.textContent = m.kind === 'video' ? '视频' : '图片';
+    const nm = el('div', 'cue-pick-name', m.name); nm.setAttribute('translate', 'no');
+    b.append(box, nm);
+    b.onclick = () => {
+      draftMedia = draftMedia?.name === m.name ? null : { name: m.name, kind: m.kind, ...(m.url ? { url: m.url } : {}) };
+      renderCueAssets(); syncCueOk();
+    };
+    return b;
+  }));
+}
+function openCueSheet(existing = null) {
+  if (!cueBackdrop || cuesState !== 'ready') return;
+  if (!v.paused) v.pause();
+  const time = existing && typeof existing.time === 'number' ? existing.time : Math.round((v.currentTime || 0) * 100) / 100;
+  const spoken = existing ? (existing.after || captionAt(time)) : captionAt(time);
+  editingCue = existing
+    ? { ...existing, time, spoken }
+    : { id: `cue-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, time, spoken, isNew: true };
+  draftMedia = existing?.media ? { ...existing.media } : null;
+  cueCtx.replaceChildren(el('b', '', fmtMark(time)));
+  if (spoken) {
+    const sp = el('span', '', spoken); sp.setAttribute('translate', 'no');
+    cueCtx.append(sp);
+  } else {
+    cueCtx.append(el('span', '', '当前时间点'));
+  }
+  cueNoteIn.value = existing?.note || '';
+  cueDelBtn.hidden = !existing;
+  cueBackdrop.hidden = false;
+  syncCueOk(); renderCueAssets(); void loadCueAssets();
+}
+function closeCueSheet() {
+  if (cuesSaving) return;
+  if (cueBackdrop) cueBackdrop.hidden = true;
+  editingCue = null; draftMedia = null;
+}
+
+v.addEventListener('timeupdate', () => { syncMarkBtn(); syncTimeline(); highlightActiveCue(); });
+v.addEventListener('seeked', () => { syncMarkBtn(); syncTimeline(); highlightActiveCue(); });
+v.addEventListener('loadedmetadata', () => { syncTimeline(); renderTimelinePins(); });
+if (tlTrack) {
+  const seekAt = e => {
+    const dur = totalDur();
+    if (!dur) return;
+    const rect = tlTrack.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    v.currentTime = Math.round(ratio * dur * 100) / 100;
+    syncMarkBtn(); syncTimeline(); highlightActiveCue();
+  };
+  tlTrack.addEventListener('pointerdown', e => {
+    if (e.target.closest('.tl-pin')) return;
+    scrubbing = true; tlTrack.setPointerCapture?.(e.pointerId); seekAt(e);
+  });
+  tlTrack.addEventListener('pointermove', e => { if (scrubbing) seekAt(e); });
+  tlTrack.addEventListener('pointerup', () => { scrubbing = false; });
+  tlTrack.addEventListener('pointercancel', () => { scrubbing = false; });
+}
+if (cueMarkBtn) cueMarkBtn.onclick = () => { if (cuesState === 'error' && id) { void loadCues(); return; } openCueSheet(null); };
+if (cueSendBtn) cueSendBtn.onclick = async () => {
+  if (!id || cuesSending || !cues.length) return;
+  cuesSending = true; syncMarkBtn();
+  try {
+    const r = await fetch(withBase('/edit/cut/cues/apply'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
+      body: JSON.stringify({ id }),
+    });
+    if (!r.ok) throw new Error();
+    showCueToast('已交给 AI 修改，改完会自动清空');
+  } catch {
+    showCueToast('没发给对话，请稍后再试');
+  } finally {
+    cuesSending = false; syncMarkBtn();
+  }
+};
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !editingCue) void loadCues({ silent: true }); });
+if (cueCloseBtn) cueCloseBtn.onclick = closeCueSheet;
+if (cueCancelBtn) cueCancelBtn.onclick = closeCueSheet;
+if (cueBackdrop) cueBackdrop.onclick = e => { if (e.target === cueBackdrop) closeCueSheet(); };
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && cueBackdrop && !cueBackdrop.hidden) closeCueSheet(); });
+if (cueNoteIn) cueNoteIn.addEventListener('input', syncCueOk);
+if (cueDelBtn) cueDelBtn.onclick = async () => {
+  if (!editingCue || editingCue.isNew || cuesSaving) return;
+  if (await persistCues(cues.filter(c => c.id !== editingCue.id), '已取消关联')) closeCueSheet();
+};
+if (cueOkBtn) cueOkBtn.onclick = async () => {
+  if (!editingCue || cuesSaving) return;
+  const note = (cueNoteIn.value || '').trim();
+  if (!draftMedia?.name && !note) return;
+  const cue = {
+    id: editingCue.id,
+    offset: editingCue.offset || 0,
+    time: editingCue.time,
+    source: 'timeline',
+    before: '',
+    after: String(editingCue.spoken || '').slice(0, 24),
+    ...(draftMedia?.name ? { media: draftMedia } : {}),
+    ...(note ? { note } : {}),
+  };
+  const next = editingCue.isNew ? [...cues, cue] : cues.map(c => (c.id === cue.id ? cue : c));
+  if (await persistCues(next, '已加入待改批注')) closeCueSheet();
+};
+
+void loadCues();
+void loadCaptionsForCues();
 
 // —— 发布：封面、标题/英文标题/其他文案、标签、排期与各平台发布状态（读写 project/deliverables.json，与电脑端「发布」一致） ——
 const publishPane = document.getElementById('publish');

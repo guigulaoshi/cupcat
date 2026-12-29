@@ -1,0 +1,15 @@
+{
+  "name": "热度",
+  "description": "前 10 天发的视频平均热度，只算发了三个平台以上的",
+  "en": {
+    "name": "Heat",
+    "description": "Average heat of videos from the previous 10 days, counting those on 3+ platforms"
+  },
+  "preview": "preview.svg",
+  "data": [
+    "各平台视频的播放、点赞、收藏、转发、评论"
+  ],
+  "title": false,
+  "on": true,
+  "order": 2
+}

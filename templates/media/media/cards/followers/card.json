@@ -1,0 +1,15 @@
+{
+  "name": "全网粉丝",
+  "description": "各平台粉丝合计，一个平台一根条",
+  "en": {
+    "name": "Total followers",
+    "description": "Followers added up, one bar per platform"
+  },
+  "preview": "preview.svg",
+  "data": [
+    "各平台粉丝数"
+  ],
+  "title": false,
+  "on": true,
+  "order": 1
+}

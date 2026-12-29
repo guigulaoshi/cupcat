@@ -9,12 +9,17 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { usesCatboxConnections } from '../common/catbox-connections.mjs';
-import { groupRecord, ingest, platformReadRecord, readGroupsDb, readPlatformReads, readState, readVideos, stateRecord, toRecords } from '../common/db.mjs';
+import { groupRecord, ingest, platformReadRecord, readGroupsDb, readFollowers, readPlatformReads, readState, readVideos, readViews, stateRecord, toRecords } from '../common/db.mjs';
+import { conversion, growth } from './growth.mjs';
+import { videoProblem, watchVideos } from './video-watch.mjs';
 import { jsonFrom } from '../platform/agent/agents.mjs';
 
 export const PLATFORM_NAMES = { douyin: '抖音', weixin: '视频号', xiaohongshu: '小红书', bilibili: 'B站', youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram' };
 // 一轮读数最长多久（应用 --all 时一个平台最多十分钟，六个平台）
 const ROUND_MS = 70 * 60e3;
+// 网页读到粉丝是 0 时，上次至少有这么多就当没读全
+const FANS_LOST = 10;
+const WATCH = 'video_watch';
 const BATCH = 50, NEAR = 5 * 864e5;   // 一批交给 Agent 多少条；带上这批前后几天里已经认好的组
 const COVER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 const COVER_HOSTS = /(^|\.)(douyinpic\.com|hdslb\.com|xhscdn\.com|qpic\.cn|sinaimg\.cn|video\.qq\.com|ytimg\.com|tiktokcdn\.com|tiktokcdn-us\.com|cdninstagram\.com|fbcdn\.net)$/;
@@ -228,14 +233,24 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
 
   // 应用读完各平台的数送来：读数、视频和粉丝写进自媒体数据库，每个平台读到什么记一行日志；match 是 true 时再叫 Agent 认新视频（在后台，不等）。
   async function saveStats(stats, at = Date.now(), { match = true } = {}) {
-    const recs = [];
-    for (const [p, snap] of Object.entries(stats || {})) {
-      if (!PLATFORM_NAMES[p] || !snap || typeof snap !== 'object') continue;
-      const { videos, ...rest } = snap;
+    const recs = [], before = reads(), watched = [];
+    stats = { ...stats };
+    for (const [p, given] of Object.entries(stats)) {
+      if (!PLATFORM_NAMES[p] || !given || typeof given !== 'object') continue;
+      // 网页读到 0、上次却有不少粉丝：是页面没出全，不是真掉光了
+      const had = (before[p] || []).filter(x => !x.error && x.fans != null).at(-1)?.fans || 0;
+      const snap = stats[p] = given.fans === 0 && given.via !== 'api' && had >= FANS_LOST ? { ...given, fans: null, error: '粉丝数读到的是 0，和上次对不上（页面可能没出全）' } : given;
+      const { videos, full, ...rest } = snap;
+      watched.push([p, snap]);
       recs.push(platformReadRecord(p, { ...rest, ...(Array.isArray(videos) ? { videoCount: videos.length } : {}) }, at, account));
       log(`读数：${PLATFORM_NAMES[p]}${snap.login === false ? '登录失效了' : snap.fans != null ? `粉丝 ${snap.fans}` : `没读到粉丝（${String(snap.error || '').slice(0, 120)}）`}${Array.isArray(videos) ? `，作品 ${videos.length} 条` : ''}${snap.videosError ? `，作品没读到（${String(snap.videosError).slice(0, 120)}）` : ''}`);
     }
     await ingest([...recs, ...toRecords(stats, at, { account })], { db });
+    // 视频不见了、没过审的提醒单独存：存不上也不耽误上面的读数
+    try {
+      const states = watched.map(([p, snap]) => [p, watchVideos(p, snap, at, readState({ db, namespace: WATCH, key: p, fallback: null }))]).filter(([, s]) => s);
+      await ingest(states.map(([p, s]) => stateRecord(WATCH, p, s)), { db });
+    } catch (e) { log(`视频有没有被下架这次没记上：${e.message}`); }
     if (match) void matchVideos().catch(() => {});
   }
   // 给页面的：每个平台最新的一次读数（这次没读到粉丝——跳了登录页、页面改版——就沿用上一次读到的，旧数据不丢），带上库里这个平台的全部视频；对照表。
@@ -253,6 +268,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
   // - 跳到了登录页（应用已经重开读过第二次）：登录失效
   // - 官方接口说授权失效：重新授权
   // - 别的原因连着两次没读到：读不到数（只一次不报，下回多半就好了）
+  // - 视频不见了、没过审、有地区不能看（video-watch.mjs），一条视频一条
   // - 定时读数开着、最近一轮读数比两个间隔还早（应用没开，或者读数卡住了）：好久没读到数
   async function problems(base = '', now = Date.now()) {
     const all = reads(), out = [];
@@ -274,6 +290,13 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       else if (last.error && last.fans == null) {
         let n = 0; for (let i = list.length - 1; i >= 0 && list[i].error && list[i].fans == null && list[i].login !== false; i--) n++;
         if (n >= 2) one('read', `${name}的数据读不到`, `连着 ${n} 次没读到（${String(last.error).slice(0, 120)}），页面上还是上一次读到的。`, last.via === 'api' ? `过一会儿再点「刷新数据」；还读不到就让 Agent 查接口。` : `打开${name}后台看页面是不是正常；正常就回到列表点「刷新数据」，还读不到多半是后台改版了，让 Agent 修读数脚本。`, last.via === 'api' ? {} : { action: 'open' });
+      }
+      const watch = readState({ db, namespace: WATCH, key: p, fallback: null });
+      for (const [id, x] of Object.entries(watch?.flags || {})) {
+        if (x.quiet) continue;
+        // YouTube 走接口时没有内嵌的后台（谷歌不让在里面登录），Instagram 没有后台页
+        const go = last.via !== 'api' ? { action: 'open' } : p === 'youtube' ? { action: 'copy', url: 'https://studio.youtube.com/' } : {};
+        out.push({ id: `${p}:video-${id.slice(p.length + 1)}`, platform: p, name, kind: x.kind, ...videoProblem(name, x), at: x.at, since: x.at, ...go });
       }
     }
     // 用户点了「已解决」的不再报，直到这条问题又出了一回（at 变了）
@@ -308,6 +331,9 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
         res.end(image);
         return true;
       }
+      // 可选卡片「涨粉曲线」「转粉率」的数据：打开了卡片才来要
+      case 'GET /api/accounts/growth': return reply(200, { platforms: growth(readFollowers({ db })) });
+      case 'GET /api/accounts/conversion': return reply(200, { platforms: conversion(readFollowers({ db }), readViews({ db })) });
       case 'GET /api/calendar': return reply(200, await calendar());
       case 'GET /api/accounts/match': return reply(200, await matchStatus());
       case 'POST /api/accounts/match': return reply(200, await matchVideos(!!(await body()).force));

@@ -115,6 +115,9 @@
     "发布中",
     "已发布"
   ],
+  "cards": {
+    "stats": "media/cards"
+  },
   "tabs": [
     {
       "id": "stats",

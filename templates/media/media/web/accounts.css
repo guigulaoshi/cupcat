@@ -6,6 +6,7 @@ body.accounts { height: 100vh; overflow: hidden; padding: var(--safe-top, 0px) v
 .acctabs button[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--honey); }   /* 和直播管理信息流的标签一样：不铺底色，选中的加粗、下面一道蜂蜜色 */
 .acctabs .tools { margin-left: auto; display: flex; gap: 4px; }
 .acctabs .tools { align-self: center; padding-bottom: 6px; }
+.acctabs .cardtools { margin-left: 0; } .acctabs .tools[hidden] { display: none; } .acctabs .tools[hidden] + .cardtools { margin-left: auto; }
 .acctabs .tools button { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; color: var(--ink); font-size: 13.5px; }
 .slot { flex: 1; min-height: 0; display: grid; place-items: center; color: var(--mute); font-size: 14px; }
 .summary { align-self: stretch; justify-self: stretch; min-height: 0; display: flex; flex-direction: column; color: var(--ink); overflow: hidden; }
@@ -16,10 +17,11 @@ body.accounts { height: 100vh; overflow: hidden; padding: var(--safe-top, 0px) v
 .col { min-height: 0; overflow-y: auto; padding-bottom: 32px; }
 .col.right { padding-left: 0; padding-right: 4px; scrollbar-gutter: stable; }   /* 右边给滚动条留出空白，内容不贴着滚动条 */
 .summary[hidden] { display: none; }
-/* 顶部三联概览卡：全网粉丝、热度、发布频次并排放一排 */
-.overview-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 0 0 22px; align-items: stretch; }
-.overview-card { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--wash) 42%, var(--paper)); }
-.overview-card.block { margin: 0; }
+/* 顶部可选卡片：一排最多三张，开得少就摊开 */
+.overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(240px, calc((100% - 28px) / 3)), 1fr)); gap: 14px; margin: 0 0 22px; align-items: stretch; }
+.overview-grid > .card-slot { display: flex; flex-direction: column; min-width: 0; padding: 14px 16px 12px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--wash) 42%, var(--paper)); }
+.overview-grid .card-body { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.overview-grid > .card-msg { grid-column: 1 / -1; padding: 6px 0; }
 .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
 .card-head h2 { margin: 0; font: 700 14px/1.2 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; letter-spacing: .02em; color: var(--ink); }
 .card-num { font: 800 20px/1 var(--song); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
@@ -101,17 +103,20 @@ html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
 .matchspin .dots span:nth-child(2) { animation-delay: .2s; } .matchspin .dots span:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 100% { opacity: .2; } 40% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .matchspin .shine, .matchspin .dots span { animation: none; opacity: 1; } }
-/* 热度与发布频次趋势卡：顶部三联并排，可左右拖看历史 */
-.heatblock { margin-top: 0; }
+/* 时序图：可左右拖看历史 */
 .heatwrap { position: relative; flex: 1; display: flex; align-items: center; }
-.heatblock, .heatwrap { contain: layout paint; }
+.heatwrap { contain: layout paint; }
+.card-head select { max-width: 9em; border: 1px solid var(--line); border-radius: 8px; padding: 2px 6px; background: var(--paper); color: var(--ink); font: inherit; font-size: 12.5px; }
+.card-none { margin: auto; padding: 18px 0; color: var(--mute); font-size: 13.5px; }
+.convrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; } .convrow:last-child { border-bottom: 0; }
+.convrow b { font-variant-numeric: tabular-nums; } .convrow small { color: var(--mute); font-size: 12px; white-space: nowrap; } .convrow.lack b { color: var(--mute); font-weight: 400; }
 .heatsvg { display: block; width: 100%; height: auto; cursor: grab; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
 .heatsvg.grab { cursor: grabbing; }
 .hline { fill: none; stroke: var(--mute); stroke-width: 1.8; stroke-linejoin: round; }
 .harea { fill: var(--mute); opacity: .12; }
-.heatblock.is-heat .hline { stroke: #d89614; }
-.heatblock.is-heat .harea { fill: var(--honey); opacity: .18; }
-:root[data-mode="dark"] .heatblock.is-heat .hline { stroke: var(--honey); }
+.card-slot[data-card=heat] .hline, .card-slot[data-card=growth] .hline { stroke: #d89614; }
+.card-slot[data-card=heat] .harea, .card-slot[data-card=growth] .harea { fill: var(--honey); opacity: .18; }
+:root[data-mode="dark"] :is(.card-slot[data-card=heat], .card-slot[data-card=growth]) .hline { stroke: var(--honey); }
 .hgrid { stroke: var(--line); stroke-width: .6; }
 .hylabel { font-size: 8px; fill: var(--mute); text-anchor: end; }
 .hxlabel { font-size: 8px; fill: var(--mute); text-anchor: middle; }
@@ -166,7 +171,7 @@ html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
   .col.right { padding-right: 0; }
   .summary { padding-top: 12px; }
   .overview-grid { grid-template-columns: 1fr; gap: 10px; margin-bottom: 16px; }
-  .overview-card { padding: 12px 14px; }
+  .overview-grid > .card-slot { padding: 12px 14px; }
   .vcard { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; }
   .thumb { width: 64px; }
 }

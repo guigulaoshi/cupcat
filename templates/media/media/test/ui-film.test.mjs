@@ -246,3 +246,57 @@ test('从手机导入：卡住时能取消，取消后接着传下一个；一�
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('导入入口：主按钮只要图片和视频（安卓直接开照片选择器），「导入其他文件」不限类型；照片、视频、音频都传得上，用不了的说一声，取消选择什么都不发生', { skip }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'film-ui-pick-')), at = n => path.join(dir, n);
+  for (const n of ['照片.jpg', '视频.mp4', '配乐.mp3', '说明.pdf']) await writeFile(at(n), 'x');
+  const added = [];
+  const cut = createEditCut({ vibecutFor: async () => null, sendFile: () => {} });
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
+    const body = async () => { let t = ''; for await (const d of req) t += d; return t; };
+    if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
+    if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
+    if (/^\/lang(-en)?\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'web', path.basename(url.pathname)))); }
+    if (url.pathname === '/edit/cut/assets' && req.method === 'GET') return json({ media: [] });
+    if (url.pathname === '/edit/cut/assets') { added.push(...JSON.parse(await body()).names); return json({ added: 1 }); }
+    if (url.pathname === '/api/edit/upload') { await body(); return json({ name: url.searchParams.get('name') }); }
+    json({}, 404);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  let ed;
+  try {
+    ed = await browser();
+    const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await cond()) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
+    const choose = async (selector, names) => {
+      const { root } = (await ed.send('DOM.getDocument')).result;
+      const { nodeId } = (await ed.send('DOM.querySelector', { nodeId: root.nodeId, selector })).result;
+      await ed.send('DOM.setFileInputFiles', { nodeId, files: names.map(at) });
+    };
+    for (const lang of ['zh', 'en']) {
+      await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?lang=${lang}&id=${encodeURIComponent('p:样片')}`, 360, 700, `typeof window.sendFile === 'function' && document.readyState === 'complete'`);
+      await ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
+      const [other, main] = await ed.run(`['import-other', 'import'].map(i => { const r = document.getElementById(i).getBoundingClientRect(); return { left: r.left, right: r.right }; })`);
+      assert.ok(other.left > 0 && other.right <= main.left && main.right <= 360, `${lang} 两个入口并排、不挤出屏幕`);
+      assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth`), true);
+    }
+    // 点哪个按钮开哪个选择器，都是一步
+    await ed.run(`window.opened = []; for (const i of document.querySelectorAll('input[type=file]')) i.click = () => opened.push([i.id, i.accept, i.multiple]); document.getElementById('import').click(); document.getElementById('import-other').click()`);
+    assert.deepEqual(await ed.run('opened'), [['pick', 'image/*,video/*', true], ['pick-other', '', true]]);
+    await choose('#pick', ['照片.jpg', '视频.mp4']);
+    await until(() => added.length === 2, '照片和视频传上去');
+    await choose('#pick-other', ['配乐.mp3', '说明.pdf']);
+    await until(() => added.length === 3, '音频传上去');
+    assert.deepEqual(added, ['照片.jpg', '视频.mp4', '配乐.mp3'], '用不了的不传');
+    assert.match(await ed.run(`document.getElementById('cue-toast').textContent`), /^1 skipped/);
+    assert.equal(await ed.run(`(() => { const t = document.getElementById('cue-toast'); return t.scrollWidth <= t.clientWidth; })()`), true, '提示没被截掉');
+    // 取消选择：没有文件回来
+    await ed.run(`for (const i of document.querySelectorAll('input[type=file]')) { i.dispatchEvent(new Event('cancel')); i.dispatchEvent(new Event('change')); }`);
+    assert.deepEqual([added.length, await ed.run(`document.querySelectorAll('#a-up .a-row').length`), await ed.run(`document.getElementById('import').disabled`)], [3, 0, false]);
+    assert.deepEqual(ed.errors, []);
+    if (process.env.SHOT) { const r = await ed.send('Page.captureScreenshot', {}); await writeFile(process.env.SHOT, Buffer.from(r.result.data, 'base64')); }
+  } finally {
+    await ed?.close(); server.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

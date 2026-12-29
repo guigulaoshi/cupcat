@@ -407,7 +407,7 @@ async function cutPauses(file, ids, opts) {
 }
 
 // 移到废纸篓（重名的加时间）
-async function toTrash(f) {
+export async function toTrash(f) {
   const bin = process.env.VIBECUT_TRASH || path.join(homedir(), '.Trash'), base = path.basename(f);
   await mkdir(bin, { recursive: true });
   let to = path.join(bin, base);

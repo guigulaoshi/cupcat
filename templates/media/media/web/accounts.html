@@ -20,7 +20,7 @@
   <nav id="modes" class="modes" role="tablist" aria-label="Tab" hidden></nav>
   <button id="gear" class="gear" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
 </header>
-<!-- 上下结构：顶部平台标签与后台地址栏；汇总页顶部三卡并排（全网粉丝、热度、发布频次），下方每期视频数据列表或日历；选中平台后台时由 Mac 应用盖在 #slot 上 -->
+<!-- 上下结构：顶部平台标签与后台地址栏；汇总页顶部是可选卡片（cards/ 下一张一个目录，「编辑卡片」里开关、排序），下方每期视频数据列表或日历；选中平台后台时由 Mac 应用盖在 #slot 上 -->
 <div id="acc" class="acc">
   <div class="accright">
     <nav id="acctabs" class="acctabs" role="tablist" aria-label="平台后台"></nav>
@@ -43,6 +43,7 @@
 <script src="/topbar.js"></script>
 <script src="/calendar.js"></script>
 <script src="/places.js"></script>
+<script src="/cards.js"></script>
 <script src="/accounts.js"></script>
 <script src="/settings.js"></script>
 <script src="/lang-en.js"></script>

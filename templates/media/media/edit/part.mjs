@@ -63,7 +63,7 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const cutTools = createCutTools({ dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendToChat: sendToVideoChat, chatBusy: async ({ dir }) => ['run', 'ask'].includes((await videoChat(dir))?.phase), log: text => console.log(text) });
   bus.provide('edit.exporting', () => cutTools.exporting());
   const cut = createEditCut({ vibecutFor: edit.vibecutFor, dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendFile, fileThumb: files.thumb, streams: cutStreams,
-    tools: cutTools });
+    tools: cutTools, sendToChat: sendToVideoChat });
   // 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（phone-shoot.mjs）
   const shoot = createPhoneShoot({ dirFor: edit.dirFor, videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
   // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的

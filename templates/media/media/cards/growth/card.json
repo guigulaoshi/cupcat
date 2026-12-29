@@ -1,0 +1,14 @@
+{
+  "name": "涨粉曲线",
+  "description": "近 10 天平均每天净增多少粉丝，可以只看一个平台",
+  "en": {
+    "name": "Follower growth",
+    "description": "Average net followers gained per day over the last 10 days, for all platforms or one"
+  },
+  "preview": "preview.svg",
+  "data": [
+    "每次读数存下的粉丝数"
+  ],
+  "title": false,
+  "order": 4
+}
