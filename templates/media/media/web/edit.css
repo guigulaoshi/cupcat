@@ -41,7 +41,7 @@ button.edsec:hover { color: var(--ink); }
 .revive:not([hidden]) { align-content: center; gap: 14px; }
 .revnote { margin: 0; color: var(--mute); font-size: 15px; }
 .revnote[hidden] { display: none; }
-.revive button { border: 0; border-radius: 12px; padding: 12px 34px; background: var(--honey); color: #2b1f00; font-size: 17px; font-weight: 700; cursor: pointer; }
+.revive button { --cb-ring: currentColor; --cb-track: color-mix(in srgb, currentColor 24%, transparent); border: 0; border-radius: 12px; padding: 12px 34px; background: var(--honey); color: #2b1f00; font-size: 17px; font-weight: 700; cursor: pointer; }
 .revive button:disabled { opacity: .55; cursor: progress; }
 /* 右栏：上面一排标签（最左「工具」，后面是开着的应用，× 关，能拖），下面是露着的那个应用；标签样式同直播记录信息流的标签（lives.css 的 .ftabs） */
 .editview { flex-direction: column; }

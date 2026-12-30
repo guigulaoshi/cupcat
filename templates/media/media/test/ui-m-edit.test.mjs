@@ -35,7 +35,7 @@ test('手机剪辑网页：钥匙进得来，项目在清单里；预览两个�
     const film = async label => {
       await until(has(label), `版本「${label}」`);
       await click(label);
-      await until(`(${frame})?.getElementById('note')?.textContent?.startsWith('3 秒')`, `${label}出完（片长 3 秒）`, 120000);
+      await until(`(d => d?.getElementById('note')?.matches(':empty') && d.getElementById('tl-dur').textContent === '00:03')(${frame})`, `${label}出完（片长 3 秒）`, 120000);
       // 出完的片子真能放：像人一样点播放（播放器 preload="none"，不点不下载），读出片长、画面有尺寸（手机浏览器都会放 HLS；这台 Chrome 不会的只查出完）
       const plays = await b.run(`document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== ''`);
       if (plays) await b.run(`(() => { const v = (${frame}).getElementById('v'); v.muted = true; v.play().catch(() => {}); return true; })()`);

@@ -3,21 +3,28 @@
 // 会改工程的命令从头到尾占着锁（界面那时不能改），结束后一秒左右自己解开；每次都先读文件里最新的工程再改。
 // 降噪、人声分离、踩点先在旁路文件夹里做好（不占锁，做得久界面照样能改），做好了再占锁改工程。
 import { execFile } from 'node:child_process';
-import { readFile, writeFile, mkdtemp, rm, access, stat, readdir, rename, mkdir, copyFile } from 'node:fs/promises';
+import { readFile, writeFile, rm, access, stat, readdir, rename, mkdir, copyFile } from 'node:fs/promises';
 import { createReadStream, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { createProject, end, findItem, beatsIn, allItems } from '../core/model.mjs';
+import { createProject, end, findItem, beatsIn, rootOf, offsetOf } from '../core/model.mjs';
 import { apply } from '../core/ops.mjs';
-import { parseSrt, formatSrt, groupWords } from '../core/srt.mjs';
+import { parseSrt, formatSrt } from '../core/srt.mjs';
 import { totalFrames } from '../core/render.mjs';
 import { readDoc, writeDoc, edit, hold, lockState } from '../store.mjs';
-import { exportProject, exportSound, mediaFile } from './export.mjs';
+import { listPast, readPast } from '../past.mjs';
+import { addOption, askChoice, dropChoice, goTo, readTree, startChoice, treeTexts, turn } from '../tree.mjs';
+import { usedIds } from '../in-use.mjs';
+import { changes } from '../core/changes.mjs';
+import { fromOtio } from '../core/otio.mjs';
+import { exportProject, mediaFile } from './export.mjs';
 import { deliver, preflightAudio, verifyExport } from './deliver.mjs';
 import { sidecarDir, processFile } from './process.mjs';
+import { lookAll, lookDir } from './look.mjs';
+import { readNote, writeNote } from './notes.mjs';
+import { NAMES } from '../core/steady.mjs';
 import { scanPlugins, findPlugin } from './plugins.mjs';
 import { paramValues, applyPatch } from '../core/plugins.mjs';
 import { findMainRoot } from '../core/root.mjs';
@@ -25,6 +32,9 @@ import { readFableCut } from './fablecut.mjs';
 import { check } from '../core/invariants.mjs';
 import { withToolPath } from '../../compat/deps.mjs';
 import { fileOf } from './portable.mjs';
+import { captionsFrom, realign, soundSign, withMix } from './captions.mjs';
+import { addGraphic, flatten, setGraphic } from './graphics.mjs';
+import { coverBox, findFaces, report, setCover, skipFaces } from './faces.mjs';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -34,35 +44,58 @@ const missingTool = cmd => new Error(`缺 ${cmd}${/^ff/.test(cmd) ? '（装 ffmp
 const run = (cmd, args, opts = {}) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 26, ...opts }, (e, stdout, stderr) => e ? reject(e.code === 'ENOENT' ? missingTool(cmd) : new Error(String(stderr || e.message).trim().split('\n').slice(-3).join(' '))) : resolve(stdout)));
 // 预览（浏览器）和导出（ffmpeg）都画得出的图片；HEIC、TIFF 浏览器解不了，先转成 JPEG 或 PNG 再加
 const IMAGES = ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'];
+// 进度写在同一行，百分数变了才写
+const percent = () => { let last = -1; return f => { const n = Math.round(f * 100); if (n !== last) process.stderr.write(`\r${last = n}%`); }; };
 const USAGE = `用法：node engine/tools/cli.mjs <命令> <工程.otio> [参数…]
   new <工程> [--name 名字] [--width 1080] [--height 1440] [--fps 30]   新建空工程
   show <工程> [--json]                                               看工程：素材、轨道、片段（编号、起止帧）
   do <工程> '<操作 JSON>' ['<操作 JSON>'…]                           照顺序做几步操作，一起存（- 表示从标准输入读一个 JSON 数组）
   media <工程> <文件>…                                               把文件加进素材表（不放进时间轴）
+  graphic <工程> <动画目录> [--data '{…}'] [--seconds 6] [--exit 0.5]     把 HTML 动画（网页目录或 OGraf 动画）检查好、加进素材表；同一个动画改过再加，用它的片段一起换成新的
+  graphic-set <工程> <片段> '<参数 JSON>'                             改一段动画的参数（只写要改的）
+  faces <工程> [片段…] [--again]                                      找脸：轨迹记在原片上，切开、挪动、变速都不用重找；默认先一律模糊，回画面里有谁、各人小图在哪、哪几处要看一眼
+  cover <工程> <人|all|others> <blur|mosaic|sticker|none> [图片] [--name 名字] [--scale 1.5]   定这个人怎么挡（others 是没起名字、没定过的）
+  cover-box <工程> <片段> --box x,y,宽,高 [--box2 …] [--from 帧] [--to 帧] [--who 人]   手画一块（没找到的脸、车牌、屏幕）：画布像素、左上角；给 box2 就从 box 挪到 box2
+  no-faces <工程> <素材|片段>… [--undo]                              看过了、确实没有要挡的脸，这几份不用找（录屏、空镜、箭头）；--undo 收回
+  who <工程> <人> <改成的人>                                          认错了：把第一个人的轨迹全归到第二个人
+  flatten <工程> <新工程.otio>                                       另存一份，动画都渲成带透明的视频，交给别的剪辑软件用
   captions <工程> [--lang zh] [--max-len 14] [--model 模型.bin]       把成片的声音识别成字幕（标点处断句，一条最多 max-len 个字），放进一条新文字轨
+  realign <工程> [文字轨…] [--lang zh] [--as-is]                    剪过、换过声音以后，照现在的声音把字幕重新对时间，字不动；--as-is 是不听，认定现在的时间就是对的
   srt-in <工程> <字幕.srt>                                           SRT 放进一条新文字轨
   srt-out <工程> <字幕.srt>                                          文字轨写成 SRT
   denoise <工程> <片段>…                                             降噪，片段的声音换成降好的
   separate <工程> <片段>… [--keep vocals|music]                       人声分离，片段的声音换成人声（vocals，默认）或伴奏（music）
   beats <工程> <片段>… [--every 1]                                    踩点：片段上标出节拍（跟着素材走；every 2 是隔一拍一个）
   pauses <工程> <片段>… [--min 0.5] [--pad 0.15] [--db -38]            去停顿：片段里比 min 秒长的安静处去掉（两头各留 pad 秒），后面的往前合上
+  look <工程> [素材…] [--json]                                       量素材晃不晃：每条哪几秒稳、哪几秒抖、哪几秒大幅晃动
+  describe <工程> <素材> ['{"summary":…,"parts":[…]}' | -]              记下看过的素材拍了什么、哪段好；不给 JSON 就读出来
   tidy <工程>                                                        收拾：没用到的插件版本从素材表去掉，旁路文件夹里没人用的文件移到废纸篓
   export <工程> <成片.mp4>                                           导出成片（审片、草稿用；成片里记着工程版本）
   deliver <工程> [--force]                                           交付成片：导到 final/<项目名>[-<版本名>].mp4，逐项检查全过才换上；已经是当前版本的跳过（--force 照样重导）
   check-audio <工程> [--json]                                        极速纯音频混音预检响度与真峰值（不渲染画面）
+  versions <工程> [--json]                                           版本树：执行批注、选版、退回各是一个点，● 是现在在的
+  goto <工程> <点>                                                   换到树上那个点的样子，从那里接着剪（现在的留在树上）
+  choice <工程> start <问什么> [--from 帧] [--to 帧]                    用户要几版选：先记下从哪分出去、看哪一段
+  choice <工程> add <名字> [--note 一句特点] [--rec]                     改好一版就留下来，工程自己回到分出去之前，接着做下一版；--rec 是推荐
+  choice <工程> ask | drop                                           都做好了端给用户选（工程先放推荐的那版）；drop 不选了
+  history <工程> [--json]                                            历史：每次改之前留的那一份，编号、时间、紧接着做了什么
+  restore <工程> <编号>                                              退回到那一条之前的样子（退回也算改一次，还能再退回来）
+  diff <工程> <编号> [--json]                                        从那一条到现在改了哪几处
   verify <工程> <成片.mp4>                                           核对成片是不是从工程当前版本导出的，不是就非零退出并说原因
   import-fablecut <工程> <剪辑后台的工程名或编号> [--db 库]            把剪辑后台（FableCut）那个工程的最新版单向转成新工程（原工程不动，工程文件已经有了不覆盖）
 操作有哪些、参数是什么见 engine/AGENT.md。时间一律是帧。`;
 
-// 参数：--名字 值 的收成选项，别的按顺序
-function parse(argv) {
+// 参数：--名字 值 的收成选项，别的按顺序。FLAGS 里的是开关，不带值；别的后面没跟值就报错，不当成没写
+const FLAGS = new Set(['json', 'force', 'rec', 'again', 'undo', 'no-cover', 'as-is']);
+const named = a => /^--./.test(a);
+export function parse(argv) {
   const rest = [], opts = {};
   for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === '--json') opts.json = true;
-    else if (a === '--force') opts.force = true;
-    else if (a.startsWith('--') && a.length > 2) opts[a.slice(2)] = argv[++i];
-    else rest.push(a);
+    const a = argv[i], k = a.slice(2);
+    if (!named(a)) rest.push(a);
+    else if (FLAGS.has(k)) opts[k] = true;
+    else if (i + 1 >= argv.length || named(argv[i + 1])) throw new Error(`--${k} 后面要跟着写值`);
+    else opts[k] = argv[++i];
   }
   return { rest, opts };
 }
@@ -74,7 +107,7 @@ export function describe(p, { rev, lock } = {}) {
   out.push(`工程 ${p.name || '未命名'}  ${p.width}×${p.height}  ${p.fps} 帧/秒  总长 ${total} 帧（${tc(total, p.fps)}）${rev ? `  版本 ${rev}` : ''}${lock ? `  锁着（${lock.who}）` : ''}`);
   out.push(`开关 主轨磁吸 ${on(p.settings.magnet)}  自动吸附 ${on(p.settings.snap)}  联动 ${on(p.settings.link)}  预览轴 ${on(p.settings.preview)}`);
   out.push('素材');
-  for (const [id, m] of Object.entries(p.media)) out.push(`  ${id} ${!m.video ? '音频' : m.duration > 0 ? '视频' : '图像'} ${m.name || ''} ${m.from ? `（${m.from} 的${m.label || '版本'}${m.offset ? `，从第 ${m.offset} 帧起` : ''}）` : ''}${m.duration > 0 ? `${m.duration} 帧 ` : ''}${m.video ? `${m.width}×${m.height} ` : ''}${m.video && m.duration > 0 ? (m.audio ? '有声 ' : '无声 ') : ''}${m.url}`);
+  for (const [id, m] of Object.entries(p.media)) out.push(`  ${id} ${m.graphic ? '动画' : !m.video ? '音频' : m.duration > 0 ? '视频' : '图像'} ${m.name || ''} ${m.from ? `（${m.from} 的${m.label || '版本'}${m.offset ? `，从第 ${m.offset} 帧起` : ''}）` : ''}${m.duration > 0 ? `${m.duration} 帧 ` : ''}${m.video ? `${m.width}×${m.height} ` : ''}${m.video && m.duration > 0 ? (m.audio ? '有声 ' : '无声 ') : ''}${m.url}`);
   out.push('轨道（从上到下，上面的盖住下面的）');
   const WORD = { text: '文字', sticker: '贴纸', effect: '特效', video: '视频', audio: '音频' };
   for (const t of p.tracks) {
@@ -106,7 +139,8 @@ export async function probe(file, fps) {
   const abs = path.resolve(file);
   await access(abs);
   if (['.heic', '.heif', '.tif', '.tiff'].includes(path.extname(abs).toLowerCase())) throw new Error(`HEIC、TIFF 预览放不了，先转成 JPEG 或 PNG：${file}`);
-  const info = JSON.parse(await run(process.env.VIBECUT_FFPROBE || 'ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,pix_fmt,width,height,duration,channels:stream_tags=rotate,alpha_mode:stream_side_data=rotation:stream_disposition=attached_pic', '-of', 'json', abs]));
+  // 用 -show_format -show_streams 兼容 ffprobe 4.x（4.4 不支持 -show_entries stream_side_data）
+  const info = JSON.parse(await run(process.env.VIBECUT_FFPROBE || 'ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-of', 'json', abs]));
   // 歌曲里带的封面也是一条视频流（attached_pic），不算画面：带封面的 mp3、m4a 是音频
   const v = (info.streams || []).find(s => s.codec_type === 'video' && !s.disposition?.attached_pic), a = (info.streams || []).find(s => s.codec_type === 'audio');
   if (!v && !a) throw new Error(`不是视频、图片或音频：${file}`);
@@ -118,10 +152,11 @@ export async function probe(file, fps) {
 }
 
 // 处理插件的简写：命令名 → 插件编号
-const SHORT = { denoise: 'denoise-df3', repair: 'repair-clearvoice', separate: 'separate-demucs', beats: 'beats', captions: 'captions-whisper', matte: 'matte-birefnet' };
+const SHORT = { denoise: 'denoise-df3', repair: 'repair-clearvoice', separate: 'separate-demucs', beats: 'beats', captions: 'captions-whisper', matte: 'matte-birefnet', steady: 'steady-raft' };
 // 不是插件参数、由命令行自己用的选项
 const HOST_OPTS = ['keep', 'every', 'max-len', 'model', 'json'];
 
+const stdin = async () => { process.stdin.setEncoding('utf8'); let t = ''; for await (const c of process.stdin) t += c; return t; };
 // 片段现在放的是哪个素材的声音（视频换过声音的是换上的那个）
 const soundOf = c => c.kind === 'video' && c.props.sound ? c.props.sound : c.media;
 // 插件要处理的是片段的声音（换声音、踩点、要先把声音解成 wav 的），不是画面
@@ -136,7 +171,9 @@ function targetClip(p, id, plugin) {
     if ((c.kind !== 'video' && c.kind !== 'audio') || c.freeze || !p.media[soundOf(c)]?.audio) throw new Error(`这段没有声音：${id}`);
     if (c.props.audioOff) throw new Error(`${id} 的声音已经分离出去了，对分离出来的那段音频做`);
   } else {
+    if (p.media[c.media]?.graphic) throw new Error(`这段是 HTML 动画，不用插件处理画面：${id}`);
     if (c.kind !== 'video' || !p.media[c.media]?.video) throw new Error(`这段没有画面：${id}`);
+    if (plugin.moves && p.media[rootOf(p, c.media)].attach?.length) throw new Error(`${id} 的原片上贴着图片或动画，挪了画面就对不上：先拿掉，做完再贴`);
     if (plugin.apply === 'picture' && c.props.sound) throw new Error(`${id} 的声音换过（降噪、分离），先做画面再处理声音`);
   }
   return c;
@@ -180,6 +217,8 @@ function sameSource(p, id, plugin, src, range = null) {
 // params 是这次用的插件参数，记在素材上（交付时从响度插件的参数取目标响度）
 async function madeMedia(out, p, from, plugin, output, { fill = true, offset = 0, params = null } = {}) {
   const x = await probe(out, p.fps), m = p.media[from], label = plugin.outputs?.[output] || plugin.name || plugin.id;
+  // 挪过位置的（防抖）：当一份新素材，was 记着从哪来；原片上脸的位置用不上，要不要重找由 core/decor.mjs 的 decorProblem 看着
+  if (plugin.moves) return { ...x, name: `${m.name || x.name}（${label}）`, made: plugin.id, label, was: { url: p.media[rootOf(p, from)].url, in: offsetOf(p, from) + offset }, ...(plugin.badge ? { badge: plugin.badge } : {}), ...(params && Object.keys(params).length ? { params } : {}) };
   // 声音比原素材短一点的也换得上（后面是静音）
   return { ...x, name: `${m.name || x.name}（${label}）`, duration: fill ? Math.max(x.duration, m.duration || 0) : x.duration, made: plugin.id, from, label, ...(offset ? { offset } : {}), ...(plugin.outputs ? { output } : {}), ...(plugin.badge ? { badge: plugin.badge } : {}), ...(params && Object.keys(params).length ? { params } : {}) };
 }
@@ -244,16 +283,13 @@ async function runPlugin(file, plugin, ids, opts) {
   if (plugin.apply === 'sound' && plugin.outputs && opts.keep != null && !Object.hasOwn(plugin.outputs, opts.keep)) throw new Error(`--keep 只能是 ${Object.keys(plugin.outputs).join(' 或 ')}`);
   if (opts.every != null && !(Number.isInteger(Number(opts.every)) && Number(opts.every) >= 1)) throw new Error('--every 要是正整数');
   const maxLen = opts['max-len'] != null ? Number(opts['max-len']) : undefined;
-  let made = null, whole = null;
+  let made = null, whole = null, heard = '';
   if (plugin.input === 'clip' || plugin.input === 'range') made = await perClip(file, ids, plugin, params, log);
   else if (plugin.input === 'mix') {
     // 成片的声音：先混成一个 wav 再交给插件（每次都不一样，不存）
-    const tmp = await mkdtemp(path.join(tmpdir(), 'vibecut-mix-'));
-    try {
-      const { project } = await readDoc(file), wav = path.join(tmp, 'mix.wav');
-      await exportSound(project, wav);
-      whole = await processFile(plugin, { src: wav, dir: sidecarDir(file), params, fps: project.fps, keep: false, log });
-    } finally { await rm(tmp, { recursive: true, force: true }); }
+    const { project } = await readDoc(file);
+    heard = soundSign(project);
+    whole = await withMix(project, wav => processFile(plugin, { src: wav, dir: sidecarDir(file), params, fps: project.fps, keep: false, log }));
   } else {
     const { project } = await readDoc(file);
     whole = await processFile(plugin, { dir: sidecarDir(file), params, fps: project.fps, extra: { project, clips: ids }, log });
@@ -295,7 +331,8 @@ async function runPlugin(file, plugin, ids, opts) {
     if (plugin.apply === 'captions') {
       const words = whole?.data?.words || [...(made?.values() || [])].flatMap(x => x.data?.words || []);
       const { rev, result, project } = await edit(file, p => {
-        const items = groupWords(words, p.fps, maxLen || undefined);
+        if (heard && soundSign(p) !== heard) throw new Error('识别的时候声音改过，时间对不上了，再识别一次');
+        const items = captionsFrom({ words, sounds: whole?.data?.sounds }, p.fps, maxLen || undefined);
         if (!items.length) throw new Error('没有字幕');
         return apply(p, { type: 'captions', items });
       }, { held: true });
@@ -426,7 +463,7 @@ async function tidyProject(file) {
   const lease = await hold(file, 'agent', { what: '收拾素材' });
   try {
     const { rev, project, result } = await edit(file, p => {
-      const used = new Set(allItems(p).flatMap(c => [c.media, c.props.sound].filter(Boolean)));
+      const used = usedIds(p);   // 贴着的、挡脸用着的、做出别的素材来的都算
       const gone = Object.keys(p.media).filter(id => p.media[id].made && !used.has(id));
       return { project: gone.length ? apply(p, { type: 'removeMedia', ids: gone }).project : p, result: gone };
     }, { held: true });
@@ -440,6 +477,8 @@ async function tidyProject(file) {
       for (const m of Object.values(p.media)) { const f = localPath(m.url); if (f) keep.add(path.resolve(f)); }
     }
     if (unread.length) return { rev, removed: result, trashed: [], unread };
+    // 版本树上的点（这一版和别的版本的）以后还能换回去：它们用着的也留
+    for (const doc of [file, ...other.map(n => path.join(path.dirname(file), n))]) for (const t of await treeTexts(doc)) for (const m of Object.values(fromOtio(JSON.parse(t)).media)) { const f = localPath(m.url); if (f) keep.add(path.resolve(f)); }
     const trashed = [];
     for (const n of await readdir(dir).catch(() => [])) {
       if (n.startsWith('.')) continue;
@@ -455,6 +494,8 @@ async function tidyProject(file) {
     return { rev, removed: result, trashed };
   } finally { await lease.release(); }
 }
+
+const json = (text, what) => { if (text == null) return undefined; try { return JSON.parse(text); } catch { throw new Error(`${what} 不是合法的 JSON`); } };
 
 async function main(argv) {
   const { rest, opts } = parse(argv), [cmd, doc, ...args] = rest;
@@ -478,8 +519,8 @@ async function main(argv) {
     return 0;
   }
   if (cmd === 'show') {
-    const { project, rev } = await readDoc(file);
-    console.log(opts.json ? JSON.stringify(project, null, 2) : describe(project, { rev, lock: await lockState(file) }));
+    const now = await readDoc(file), project = opts.at ? fromOtio(JSON.parse(await readPast(file, opts.at))) : now.project;
+    console.log(opts.json ? JSON.stringify(project, null, 2) : describe(project, opts.at ? { rev: `历史 ${opts.at}`, lock: null } : { rev: now.rev, lock: await lockState(file) }));
     return 0;
   }
   if (cmd === 'srt-out') {
@@ -492,13 +533,13 @@ async function main(argv) {
   if (cmd === 'export') {
     if (!args[0]) throw new Error('要给成片的路径');
     const { project, rev } = await readDoc(file), out = path.resolve(args[0]);
-    await exportProject(project, out, { rev, progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
+    await exportProject(project, out, { rev, doc: file, progress: percent() });
     process.stderr.write('\n');
     console.log(out);
     return 0;
   }
   if (cmd === 'deliver') {
-    const r = await deliver(file, { force: !!opts.force, log: t => console.log(t), progress: f => process.stderr.write(`\r${Math.round(f * 100)}%`) });
+    const r = await deliver(file, { force: !!opts.force, log: t => console.log(t), progress: percent() });
     if (!r.skipped) process.stderr.write('\n');
     return 0;
   }
@@ -519,9 +560,117 @@ async function main(argv) {
   }
   // 下面的都要改工程：先看命令认不认识、工程在不在
   const plugin = cmd === 'run' ? args[0] : SHORT[cmd];
-  if (!['do', 'media', 'srt-in', 'run', 'pauses', 'tidy'].includes(cmd) && !plugin) { console.error(USAGE); return 2; }
+  if (cmd === 'flatten') {
+    if (!args[0]) throw new Error('要给新工程的路径');
+    console.log(JSON.stringify(await flatten(file, path.resolve(args[0]), { progress: percent() })));
+    return 0;
+  }
+  if (!['faces', 'no-faces', 'cover', 'cover-box', 'who', 'history', 'restore', 'diff', 'versions', 'goto', 'choice', 'do', 'media', 'graphic', 'graphic-set', 'srt-in', 'run', 'realign', 'pauses', 'tidy', 'look', 'describe'].includes(cmd) && !plugin) { console.error(USAGE); return 2; }
   await access(file).catch(() => { throw new Error(`没有这个工程：${file}`); });
+  if (cmd === 'realign') { console.log(JSON.stringify(await realign(file, { tracks: [...new Set(args)], keep: !!opts['as-is'], lang: opts.lang, log: t => process.stderr.write(`${t}\n`) }))); return 0; }
   if (cmd === 'pauses') { console.log(JSON.stringify(await cutPauses(file, [...new Set(args)], opts))); return 0; }
+  if (cmd === 'graphic') {
+    if (!args[0]) throw new Error('要给动画的目录');
+    const num = k => { if (opts[k] == null) return undefined; const n = Number(opts[k]); if (!(n >= 0)) throw new Error(`--${k} 要是秒数`); return n; };
+    console.log(JSON.stringify(await addGraphic(file, args[0], { data: json(opts.data, '--data'), seconds: num('seconds'), exit: num('exit'), name: opts.name })));
+    return 0;
+  }
+  if (cmd === 'graphic-set') {
+    if (args.length < 2) throw new Error('要给片段编号和参数 JSON');
+    console.log(JSON.stringify(await setGraphic(file, args[0], json(args[1], '参数'))));
+    return 0;
+  }
+  if (cmd === 'faces') {
+    const say = percent(), r = await findFaces(file, [...new Set(args)], { again: !!opts.again, log: t => process.stderr.write(`${t}\n`), progress: say });
+    process.stderr.write('\n'); console.log(JSON.stringify(r));
+    return 0;
+  }
+  if (cmd === 'no-faces') {
+    if (!args.length) throw new Error('要给素材或片段的编号');
+    console.log(JSON.stringify(await skipFaces(file, [...new Set(args)], { undo: !!opts.undo })));
+    return 0;
+  }
+  if (cmd === 'cover') {
+    if (args.length < 2 && opts.name == null) throw new Error('要给谁、怎么挡');
+    const r = await setCover(file, args[0], args[1] || '', { sticker: args[2] || '', name: opts.name, scale: opts.scale != null ? Number(opts.scale) : undefined, addMedia: async f => (await addMedia(file, [f])).media[0] });
+    console.log(JSON.stringify({ ...r, ...await report(file) }));
+    return 0;
+  }
+  if (cmd === 'cover-box') {
+    const box = k => { if (opts[k] == null) return null; const v = String(opts[k]).split(',').map(Number); if (v.length !== 4 || !v.every(Number.isFinite) || !(v[2] > 0 && v[3] > 0)) throw new Error(`--${k} 要写 x,y,宽,高`); return { x: v[0], y: v[1], w: v[2], h: v[3] }; };
+    const frame = k => (opts[k] == null ? undefined : Number(opts[k])), a = box('box'), b = box('box2'), to = frame('to');
+    if (!args[0] || !a) throw new Error('要给片段和 --box');
+    const c = findItem((await readDoc(file)).project, args[0])?.item, end = to ?? (c ? c.start + c.duration : 0);
+    console.log(JSON.stringify(await coverBox(file, args[0], { from: frame('from'), to, who: opts.who, boxes: b ? [a, { ...b, at: end - 1 }] : [a] })));
+    return 0;
+  }
+  if (cmd === 'who') {
+    if (args.length < 2) throw new Error('要给两个人的编号');
+    const { rev } = await edit(file, p => apply(p, { type: 'who', person: args[0], to: args[1] }));
+    console.log(JSON.stringify({ rev, ...await report(file) }));
+    return 0;
+  }
+  if (cmd === 'look') {
+    const { project } = await readDoc(file), home = path.dirname(path.dirname(path.resolve(file)));
+    for (const id of args) if (!project.media[id]) throw new Error(`没有这个素材：${id}`);
+    const list = Object.entries(project.media).filter(([id, m]) => (args.length ? args.includes(id) : !m.made) && m.video && m.duration > 0 && !m.graphic).map(([id, m]) => ({ id, name: m.name, file: fileOf(m.url) })).filter(x => x.file && existsSync(x.file)), got = {};
+    await lookAll(list.map(x => x.file), lookDir(home), { log: t => console.error(t), onDone: (f, parts) => {
+      for (const x of list.filter(y => y.file === f)) { got[x.id] = parts; if (!opts.json) console.log(`${x.id}  ${x.name}  ${parts.length ? parts.map(s => `${NAMES[s.kind]} ${s.from}–${s.to}`).join(' · ') : '量不出来'}`); }
+    } });
+    if (opts.json) console.log(JSON.stringify(got)); else if (!list.length) console.log('没有要量的视频素材');
+    return 0;
+  }
+  if (cmd === 'describe') {
+    const { project } = await readDoc(file), home = path.dirname(path.dirname(path.resolve(file))), root = args[0] && project.media[args[0]] && rootOf(project, args[0]), m = project.media[root], at = m && fileOf(m.url);
+    if (!at) throw new Error(args[0] ? `没有这个素材：${args[0]}` : '要给素材编号');
+    if (args[1] == null) { console.log(JSON.stringify(await readNote(home, at))); return 0; }
+    let note; try { note = JSON.parse(args[1] === '-' ? await stdin() : args[1]); } catch { throw new Error('素材分析要是一段 JSON'); }
+    console.log(JSON.stringify(await writeNote(home, at, note, m.duration > 0 ? m.duration / project.fps : undefined)));
+    return 0;
+  }
+  if (cmd === 'versions') {
+    const t = await readTree(file);
+    if (opts.json) { console.log(JSON.stringify(t)); return 0; }
+    const show = (id, pad) => { for (const n of t.nodes.filter(x => x.parent === id)) { console.log(`${pad}${n.id === t.head ? '●' : '○'} ${n.id}  ${n.label}${n.note ? `（${n.note}）` : ''}  ${new Date(n.at).toLocaleString('zh-CN', { hour12: false })}`); show(n.id, `${pad}  `); } };
+    show(null, '');
+    if (t.ask) console.log(`在等用户选：${t.ask.text}（${t.ask.options.join('、')}）`);
+    return 0;
+  }
+  if (cmd === 'goto') {
+    if (!args[0]) throw new Error('要给树上的点（versions 看有哪些）');
+    const { node } = await goTo(file, args[0]);
+    console.log(JSON.stringify({ rev: (await readDoc(file)).rev, node: node.id, label: node.label }));
+    return 0;
+  }
+  if (cmd === 'choice') {
+    const [what, name] = args;
+    if (what === 'start') { if (!name) throw new Error('要写问用户什么'); await startChoice(file, { text: name, from: Number(opts.from) || 0, to: Number(opts.to) || 0 }); } else if (what === 'add') { if (!name) throw new Error('要给这一版起个名字'); console.log(JSON.stringify((await addOption(file, { name, note: opts.note || '', rec: !!opts.rec })).node)); return 0; } else if (what === 'ask') { const { tree } = await askChoice(file); console.log(JSON.stringify(tree.ask)); return 0; } else if (what === 'drop') await dropChoice(file); else throw new Error('choice 后面写 start、add、ask 或 drop');
+    console.log(JSON.stringify({ ok: true }));
+    return 0;
+  }
+  if (cmd === 'history') {
+    const all = (await listPast(file)).reverse();
+    if (opts.json) console.log(JSON.stringify(all));
+    else console.log(all.length ? all.slice(0, 60).map(e => `${e.id}  ${new Date(e.at).toLocaleString('zh-CN', { hour12: false })}  ${e.mark ? '★ ' : ''}${e.who === 'ui' ? '用户在剪辑页上改' : e.what || '改工程'}`).join('\n') : '还没有历史');
+    return 0;
+  }
+  if (cmd === 'restore' || cmd === 'diff') {
+    if (!args[0]) throw new Error('要给历史编号（history 看有哪些）');
+    const past = fromOtio(JSON.parse(await readPast(file, args[0])));
+    if (cmd === 'diff') {
+      const { project } = await readDoc(file), list = changes(past, project);
+      console.log(opts.json ? JSON.stringify(list) : list.length ? list.map((c, i) => `${i + 1}. ${tc(c.from, project.fps)}${c.to > c.from ? `–${tc(c.to, project.fps)}` : ''}  ${c.text}`).join('\n') : '画面和声音都一样');
+      return 0;
+    }
+    const entry = (await listPast(file)).find(e => e.id === args[0]);
+    await turn(file, { label: `退回到 ${entry ? new Date(entry.at).toLocaleString('zh-CN', { hour12: false }) : args[0]}`, kind: 'back', parent: entry?.node });
+    const { rev } = await edit(file, () => past, { what: `退回到 ${entry ? new Date(entry.at).toLocaleString('zh-CN', { hour12: false }) : args[0]}`, back: args[0] });
+    // 那时候用的素材现在还在不在：降噪、抠像这些收拾掉的要重做一遍
+    const missing = [];
+    for (const [id, m] of Object.entries(past.media)) { const f = m.graphic ? null : fileOf(m.url); if (f && !existsSync(f)) missing.push({ id, name: m.name, file: f }); }
+    console.log(JSON.stringify({ rev, ...(missing.length ? { missing } : {}) }));
+    return 0;
+  }
   if (cmd === 'tidy') { console.log(JSON.stringify(await tidyProject(file))); return 0; }
   if (cmd === 'run' || plugin) {
     if (!plugin) throw new Error('要给插件编号（node engine/tools/cli.mjs plugins 看有哪些）');
@@ -529,7 +678,7 @@ async function main(argv) {
     console.log(JSON.stringify(await runPlugin(file, m, [...new Set(cmd === 'run' ? args.slice(1) : args)], opts)));
     return 0;
   }
-  const ops = cmd !== 'do' ? null : args.length === 1 && args[0] === '-' ? JSON.parse(await (async () => { process.stdin.setEncoding('utf8'); let t = ''; for await (const c of process.stdin) t += c; return t; })()) : args.map(a => JSON.parse(a));
+  const ops = cmd !== 'do' ? null : args.length === 1 && args[0] === '-' ? JSON.parse(await stdin()) : args.map(a => JSON.parse(a));
   if (cmd === 'do' && (!Array.isArray(ops) || !ops.length)) throw new Error('没给操作');
   const what = cmd === 'do' ? opsWhat(ops) : cmd === 'media' ? `加素材「${args.map(f => path.basename(f)).join('、')}」` : '放字幕';
   const lease = await hold(file, 'agent', { what });

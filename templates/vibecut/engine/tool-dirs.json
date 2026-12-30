@@ -8,6 +8,8 @@
     "fish-s2": { "name": "Fish Speech S2", "kind": "model", "use": "文字转语音", "legacy": ".local/audio-tools/fish-s2" },
     "silero-vad": { "name": "Silero VAD", "kind": "model", "use": "找人声（剪辑切句）", "legacy": ".local/ai-cut/models" },
     "whisper-ggml": { "name": "Whisper（ggml）", "kind": "model", "use": "核字幕、逐字转写", "legacy": ".local/media/models" },
-    "birefnet-portrait": { "name": "BiRefNet-portrait", "kind": "model", "use": "人像抠像", "legacy": ".local/cover-matting/models/BiRefNet-portrait" }
+    "birefnet-portrait": { "name": "BiRefNet-portrait", "kind": "model", "use": "人像抠像", "legacy": ".local/cover-matting/models/BiRefNet-portrait", "legacyParts": { "venv": ".local/video-fx/venv" } },
+    "raft-small": { "name": "RAFT 光流（small）", "kind": "model", "use": "防抖、量镜头晃动", "legacy": ".local/video-fx/raft-small" },
+    "faces": { "name": "人脸识别（YuNet、SFace）", "kind": "model", "use": "剪辑挡脸", "legacy": ".local/video-fx/faces" }
   }
 }

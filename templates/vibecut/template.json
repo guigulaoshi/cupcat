@@ -5,14 +5,14 @@
     "ffmpeg",
     "chrome"
   ],
-  "welcome": "这是一条视频。可以：\n· 写稿、审稿，在「录像」页面对着提词录口播\n· 在「剪辑」页面看预览并按时间点标记配画面/剪辑指令，在时间轴上剪、加字幕和花字、导出\n· 做封面，在「剪辑」页面的「发布」里定时发到各平台、看各平台定好没有；发完说「上传删除」就备份后清掉本地",
+  "welcome": "这是一条视频。可以：\n· 写稿、审稿，在「录像」页面对着提词录口播\n· 在「剪辑」页面看预览，看到要改的地方就加批注（打字、说话、在画面上圈），攒够了一起交给我改，在时间轴上剪、加字幕和花字、导出\n· 做封面，在「剪辑」页面的「发布」里定时发到各平台、看各平台定好没有；发完说「上传删除」就备份后清掉本地",
   "en": {
     "name": "Edit",
     "description": "One video under CupCat (or nested under another video): timeline editing, teleprompter recording, and scheduling with per-platform status in Edit › Publish.",
     "tabs": {
       "edit": {
         "name": "Edit",
-        "description": "Timeline editing, preview cue markers, review and export for this video"
+        "description": "Timeline editing, notes on the preview (type, speak or circle the frame), review and export for this video"
       },
       "record": {
         "name": "Record",
@@ -23,7 +23,7 @@
         "description": "Scripts and collected materials for this video: outlines, drafts, source list, documents, screenshots and images"
       }
     },
-    "welcome": "One video:\n· Write and review the script and record with the teleprompter (Record)\n· Mark visual cues on the preview timeline and tell me how to cut it, add subtitles/titles, and export (Edit)\n· Make covers, schedule posts and check each platform in Edit › Publish; when done, say “upload and delete” to back up and clear local files"
+    "welcome": "One video:\n· Write and review the script and record with the teleprompter (Record)\n· Add notes on the preview (type, speak or circle the frame) and run them all at once, add subtitles/titles, and export (Edit)\n· Make covers, schedule posts and check each platform in Edit › Publish; when done, say “upload and delete” to back up and clear local files"
   },
   "icon": "icon.svg",
   "offline": {
@@ -48,7 +48,7 @@
     {
       "id": "edit",
       "name": "剪辑",
-      "description": "这条视频的时间轴剪辑、预览打点、审片和导出",
+      "description": "这条视频的时间轴剪辑、预览批注、审片和导出",
       "url": "http://127.0.0.1:4319/vibecut/?file={dir}%2Fproject%2F%E5%89%AA%E8%BE%91.otio"
     },
     {

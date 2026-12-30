@@ -1,4 +1,4 @@
-// 服务端拼的页（手机预览、手机录音、对话页和终端的遮罩）等数据时也是蜂蜜色转圈（common/loading.mjs、web/loading.svg），不写「正在……」的字。
+// 服务端拼的页（手机预览、手机录音、对话页和终端的遮罩）等数据时也是蜂蜜色转圈（common/loading.mjs 嵌 web/loading.css），不写「正在……」的字。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -13,11 +13,11 @@ const page = async (pathname, headers = {}) => {
 };
 const phone = { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile' };
 
-test('手机预览、手机录音：等电脑回话、读录音列表时转圈（图嵌在样式里，内容安全策略放行），不写「正在问电脑」「正在读取」', async () => {
+test('手机预览、手机录音：等电脑回话、读录音列表时转圈（样式嵌在页面里），不写「正在问电脑」「正在读取」', async () => {
   const film = await page('/edit/cut/film?id=p1');
   assert.match(film.html, /<div id="note"[^>]*><span class="cb-loading inline"/);
   assert.doesNotMatch(film.html, /正在问电脑/);
-  assert.match(film.html, /\.cb-loading::before\{[^}]*data:image\/svg\+xml/);
+  assert.match(film.html, /\.cb-loading::before \{[^}]*width: 22px[^}]*animation: cb-spin/); assert.doesNotMatch(film.html, /#buf \.cb-loading::before/, '预览上的圈跟别处一样大');
   assert.match(film.headers['Content-Security-Policy'], /img-src 'self' data:/);
   for (const lang of ['zh', 'en']) {
     const rec = await page(`/edit/cut/recorder?id=p1&lang=${lang}`, phone);

@@ -55,7 +55,7 @@ const ingestQueue = new Map();
 
 function runIngest(records, { db, python, script, timeout, later, cancel }) {
   return new Promise((resolve, reject) => {
-    const lost = records.filter(r => r?.record_type === 'state' && unread.has(stateKey(db, r.namespace, r.key)));
+    const lost = records.filter(r => r?.record_type === 'state' && unread.has(stateKey(db, r.namespace, r.key)) && !stillEmpty(db, r.namespace, r.key));
     if (lost.length) return reject(new Error(`「${lost.map(r => `${r.namespace}/${r.key}`).join('、')}」上次没从数据库读出来，这次不写：手里的是默认值，写进去会盖掉库里原来的。数据库读得出来以后重启服务`));
     const [bin, ...pre] = [].concat(python);
     const job = spawn(bin, [...pre, script, '--db', db, 'ingest', '--input', '-'], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -152,25 +152,38 @@ export function readViews({ db = storeDb() } = {}) {
 
 // 应用自己的状态（库里 app_state 表）：没有就是 fallback。
 // 「没有」只指库文件还没建、表还没有、这一条没存过。库文件在但读不出来（schema 版本对不上、打不开、存的内容坏了）也先给 fallback 让服务照常跑，
-// 但把这一条记成「没读出来」：之后往这一条写会被 ingest 拒掉，等哪次真读出来了才放开。
+// 但把这一条记成「没读出来」：之后往这一条写，ingest 会先再读一次，库里确实没有它才写，否则拒掉，等哪次真读出来了才放开。
 const unread = new Set();
 const stateKey = (db, namespace, key) => `${path.resolve(db)}\n${namespace}\n${key}`;
+// 没读出来的那一条，写之前再读一次：现在读得出来、而且库里本来就没有它，手里的默认值就是对的，照常写；库里有、或者还是读不出来，不写
+function stillEmpty(db, namespace, key) {
+  const none = Symbol('none'), had = readRow({ db, namespace, key, fallback: none });
+  if (had !== none) return false;
+  unread.delete(stateKey(db, namespace, key));
+  return true;
+}
 const absent = (db, error) => !existsSync(db) || /no such table/.test(String(error?.message));
-export function readState({ db = storeDb(), namespace, key, fallback = null }) {
-  const id = stateKey(db, namespace, key);
+// 读一条：没有回 fallback，读不出来回 undefined（错误交给 onError）
+function readRow({ db, namespace, key, fallback, onError = () => {} }) {
   let d;
   try {
     d = open(db);
     const row = d.prepare('SELECT value_json FROM app_state WHERE namespace = ? AND key = ?').get(namespace, key);
-    const value = row ? JSON.parse(row.value_json) : fallback;
-    unread.delete(id);
-    return value;
+    return row ? JSON.parse(row.value_json) : fallback;
   } catch (error) {
-    if (absent(db, error)) { unread.delete(id); return fallback; }
-    if (!unread.has(id)) console.error(`数据库里的「${namespace}/${key}」没读出来，先用默认值，这期间对它的改动不存：${error.message}`);
-    unread.add(id);
-    return fallback;
+    if (absent(db, error)) return fallback;
+    onError(error);
+    return undefined;
   } finally { d?.close(); }
+}
+export function readState({ db = storeDb(), namespace, key, fallback = null }) {
+  const id = stateKey(db, namespace, key);
+  let bad = null;
+  const value = readRow({ db, namespace, key, fallback, onError: error => { bad = error; } });
+  if (!bad) { unread.delete(id); return value; }
+  if (!unread.has(id)) console.error(`数据库里的「${namespace}/${key}」没读出来，先用默认值，这期间对它的改动不存：${bad.message}`);
+  unread.add(id);
+  return fallback;
 }
 export const stateRecord = (namespace, key, value) => ({ record_type: 'state', namespace, key, value });
 

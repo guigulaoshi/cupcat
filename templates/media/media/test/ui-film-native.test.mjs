@@ -1,4 +1,4 @@
-// 手机预览页「从手机导入」在 CatBox 安卓 App 里：交给 App 的原生后台上传（假的桥），进度照画、传完加进素材表；页面重开时认回 App 里传完的
+// 手机预览页「导入素材」在 CatBox 安卓 App 里：交给 App 的原生后台上传（假的桥），进度照画、传完加进素材表；页面重开时认回 App 里传完的
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ async function open(t, listed = []) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
-    const file = /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
+    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
     if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
     if (url.pathname === '/edit/cut/assets' && req.method === 'POST') { let b = ''; for await (const d of req) b += d; added.push(...JSON.parse(b).names); return json({ added: 1 }); }
     if (url.pathname === '/edit/cut/assets') return json({ media: [] });

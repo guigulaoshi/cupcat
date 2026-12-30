@@ -60,13 +60,31 @@ test('局域网入口的清单：平板只看面板和推送；手机只管剪�
   assert.equal(ok('tablet', 'POST', '/api/control'), true);
   assert.equal(ok('phone', 'POST', '/api/control'), false);
   assert.equal(ok('phone', 'GET', '/m/edit'), true);
-  // 手机剪辑页（film.js）用到的写接口都得放行
-  for (const p of ['deliver', 'export', 'assets']) assert.equal(ok('phone', 'POST', `/edit/cut/${p}`), true, p);
   assert.equal(ok('tablet', 'GET', '/m/edit'), false);
   // 终端只给手机钥匙；手机直播的 iPad 页没有了，/pad/ 下面谁都进不去
   assert.equal(ok('phone', 'GET', '/term/term'), true); assert.equal(ok('phone', 'GET', '/term/chat'), true); assert.equal(ok('phone', 'POST', '/term/api/agent/answer'), true); assert.equal(ok('tablet', 'POST', '/term/api/agent/send'), false); assert.equal(ok('tablet', 'GET', '/term/term'), false);
   for (const e of Object.keys(REMOTE)) for (const p of ['/pad/', '/pad/screen', '/pad/api/app', '/term/api/sessions']) assert.equal(ok(e, 'GET', p), false, `${e} ${p}`);
   assert.equal(ok('nope', 'GET', '/'), false);
+});
+
+test('手机剪辑、录音那几页的脚本里每一个 POST，手机钥匙都放行：加了新的写接口没进清单就在这里挂', async () => {
+  const ok = remoteRules(), files = ['../cut/film.js', '../cut/mobile-audio.js', '../cut/send-file.js', '../../../vibecut/engine/web/cue-kit.js', '../../../vibecut/engine/web/cut-tree.js'];
+  const found = new Set(), lost = [];
+  for (const f of files) {
+    const js = await readFile(new URL(f, import.meta.url), 'utf8');
+    for (const m of js.matchAll(/method: 'POST'|\.open\('POST'/g)) {
+      // 地址写在同一次请求里：fetch 的在前面，XMLHttpRequest 的在后面；由调用的地方给地址的几个小工具另外照调用抓
+      const near = m[0].startsWith('method') ? js.slice(js.lastIndexOf('fetch(', m.index), m.index) : js.slice(m.index, m.index + 120), at = /\/(?:edit\/cut|api)\/[\w/-]+/.exec(near)?.[0];
+      if (at) found.add(at); else if (!/^fetch\((?:url\(\)|`\$\{host\.base\}\/edit\/cut\/\$\{path\}`), /.test(near)) lost.push(`${f}：${near.slice(0, 80)}`);
+    }
+    for (const m of js.matchAll(/\burl: \(\) => `\$\{base\}([\w/-]+)`/g)) found.add(m[1]);
+    for (const m of js.matchAll(/\bapi\('([\w/-]+)', \{/g)) found.add(`/edit/cut/${m[1]}`);
+    // 交给 App 传的那一种
+    for (const m of js.matchAll(/\/api\/edit\/upload/g)) found.add(m[0]);
+  }
+  assert.deepEqual(lost, [], '认不出地址的 POST');
+  assert.ok(['cues', 'cues/apply', 'voice', 'tree/go', 'assets/delete', 'export/cancel'].every(p => found.has(`/edit/cut/${p}`)), [...found].join());
+  assert.deepEqual([...found].filter(p => !ok('phone', 'POST', p)), [], '清单里没有的');
 });
 
 test('局域网入口的页面引的脚本、样式和加载动画都取得到', async () => {

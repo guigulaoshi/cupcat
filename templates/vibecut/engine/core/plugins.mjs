@@ -12,6 +12,7 @@
 //                 captions 把 data.words（[{ from, to, text }]，毫秒）断成字幕、ops 照它交回的操作做；
 //           outputs { 文件名字: 给人看的名字 }（sound 有几份时用，比如人声、伴奏，第一份是默认的）；
 //           badge：做出来的素材在片段上显示的角标（抠像这类看得出来的写，降噪这类不写）；
+//           moves：换画面的插件挪过画面里的位置（防抖、裁画幅）写 true：做出来的当一份新素材，不沿用原片上挡脸的位置，原片找过脸的要在新的上重找；
 //           refuse：[插件编号]，这些插件做出来的素材不再给它处理。
 //   params：{ 参数名: { type, default, min?, max?, name? } }，type 是 float、int、bool、string。
 //   models：要用的模型编号（engine/models.json 里的），用之前宿主查好、没有就下。license：许可证名，收进来的都要能商用。
@@ -69,6 +70,7 @@ export function checkManifest(m) {
     if (m.audio != null && !(isObj(m.audio) && (m.audio.rate == null || Number.isInteger(m.audio.rate)) && (m.audio.stereo == null || typeof m.audio.stereo === 'boolean'))) say('audio 要写 { rate?: 采样率, stereo?: 是否双声道 }');
     if (m.outputs != null && !(isObj(m.outputs) && Object.keys(m.outputs).length && Object.entries(m.outputs).every(([k, v]) => /^\w+$/.test(k) && typeof v === 'string'))) say('outputs 要写 { 文件名字: 给人看的名字 }');
     if (m.badge != null && (typeof m.badge !== 'string' || !m.badge)) say('badge 要是文字');
+    if (m.moves != null && typeof m.moves !== 'boolean') say('moves 要是 true 或 false');
     if (m.refuse != null && !(Array.isArray(m.refuse) && m.refuse.every(x => typeof x === 'string'))) say('refuse 要是插件编号的数组');
     if ((m.apply === 'sound' || m.apply === 'picture') && !['clip', 'range'].includes(m.input)) say('换声音、换画面的插件 input 要是 clip 或 range');
   }

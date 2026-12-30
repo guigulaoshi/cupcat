@@ -3,17 +3,18 @@
 // 做的时候在旁路文件夹里开一个 .work- 工作目录，做完把文件搬出来、最后写一份清单（<插件>-<指纹>.json）；命令被打断时工作目录和插件进程一起收掉。
 import { execFile } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { stat, mkdir, mkdtemp, rename, rm, readFile, writeFile, access, readdir, realpath } from 'node:fs/promises';
+import { stat, mkdir, mkdtemp, rename, rm, readFile, writeFile, access, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { safeRel, PluginError } from '../core/plugins.mjs';
-import { runProcess, children, works } from './plugins.mjs';
+import { runProcess, children, sweep, works } from './plugins.mjs';
 import { ensureModels } from './models.mjs';
 
 // 命令被打断（Ctrl-C、超时被杀）时把子进程、工作目录、临时文件一起收掉，不留半截文件、不留没人管的进程
 function cleanup() {
   for (const c of children) c.kill('SIGKILL');
-  for (const w of works) rmSync(w, { recursive: true, force: true });
+  // 刚停的进程可能还占着：多试几下，一个删不掉不耽误别的
+  for (const w of works) try { rmSync(w, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch { /* 留给下次的 sweep */ }
 }
 // 自己崩了也收
 process.on('exit', cleanup);
@@ -57,15 +58,6 @@ async function fingerprint(src, what) {
   return createHash('sha1').update(JSON.stringify([what, real, s.size, s.mtimeMs])).digest('hex').slice(0, 16);
 }
 
-// 被杀掉的命令留下的工作目录：一天以前的删掉（新的可能是别的命令正在用）
-async function sweep(dir) {
-  for (const n of await readdir(dir).catch(() => [])) {
-    if (!n.startsWith('.work-')) continue;
-    const w = path.join(dir, n), s = await stat(w).catch(() => null);
-    if (s && Date.now() - s.mtimeMs > 864e5) await rm(w, { recursive: true, force: true });
-  }
-}
-
 // 插件交回来的 files 收进 dir：只认工作目录里真有的文件，名字是 <插件>-<名字>-<指纹><扩展名>。回 { 名字: 文件名 }
 async function collect(plugin, result, work, dir, key) {
   const out = {};
@@ -92,7 +84,7 @@ export async function processFile(plugin, { src = null, dir, params = {}, range 
     if (have && (await Promise.all(Object.values(full(have.files)).map(exists))).every(Boolean)) return { files: full(have.files), data: have.data ?? null, ops: have.ops ?? [] };
   }
   await mkdir(dir, { recursive: true });
-  await sweep(dir);
+  await sweep(dir, '.work-');
   const work = await mkdtemp(path.join(dir, '.work-'));
   works.add(work);
   try {

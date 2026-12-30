@@ -278,7 +278,7 @@ test('剪辑：左侧轨道头默认完全隐藏给时间轴腾空间，工具�
 test('剪辑：上面左边播放器、右边侧栏，侧栏分素材、字幕、属性、发布四页，一次只露一页', { skip }, async () => {
   await ed.open();
   assert.ok(await ed.run(`document.getElementById('player').getBoundingClientRect().right <= document.getElementById('side').getBoundingClientRect().left`), '播放器在左、侧栏在右');
-  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#side-tabs button')].map(b => b.textContent)`), ['素材', '字幕', '属性', '发布']);
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#side-tabs button:not([hidden])')].map(b => b.textContent)`), ['素材', '字幕', '属性', '发布']);
   const open = () => ed.run(`[...document.querySelectorAll('#side > [data-pane]')].filter(e => !e.hidden).map(e => e.dataset.pane)`);
   assert.deepEqual(await open(), ['media']);
   await ed.clickOn('#side-tabs [data-tab="publish"]');

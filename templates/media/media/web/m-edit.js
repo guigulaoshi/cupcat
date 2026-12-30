@@ -375,7 +375,9 @@ recBtn.onclick = async () => {
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { $('recfile').click(); return; }
   let stream;
   opening = true;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch { $('recfile').click(); return; } finally { opening = false; }
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  recBtn.setAttribute('aria-busy', 'true');   // 连蓝牙耳机要一两秒
+  try { stream = await (window.catboxListen ? window.catboxListen(audio) : navigator.mediaDevices.getUserMedia({ audio })); } catch { $('recfile').click(); return; } finally { opening = false; recBtn.removeAttribute('aria-busy'); }
   const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t)) || '';
   const chunks = [], id = pick, started = Date.now(), name = `录音-${stamp()}`;
   rec = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 160000 } : {});

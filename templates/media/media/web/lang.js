@@ -108,12 +108,13 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
 })();
 
 // 外壳的返回（安卓返回键、边缘返回手势）先关这页最上面的弹窗：开着 dialog 或 popover 时报给外壳 { catbox: 'overlay', open }，
-// 外壳发 { catbox: 'back' } 来就关掉最上面那个；不在外壳里（单独打开）不报
+// 外壳发 { catbox: 'back' } 来就关掉最上面那个；不在外壳里（单独打开）不报。
+// 不用 dialog、拿别的元素画的弹层写 data-overlay，用 hidden 开关，收到 catboxback 事件自己关
 (() => {
   // 一页里载了两份这段代码的只接一份：两份各关一层，一次返回会关掉两层
   if (window.top === window || window.catboxBackWired) return;
   window.catboxBackWired = true;
-  const SEL = 'dialog[open], :popover-open';
+  const SEL = 'dialog[open], :popover-open, [data-overlay]:not([hidden])';
   const stack = [];
   const syncStack = () => {
     for (let i = stack.length - 1; i >= 0; i--) if (!stack[i].isConnected || !stack[i].matches(SEL)) stack.splice(i, 1);
@@ -122,12 +123,12 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
   };
   let was = false;
   const report = () => { const now = !!syncStack(); if (now !== was) { was = now; window.top.postMessage({ catbox: 'overlay', open: now }, '*'); } };
-  new MutationObserver(report).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'popover'] });
+  new MutationObserver(report).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'popover', 'hidden'] });
   document.addEventListener('toggle', report, true);
   addEventListener('message', e => {
     if (e.source !== window.top || e.data?.catbox !== 'back') return;
     const t = syncStack();
-    if (t?.matches('dialog[open]')) t.close(); else t?.hidePopover?.();
+    if (t?.matches('[data-overlay]')) t.dispatchEvent(new Event('catboxback')); else if (t?.matches('dialog[open]')) t.close(); else t?.hidePopover?.();
     was = false; report();
   });
 })();

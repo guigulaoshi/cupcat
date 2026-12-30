@@ -44,6 +44,24 @@ test('open-ui：起服务、复用、端口被占往后找', async () => {
   }
 });
 
+test('open-ui：端口上是别的程序、健康检查也答得上但没带目录：跳过它往后找，不崩', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-compat-'));
+  const { createServer: web } = await import('node:http');
+  const { ensureEditor } = await import('../compat/open-ui.mjs');
+  const other = web((_, res) => res.end('{"ok":true,"mode":"standalone"}'));
+  await new Promise(r => other.listen(0, '127.0.0.1', r));
+  let got;
+  try {
+    got = await ensureEditor(dir, { port: other.address().port });
+    assert.equal(got.started, true);
+    assert.notEqual(got.port, other.address().port);
+  } finally {
+    if (got?.pid) try { process.kill(got.pid); } catch { /* 已经退了 */ }
+    other.closeAllConnections?.(); other.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
 test('open-ui：在 WorkBuddy 里不自己起服务，交回一条前台命令让它用后台任务跑', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-compat-wb-'));
   const port = await freePort();

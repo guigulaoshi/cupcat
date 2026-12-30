@@ -302,7 +302,7 @@ function heatTag(g) {
 }
 
 // 认视频的小指示：
-// Agent 在认的时候显示“认视频 已认 / 一共”，字上扫过一道光、后面三个点一跳一跳；只改这几个字，**页面不重画**，认完了重画一次。
+// Agent 在认的时候显示“认视频 已认 / 一共”，前面转圈；只改这几个字，**页面不重画**，认完了重画一次。
 let matchTimer = null, wasRunning = false;
 async function watchMatch() {
   clearTimeout(matchTimer);
@@ -310,7 +310,7 @@ async function watchMatch() {
   const spin = $('matchspin');
   if (spin && m) {
     spin.hidden = !m.running;
-    if (m.running) { spin.replaceChildren(el('span', 'shine', `${m.agent || 'Agent'} 认视频 `), el('b', '', `${m.judged}`), ` / ${m.total}`, (() => { const d = el('i', 'dots'); for (let k = 0; k < 3; k++) d.append(el('span', '', '.')); return d; })()); spin.title = `${m.agent} 正在一批一批认同一个视频，认完这张页面会刷新一次`; }
+    if (m.running) { spin.replaceChildren(el('i', 'cb-loading inline'), el('span', '', `${m.agent || 'Agent'} 认视频`), el('span', '', `${m.judged} / ${m.total}`)); spin.title = `${m.agent} 正在一批一批认同一个视频，认完这张页面会刷新一次`; }
   }
   if (wasRunning && m && !m.running) { wasRunning = false; loadSummary(true); return; }   // 认完了：重画一次
   wasRunning = !!m?.running;

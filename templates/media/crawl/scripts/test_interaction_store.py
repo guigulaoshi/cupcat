@@ -342,6 +342,29 @@ def comment(ext, body, parent="v1", **more):
             "author": {"external_id": f"u-{ext}", "display_name": f"观众{ext}"}, **more}
 
 
+class CreateTests(unittest.TestCase):
+    def test_a_reader_never_sees_tables_without_a_version_while_the_database_is_being_created(self):
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "new.sqlite3"
+            writer, reader, seen = sqlite3.connect(db), sqlite3.connect(db), set()
+            writer.row_factory = sqlite3.Row
+            writer.execute("PRAGMA journal_mode = WAL")
+
+            def look(_statement):
+                # 建库的每一步之前，别的连接看到的样子
+                made = reader.execute("SELECT 1 FROM sqlite_master WHERE name = 'schema_meta'").fetchone()
+                version = made and reader.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
+                seen.add((bool(made), bool(version)))
+
+            writer.set_trace_callback(look)
+            store.migrate(writer)
+            writer.set_trace_callback(None)
+            look("")
+            self.assertEqual(seen, {(False, False), (True, True)})
+            reader.close()
+            writer.close()
+
+
 class WriteTests(Base):
     def test_writing_the_same_thing_twice_keeps_one_copy_and_newer_fields_win(self):
         self.assertEqual(ingest(self.db, [POST, comment("c1", "好看")])["new"], 2)

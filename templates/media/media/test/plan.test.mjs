@@ -59,6 +59,11 @@ test('交付清单接口：带了哪样改哪样（只改排期时标题、标�
   assert.deepEqual((await list()).copy, [{ name: '标题', text: '又一个标题' }, { name: '口播稿', text: '一段' }]);
   await put({ plan: { at: '', platforms: ['douyin'] } });
   assert.deepEqual((await list()).plan, { at: '', platforms: ['douyin'] }, '清空时刻就是还没定');
+  // 页面只带动过的：排期只写时刻或平台，标签写加了哪个、去了哪个，别处刚改的不盖掉
+  await put({ plan: { at: '2040-06-10T00:00:00Z' } }); await put({ plan: { platforms: ['bilibili'] } });
+  assert.deepEqual((await list()).plan, { at: '2040-06-10T00:00:00.000Z', platforms: ['bilibili'] });
+  await put({ tags: ['甲', '乙'] }); await put({ tags: { add: [' 丙 ', '甲'], drop: ['乙', '没有的'] } });
+  assert.deepEqual((await list()).tags, ['甲', '丙']);
   assert.equal((await put('不是对象')).status, 400);
 
   // 同时来一堆改动（标题、标签、排期交错）：一个不丢，清单一直读得懂

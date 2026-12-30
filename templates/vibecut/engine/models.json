@@ -72,12 +72,72 @@
     "commercial": true
   },
   {
+    "id": "raft-small",
+    "name": "RAFT 光流 small（torchvision C_T_V2）",
+    "tool": "raft-small/raft_small_C_T_V2-01064c6d.pth",
+    "url": "https://download.pytorch.org/models/raft_small_C_T_V2-01064c6d.pth",
+    "sha256": "01064c6dba73b0fc9fc8edf772248560a00a3acfd62ac6677e9eeebad9680e27",
+    "size": 4006189,
+    "license": "BSD-3-Clause",
+    "commercial": true
+  },
+  {
     "id": "whisper-large-v3-turbo-q5_0",
     "name": "Whisper large-v3-turbo（ggml q5_0）",
     "tool": "whisper-ggml/ggml-large-v3-turbo-q5_0.bin",
     "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
     "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     "size": 574041195,
+    "license": "MIT",
+    "commercial": true
+  },
+  {
+    "id": "yunet",
+    "name": "YuNet 找脸",
+    "tool": "faces/yunet.onnx",
+    "url": "https://huggingface.co/opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
+    "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
+    "size": 232589,
+    "license": "MIT",
+    "commercial": true
+  },
+  {
+    "id": "sface",
+    "name": "SFace 认人",
+    "tool": "faces/sface.onnx",
+    "url": "https://huggingface.co/opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx",
+    "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
+    "size": 38696353,
+    "license": "Apache-2.0",
+    "commercial": true
+  },
+  {
+    "id": "ort-web",
+    "name": "ONNX Runtime Web 1.31.1",
+    "tool": "faces/ort.wasm.min.mjs",
+    "url": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs",
+    "sha256": "c21d9c326d453a4a61398270c804d5979e118540597cb0c07f7b3d64e6098234",
+    "size": 53725,
+    "license": "MIT",
+    "commercial": true
+  },
+  {
+    "id": "ort-web-loader",
+    "name": "ONNX Runtime Web 1.31.1（载入）",
+    "tool": "faces/ort-wasm-simd-threaded.mjs",
+    "url": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.mjs",
+    "sha256": "30ed0b5cd1182ede931fea448afb567d4dc705ec957af09f108a2be5f770dac3",
+    "size": 24738,
+    "license": "MIT",
+    "commercial": true
+  },
+  {
+    "id": "ort-web-wasm",
+    "name": "ONNX Runtime Web 1.31.1（wasm）",
+    "tool": "faces/ort-wasm-simd-threaded.wasm",
+    "url": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm",
+    "sha256": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+    "size": 14848852,
     "license": "MIT",
     "commercial": true
   }

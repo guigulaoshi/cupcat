@@ -3,7 +3,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { browser, web } from './browser.mjs';
-import { handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from '../../../vibecut/engine/serve.mjs';
+import { handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, handleGraphic, mediaPaths } from '../../../vibecut/engine/serve.mjs';
 import { createProject, makeItem } from '../../../vibecut/engine/core/model.mjs';
 import { toOtio, fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
@@ -34,7 +34,7 @@ const MOD = { Alt: 1, Ctrl: 2, Mod: 4, Shift: 8 };
 
 // 一个浏览器、一个假服务，一条条测试轮流用：open(工程) 换工程重新打开页面
 export async function editor() {
-  let project = sample(), docFile = null, stalled = null, watchFails = 0;
+  let project = sample(), docFile = null, stalled = null, watchFails = 0, extra = null;
   // 正连着的读素材、推送请求各几条；stall() 以后读素材的请求先卡住，放行了才回
   const flight = { file: 0, watch: 0 }, hosts = new Set(), watchRes = new Set();
   const server = http.createServer(async (req, res) => {
@@ -45,11 +45,13 @@ export async function editor() {
     if (kind === 'watch') { watchRes.add(res); res.on('close', () => watchRes.delete(res)); }
     if (kind === 'file' && stalled) await stalled;
     if (await handleDoc(req, res, url, file => file === docFile)) return;
+    if (await handleGraphic(req, res, url, file => file === docFile)) return;
     if (await handleDeliver(req, res, url, file => file === docFile)) return;
     if (await handleFile(req, res, url, file => mediaPaths(project).has(file))) return;
     if (await handleThumbs(req, res, url, file => mediaPaths(project).has(file))) return;
     if (await handleWave(req, res, url, file => mediaPaths(project).has(file))) return;
     if (await handle(req, res, url)) return;
+    if (extra && await extra(req, res, url)) return;
     if (['/lang.js', '/lang-en.js'].includes(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(web, url.pathname))); }
     if (url.pathname === '/doc.otio') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(toOtio(project))); }
     res.writeHead(404); res.end();
@@ -64,6 +66,8 @@ export async function editor() {
     async open(p = sample(), query = '') { project = p; docFile = null; await b.open(base + query, 1440, 900, `document.body.dataset.ready === '1'`); },
     // 按工程文件打开（界面每步存进这个文件，文件变了界面跟着变）；p 是文件里现在的工程（素材放行按它）
     async openFile(file, p = sample()) { project = p; docFile = file; await b.open(`${base.replace('doc=/doc.otio', `file=${encodeURIComponent(file)}`)}`, 1440, 900, `document.body.dataset.ready === '1'`); },
+    // 剪辑服务以外的接口（批注这些）由测试自己答：回 true 是答了
+    answer(fn) { extra = fn; },
     run: expr => b.run(expr),
     inflight: () => ({ ...flight }),
     // 读素材、推送请求用过的主机名（file:localhost 这样）

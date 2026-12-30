@@ -42,7 +42,7 @@ test('剪辑页：工程读到之前整页转圈，发布栏读清单时转圈�
     await page.goto(`${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=zh`);
     await page.waitForSelector('#boot-loading.cb-loading');
     assert.ok(await page.locator('#boot-loading').isVisible());
-    assert.ok((await page.evaluate(() => getComputedStyle(document.getElementById('boot-loading'), '::before').backgroundImage)).includes('loading.svg'));
+    assert.deepEqual(await page.evaluate(() => { const s = getComputedStyle(document.getElementById('boot-loading'), '::before'); return [s.width, s.animationName]; }), ['22px', 'cb-spin']);
     docHold.release();
     await page.waitForFunction(() => document.body.dataset.ready === '1');
     assert.equal(await page.locator('#boot-loading').count(), 0);
@@ -84,13 +84,13 @@ test('录像页：录好的和稿子读到之前转圈、条数先空着，读�
     assert.equal(await page.textContent('#count'), '');
     assert.ok(await page.locator('#script-loading').isVisible());
     assert.ok(!(await page.locator('#prompt-text').isVisible()), '稿子没读到时不露空框');
-    assert.ok((await page.evaluate(() => getComputedStyle(document.querySelector('#list .cb-loading'), '::before').backgroundImage)).includes('loading.svg'));
+    assert.deepEqual(await page.evaluate(() => { const s = getComputedStyle(document.querySelector('#list .cb-loading'), '::before'); return [s.width, s.animationName]; }), ['22px', 'cb-spin']);
     lib.release(); script.release();
     await page.waitForFunction(() => document.getElementById('count').textContent === '0 条');
     assert.equal(await page.locator('#list .cb-loading').count(), 0);
     await page.waitForSelector('#prompt-text', { state: 'visible' });
     assert.ok(!(await page.locator('#script-loading').isVisible()));
-    assert.equal((await fetch(`${base}/loading.svg`, { headers: { Cookie: (await page.context().cookies()).map(c => `${c.name}=${c.value}`).join('; ') } })).headers.get('content-type'), 'image/svg+xml; charset=utf-8');
+    assert.equal((await fetch(`${base}/loading.css`, { headers: { Cookie: (await page.context().cookies()).map(c => `${c.name}=${c.value}`).join('; ') } })).headers.get('content-type'), 'text/css; charset=utf-8');
 
     // 读失败：收掉转圈，说没连上，条数不写 0
     await page.unroute('**/api/recordings');

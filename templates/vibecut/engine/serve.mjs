@@ -1,15 +1,17 @@
 // 剪辑的页面和核心库怎么送给浏览器：/vibecut/ 是页面，/vibecut/web/* 和 /vibecut/core/* 是脚本和样式，只送这两个目录里的文件；/vibecut/file 送工程引用的素材（handleFile），/vibecut/thumbs 送素材的缩略图拼图（handleThumbs），/vibecut/wave 送素材的波形（handleWave）；
 // /vibecut/doc 读写工程文件、/vibecut/watch 盯着工程文件和锁（handleDoc）；/vibecut/deliver 和 /vibecut/cover 送这支视频的封面和文案，/vibecut/final 送这一版导出的成片（handleDeliver）。
 // 自媒体服务和测试里的假服务都用这一个 handle。
-import { readFile, stat, mkdir, writeFile, realpath } from 'node:fs/promises';
+import { lstat, readFile, stat, mkdir, writeFile, realpath } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fromOtio } from './core/otio.mjs';
+import { fromOtio, toOtio } from './core/otio.mjs';
+import { cspOf, hostPage } from './core/graphic-host.mjs';
+import { FILE_URL, SCHEMA_V1 } from './core/graphics.mjs';
 import { writeDoc, lockState, revOf, StaleError, LockedError } from './store.mjs';
 import { finalPath, readFinal, whole } from './tools/deliver.mjs';
 import { fileOf, nativePath, renameRetry } from './tools/portable.mjs';
@@ -21,6 +23,7 @@ const DIRS = ['web', 'core'];
 // 是剪辑的地址就送出去、回 true；不是回 false。/vibecut/file 要先交给 handleFile，这里不送素材
 export async function handle(req, res, url) {
   if (req.method !== 'GET' || !url.pathname.startsWith('/vibecut/')) return false;
+  if (GRAPHIC.test(url.pathname)) return serveGraphic(req, res, url);
   let rel = 'web/index.html';
   if (url.pathname !== '/vibecut/') {
     try { rel = decodeURIComponent(url.pathname.slice('/vibecut/'.length)); } catch { res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('地址写错了'); return true; }
@@ -36,7 +39,7 @@ export async function handle(req, res, url) {
   return true;
 }
 
-const MEDIA_TYPES = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.aac': 'audio/aac', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
+const MEDIA_TYPES = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.aac': 'audio/aac', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.avif': 'image/avif' };
 // 页面要放的素材：/vibecut/file?path=<本机路径>。allowed(路径) 由调用的服务给（只放工程里引用的素材）；支持 Range，<video> 才能跳着看
 // 只认本机地址来的请求（Host 是 127.0.0.1、localhost、[::1]）：别的网站借 DNS 重绑定冒充本机来读文件、改工程的，一律不理
 const LOOPBACK = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/i;
@@ -73,6 +76,72 @@ function sendRange(req, res, file, size, open = {}) {
   return true;
 }
 
+// HTML 动画（GRAPHICS.md）怎么送：
+//   /vibecut/graphic?doc=<工程的本机路径>&at=<工程里写的地址>   清单：转到下面那个带口令的地址；参数里的图片：原样送
+//   /vibecut/graphic/<口令>/                               放这个动画的那一页（core/graphic-host.mjs）
+//   /vibecut/graphic/<口令>/<包里的文件>                     包里的文件
+// 动画关在隔离的框里，来源是空的、不带 Cookie，所以它读自己的文件靠地址里的口令认：口令是随机密钥算出来的，猜不到，只管得到这一个包、只能读。
+const GRAPHIC = /^\/vibecut\/graphic\/([0-9a-f]{64})\/(.*)$/;
+const graphicKey = randomBytes(32), graphicDirs = new Map();
+const PACKAGE_TYPES = { ...TYPES, ...MEDIA_TYPES, '.avif': 'image/avif', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.json': 'application/json; charset=utf-8', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8', '.glsl': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream' };
+// 清单的本机路径 → 放它的那一页的地址
+export function graphicPath(manifestFile) {
+  const token = createHmac('sha256', graphicKey).update(manifestFile).digest('hex');
+  graphicDirs.delete(token); graphicDirs.set(token, manifestFile);   // 最近用的在后面
+  if (graphicDirs.size > 500) graphicDirs.delete(graphicDirs.keys().next().value);
+  return `/vibecut/graphic/${token}/`;
+}
+const plain = (res, code, why) => { if (!res.destroyed && !res.writableEnded) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(why); } return true; };
+async function serveGraphic(req, res, url) {
+  const m = GRAPHIC.exec(url.pathname), file = m && graphicDirs.get(m[1]);
+  if (!file) return plain(res, 404, '没有这个文件');
+  const dir = path.dirname(file);
+  if (!m[2]) {
+    let manifest;
+    try { manifest = JSON.parse(await readFile(file, 'utf8')); } catch { return plain(res, 404, '没有这个动画'); }
+    // 浏览器那头看到的地址：经平台转发来的由平台写明（x-catbox-base），不然就是 Host
+    const from = /^https?:\/\/[^\s;,'"]+$/.test(req.headers['x-catbox-base'] || '') ? req.headers['x-catbox-base'] : `http://${req.headers.host}`;
+    if (res.destroyed) return true;
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': cspOf(`${from}/vibecut/graphic/${m[1]}/`) });
+    res.end(manifest.$schema === SCHEMA_V1 ? hostPage(path.posix.normalize(String(manifest.main))) : '<!doctype html><script>parent.postMessage({ vibecutGraphic: 1, error: "不是 OGraf v1 的动画" }, "*")</script>');
+    return true;
+  }
+  let rel;
+  try { rel = decodeURIComponent(m[2]); } catch { return plain(res, 404, '没有这个文件'); }
+  const at = path.resolve(dir, rel), type = PACKAGE_TYPES[path.extname(at).toLowerCase()] || 'application/octet-stream';
+  // 只送包里的普通文件：不跟符号链接，按真实位置核对
+  try {
+    if (/[\\\0]/.test(rel) || !at.startsWith(dir + path.sep) || !(await lstat(at)).isFile() || (await realpath(at)).normalize('NFC') !== at.normalize('NFC')) return plain(res, 404, '没有这个文件');
+    const body = await readFile(at);
+    if (res.destroyed || res.writableEnded) return true;
+    // 来源是空的：脚本模块、字体、fetch 都要放行跨来源；网页直接打开也一样关着
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "sandbox; default-src 'none'" });
+    res.end(body);
+  } catch { return plain(res, 404, '没有这个文件'); }
+  return true;
+}
+// 工程里写的地址送出去：doc 是工程的本机路径
+export async function sendGraphic(res, doc, at) {
+  const { resolveUrl } = await import('./tools/graphics.mjs');   // 用到才载入
+  const file = await resolveUrl(doc, at);
+  if (!file) return plain(res, 404, '没有这个文件');
+  if (file.endsWith('.ograf.json')) { if (!res.destroyed) { res.writeHead(302, { Location: graphicPath(file), 'Cache-Control': 'no-store' }); res.end(); } return true; }
+  const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
+  if (!FILE_URL.test(at) || !type?.startsWith('image/')) return plain(res, 404, '没有这个文件');
+  const body = await readFile(file);
+  if (res.destroyed) return true;
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
+  res.end(body);
+  return true;
+}
+export async function handleGraphic(req, res, url, allowed) {
+  if (req.method !== 'GET' || url.pathname !== '/vibecut/graphic') return false;
+  if (!fromHere(req)) return refuse(res);
+  const doc = nativePath(url.searchParams.get('doc'));
+  if (!path.isAbsolute(doc) || !(await allowed(doc))) return plain(res, 404, '没有这个工程');
+  return sendGraphic(res, doc, url.searchParams.get('at') || '');
+}
+
 // 工程里引用的素材在本机的路径（给 handleFile 的 allowed 用），照这个系统的写法；页面、猫窝拼来的地址进门时也先换成这个写法（nativePath）
 export function mediaPaths(p) {
   const out = new Set();
@@ -91,6 +160,7 @@ const making = new Map();
 export async function handleThumbs(req, res, url, allowed) {
   if (req.method !== 'GET' || url.pathname !== '/vibecut/thumbs') return false;
   if (!fromHere(req)) return refuse(res);
+  if (url.searchParams.has('box')) return handleFace(req, res, url, allowed);
   const file = nativePath(url.searchParams.get('path')), step = Number(url.searchParams.get('step')), w = Number(url.searchParams.get('w')), h = Number(url.searchParams.get('h'));
   const bad = () => { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('没有这个文件'); } return true; };
   if (!path.isAbsolute(file) || !(step > 0) || !(Number.isInteger(w) && w > 0 && w <= 512) || !(Number.isInteger(h) && h > 0 && h <= 512) || !(await allowed(file))) return bad();
@@ -109,7 +179,25 @@ export async function handleThumbs(req, res, url, allowed) {
   if (!res.destroyed) pipeline(createReadStream(out), res, () => {});
   return true;
 }
-const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 24 }, (e, stdout) => e ? reject(e) : resolve(stdout)));
+// 一张脸的小图：&at=<第几秒>&box=<x,y,边长>（像素），96 见方
+async function handleFace(req, res, url, allowed) {
+  const file = nativePath(url.searchParams.get('path')), at = Number(url.searchParams.get('at')), box = String(url.searchParams.get('box')).split(',').map(Number);
+  const bad = () => { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('没有这个文件'); } return true; };
+  if (!path.isAbsolute(file) || !(at >= 0) || box.length !== 3 || !box.every(v => Number.isInteger(v) && v >= 0) || !box[2] || !(await allowed(file))) return bad();
+  try {
+    const info = await stat(file), key = createHash('sha1').update(JSON.stringify(['face', file, info.size, info.mtimeMs, at, box])).digest('hex'), out = path.join(os.tmpdir(), 'vibecut-thumbs', `${key}.jpg`);
+    if (!(await stat(out).catch(() => null))) {
+      if (!making.has(key)) making.set(key, (async () => { await mkdir(path.dirname(out), { recursive: true }); await run(process.env.VIBECUT_FFMPEG || 'ffmpeg', ['-y', '-v', 'error', ...(at ? ['-ss', String(at)] : []), '-i', file, '-frames:v', '1', '-vf', `crop=${box[2]}:${box[2]}:${box[0]}:${box[1]},scale=96:96`, `${out}.part.jpg`]); await renameRetry(`${out}.part.jpg`, out); })().finally(() => making.delete(key)));
+      await making.get(key);
+    }
+    const body = await readFile(out);
+    if (res.destroyed || res.writableEnded) return true;
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': body.length, 'Cache-Control': 'private, max-age=86400' });
+    res.end(body);
+  } catch { return bad(); }
+  return true;
+}
+const run = (cmd, args) => new Promise((resolve, reject) => execFile(cmd, args, { maxBuffer: 1 << 24, windowsHide: true }, (e, stdout) => e ? reject(e) : resolve(stdout)));
 async function sprite(file, out, step, w, h) {
   await mkdir(path.dirname(out), { recursive: true });
   const seconds = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])) || step;
@@ -211,6 +299,8 @@ export async function handleDoc(req, res, url, allowed) {
   if (req.method === 'GET') {
     const now = await state();
     if (now.text == null) return say(404, '没有这个工程');
+    // 动画在素材表里缺的信息补上再给：预览和导出照同一份画
+    if (now.text.includes('"OGraf"')) now.text = await (async () => { const p = fromOtio(JSON.parse(now.text)); if (!Object.values(p.media).some(m => m.graphic && !m.graphicId)) return now.text; const { fillIndex } = await import('./tools/graphics.mjs'); return JSON.stringify(toOtio(await fillIndex(file, p))); })().catch(() => now.text);
     return say(200, now.text, 'application/json; charset=utf-8', { ETag: now.rev, 'X-Vibecut-Lock': encodeURIComponent(now.lock || ''), 'X-Vibecut-Doing': encodeURIComponent(now.doing || '') });
   }
   if (req.method !== 'PUT') return say(405, '只能读和存');
@@ -241,7 +331,8 @@ export async function handleDoc(req, res, url, allowed) {
 //   GET /vibecut/final?path=<工程>          这一版导出的成片（位置照 deliver 的 finalPath）：{ state, name, at, size, url }，state 是 none 没导出、current 跟工程现在的版本一致、
 //                                           stale 导出后工程又改过、partial 版本对但帧数不够、unknown 成片里没有版本标记或读不出
 //   GET /vibecut/final/file?path=<工程>      那个成片，支持 Range
-//   PUT /vibecut/deliver?path=<工程>        界面改了标题、英文标题、标签、排期：{ title?, titleEn?, tags?, plan? }，带了哪样换哪样（标题、英文标题只换清单里「标题」「英文标题」那一条），别的照留
+//   PUT /vibecut/deliver?path=<工程>        界面改了标题、英文标题、标签、排期：{ title?, titleEn?, tags?, plan? }，带了哪样换哪样（标题、英文标题只换清单里「标题」「英文标题」那一条），别的照留。
+//                                           页面开着的时候别处可能改过，只带动过的：plan 只写 at 或 platforms；tags 写 { add, drop } 是加哪几个、去哪几个（写成数组是整份换掉）
 // plan 是排好的发布：at 定在什么时刻（UTC ISO，空着是还没定），platforms 发到哪几个平台（编号同发布记录，没写过就是除 X、TikTok 以外的全部：X 不发，TikTok 只发英语观众关心的题材，要发的自己勾上）
 export const PLAN_PLATFORMS = ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok'];
 export const PLAN_DEFAULT = PLAN_PLATFORMS.filter(p => p !== 'tiktok' && p !== 'x');
@@ -332,8 +423,12 @@ export async function updateDeliverables(dir, want, base = null) {
     };
     if ('title' in want) setCopy('标题', want.title);
     if ('titleEn' in want) setCopy('英文标题', want.titleEn);
-    if ('tags' in want) raw.tags = [...new Set((Array.isArray(want.tags) ? want.tags : []).map(t => String(t ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean))];
-    if ('plan' in want) raw.plan = cleanPlan(want.plan);
+    const words = list => (Array.isArray(list) ? list : []).map(t => String(t ?? '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    if ('tags' in want) {
+      const change = want.tags && !Array.isArray(want.tags) && typeof want.tags === 'object' ? want.tags : null, drop = new Set(words(change?.drop));
+      raw.tags = [...new Set(change ? [...cleanDeliverables(raw).tags.filter(t => !drop.has(t)), ...words(change.add)] : words(want.tags))];
+    }
+    if ('plan' in want) raw.plan = cleanPlan({ ...cleanPlan(raw.plan), ...want.plan });
     await mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');

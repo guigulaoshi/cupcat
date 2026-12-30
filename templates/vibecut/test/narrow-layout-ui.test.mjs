@@ -28,7 +28,7 @@ test('窄屏（390×844）上下堆叠不裁切右侧栏，桌面端（1280×800
 
     const narrow = await page.evaluate(() => {
       const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }; };
-      const tabs = [...document.querySelectorAll('#side-tabs button[data-tab]')].map(b => {
+      const tabs = [...document.querySelectorAll('#side-tabs button[data-tab]:not([hidden])')].map(b => {
         const rect = b.getBoundingClientRect();
         return { tab: b.dataset.tab, left: rect.left, right: rect.right, width: rect.width };
       });

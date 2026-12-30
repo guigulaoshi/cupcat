@@ -24,6 +24,13 @@ const I18N = {
     uploadStalled: '一直没有进度，停下了',
     uploadStatus: code => `上传失败（${code}）`,
     offlineUpload: '连不上电脑，没传上去',
+    micLabel: '麦克风',
+    micAsk: '选择麦克风',
+    micDefault: '自动（优先蓝牙耳机）',
+    micOwn: '手机自带',
+    micHeadset: name => `用「${name}」收音`,
+    micNumber: n => `麦克风 ${n}`,
+    micGone: '选的麦克风没接上，这次自动选',
     micUnsupported: '当前页面无法使用麦克风录音，请在猫窝应用或支持录音的浏览器里打开。',
     micDenied: '麦克风权限被拒绝，请在手机系统或浏览器里允许麦克风。',
     micOpenFail: '打不开麦克风，请确认麦克风可用后再试。',
@@ -75,6 +82,13 @@ const I18N = {
     uploadStalled: 'No progress, so the upload stopped.',
     uploadStatus: code => `Upload failed (${code})`,
     offlineUpload: 'Cannot reach computer. Upload failed.',
+    micLabel: 'Microphone',
+    micAsk: 'Choose microphone',
+    micDefault: 'Auto (Bluetooth headset first)',
+    micOwn: 'Phone microphone',
+    micHeadset: name => `Recording with ${name}`,
+    micNumber: n => `Microphone ${n}`,
+    micGone: 'Your microphone isn’t connected. Picked one automatically',
     micUnsupported: 'Recording is unavailable on this page. Open it in CatBox or a browser that supports recording.',
     micDenied: 'Microphone permission denied. Allow microphone access in system or browser settings.',
     micOpenFail: 'Could not open the microphone. Check that it is available and try again.',
@@ -136,13 +150,13 @@ const stamp = () => {
 let rec = null, stream = null, ctx = null, analyser = null, raf = 0, timer = 0;
 let activeAt = 0, elapsed = 0, chunks = [], uploading = false;
 let statusKey = 'ready';
-let toastTimer = 0, toastKey = '';
+let toastTimer = 0, toastKey = '', toastArgs = [];
 
-function showToast(key) {
+function showToast(key, ...args) {
   const box = $('toast');
   if (!box) return;
-  toastKey = key;
-  box.textContent = t(key);
+  toastKey = key; toastArgs = args;
+  box.textContent = t(key, ...args);
   box.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { box.hidden = true; toastKey = ''; }, 3000);
@@ -184,7 +198,7 @@ function applyLang() {
   if ($('font-label')) $('font-label').textContent = t('fontLabel');
   $('font')?.setAttribute('aria-label', t('fontAria'));
   $('script-save').textContent = t('scriptSave');
-  if (toastKey && $('toast') && !$('toast').hidden) $('toast').textContent = t(toastKey);
+  if (toastKey && $('toast') && !$('toast').hidden) $('toast').textContent = t(toastKey, ...toastArgs);
   renderScript();
 }
 const TONE_VARS = {
@@ -319,6 +333,45 @@ window.addEventListener('online', () => { void uploadLeft(); });
 if (id) void takes.list(id).then(list => { for (const one of list) keep(one); window.takesReady = true; return uploadLeft(); }).catch(() => {});
 
 let opening = false;   // 正在问麦克风：再点不再开一路
+// —— 选麦克风 ——
+// 记住选的那个（编号换个地址打开会变，连名字一起记，编号对不上就按名字找）。浏览器要先准了麦克风才给看名字：没准过时先放一个「选择麦克风」，点了去问
+const MIC_KEY = 'mobile-audio-mic';
+let mics = [], micPick = (() => { try { return JSON.parse(localStorage.getItem(MIC_KEY)) || null; } catch { return null; } })();
+const OWN = 'phone', ownMic = () => micPick?.id === OWN;   // 明说用手机自带的：不去连蓝牙耳机
+const pickedMic = () => (micPick ? mics.find(d => d.deviceId === micPick.id) || mics.find(d => d.label && d.label === micPick.label) || null : null);
+function renderMic() {
+  const select = $('mic'), named = mics.some(d => d.label);
+  $('mic-label').textContent = t('micLabel'); $('mic-ask').textContent = t('micAsk');
+  select.hidden = !named; $('mic-ask').hidden = named;
+  select.disabled = $('mic-ask').disabled = !!rec || opening || uploading;
+  if (!named) return;
+  const rows = [['', t('micDefault')], [OWN, t('micOwn')], ...mics.map((d, i) => [d.deviceId, d.label || t('micNumber', i + 1)])], got = pickedMic();
+  // 选的那个没接上：照样列着，看得出现在用不了
+  if (micPick && !got && !ownMic()) rows.push(['gone', `${micPick.label}（×）`]);
+  const sig = JSON.stringify(rows);
+  if (select.dataset.sig !== sig) { select.dataset.sig = sig; select.replaceChildren(...rows.map(([value, text]) => Object.assign(document.createElement('option'), { value, textContent: text, disabled: value === 'gone' }))); }
+  select.value = !micPick ? '' : ownMic() ? OWN : got ? got.deviceId : 'gone';
+}
+async function loadMics() {
+  // 「默认」「通话」是系统给的别名，不是单独一个麦克风
+  try { mics = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput' && d.deviceId && !['default', 'communications'].includes(d.deviceId)); } catch { mics = []; }
+  renderMic();
+}
+$('mic').onchange = () => {
+  const d = mics.find(x => x.deviceId === $('mic').value);
+  micPick = d ? { id: d.deviceId, label: d.label } : $('mic').value === OWN ? { id: OWN, label: '' } : null;
+  try { if (micPick) localStorage.setItem(MIC_KEY, JSON.stringify(micPick)); else localStorage.removeItem(MIC_KEY); } catch { /* 记不住就只管这一次 */ }
+  renderMic();
+};
+const micError = e => setError(e?.name === 'NotAllowedError' ? t('micDenied') : t('micOpenFail'));
+$('mic-ask').onclick = async () => {
+  if (rec || opening || uploading) return;
+  if (!navigator.mediaDevices?.getUserMedia) { setError(t('micUnsupported')); return; }
+  opening = true; setError(''); renderScript();
+  try { (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(x => x.stop()); await loadMics(); } catch (e) { micError(e); } finally { opening = false; renderScript(); }
+};
+navigator.mediaDevices?.addEventListener?.('devicechange', () => { void loadMics(); });
+void loadMics();
 async function startRecording() {
   if (uploading || rec || opening || floating) return;
   if (!id) { setError(t('noProject')); return; }   // 录了也存不下，不让开始
@@ -331,11 +384,19 @@ async function startRecording() {
   renderScript();
   try {
     // 只申请麦克风，绝不请求摄像头
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    });
+    const audio = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, open = more => navigator.mediaDevices.getUserMedia({ audio: { ...audio, ...more } }), auto = () => (ownMic() || !window.catboxListen ? open({}) : window.catboxListen(audio));
+    await loadMics();   // 刚插上、刚拔掉的
+    let mic = pickedMic(), first = null;
+    // 还没准过麦克风时列表没有名字，认不出选的是哪个：先开一次系统默认的，有了名字再换到选的那个
+    if (micPick && !ownMic() && !mic && !mics.some(d => d.label)) { first = await open({}); await loadMics(); mic = pickedMic(); if (mic) first.getTracks().forEach(x => x.stop()); }
+    let gone = !!micPick && !ownMic() && !mic;
+    // 选了就只用那一个；它打不开（刚拔掉、被占着）才退回自动选的，并说一声
+    try { stream = mic ? await open({ deviceId: { exact: mic.deviceId } }) : first || await auto(); }
+    catch (e) { if (!mic || e?.name === 'NotAllowedError') throw e; gone = true; stream = await auto(); }
+    if (gone) showToast('micGone'); else if (stream.headset) showToast('micHeadset', stream.headset);
+    void loadMics();   // 头一次准了麦克风以后才有名字
   } catch (e) {
-    setError(e?.name === 'NotAllowedError' ? t('micDenied') : t('micOpenFail'));
+    micError(e);
     return;
   } finally { opening = false; renderScript(); }
   const kinds = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -434,6 +495,7 @@ function scriptStatus() {
 }
 
 function renderScript() {
+  renderMic();
   const box = $('script-body');
   box.hidden = !script.loaded;
   box.readOnly = !!rec || script.partial || !script.loaded;

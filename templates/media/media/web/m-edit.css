@@ -65,7 +65,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round
 .revnote { margin: 0; color: var(--mute); font-size: 15px; }
 .revnote[hidden] { display: none; }
 .revive button, .viewer .close { border: 0; }
-.revive button { border-radius: 14px; padding: 14px 40px; background: var(--honey); color: #2b1f00; font-size: 17px; font-weight: 700; }
+.revive button { --cb-ring: currentColor; --cb-track: color-mix(in srgb, currentColor 24%, transparent); border-radius: 14px; padding: 14px 40px; background: var(--honey); color: #2b1f00; font-size: 17px; font-weight: 700; }
 .revive button:disabled { opacity: .55; }
 .vstage { flex: 1; min-height: 0; position: relative; }
 

@@ -9,7 +9,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('手机预览页、纯录音页引的脚本都在 cut/ 里，预览页没视频时只显示一行字', () => {
   const html = readFileSync(path.join(root, 'edit', 'edit-cut.mjs'), 'utf8');
-  for (const name of ['film.js', 'mobile-audio.js', 'send-file.js']) {
+  for (const name of ['film.js', 'mobile-audio.js', 'send-file.js', 'tl-zoom.js']) {
     assert.ok(html.includes(`/edit/cut/web/${name}`), `edit-cut.mjs 不再引 ${name}，这条测试要跟着改`);
     assert.ok(existsSync(path.join(root, 'cut', name)), `cut/${name} 不见了`);
   }

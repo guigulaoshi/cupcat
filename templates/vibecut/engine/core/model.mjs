@@ -9,6 +9,10 @@
 //   media：素材，{ 编号: { name, url, duration（帧）, start?（素材自带的起始时间码，帧）, video, audio, width, height } }
 //     插件做出来的素材另记 made（哪个插件）、from（从哪个素材做的）、offset（从那个素材第几帧做起，整条做的是 0）、label（「降噪」这样的叫法）；
 //     hash 是文件内容的 sha256（加素材时算，同样内容的不加第二个）
+//     graphic: true 是 HTML 动画（engine/GRAPHICS.md）：url 是工程目录里的清单地址，没有固定长度，requirements 抄自清单的 renderRequirements；片段的 props.data、props.schedule 是给它的参数和动作安排，in 可以不是整数
+//     faces、attach：贴在原片上的修饰，人脸轨迹、图片和动画（core/decor.mjs、engine/DECOR.md）；noFaces 是说过不用找脸；decorLost 是读进来时发现挡脸的记录丢了
+//     was：挪过画面位置的（防抖）从哪条原片的第几帧做的 { url, in }
+//   people：画面里的人 { p1: { name, cover } }，怎么挡（core/decor.mjs）
 //   markers：时间轴上的标记 [{ id, at, name, color, extra? }]（extra 是别的软件写的备注和区间长度）
 //   groups：组合 [{ id, items: [片段编号] }]
 //   tracks：从上到下（跟界面一样），每条 { id, type, role?, name, locked, hidden, muted, items, extra }
@@ -21,7 +25,9 @@
 //   freeze：定格（这一段一直是素材第 in 帧）；props：位置、缩放、不透明度、音量、文字和样式这些，键名不限；
 //   link：联动，{ to: 主轨片段编号, offset: 起点比那段晚多少帧 }，只有副轨上的片段有；markers：片段上的标记 [{ id, at（相对片段起点）, name, color }]
 
-export const SCHEMA_VERSION = 1;
+// 第 2 版多了 HTML 动画，第 3 版多了贴在原片上的修饰（挡脸）；没用到的工程照旧写低的版本，旧程序还能开。
+// 用了挡脸的旧程序必须打不开：它不认识，会把脸放出来
+export const SCHEMA_VERSION = 3;
 export const TRACK_TYPES = ['text', 'sticker', 'effect', 'video', 'audio'];
 export const ITEM_KINDS = ['video', 'audio', 'image', 'text', 'sticker', 'effect'];
 // 片段能放进哪种轨道

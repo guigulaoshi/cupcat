@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -59,5 +59,36 @@ test('cli do - 从标准输入读一批操作：照做并存进工程', async ()
     const r = spawnSync(process.execPath, [cli, 'do', file, '-'], { input: JSON.stringify(ops), encoding: 'utf8', timeout: 30000 });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /"results"/);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('命令行的选项：开关不带值、放哪都行，不吃掉后面的编号；要写值的没写就报错', async () => {
+  const { parse } = await import('../engine/tools/cli.mjs');
+  assert.deepEqual(parse(['faces', 'a.otio', '--again']), { rest: ['faces', 'a.otio'], opts: { again: true } });
+  assert.deepEqual(parse(['faces', 'a.otio', '--again', 'c3', 'c5', '--json']), { rest: ['faces', 'a.otio', 'c3', 'c5'], opts: { again: true, json: true } });
+  assert.deepEqual(parse(['pauses', 'a.otio', 'c1', '--db', '-38', '-']), { rest: ['pauses', 'a.otio', 'c1', '-'], opts: { db: '-38' } });
+  assert.throws(() => parse(['cover-box', 'a.otio', 'c1', '--box']), /--box 后面要跟着写值/); assert.throws(() => parse(['new', 'a.otio', '--name', '--fps', '30']), /--name 后面/);
+});
+
+test('跑 ffmpeg 的共用函数：卡住了停掉重来，不超过几遍；一直在写的不算卡；出错的不重来；取消了马上停', async () => {
+  const { ffmpeg, TRIES } = await import('../engine/tools/stall.mjs'), dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-stall-')), had = process.env.VIBECUT_FFMPEG, log = path.join(dir, 'log'), out = path.join(dir, 'out');
+  process.env.VIBECUT_FFMPEG = process.execPath;   // 拿 Node 当 ffmpeg，脚本就是它的参数
+  const go = (code, opt) => ffmpeg(['-e', `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(log)}, 'x'); ${code}`], { file: out, what: '没做成', ...opt }), times = async () => { const n = (await readFile(log, 'utf8').catch(() => '')).length; await rm(log, { force: true }); return n; };
+  try {
+    await assert.rejects(go('setInterval(() => {}, 1000)', { stall: 3000 }), new RegExp(`没做成：ffmpeg 卡住不动，试了 ${TRIES} 遍`)); assert.ok(await times() <= TRIES);
+    await go(`let n = 0; const t = setInterval(() => { fs.appendFileSync(${JSON.stringify(out)}, 'y'); if (++n === 50) clearInterval(t); }, 100)`, { stall: 4000 }); assert.equal(await times(), 1);
+    await assert.rejects(go(`console.error('坏了'); process.exitCode = 1`), /没做成：坏了/); assert.equal(await times(), 1);
+    const stop = new AbortController(), run = go('setInterval(() => {}, 1000)', { signal: stop.signal }); run.catch(() => {}); for (let i = 0; i < 400 && !existsSync(log); i++) await new Promise(r => setTimeout(r, 25)); stop.abort(); await assert.rejects(run, { name: 'AbortError' }); assert.equal(await times(), 1);
+  } finally { if (had === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = had; await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('后台 Chrome 开着时命令没了：它的用户目录一起收掉；以前留下的放了一天的也清', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-left-')), url = f => JSON.stringify(pathToFileURL(path.join(engine, 'tools', f)).href), old = path.join(dir, 'vibecut-chrome-old'), day = new Date(Date.now() - 2 * 864e5);
+  try {
+    await mkdir(old); await utimes(old, day, day);
+    // 拿 Node 当 Chrome：目录建出来就行，不用真开
+    const code = `import fs from 'node:fs'; await import(${url('process.mjs')}); const { openPage } = await import(${url('chrome.mjs')}); let bad = ''; openPage().catch(e => { bad = e.stack; }); let made = []; for (let i = 0; i < 400 && !made.length && !bad; i++) { await new Promise(r => setTimeout(r, 25)); made = fs.readdirSync(process.env.TMPDIR).filter(n => n.startsWith('vibecut-chrome-') && n !== 'vibecut-chrome-old'); } console.log('MADE ' + made.length + bad); process.exit(3);`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 90000, env: { ...process.env, VIBECUT_CHROME: process.execPath, CATBOX_TEST_TMP: dir, TMPDIR: dir, TEMP: dir, TMP: dir } });
+    assert.deepEqual([r.status, r.stdout.trim()], [3, 'MADE 1'], r.stderr); assert.deepEqual((await readdir(dir)).filter(n => n.startsWith('vibecut-chrome-')), []);
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

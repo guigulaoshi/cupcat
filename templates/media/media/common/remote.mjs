@@ -10,7 +10,7 @@ export const REMOTE = {
   },
   phone: {
     get: [/^\/m\/edit$/, /^\/m-edit\.(js|css)$/, /^\/settings\.(js|css)$/, /^\/lang(-en)?\.js$/, /^\/loading\.(css|svg)$/, /^\/icon\.svg$/, /^\/m-edit\.webmanifest$/, /^\/api\/edit\/(sessions|thumb|files|chat)$/, /^\/api\/accounts\/(cover|stats)$/, /^\/api\/calendar$/, /^\/api\/agents$/, /^\/edit\/cut\//, /^\/api\/phone\/term$/, /^\/term\/(term|term\.js|term\.css|vendor\/xterm\.(js|css)|api\/out|chat|chat\.js|chat\.css|lang\.js|lang-en\.js|loading\.svg|api\/agent\/stream)$/],
-    post: [/^\/api\/edit\/(sessions|revive|upload|say|key|restart)$/, /^\/edit\/cut\/api\/(save|pin)$/, /^\/edit\/cut\/(script|shoot|deliver|export|assets)$/, /^\/api\/agents$/, /^\/term\/api\/(open|in|resize|close|file|mode|agent\/(send|answer|stop))$/],
+    post: [/^\/api\/edit\/(sessions|revive|upload|say|key|restart)$/, /^\/edit\/cut\/api\/(save|pin)$/, /^\/edit\/cut\/(script|shoot|deliver|export|export\/cancel|stream\/cancel|assets|assets\/(delete|detail)|cues|cues\/apply|voice|tree\/go)$/, /^\/api\/agents$/, /^\/term\/api\/(open|in|resize|close|file|mode|agent\/(send|answer|stop))$/],
   },
 };
 

@@ -13,9 +13,9 @@ import {homedir} from 'node:os';
 import {command,python,which as findOnPath} from '../engine/tools/portable.mjs';
 import {fileURLToPath} from 'node:url';
 import { realpathSync } from 'node:fs';
-import {toolPath} from '../engine/tools/tool-dirs.mjs';
+import {catboxRoot,toolPath} from '../engine/tools/tool-dirs.mjs';
 import {forMachine} from '../engine/tools/models.mjs';
-import {findMainRoot} from '../engine/core/root.mjs';
+import {findMainRoot,mediaChat} from '../engine/core/root.mjs';
 
 const here=dirname(fileURLToPath(import.meta.url));
 const repo=resolve(here,'../../..');
@@ -24,6 +24,9 @@ const HASH_LIMIT=300*1024*1024; // 不加 --deep 时只对 300MB 以下模型算
 
 function findWorkspace(){
  if(process.env.VIBECUT_WORKSPACE)return resolve(process.env.VIBECUT_WORKSPACE);
+ // CatBox 里旧布局的工具在用自媒体模板的那段对话里（跟剪辑后台、插件找的是同一处），不管在哪个目录下跑
+ const cb=catboxRoot(),chat=cb&&mediaChat(join(cb,'chats'));
+ if(chat&&existsSync(join(chat,'.local/audio-tools')))return chat;
  // 以 .local/audio-tools 为标志（worktree 里只有入库的 .local/ai-cut/preferences.json）
  for(let d=repo;;d=dirname(d)){if(existsSync(join(d,'.local/audio-tools')))return d;if(dirname(d)===d)break;}
  // 找不到就和剪辑后台同一个工作区（CatBox 里是用自媒体模板的那段对话）

@@ -1,0 +1,45 @@
+// 挡脸（vibecut/engine/DECOR.md）在电脑剪辑页：播放器里挡着、时间轴有角标、属性里每人一行能改挡法；贴在原片上的图看得见
+import './isolate.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { CHROME } from './browser.mjs';
+import { editor } from './engine-page.mjs';
+import { createProject } from '../../../vibecut/engine/core/model.mjs';
+import { apply } from '../../../vibecut/engine/core/ops.mjs';
+import { readDoc, writeDoc } from '../../../vibecut/engine/store.mjs';
+
+const run = promisify(execFile);
+test('挡脸：播放器里那块看不清、别处照旧，跟着放大走；角标、属性里改挡法当场变、存得进；没找全的标红、说一声', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'ui-decor-')); t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const doc = path.join(dir, 'project', '剪辑.otio'), src = path.join(dir, 'v.webm'), dot = path.join(dir, 's.png'); await mkdir(path.dirname(doc));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=400x300:r=30:d=3', '-vf', 'drawbox=x=200:w=200:h=300:color=lime:t=fill,drawbox=x=196:w=8:h=300:color=white:t=fill', '-c:v', 'libvpx', '-b:v', '2M', '-g', '10', src]);
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=40x40', '-frames:v', '1', dot]);
+  let p = createProject({ width: 400, height: 300, fps: 30 }), r;
+  const step = op => { r = apply(p, op); p = r.project; return r.result; };
+  const film = step({ type: 'addMedia', media: { name: '片', url: `file://${src}`, duration: 90, video: true, audio: false, width: 400, height: 300 } }), pic = step({ type: 'addMedia', media: { name: '点', url: `file://${dot}`, duration: 0, video: true, audio: false, width: 40, height: 40 } });
+  const id = step({ type: 'add', at: 0, item: { media: film, duration: 60 } }), who = step({ type: 'person', name: '甲' });
+  step({ type: 'faces', media: film, scanned: [[0, 90]], tracks: [{ who, runs: [[[0, 0.5, 0.5, 0.2, 0.2], [89, 0.5, 0.5, 0.2, 0.2]]] }] });
+  step({ type: 'attach', media: film, item: { media: pic, from: 0, to: 90, x: 0.1, y: 0.1, width: 0.1 } });
+  await writeDoc(doc, p, { rev: null });
+  const page = await editor(); t.after(() => page.close());
+  await page.openFile(doc, p);
+  const until = async (cond, what) => { for (let i = 0; i < 200; i++) { if (await page.run(cond)) return; await new Promise(go => setTimeout(go, 50)); } assert.fail(`等不到：${what}`); };
+  await until('!vibecut.locked', '解锁');
+  const look = async f => { await page.run(`vibecut.seek(${f})`); await page.run(`vibecut.painted(${f})`); return page.run(`(() => { const c = document.getElementById('picture'), sheets = [c, ...document.querySelectorAll('#screen canvas')], g = c.getContext('2d'); return [[200, 150], [200, 20], [20, 150], [380, 150], [40, 30]].map(([x, y]) => { const [r, G, b] = g.getImageData(x, y, 1, 1).data; return b > 180 && r < 90 ? 'b' : r > 200 && G > 200 && b > 180 ? 'w' : r > 180 && G < 90 ? 'r' : G > 180 && r < 90 ? 'g' : '~'; }).join(''); })()`); };
+  assert.equal(await look(10), '~wrgb');
+  assert.equal(await page.run(`document.querySelector('.tl-badge').textContent`), '挡脸');
+  await page.run(`vibecut.act({ type: 'props', ids: ['${id}'], props: { transform: { x: 0, y: -60, scale: 1, rotation: 0 } } })`); assert.equal((await look(11))[0], 'w'); await page.run(`vibecut.act({ type: 'props', ids: ['${id}'], props: { transform: null } })`);
+  await page.click(await page.rect(`.tl-clip[data-id="${id}"]`)); await page.run(`document.querySelector('[data-tab="props"]').click()`);
+  await until(`document.querySelectorAll('.prop-face').length === 1`, '属性里一个人'); assert.equal(await page.run(`document.querySelector('.prop-face-name').textContent`), '甲');
+  await until(`document.querySelector('.prop-face img').naturalWidth === 96`, '小图');
+  await page.run(`[...document.querySelectorAll('.prop-face .prop-choice')].find(b => b.textContent === '不挡').click()`); assert.equal(await look(12), 'wwrgb'); assert.equal(await page.run(`!!document.querySelector('.tl-badge')`), false);
+  await page.run('vibecut.saved()'); assert.equal((await readDoc(doc)).project.people[who].cover.kind, 'none');
+  await page.run(`vibecut.act({ type: 'faces', media: '${film}', scanned: [], tracks: [] })`);
+  const bad = structuredClone((await readDoc(doc)).project); bad.media[film].faces.scanned = [[0, 20]]; await page.run('vibecut.saved()'); const now = await readDoc(doc); await writeDoc(doc, { ...now.project, media: { ...now.project.media, [film]: bad.media[film] } }, { rev: now.rev });
+  await until(`document.querySelector('.tl-badge.bad')?.textContent === '没挡全' && !!document.querySelector('.prop-warn')`, '没找全的标出来');
+});

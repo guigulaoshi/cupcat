@@ -21,7 +21,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_lock import file_lock  # noqa: E402
-from tool_dirs import tool_path, mark_tool  # noqa: E402
+from tool_dirs import tool_path, mark_tool, use_venv  # noqa: E402
 
 # CatBox 里在总目录 tools/clearvoice/，脱离 CatBox 在工作区 .local/audio-tools/clearvoice/（规则见 tool_dirs.py）
 TOOL = tool_path('clearvoice')
@@ -214,6 +214,7 @@ def main():
         check(); print('ok'); return
     if not (a.input and a.output and a.report and a.work_dir):
         p.error('需要 --input --output --report --work-dir')
+    use_venv('clearvoice/venv', 'numpy')
     process(a)
 
 

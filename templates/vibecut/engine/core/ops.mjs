@@ -5,6 +5,9 @@
 // 撞上同轨别的片段的挪到旁边新建的轨道，去掉悬空的联动和组合，这一步弄空的副轨去掉。
 // 锁定的轨道上的东西一律不动：不删、不挪、不切、不跟着走。
 import { rootOf, offsetOf, clone, end, findItem, mainTrack, sortItems, makeItem, newId, allItems, FITS, fits, RANK, rankOf, EditError } from './model.mjs';
+import { fillFresh, holdMore, isGraphic, sourceStep } from './graphics.mjs';
+import { COVERS, boxAt, mergeRanges, minusRanges } from './decor.mjs';
+import { rememberVoices } from './caption-voice.mjs';
 
 // 定格插进去的静帧多长（秒）
 export const FREEZE_SECONDS = 3;
@@ -125,7 +128,7 @@ function cutFollowers(p, c, a, b) {
     if (ov === x.duration) { gone.add(x.id); continue; }
     if (s >= a) {
       const k = b - s;
-      if (!x.freeze) x.in += Math.round(k * x.speed);
+      if (!x.freeze) x.in += sourceStep(p, x, k);
       x.markers = x.markers.filter(m => m.at >= k).map(m => ({ ...m, at: m.at - k }));
       x.link.offset = a;
     } else x.markers = x.markers.filter(m => m.at < a - s || m.at >= b - s).map(m => m.at >= b - s ? { ...m, at: m.at - ov } : m);
@@ -140,7 +143,7 @@ function splitItem(p, track, c, at) {
   if (k <= 0 || k >= c.duration) return null;
   const r = clone(c);
   Object.assign(r, { id: newId(p, 'c'), start: at, duration: c.duration - k, markers: c.markers.filter(m => m.at >= k).map(m => ({ ...m, at: m.at - k })) });
-  if (!c.freeze) r.in = c.in + Math.round(k * c.speed);
+  if (!c.freeze) r.in = c.in + sourceStep(p, c, k);
   if (c.link) r.link = { ...c.link, offset: c.link.offset + k };
   c.markers = c.markers.filter(m => m.at < k);
   c.duration = k;
@@ -224,11 +227,48 @@ function fitCanvas(p, c) {
   delete p.settings.autoSize;
 }
 
+// 轨迹的一截里只留 [a, b) 帧
+function cutRun(run, a, b) {
+  const at = s => boxAt({ runs: [run] }, s), out = run.filter(k => k[0] > a && k[0] < b - 1), from = Math.max(a, run[0][0]), to = Math.min(b - 1, run.at(-1)[0]);
+  return [[from, ...at(from)], ...out, ...(to > from ? [[to, ...at(to)]] : [])];
+}
+// 一个素材的原片上贴着什么、怎么挡，跟编号无关的写法：两份工程里的一样不一样就比它。没贴东西回 ''
+function decorSign(p, id) {
+  const seen = new Set(); let root = id;
+  while (p.media[root]?.from) { if (seen.has(root) || !p.media[p.media[root].from]) return p.people ? 'lost' : ''; seen.add(root); root = p.media[root].from; }
+  const m = p.media[root], url = k => p.media[k]?.url;
+  if (!m || !(m.faces || m.attach?.length || m.decorLost || p.media[id].decorLost)) return '';
+  const { tracks = [], ...faces } = m.faces || {};
+  return JSON.stringify([m.url, !!m.noFaces, p.media[id].offset || 0, !!(m.decorLost || p.media[id].decorLost), faces, tracks.map(t => { const c = p.people?.[t.who]?.cover; return [t.runs, !!t.hand, c ? { ...c, media: url(c.media) } : null]; }), (m.attach || []).map(d => ({ ...d, id: '', media: url(d.media) }))]);
+}
+// 一个人的名字和挡法，贴纸认地址不认编号（两份工程里同一个编号常是不同的图）
+const looks = (p, x) => JSON.stringify([x.name || '', x.cover ? { ...x.cover, media: p.media[x.cover.media]?.url } : null]);
+// 粘贴、换工程时把一个素材和它靠着的都带过来：来处（from 一路往上）、贴在上面的图、人和他们的贴纸。had 是复制时的 { media, people }，回这边的编号。
+// 这边已经有同一个文件的就用它；had.own 不是真（从别的工程来的）时，原片上贴着东西、跟这边的不一样，就另登记一份：沿用这边的会把脸露出来，改这边的会动到别的片段
+function bring(p, id, had, seen = new Map()) {
+  if (seen.has(id)) return seen.get(id);
+  const was = had.media?.[id], now = p.media[id];
+  if (!was) return id;
+  const sign = had.own ? '' : decorSign(had, id), fits = k => p.media[k]?.url === was.url && (!sign || decorSign(p, k) === sign);
+  const same = now && fits(id) ? id : Object.keys(p.media).find(fits);
+  if (same) { seen.set(id, same); return same; }
+  const to = newId(p, 'm'), m = clone(was); seen.set(id, to); p.media[to] = m;
+  if (m.from) { const from = had.media[m.from] && bring(p, m.from, had, seen); if (from) m.from = from; else { delete m.from; delete m.offset; if (had.people) m.decorLost = true; } }   // 来处没带过来：本来要不要挡不知道了，当成丢了
+  if (m.attach) m.attach = m.attach.filter(d => had.media[d.media]).map(d => ({ ...d, media: bring(p, d.media, had, seen) }));
+  for (const t of m.faces?.tracks || []) {
+    const x = had.people?.[t.who], cur = p.people?.[t.who];
+    if (!x || (cur && looks(p, cur) === looks(had, x))) continue;
+    const who = `${t.who}→`; if (!seen.has(who)) { const n = newId(p, 'p'); (p.people ||= {})[n] = { ...clone(x), ...(x.cover?.media ? { cover: { ...x.cover, media: bring(p, x.cover.media, had, seen) } } : {}) }; seen.set(who, n); }
+    t.who = seen.get(who);
+  }
+  return to;
+}
+
 export const OPS = {
   // 加一段：track 是轨道编号（不给就是主轨），newTrack: { type } 是新建一条放进去；at 是松手的位置（帧）
   add(p, { item, track: trackId, newTrack: fresh, at }) {
     needAt(at);
-    const { id, link, start, ...rest } = item || {};
+    const { id, link, start, ...given } = item || {}, rest = fillFresh(p, given);
     const kind = rest.kind || 'video';
     if (rest.media != null && !p.media[rest.media]) fail(`素材 ${rest.media} 不在素材表里`);
     if (fresh && !Object.hasOwn(RANK, fresh.type)) fail('没有这种轨道');
@@ -320,15 +360,19 @@ export const OPS = {
   },
 
   // 粘贴：items 是复制下来的 [{ item, track }]（item 带着原来的 start，用来排相对位置），整体贴到 at。
-  // 原来的轨道还在、放得进、没锁就贴回那条，不然新建一条；主轨照拖入的规则插。回新片段的编号
-  paste(p, { items, at }) {
+  // 原来的轨道还在、放得进、没锁就贴回那条，不然新建一条；主轨照拖入的规则插。回新片段的编号。
+  // media、people 是复制时那几个素材（连同它们靠着的）、画面里的人的样子（core/select.mjs 的 carry）：编号没了或换了别的，照地址另找，找不到就登记回来；own 是就在这份工程里复制的
+  paste(p, { items, at, media = {}, people, own = false }) {
     needAt(at);
+    const seen = new Map(), known = id => bring(p, id, { media, people, own }, seen);
     if (!Array.isArray(items) || !items.length) fail('没有复制的片段');
     const base = Math.min(...items.map(x => x.item?.start ?? 0)), made = [], byTrack = new Map();
     for (const { item, track } of items) {
       const { id, link, start, markers, ...rest } = item || {};
       const kind = rest.kind || 'video';
       if (!FITS[kind]) fail('片段种类不认识');
+      if (rest.media != null) rest.media = known(rest.media);
+      if (rest.props?.sound != null && media[rest.props.sound]) rest.props = { ...rest.props, sound: known(rest.props.sound) };
       if (rest.media != null && !p.media[rest.media]) fail(`素材 ${rest.media} 不在素材表里`);
       const c = makeItem(p, { ...clone(rest), kind, start: at + (Number.isInteger(start) ? start - base : 0) });
       c.markers = (markers || []).filter(m => Number.isInteger(m.at) && m.at <= c.duration).map(m => ({ ...m, id: newId(p, 'k') }));
@@ -374,7 +418,7 @@ export const OPS = {
       done++;
       if (p.settings.link) for (const id of side === 'left' ? cutFollowers(p, c, 0, k) : cutFollowers(p, c, k, c.duration)) gone.add(id);
       if (side === 'left') {
-        if (!c.freeze) c.in += Math.round(k * c.speed);
+        if (!c.freeze) c.in += sourceStep(p, c, k);
         c.markers = c.markers.filter(m => m.at >= k).map(m => ({ ...m, at: m.at - k }));
         c.start = at; c.duration -= k;
         if (c.link) c.link.offset += k;
@@ -407,7 +451,7 @@ export const OPS = {
     const d = Math.min(hi, Math.max(lo, delta));
     if (!d) return;
     if (edge === 'start') {
-      if (timed(c)) c.in += Math.round(d * c.speed);
+      if (timed(c)) c.in = Math.max(0, c.in + sourceStep(p, c, d));
       c.markers = c.markers.filter(m => m.at >= d && m.at - d <= c.duration - d).map(m => ({ ...m, at: m.at - d }));
       if (c.link) c.link.offset += d;
       // 跟 Q 一样：联动开着时，跟着的副轨片段去掉裁掉那一截上的部分
@@ -417,6 +461,7 @@ export const OPS = {
     } else {
       const oldEnd = end(c);
       c.duration -= d;
+      holdMore(p, c, -d);   // 动画的退场跟着末尾走
       c.markers = c.markers.filter(m => m.at <= c.duration);
       if (free && d < 0) push(track, oldEnd, end(c), new Set([c.id]));
     }
@@ -438,8 +483,9 @@ export const OPS = {
     const d = Math.min(hi, Math.max(lo, delta));
     if (!d) return;
     a.duration += d;
+    holdMore(p, a, d);
     a.markers = a.markers.filter(m => m.at <= a.duration);
-    if (timed(b)) b.in += Math.round(d * b.speed);
+    if (timed(b)) b.in += sourceStep(p, b, d);
     b.markers = b.markers.filter(m => m.at >= d && m.at - d <= b.duration - d).map(m => ({ ...m, at: m.at - d }));
     if (b.link) b.link.offset += d;
     for (const x of followersOf(p, b.id)) x.link.offset -= d;
@@ -567,8 +613,11 @@ export const OPS = {
     if (c.kind !== 'video' && c.kind !== 'audio') fail('只有视频和音频能替换');
     const m = p.media[media] || fail(`素材 ${media} 不在素材表里`);
     if (c.kind === 'video' ? !m.video : !m.audio) fail('素材类型不对，无法替换');
-    if (!Number.isInteger(from) || from < 0) fail('入点不对');
-    if (from + (c.freeze ? 1 : Math.round(c.duration * c.speed)) > m.duration) fail('素材过短，无法替换');
+    if (!(isGraphic(m) ? Number.isFinite(from) : Number.isInteger(from)) || from < 0) fail('入点不对');
+    // 动画没有固定长度；换成动画的用它自己的参数和动作安排，换走的不留
+    if (!isGraphic(m) && from + (c.freeze ? 1 : Math.round(c.duration * c.speed)) > m.duration) fail('素材过短，无法替换');
+    delete c.props.data; delete c.props.schedule;
+    if (isGraphic(m)) Object.assign(c.props, fillFresh(p, { media, duration: c.duration, speed: c.speed, freeze: c.freeze }).props);
     c.media = media; c.in = from; c.name = m.name || c.name;
     // 换了素材：原来的声音、节拍不算了
     delete c.props.audioOff; delete c.props.sound; delete c.props.beats;
@@ -580,6 +629,7 @@ export const OPS = {
     if (track.locked) fail('轨道锁定了');
     if (c.kind !== 'video' && c.kind !== 'audio') fail('只有视频和音频能重选时段');
     const m = p.media[c.media];
+    if (isGraphic(m)) { if (!(Number.isFinite(from) && from >= 0)) fail('入点不对'); c.in = from; return; }
     if (!(m?.duration > 0)) fail('素材没有长度，无法重选时段');
     if (!Number.isInteger(from) || from < 0) fail('入点不对');
     if (from + (c.freeze ? 1 : Math.round(c.duration * c.speed)) > m.duration) fail('超出素材长度');
@@ -647,6 +697,25 @@ export const OPS = {
     return t.id;
   },
 
+  // 一批字幕重新对时间，字不动：items 是 [{ id, start, end }]（帧），同一条轨道上不能重叠。没列的照旧
+  retime(p, { items }) {
+    if (!Array.isArray(items) || !items.length) fail('没有要对时间的字幕');
+    const to = new Map(items.map(x => [x.id, x])), tracks = new Set();
+    for (const x of items) {
+      const { track, item } = get(p, x.id);
+      if (track.locked) fail('轨道锁定了');
+      if (item.kind !== 'text') fail('只有文字能这样对时间');
+      if (!Number.isInteger(x.start) || !Number.isInteger(x.end) || x.start < 0 || x.end <= x.start) fail('起止不对');
+      tracks.add(track);
+    }
+    for (const t of tracks) {
+      for (const c of t.items) { const x = to.get(c.id); if (x) { setStart(c, x.start); c.duration = x.end - x.start; } }
+      t.items.sort((a, b) => a.start - b.start);
+      for (let i = 1; i < t.items.length; i++) if (end(t.items[i - 1]) > t.items[i].start) { if (to.has(t.items[i - 1].id) && t.items[i].start > t.items[i - 1].start) t.items[i - 1].duration = t.items[i].start - t.items[i - 1].start; else fail(`跟 ${t.items[i].id} 重叠了`); }
+      if (p.settings.link && p.settings.linkTypes.includes('text')) for (const c of t.items) if (to.has(c.id)) relink(p, c);
+    }
+  },
+
   // 四个开关：magnet 主轨磁吸、snap 自动吸附、link 联动、preview 预览轴。
   // 打开联动时，联动着的字幕、贴纸、特效照现在的位置重新跟起点所在的那段主轨
   setting(p, { key, value }) {
@@ -707,7 +776,8 @@ export const OPS = {
     needIds(ids);
     for (const id of ids) {
       const m = p.media[id] || fail(`素材 ${id} 不在素材表里`);
-      if (allItems(p).some(c => c.media === id || c.props.sound === id)) fail(`素材 ${m.name || id} 还在用`);
+      if (allItems(p).some(c => c.media === id || c.props.sound === id) || Object.values(p.people || {}).some(x => x.cover?.media === id) || Object.values(p.media).some(x => x.attach?.some(d => d.media === id))) fail(`素材 ${m.name || id} 还在用`);
+      if ((m.faces || m.attach) && Object.values(p.media).some(x => x.from === id)) fail(`素材 ${m.name || id} 上记着挡脸，它做出来的版本还靠着它`);
       // 去掉的是原素材（没有来处）：从它做出来的第一个顶上，别的改记成从那一个做的，还算同一个素材的几个版本
       let heir = null;
       for (const [k, x] of Object.entries(p.media)) {
@@ -750,6 +820,68 @@ export const OPS = {
   },
 
   // 加一段素材进素材表，回素材编号（id 可以自己给，比如重放别处记下的操作）
+  // 素材（原片）上的人脸轨迹：scanned 是这次找过的原片帧范围，tracks 是这次找到的 [{ who, runs }]。重找过的范围换成新的，别的留着；回新轨迹的编号
+  faces(p, { media, scanned, tracks, size }) {
+    const m = p.media[media] || fail(`素材 ${media} 不在素材表里`);
+    if (m.from && p.media[m.from]) fail('脸记在原片上，给原片的编号');
+    if (!Array.isArray(scanned) || !Array.isArray(tracks)) fail('人脸轨迹不对');
+    // 文件换过、帧率换过：以前找的不算，手画的留着
+    const stale = m.faces && ((size && m.faces.size && m.faces.size !== size) || (m.faces.fps && m.faces.fps !== p.fps)), had = !m.faces ? { scanned: [], tracks: [] } : stale ? { scanned: [], tracks: m.faces.tracks.filter(t => t.hand) } : m.faces, made = [];
+    // 用户手画的不动
+    const keep = had.tracks.map(t => (t.hand ? t : { ...t, runs: t.runs.flatMap(r => minusRanges([[r[0][0], r.at(-1)[0] + 1]], scanned).map(([a, b]) => cutRun(r, a, b))) })).filter(t => t.runs.length);
+    for (const t of tracks) { const id = newId(p, 'f'); made.push(id); keep.push({ id, who: t.who, ...(t.hand ? { hand: true } : {}), runs: t.runs }); }
+    const about = { fps: p.fps, ...(size ?? had.size ? { size: size ?? had.size } : {}) };
+    m.faces = { ...about, scanned: mergeRanges([...had.scanned, ...scanned]), tracks: keep };
+    for (const [k, x] of Object.entries(p.media)) if (k === media || rootOf(p, k) === media) delete x.decorLost;
+    if (scanned.length) delete m.noFaces;
+    return made;
+  },
+  // 看过了、没有要挡的脸，这份原片不用找（录屏、空镜、箭头）；value 是 false 收回。已经记着的轨迹照样挡
+  noFaces(p, { media, value = true }) {
+    const m = p.media[media] || fail(`素材 ${media} 不在素材表里`);
+    if (m.from && p.media[m.from]) fail('记在原片上，给原片的编号');
+    if (!m.video) fail('只有视频和图片要找脸');
+    if (value) { m.noFaces = true; delete m.decorLost; } else delete m.noFaces;
+  },
+  // 画面里的一个人：起名字、定怎么挡（cover 给 null 是回到默认的模糊）。没给 id 就新加一个；回编号
+  person(p, { id, name, cover }) {
+    p.people ||= {};
+    if (id == null) id = newId(p, 'p'); else if (!/^p\d+$/.test(id)) fail('人的编号不对');
+    p.seq = Math.max(p.seq, Number(id.slice(1)));
+    const x = p.people[id] ||= { name: '' };
+    if (name != null) x.name = String(name);
+    if (cover === null) delete x.cover;
+    else if (cover) {
+      if (!COVERS[cover.kind]) fail(`挡法只有 ${Object.entries(COVERS).map(([k, v]) => `${k}（${v}）`).join('、')}`);
+      if (cover.kind === 'sticker' && !p.media[cover.media]) fail('贴纸要先加进素材表');
+      if (cover.scale != null && !(cover.scale >= 1 && cover.scale <= 5)) fail('大小要在 1 到 5 倍之间');
+      x.cover = { kind: cover.kind, ...(cover.kind === 'sticker' ? { media: cover.media } : {}), ...(cover.scale != null ? { scale: cover.scale } : {}) };
+    }
+    return id;
+  },
+  // 认错人了：这条轨迹（或这个人的全部轨迹）改记到 to 名下；原来那个人没有轨迹了就去掉
+  who(p, { track, person, to }) {
+    if (!p.people?.[to]) fail(`没有这个人：${to}`);
+    let n = 0;
+    for (const m of Object.values(p.media)) for (const t of m.faces?.tracks || []) if ((track && t.id === track) || (person && t.who === person)) { t.who = to; n++; }
+    if (!n) fail('没有这条轨迹');
+    const left = new Set(Object.values(p.media).flatMap(m => (m.faces?.tracks || []).map(t => t.who)));
+    for (const id of Object.keys(p.people)) if (!left.has(id) && id !== to) delete p.people[id];
+    return n;
+  },
+  // 贴在原片上的图片、动画：item 是 { media, from, to, x, y, width, rotation?, opacity?, props? }；给 id 是改那一个，item 给 null 是去掉。回编号
+  attach(p, { media, id, item }) {
+    const m = p.media[media] || fail(`素材 ${media} 不在素材表里`);
+    if (m.from && p.media[m.from]) fail('修饰记在原片上，给原片的编号');
+    const list = m.attach || [], had = list.find(d => d.id === id);
+    if (id && !had) fail(`没有这个：${id}`);
+    if (item === null) { m.attach = list.filter(d => d !== had); if (!m.attach.length) delete m.attach; return id; }
+    if (item?.media && !p.media[item.media]?.video) fail('只能贴图片、动画和视频');
+    const next = { x: 0.5, y: 0.5, width: 1, ...had, ...item, id: id || newId(p, 'd') };
+    if (isGraphic(p.media[next.media])) next.props = { ...fillFresh(p, { media: next.media, duration: Math.max(1, next.to - next.from), props: next.props || {} }).props };
+    m.attach = had ? list.map(d => (d === had ? next : d)) : [...list, next];
+    return next.id;
+  },
   addMedia(p, { id, media }) {
     if (id != null) {
       const n = /^m(\d+)$/.exec(id);
@@ -773,5 +905,6 @@ export function apply(p, op) {
   const filled = new Set(p.tracks.filter(t => t.items.length).map(t => t.id));
   const result = fn(next, clone(op));
   tidy(next, filled);
+  rememberVoices(next, op, p);
   return { project: next, result };
 }

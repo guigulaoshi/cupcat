@@ -24,3 +24,16 @@ export function step(points, at, dir) {
   const hit = dir > 0 ? points.find(x => x > at) : points.findLast(x => x < at);
   return hit ?? at;
 }
+
+// 复制时要带上的素材：片段用的、换上的声音，和它们靠着的（来处、贴在上面的图、人的贴纸），还有画面里的人
+export function carry(p, items) {
+  const media = {}, people = {}, take = id => {
+    const m = id && !media[id] && p.media[id];
+    if (!m) return;
+    media[id] = m; take(m.from);
+    for (const d of m.attach || []) take(d.media);
+    for (const t of m.faces?.tracks || []) if (p.people?.[t.who]) { people[t.who] = p.people[t.who]; take(people[t.who].cover?.media); }
+  };
+  for (const c of items) { take(c.media); take(c.props?.sound); }
+  return JSON.parse(JSON.stringify({ media, people }));
+}

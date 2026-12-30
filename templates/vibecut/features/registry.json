@@ -196,7 +196,7 @@
           "versionArgs": [
             "--version"
           ],
-          "note": "numpy/scipy 缺失时同步校验报告待验"
+          "note": "系统的 python3 没装 numpy/scipy 时借 ClearerVoice 的环境；两边都没有时同步校验报告待验"
         },
         {
           "name": "FFmpeg",
@@ -323,18 +323,15 @@
           "license": "MIT"
         },
         {
-          "name": "python3 + numpy + torch",
-          "kind": "command",
-          "command": "python3",
-          "versionArgs": [
-            "--version"
-          ]
+          "name": "numpy、torch（借 ClearerVoice 的环境）",
+          "kind": "python-venv",
+          "path": "${tool:clearvoice/venv/bin/python}"
         }
       ],
       "setup": "模型已在本地；缺失时从 snakers4/silero-vad v6.2.0 取 silero_vad.jit 并核对 sha256",
       "check": {
         "command": [
-          "python3",
+          "${tool:clearvoice/venv/bin/python}",
           "-c",
           "import sys, numpy, torch; torch.jit.load(sys.argv[1], map_location='cpu'); print('silero vad loads, torch', torch.__version__)",
           "${tool:silero-vad/silero-vad-6.2.0.jit}"
@@ -408,7 +405,7 @@
       ],
       "entry": {
         "kind": "cli",
-        "command": "python3 templates/vibecut/scripts/align_captions.py --project project/剪辑.otio --audio CUT_VOICE.wav [--patch-out OPS.json] [--report REPORT.json] [--tolerance 0.2]"
+        "command": "node templates/vibecut/engine/tools/cli.mjs realign project/剪辑.otio（对一遍并改好）；只核对一条单独的音频、不改工程：python3 templates/vibecut/scripts/align_captions.py --project project/剪辑.otio --audio CUT_VOICE.wav [--report REPORT.json] [--tolerance 0.2]"
       },
       "inputs": [
         "OTIO 工程文件（剪辑.otio，亦兼容旧版时间线 JSON）",
@@ -672,7 +669,7 @@
       ],
       "entry": {
         "kind": "cli",
-        "command": "TORCH_HOME=${tool:demucs} ${tool:demucs/venv/bin/demucs} -n htdemucs --two-stems=vocals -o OUTDIR SONG.wav"
+        "command": "TORCH_HOME=${tool:demucs} ${tool:demucs/venv/bin/python} -m demucs -n htdemucs --two-stems=vocals -o OUTDIR SONG.wav"
       },
       "inputs": [
         "歌曲音频"
@@ -685,7 +682,7 @@
           "name": "demucs",
           "kind": "python-venv",
           "version": "demucs 4.0.1 / torch 2.8.0 / Python 3.9（系统 site-packages）",
-          "path": "${tool:demucs/venv/bin/demucs}",
+          "path": "${tool:demucs/venv/bin/python}",
           "license": "MIT"
         },
         {
@@ -700,7 +697,9 @@
       "setup": "已装；缺失时 python3 -m venv 后 pip install demucs==4.0.1，首次运行下载权重到 TORCH_HOME",
       "check": {
         "command": [
-          "${tool:demucs/venv/bin/demucs}",
+          "${tool:demucs/venv/bin/python}",
+          "-m",
+          "demucs",
           "--help"
         ],
         "timeoutSeconds": 120
@@ -845,6 +844,74 @@
       ]
     },
     {
+      "id": "visual.steady-raft",
+      "name": "防抖、量镜头晃动（RAFT 光流）",
+      "category": "visual",
+      "status": "experimental",
+      "purpose": "把手持拍晃了的片段稳一稳；也能只量不改，告诉每一秒晃多少、多糊，挑镜头用。",
+      "when": [
+        "镜头内容非用不可，又晃得明显时",
+        "素材多，要先知道哪一段稳、哪一段晃时（look）"
+      ],
+      "notWhen": [
+        "有别的稳的镜头或同一条里有稳的一段 → 换镜头、换段"
+      ],
+      "entry": {
+        "kind": "cli",
+        "commands": [
+          "node templates/vibecut/engine/tools/cli.mjs look 工程.otio [素材编号]",
+          "node templates/vibecut/engine/tools/cli.mjs steady 工程.otio 片段编号",
+          "python3 templates/vibecut/scripts/steady_video.py IN.mp4 --measure [--start 秒 --seconds 秒]",
+          "python3 templates/vibecut/scripts/steady_video.py IN.mp4 OUT.mp4 [--strength 1.0] [--max-zoom 1.12]"
+        ]
+      },
+      "inputs": [
+        "视频（帧率不匀的也行）"
+      ],
+      "outputs": [
+        "同分辨率、位深、颜色的视频，带原声",
+        "JSON：每秒的 shake（按画宽 1080 的像素）和 sharp（跟这条最清楚的比，1 最清楚），放大了多少，稳前稳后各晃多少"
+      ],
+      "dependencies": [
+        {
+          "name": "RAFT small",
+          "kind": "model",
+          "model": "raft-small"
+        },
+        {
+          "name": "跟抠像同一个环境（torch、torchvision、opencv）",
+          "kind": "python-venv",
+          "path": "${tool:birefnet-portrait/venv/bin/python}"
+        },
+        {
+          "name": "FFmpeg",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": "模型用到时自己下（4MB）。环境跟抠像同一个，照 visual.matting-birefnet 的 setup 装",
+      "check": {
+        "command": [
+          "python3",
+          "templates/vibecut/scripts/steady_video.py",
+          "--check"
+        ],
+        "timeoutSeconds": 120
+      },
+      "limits": [
+        "拍的时候已经拖影的糊去不掉，稳了反而更显",
+        "画面放大最多 12%，边上的内容会少一点",
+        "大幅甩镜、走路颠得厉害的只能稳一部分",
+        "人占满画面、背景看不见多少时会跟着人稳"
+      ],
+      "acceptance": [
+        "稳前稳后抽同样几秒连着看：没有果冻一样的扭动、没有露边、没有忽然跳一下"
+      ],
+      "docs": [
+        "templates/vibecut/SKILL.md"
+      ]
+    },
+    {
       "id": "visual.matting-birefnet",
       "name": "人像/主体抠图（BiRefNet-portrait）",
       "category": "visual",
@@ -856,7 +923,7 @@
       ],
       "entry": {
         "kind": "command",
-        "command": "${workspace}/.local/video-fx/venv/bin/python templates/vibecut/scripts/matte-video-birefnet.py IN.mp4 OUT_DIR [--start 秒] [--end 秒] [--fps 30] [--size 1024]"
+        "command": "${tool:birefnet-portrait/venv/bin/python} templates/vibecut/scripts/matte-video-birefnet.py IN.mp4 OUT_DIR [--start 秒] [--end 秒] [--fps 30] [--size 1024]"
       },
       "inputs": [
         "图片",
@@ -883,10 +950,10 @@
         {
           "name": "video-fx 环境（torch、torchvision、transformers、einops、kornia、timm、opencv-python-headless、pillow）",
           "kind": "path",
-          "path": "${workspace}/.local/video-fx/venv"
+          "path": "${tool:birefnet-portrait/venv/bin/python}"
         }
       ],
-      "setup": "模型已下载；视频脚本环境：python3.12 -m venv .local/video-fx/venv 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前，装 transformers 4.57、kornia 0.9，不装 numpy）。运行用 ${tool:clearvoice}/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
+      "setup": "模型已下载；视频脚本环境：python3.12 -m venv ${tool:birefnet-portrait/venv} 后 pip install torch torchvision transformers einops kornia timm opencv-python-headless pillow numpy safetensors。单张图片抠图：依赖在 .local/cover-matting/deps（PYTHONPATH 放最前，装 transformers 4.57、kornia 0.9，不装 numpy）。运行用 ${tool:clearvoice}/venv 的 python（带 torch、torchvision、einops），HF_HUB_OFFLINE=1；MPS 半精度 512 输入一次 4 帧约 0.36 秒／帧",
       "check": null,
       "limits": [
         "不用于替换真人底图（封面真人保持原帧像素）",

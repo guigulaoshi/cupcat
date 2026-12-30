@@ -7,9 +7,15 @@ import hashlib
 import json
 import math
 import subprocess
+import sys
 from pathlib import Path
 
-import numpy as np
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tool_dirs import use_venv  # noqa: E402
+
+if __name__ == '__main__':
+    use_venv('clearvoice/venv', 'numpy', 'torch')
+import numpy as np  # noqa: E402
 
 RATE = 16000
 HOP = 160

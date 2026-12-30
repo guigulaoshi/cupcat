@@ -3,11 +3,14 @@
 在 CatBox 里统一放总目录的 tools/<名>/，工作树里跑也认主目录那份；脱离 CatBox 时放工作区的旧目录（清单里的 legacy）。
 找一个文件或目录：tools/ 下有就用；没有再看旧目录；两边都没有，在 CatBox 里回 tools/ 下那个（装和下载都落到这里），不在回旧目录。
 """
+import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
 import re
+import subprocess
+import sys
 
 HERE = Path(__file__).resolve().parent
 TOOL_DIRS = json.loads((HERE.parent / 'engine' / 'tool-dirs.json').read_text(encoding='utf-8'))['tools']
@@ -27,6 +30,14 @@ def workspace_root(start=HERE):
     env = os.environ.get('VIBECUT_WORKSPACE')
     if env:
         return Path(env).resolve()
+    # CatBox 里旧布局的工具在用自媒体模板的那段对话里（跟 core/root.mjs 找的是同一处）
+    cb = catbox_root(start)
+    for f in sorted(cb.glob('chats/*/.catbox/chat.json')) if cb else []:
+        try:
+            if json.loads(f.read_text(encoding='utf-8')).get('template') == 'media' and (f.parents[1] / '.local' / 'audio-tools').is_dir():
+                return f.parents[1]
+        except (OSError, ValueError):
+            continue
     start = Path(start).resolve()
     for p in start.parents:
         if (p / '.local' / 'audio-tools').is_dir():
@@ -70,6 +81,25 @@ def tool_path(rel, root=..., workspace=None):
     if old.exists() or not fresh:
         return old
     return fresh
+
+
+def lacks(*modules):
+    return [m for m in modules if importlib.util.find_spec(m) is None]
+
+
+def use_venv(rel, *modules, must=True, how='先跑 fix_wind_breath.py --setup 装好环境'):
+    """现在这个 Python 缺 modules 里的包时，换「工具名/venv」里的 Python 重跑这条命令；那里也没有的，must 就说明白并停下，不 must 照旧往下走。"""
+    missing = lacks(*modules)
+    if not missing:
+        return
+    py = tool_path(f'{rel}/bin/python')
+    if py.exists() and not os.environ.get('VIBECUT_VENV_TRIED'):
+        sys.exit(subprocess.call([str(py), *sys.argv], env={**os.environ, 'VIBECUT_VENV_TRIED': '1'}))
+    if must:
+        # 调这里时脚本自己可能还没换编码
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding='utf-8', errors='replace')
+        raise SystemExit(f'这个 Python（{sys.executable}）没装 {"、".join(missing)}，{py} 也用不了；{how}。')
 
 
 def mark_tool(path, root=...):

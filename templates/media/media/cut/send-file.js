@@ -1,4 +1,4 @@
-// 手机往电脑传一个文件（剪辑页「从手机导入」cut/film.js、手机剪辑网页 web/m-edit.js、纯录音页 cut/mobile-audio.js 共用）：
+// 手机往电脑传一个文件（剪辑页「导入素材」cut/film.js、手机剪辑网页 web/m-edit.js、纯录音页 cut/mobile-audio.js 共用）：
 // sendFile({ id, file, name, audio, base, tag, onProgress }) → { done, cancel }。
 // done 一定会有结果：{ ok: true, name } 或 { ok: false, why, error }，why 是 cancel（用户取消）、stall（没动静，自己停下）、offline（断了）、status（电脑没收，原因在 error）。
 // 每次传带一个一次性的编号：取消、没动静、断了都拿它告诉电脑别留（半截的删掉，刚好传完、手机没收到回话的也删掉），重传就不会多出一份。

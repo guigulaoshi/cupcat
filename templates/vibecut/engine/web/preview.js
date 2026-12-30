@@ -1,8 +1,10 @@
-// 剪辑的播放器画面：照 core/render.mjs 算第几帧画哪几层，视频用 <video>、图片用 <img> 解码，画布叠起来，字幕和文字用 text.js 画在最上面；声音就是这些 <video> 自己的声音。
+// 剪辑的播放器画面：照 core/render.mjs 算第几帧画哪几层，视频用 <video>、图片用 <img> 解码，画布叠起来，HTML 动画和字幕、文字由 overlay.js 叠；声音就是这些 <video> 自己的声音。
 // 停着的时候每换一帧把要用的几个跳到那一秒、都跳好了再画；正着 1 倍速放的时候让它们自己放，差得多了再拉回来；倒放、快放和浏览器放不了的变速只跳帧不出声。
 // 每段片段一个元素（同一个素材用在两处也各一个），不再用的收掉；往后一秒要开始的（连同换过的声音）先载入、跳好，快到点时静音着先放起来。
-import { frameLayers, frameTexts, audioClips, sourceSeconds, gainAt } from '../core/render.mjs';
-import { drawText } from './text.js';
+import { frameLayers, audioClips, sourceSeconds, gainAt } from '../core/render.mjs';
+import { isGraphic } from '../core/graphics.mjs';
+import { CELLS, coversShown, spread } from '../core/decor.mjs';
+import { createOverlay } from './overlay.js';
 
 // 一直连着的请求（读素材的 <video>、工程推送）走本机的另一个名字（127.0.0.1 和 localhost 互换）：浏览器内核连同一个地址最多六条，
 // 自媒体别的页面（直播台的推送、音量、预览小窗）一直占着几条，换个名字另算六条；服务给这两种请求放行跨地址（engine/serve.mjs 的 cors）
@@ -35,8 +37,13 @@ const decoded = el => el.tagName === 'IMG' ? el.complete && el.naturalWidth > 0 
 const LOADING_MS = 300, REBUILD_MS = 1000, SEEK_TIMEOUT_MS = 6000, IDLE_RESET_MS = 60000;
 // 放着的时候，下一段（画面和换过的声音）提前这么多秒静音起播，到点只取消静音
 const PREROLL_S = 0.3;
-export function createPreview(canvas, getProject, onLoading = () => {}) {
-  const ctx = canvas.getContext('2d'), els = new Map(), rebuiltAt = new Map();
+// docOf()：工程文件的本机路径（动画在它旁边）
+export function createPreview(canvas, getProject, onLoading = () => {}, docOf = () => '', onBad = () => {}) {
+  const stage = getProject, tiny = document.createElement('canvas'), pics = new Map();
+  getProject = () => spread(stage());   // 贴在原片上的图片、动画摊成普通片段再放
+  tiny.width = tiny.height = CELLS;
+  const ctx = canvas.getContext('2d'), els = new Map(), rebuiltAt = new Map(), over = createOverlay(canvas.parentElement, { srcOf: at => `/vibecut/graphic?doc=${encodeURIComponent(docOf())}&at=${encodeURIComponent(at)}`, base: canvas, onBad: (id, why) => { console.error(`动画 ${id}：${why}`); onBad(id); } });
+  const raster = (p, l) => !isGraphic(p.media[l.media]);
   let token = 0, painted = -1, waiters = [], audio = null, slow = null, loading = false, lastShowAt = Date.now();
   function wait(on) {
     if (on) { slow ||= setTimeout(() => { loading = true; onLoading(true); }, LOADING_MS); return; }
@@ -108,22 +115,44 @@ export function createPreview(canvas, getProject, onLoading = () => {}) {
     if (Math.abs(el.currentTime - want) > 1e-3 || el.seeking) { const seeked = once(el, ['seeked']); el.currentTime = want; await seeked; }
     if (el.readyState < 2) await once(el, ['loadeddata', 'canplay']);
   }
+  // 挡一张脸（导出是 core/pixels.mjs，一样的算法）：把那块缩成几格再铺回椭圆里；贴纸盖在上面。g 的原点在画面正中
+  function cover(g, el, l, c, [sw, sh]) {
+    const w = c.w * l.width, h = c.h * l.height, x = (c.x - 0.5) * l.width, y = (c.y - 0.5) * l.height;
+    if (c.kind === 'sticker') {
+      let pic = pics.get(c.media);
+      if (!pic) { pics.set(c.media, pic = new Image()); pic.crossOrigin = 'anonymous'; pic.onload = () => { if (painted >= 0) { const f = painted; draw(getProject(), f, frameLayers(getProject(), f)); } }; pic.src = mediaSrc(getProject().media[c.media]); }
+      if (pic.complete && pic.naturalWidth) g.drawImage(pic, x - w / 2, y - h / 2, w, h);
+      return;
+    }
+    const x0 = Math.max(0, c.x - c.w / 2), x1 = Math.min(1, c.x + c.w / 2), y0 = Math.max(0, c.y - c.h / 2), y1 = Math.min(1, c.y + c.h / 2), t = tiny.getContext('2d');
+    if (x1 <= x0 || y1 <= y0) return;
+    t.imageSmoothingEnabled = true; t.imageSmoothingQuality = 'high';
+    t.clearRect(0, 0, CELLS, CELLS); t.drawImage(el, x0 * sw, y0 * sh, (x1 - x0) * sw, (y1 - y0) * sh, 0, 0, CELLS, CELLS);
+    g.save();
+    g.beginPath(); g.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2); g.clip();
+    g.imageSmoothingEnabled = c.kind !== 'mosaic';
+    g.drawImage(tiny, (x0 - 0.5) * l.width, (y0 - 0.5) * l.height, (x1 - x0) * l.width, (y1 - y0) * l.height);
+    g.restore();
+  }
+  // 画一层画面
+  function paint(g, l) {
+    const el = els.get(l.id);
+    if (failed(el)) return;
+    g.save();
+    g.globalAlpha = l.opacity;
+    g.translate(l.cx, l.cy); g.rotate(l.rotation * Math.PI / 180);
+    g.drawImage(el, -l.width / 2, -l.height / 2, l.width, l.height);
+    const p = getProject(), video = el.tagName === 'VIDEO';
+    for (const c of video && !l.freeze ? coversShown(p, l.media, el.currentTime * p.fps) : l.covers) cover(g, el, l, c, video ? [el.videoWidth, el.videoHeight] : [el.naturalWidth, el.naturalHeight]);
+    g.restore();
+  }
   // 有一层还没解码出来就先不画，留着上一帧（不闪黑）；出错的那层跳过
   function draw(p, f, layers) {
-    if (layers.some(l => { const el = els.get(l.id); return !el || (!failed(el) && !decoded(el)); })) { wait(true); return; }
+    if (layers.some(l => { if (!raster(p, l)) return false; const el = els.get(l.id); return !el || (!failed(el) && !decoded(el)); })) { wait(true); return; }
     wait(false);
     if (canvas.width !== p.width || canvas.height !== p.height) { canvas.width = p.width; canvas.height = p.height; }
     ctx.globalAlpha = 1; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    for (const l of layers) {
-      const el = els.get(l.id);
-      if (failed(el)) continue;
-      ctx.save();
-      ctx.globalAlpha = l.opacity;
-      ctx.translate(l.cx, l.cy); ctx.rotate(l.rotation * Math.PI / 180);
-      ctx.drawImage(el, -l.width / 2, -l.height / 2, l.width, l.height);
-      ctx.restore();
-    }
-    for (const c of frameTexts(p, f)) drawText(ctx, p, c);
+    over.place(p, f, paint, layers);
   }
   // 音量：1 以下用 <video> 自己的音量（el.volume 要在 0 到 1 之间）；超过 1 接到 Web Audio 上放大（接上以后一直走它）
   function loudness(el, volume) {
@@ -146,7 +175,7 @@ export function createPreview(canvas, getProject, onLoading = () => {}) {
     wait(true);
     prune(new Set([...layers.map(l => l.id), ...sounds.map(s => s.id)]));
     for (const el of els.values()) if (el.tagName === 'VIDEO') el.pause();
-    await Promise.all(layers.map(l => { const c = byId.get(l.id); return seekTo(p, element(c, p.media[l.media]), l.seconds); }));
+    await Promise.all([over.prepare(p, f, true), ...layers.filter(l => raster(p, l)).map(l => { const c = byId.get(l.id); return seekTo(p, element(c, p.media[l.media]), l.seconds); })]);
     if (my !== token) return;
     draw(p, f, layers);
     settle(f);
@@ -157,7 +186,7 @@ export function createPreview(canvas, getProject, onLoading = () => {}) {
     const keep = new Set([...layers.map(l => l.id), ...sounds.map(s => s.id)]), audible = new Map(sounds.map(s => [s.id, s]));
     const ahead = start => start > f && start <= f + p.fps * rate;
     const soon = rate > 0 ? [
-      ...[...byId.values()].filter(c => c.media && p.media[c.media] && !keep.has(c.id) && c.enabled && ahead(c.start)),
+      ...[...byId.values()].filter(c => c.media && p.media[c.media] && !isGraphic(p.media[c.media]) && !keep.has(c.id) && c.enabled && ahead(c.start)),
       ...audioClips(p).filter(a => !keep.has(a.id) && !byId.has(a.id) && byId.has(a.clip) && ahead(Math.round(a.start * p.fps))).map(a => ({ ...byId.get(a.clip), id: a.id, media: a.media })),
     ] : [];
     prune(new Set([...keep, ...soon.map(c => c.id)]));
@@ -181,7 +210,9 @@ export function createPreview(canvas, getProject, onLoading = () => {}) {
       const at = aim(p, t - window * speed, el);
       if (!el.seeking && el.readyState >= 1 && Math.abs(el.currentTime - at) > 0.5 / p.fps) el.currentTime = at;
     }
+    over.prepare(p, f);
     for (const id of keep) {
+      if (isGraphic(p.media[byId.get(id).media])) continue;
       const c = byId.get(id), el = element(c, p.media[c.media]);
       if (el.tagName !== 'VIDEO') continue;
       const t = sourceSeconds(p, c, f), s = audible.get(id);
@@ -202,7 +233,7 @@ export function createPreview(canvas, getProject, onLoading = () => {}) {
     show(f, rate = 0) { recoverIfIdle(); return rate ? playing(f, rate) : still(f); },
     stop() { for (const el of els.values()) if (el.tagName === 'VIDEO') el.pause(); },
     // 放掉所有素材（停播、断开读视频的连接）：切走这一页时用，下一次 show 再按需载入
-    release() { token++; wait(false); for (const el of els.values()) drop(el); els.clear(); rebuiltAt.clear(); painted = -1; },
+    release() { token++; wait(false); for (const el of els.values()) drop(el); els.clear(); rebuiltAt.clear(); over.clear(); painted = -1; },
     // 画好第 f 帧以后回（测试用）
     painted(f) { return painted === f ? Promise.resolve() : new Promise(r => waiters.push(r)).then(() => painted === f ? null : this.painted(f)); },
   };

@@ -9,7 +9,7 @@ const STEPS = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
 
 // 素材的拼图：{ url, step, count, w, h }；图片回 { image, w, h }；没有画面或者不在本机的回 null
 export function thumbs(p, m) {
-  if (!m?.video) return null;
+  if (!m?.video || m.graphic) return null;   // HTML 动画没有胶片条，片段上写名字
   const mw = m.width || p.width, mh = m.height || p.height, w = Math.min(512, Math.max(1, Math.round(CELL_H * mw / mh)));
   if (!(m.duration > 0)) return { image: mediaSrc(m), w, h: CELL_H };
   const file = localPath(m);

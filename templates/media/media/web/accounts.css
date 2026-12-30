@@ -92,17 +92,10 @@ td small.up { color: #12a150; } td small.down { color: #d23b2a; }
 html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
 .clabel { font-size: 11px; color: var(--mute); line-height: 18px; }
 .vchart h4 .dot { margin-right: 5px; }
-/* 认视频的小指示：字上扫过一道光，后面三个点一跳一跳 */
-.matchspin { display: inline-flex; align-items: baseline; gap: 2px; font-size: 12.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
+/* 认视频的小指示：转圈，后面写认到第几个 */
+.matchspin { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--mute); font-variant-numeric: tabular-nums; }
 .matchspin[hidden] { display: none; }
 .matchspin b { color: var(--ink); }
-.matchspin .shine { background: linear-gradient(90deg, var(--mute) 0%, var(--mute) 40%, #f5b92e 50%, var(--mute) 60%, var(--mute) 100%) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 1.8s linear infinite; }
-@keyframes shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
-.matchspin .dots { font-style: normal; font-weight: 700; letter-spacing: 1px; }
-.matchspin .dots span { animation: blink 1.2s infinite; opacity: .2; }
-.matchspin .dots span:nth-child(2) { animation-delay: .2s; } .matchspin .dots span:nth-child(3) { animation-delay: .4s; }
-@keyframes blink { 0%, 100% { opacity: .2; } 40% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .matchspin .shine, .matchspin .dots span { animation: none; opacity: 1; } }
 /* 时序图：可左右拖看历史 */
 .heatwrap { position: relative; flex: 1; display: flex; align-items: center; }
 .heatwrap { contain: layout paint; }

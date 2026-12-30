@@ -1,6 +1,7 @@
 // 剪辑工程的格式检查：字段齐不齐、类型对不对、编号有没有重、引用的东西在不在。回一串问题，空的就是没问题。
 // 存进 OTIO 的 metadata.vibecut 也照这一份：版本号是 model.mjs 的 SCHEMA_VERSION，比它新的不认（不知道里面的键是什么意思，不敢改）。
 import { SCHEMA_VERSION, TRACK_TYPES, ITEM_KINDS, fits } from './model.mjs';
+import { checkDecor } from './decor.mjs';
 
 const isInt = (v, min = 0) => Number.isInteger(v) && v >= min;
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -18,6 +19,7 @@ export function validate(p) {
   else if (!Array.isArray(p.settings.linkTypes) || p.settings.linkTypes.some(t => !TRACK_TYPES.includes(t))) say('联动的片段类型不对');
   if (!isObj(p.media)) say('素材表不对');
   else for (const [id, m] of Object.entries(p.media)) if (!isObj(m) || !isInt(m.duration) || (m.start != null && !isInt(m.start))) say(`素材 ${id} 不对`);
+  if (isObj(p.media)) out.push(...checkDecor(p));
   if (!isObj(p.extra)) say('工程的 extra 不是对象');
   if (!Array.isArray(p.markers)) say('时间轴标记不对');
   if (!Array.isArray(p.groups)) say('组合表不对');
@@ -41,7 +43,7 @@ export function validate(p) {
       else if (!fits(c.kind, t)) say(`${where}（${c.kind}）放在了 ${t.type} 轨上`);
       if (!isInt(c.start)) say(`${where} 的起点不对`);
       if (!isInt(c.duration, 1)) say(`${where} 的长度不对`);
-      if (!isInt(c.in)) say(`${where} 的入点不对`);
+      if (p.media?.[c.media]?.graphic ? !(Number.isFinite(c.in) && c.in >= 0) : !isInt(c.in)) say(`${where} 的入点不对`);
       if (!(Number.isFinite(c.speed) && c.speed > 0)) say(`${where} 的变速不对`);
       if (typeof c.enabled !== 'boolean') say(`${where} 的启用不对`);
       if (!isObj(c.props)) say(`${where} 的属性不对`);

@@ -3,7 +3,7 @@
 // 每次都现扫（放进一个新文件夹，不用重启、不用改别的代码就认得）。plugin.json 写错的、编号重了的、入口文件不在的不算数，另列出来说哪里不对。
 // 处理插件（kind: process）是子进程：runProcess 把一个 JSON 写进它的标准输入，读它标准输出最后一行的 JSON（规矩见 core/plugins.mjs）。
 import { spawn } from 'node:child_process';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { checkManifest, safeRel, PluginError } from '../core/plugins.mjs';
@@ -54,6 +54,14 @@ export async function pluginFile(id, rel) {
 export const children = new Set();
 // 正在用的工作目录和临时文件：命令被打断时跟子进程一起收掉（process.mjs）
 export const works = new Set();
+// 被强杀的命令来不及收的：dir 里 prefix 开头、一天没动过的删掉（新的可能是别的命令正在用）
+export async function sweep(dir, prefix) {
+  for (const n of await readdir(dir).catch(() => [])) {
+    if (!n.startsWith(prefix)) continue;
+    const f = path.join(dir, n), s = await stat(f).catch(() => null);
+    if (s && Date.now() - s.mtimeMs > 864e5) await rm(f, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 // 跑一个处理插件：payload 写进标准输入，回它写在标准输出最后一行的 JSON。退出码不是 0、没写 JSON、写的不是对象都算坏（PluginError）
 export function runProcess(plugin, payload, { timeout = (plugin.timeout || 0) * 1000 } = {}) {

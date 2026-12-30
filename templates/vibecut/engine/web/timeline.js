@@ -10,6 +10,7 @@ import { ICONS } from './icons.js';
 import { thumbs, paintFilm } from './thumbs.js';
 import { wave, peaksOf, paintWave } from './wave.js';
 import { fades } from '../core/render.mjs';
+import { decorProblem, needsCover } from '../core/decor.mjs';
 
 // 轨道头多宽、刻度多高、各种轨道多高（像素）
 export const HEAD = 132;
@@ -113,6 +114,9 @@ export function mountTimeline(root, ui) {
     // 插件做出来的素材（比如抠像）在片段上带个角标
     const badge = p.media[c.media]?.badge;
     if (badge) { const s = h('span', 'tl-badge'); s.textContent = badge; el.append(s); }
+    // 挡着脸的、该挡没挡全的（不能导出）
+    const why = decorProblem(p, c), veil = why ? '没挡全' : needsCover(p, c) ? '挡脸' : '';
+    if (veil) { const s = h('span', `tl-badge${why ? ' bad' : ''}`, why ? { title: why } : {}); s.textContent = veil; el.append(s); }
     for (const m of c.markers) { const k = h('i', 'tl-cmark'); k.style.left = `${m.at * ui.state.ppf}px`; el.append(k); }
     for (const at of beatsIn(c)) { const k = h('i', 'tl-beat'); k.style.left = `${at * ui.state.ppf}px`; el.append(k); }
     // 淡入淡出：两头各一条斜线，看得出淡多长
@@ -173,6 +177,8 @@ export function mountTimeline(root, ui) {
       for (let i = 1; i < 5; i++) { const m = h('i', 'tl-minor'); m.style.left = `${fx(f + step * fps * i / 5)}px`; out.push(m); }
     }
     for (const m of p.markers) { const k = h('i', 'tl-mark'); k.style.left = `${fx(m.at)}px`; out.push(k); }
+    for (const c of ui.changeSpans?.() || []) { const k = h('i', 'tl-chg'); k.style.left = `${fx(c.from)}px`; k.style.width = `${Math.max(6, (c.to - c.from) * ppf)}px`; out.push(k); }
+    for (const f of ui.cueFrames?.() || []) { const k = h('i', 'tl-cue'); k.style.left = `${fx(f)}px`; out.push(k); }
     ticks.replaceChildren(...out);
   }
   const clock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;

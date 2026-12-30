@@ -1,0 +1,20 @@
+{
+  "id": "steady-raft",
+  "name": "防抖",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "range",
+  "apply": "picture",
+  "moves": true,
+  "badge": "防抖",
+  "refuse": ["steady-raft", "matte-birefnet"],
+  "params": {
+    "strength": { "type": "float", "default": 1, "min": 0.1, "max": 1, "name": "稳到几成" },
+    "zoom": { "type": "float", "default": 1.12, "min": 1.02, "max": 1.3, "name": "最多放大几倍" }
+  },
+  "models": ["raft-small"],
+  "license": "BSD-3-Clause",
+  "about": "镜头晃的片段稳一稳（RAFT 光流看出怎么晃，反着挪回去，画面放大一点盖住边）：只去手抖，慢慢摇的留着；已经拖影的糊去不掉"
+}

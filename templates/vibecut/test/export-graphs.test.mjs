@@ -152,7 +152,7 @@ else child.on('close', code => process.exit(code ?? 1));
   await chmod(fake, 0o755);
   process.env.VIBECUT_FFMPEG = fake;
   try {
-    await exportProject(p, out, { stall: 1500 });
+    await exportProject(p, out, { stall: 8000 });   // 比忙的时候起一个假 ffmpeg 要的工夫长，没卡的不会被当成卡
     assert.equal((await readFile(log, 'utf8')).length, windows(p).length + 1);
     const md5 = f => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-map', '0:v', '-f', 'md5', '-']).toString();
     assert.equal(md5(out), md5(good));

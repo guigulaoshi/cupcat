@@ -2,9 +2,11 @@
 import test from 'node:test';
 import { scriptRev } from '../../../vibecut/src/script-file.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createProject, makeItem } from '../../../vibecut/engine/core/model.mjs';
+import { writeDoc } from '../../../vibecut/engine/store.mjs';
 import { createEditCut } from '../edit/edit-cut.mjs';
 
 async function sheetOf(dir) {
@@ -219,7 +221,7 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.ok(savedCues.rev);
     assert.equal(savedCues.cues[0].time, 12.35);
     assert.equal(savedCues.cues[0].source, 'transcript');
-    assert.equal(savedCues.cues[0].media.name, '封面.png');
+    assert.deepEqual(savedCues.cues[0].media.map(m => m.name), ['封面.png'], '早先存的单个素材也认');
     assert.equal(savedCues.cues[1].note, '这里去网上找一张对比图');
     assert.deepEqual((await call('GET', '/edit/cut/cues?id=p1')).cues, savedCues.cues);
     // 过期 base 返回 409 并不覆盖磁盘
@@ -453,4 +455,73 @@ test('同名封面覆盖后：/edit/cut/deliver 和 /edit/cut/sheet 的 URL 指�
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('执行批注：Agent 正在改也能提、能交（排在后面），交出去的从文件里撤掉；没发出去、发的时候又改过的留着', async () => {
+  const { mkdtemp, mkdir, readFile, rm, writeFile } = await import('node:fs/promises'), { tmpdir } = await import('node:os'), path = await import('node:path');
+  const dir = await mkdtemp(path.join(tmpdir(), 'cue-busy-')), file = path.join(dir, 'project', 'cues.json');
+  await mkdir(path.dirname(file)); await writeFile(file, JSON.stringify({ version: 1, cues: [{ id: 'a', time: 1, note: '放大' }] }));
+  let ok = false, meanwhile = null; const said = [];
+  const cut = createEditCut({ vibecutFor: async () => null, dirFor: async () => ({ id: 'p:x', dir }), sendFile: () => {}, sendToChat: async x => { said.push(x); await meanwhile?.(); return ok; }, working: async w => w.dir === dir });
+  const ask = async (method, at, body) => { let got; await cut.handle({ req: { method, headers: {} }, res: {}, url: new URL(at, 'http://x'), send: (code, b) => { got = { code, ...b }; }, body: async () => body }); return got; };
+  const save = (base, cues) => ask('POST', '/edit/cut/cues', { id: 'p:x', base, cues }), apply = () => ask('POST', '/edit/cut/cues/apply', { id: 'p:x' }), ids = async () => JSON.parse(await readFile(file, 'utf8')).cues.map(c => c.id);
+  try {
+    assert.equal((await ask('GET', '/edit/cut/stream?id=p:x')).status, 'working');
+    const one = await ask('GET', '/edit/cut/cues?id=p:x');
+    assert.equal((await save(one.rev, [...one.cues, { id: 'b', time: 2, note: '换字体' }])).code, 200);
+    assert.deepEqual([(await apply()).code, await ids()], [502, ['a', 'b']], '没发出去的都留着');
+    ok = true;
+    meanwhile = async () => { const now = await ask('GET', '/edit/cut/cues?id=p:x'); await save(now.rev, [now.cues[0], { ...now.cues[1], note: '换字体，再大一点' }, { id: 'c', time: 3, note: '新提的' }]); };
+    const got = await apply();
+    assert.deepEqual([got.code, got.count, got.cues.map(c => c.id), await ids(), said.at(-1).force], [200, 2, ['b', 'c'], ['b', 'c'], true]);
+    assert.equal((await ask('GET', '/edit/cut/cues?id=p:x')).rev, got.rev);
+    // 没等到回话又点一次：第一趟还在发，第二趟等它完了再看，已经没有要发的，不发两遍
+    const n = said.length; let go; const hold = new Promise(r => { go = r; }); meanwhile = () => hold;
+    const first = apply(), second = apply(); go();
+    assert.deepEqual([(await first).code, (await second).code, said.length - n, await ids()], [200, 400, 1, []]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('待改批注交给 AI：只发看着的那一版的，写明改哪个工程文件；字幕也取那一版的；没有的版本不发', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cues-variant-'));
+  try {
+    await mkdir(path.join(dir, 'project'));
+    const vs = [];
+    for (const [id, label, said] of [['', '中文版', '你好'], ['en', '英文版', 'hello']]) {
+      const p = createProject({ name: '样片' }), file = path.join(dir, 'project', id ? `剪辑.${id}.otio` : '剪辑.otio');
+      p.seq = 20; p.tracks.unshift({ id: 't9', type: 'text', role: 'captions', name: '', locked: false, hidden: false, muted: false, items: [makeItem(p, { kind: 'text', start: 0, duration: 30, props: { text: said } })], extra: {} });
+      await writeDoc(file, p, { rev: null });
+      vs.push({ id, label, file });
+    }
+    const sent = [], cut = createEditCut({ vibecutFor: async () => null, dirFor: async () => ({ dir }), versions: async () => vs, sendFile: () => {}, sendToChat: async x => { sent.push(x.text); return true; } });
+    const call = async (method, u, payload = {}) => { let got; await cut.handle({ req: { method, headers: {} }, res: {}, url: new URL(`http://x${u}`), send: (code, v) => { got = { code, ...v }; }, body: async () => payload }); return got; };
+    const saved = await call('POST', '/edit/cut/cues', { id: 'p1', base: '', cues: [{ id: 'c1', time: 1, note: '默认版改这里' }, { id: 'c2', variant: 'en', time: 2, note: '英文版改这里' }, { id: 'c3', variant: '../x', time: 3, note: '坏版本名' }] });
+    assert.deepEqual(saved.cues.map(c => c.variant), [undefined, 'en', undefined]);
+    assert.deepEqual([(await call('GET', '/edit/cut/transcript?id=p1&variant=en')).segments[0].text, (await call('GET', '/edit/cut/transcript?id=p1')).segments[0].text], ['hello', '你好']);
+    assert.deepEqual(await call('POST', '/edit/cut/cues/apply', { id: 'p1', variant: 'en' }), { code: 200, ok: true, count: 1, cues: saved.cues.filter(c => c.id !== 'c2'), rev: (await call('GET', '/edit/cut/cues?id=p1')).rev });
+    assert.match(sent[0], /project\/剪辑\.en\.otio（英文版）/); assert.match(sent[0], /英文版改这里/); assert.doesNotMatch(sent[0], /默认版改这里/); assert.doesNotMatch(sent[0], /cues\.json/);
+    await call('POST', '/edit/cut/cues/apply', { id: 'p1' });
+    assert.match(sent[1], /project\/剪辑\.otio（中文版）/); assert.doesNotMatch(sent[1], /英文版改这里/);
+    assert.equal((await call('POST', '/edit/cut/cues/apply', { id: 'p1', variant: 'fr' })).code, 404); assert.equal(sent.length, 2);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('批注的圈画、画面和语音：跟着批注存，批注删了图就没；坏的图和越界的点不收；语音原样转给识别、结果原样回', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cues-marks-')), shots = path.join(dir, 'project', '批注画面');
+  try {
+    let heard = null;
+    const cut = createEditCut({ vibecutFor: async () => null, dirFor: async () => ({ dir }), sendFile: () => {}, voice: async x => { heard = x; return { status: 500, body: { error: '电脑上还没装语音识别', need: ['whisper-ggml'] } }; } });
+    const call = async (method, u, payload = {}, req = {}) => { let got; await cut.handle({ req: { method, headers: {}, ...req }, res: { once() {} }, url: new URL(`http://x${u}`), send: (code, v) => { got = { code, ...v }; }, body: async () => payload }); return got; };
+    const jpg = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 1, 2]).toString('base64')}`, marks = [[[.1, .2], [.5, .25], [2, 0]], [], [['x', 1]]];
+    const one = await call('POST', '/edit/cut/cues', { id: 'p1', base: '', cues: [{ id: 'a', time: 1, note: '放大', marks, shot: '../../x.jpg' }, { id: 'b', time: 2, note: '换图', marks }, { id: 'c/../d', time: 3, note: '坏编号', marks }], shots: { a: jpg, b: 'data:image/jpeg;base64,AAAA', 'c/../d': jpg } });
+    assert.deepEqual(one.cues.map(c => [c.marks, c.shot]), [[[[[.1, .2], [.5, .25]]], 'project/批注画面/a.jpg'], [[[[.1, .2], [.5, .25]]], undefined], [[[[.1, .2], [.5, .25]]], undefined]]);
+    assert.deepEqual(await readdir(shots), ['a.jpg']);
+    // 只改字：图还在；批注删了：图跟着没
+    const two = await call('POST', '/edit/cut/cues', { id: 'p1', base: one.rev, cues: [{ ...one.cues[0], note: '再放大' }] });
+    assert.equal(two.cues[0].shot, 'project/批注画面/a.jpg'); assert.deepEqual(await readdir(shots), ['a.jpg']);
+    const three = await call('POST', '/edit/cut/cues', { id: 'p1', base: two.rev, cues: [] });
+    assert.deepEqual(three.cues, []); assert.deepEqual(await readdir(shots), []);
+    const said = await call('POST', '/edit/cut/voice', {}, { headers: { 'content-type': 'audio/webm' }, async *[Symbol.asyncIterator]() { yield Buffer.from('ab'); yield Buffer.from('c'); } });
+    assert.deepEqual([String(heard.bytes), heard.type, said], ['abc', 'audio/webm', { code: 500, error: '电脑上还没装语音识别', need: ['whisper-ggml'] }]);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

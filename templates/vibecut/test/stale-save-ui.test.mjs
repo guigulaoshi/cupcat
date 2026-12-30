@@ -281,3 +281,32 @@ test('剪辑页：写进去了但回话断在半路，不重做一遍；服务�
     assert.ok((await items()).some(x => x.props.text === '不能丢')); assert.equal(puts, 2);
   } finally { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+test('剪辑页：上一步还没存上就点开以前的一版看，补存的是手上这一版，不是正在看的那版；关掉以后还在', { skip }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-view-')), app = await createStandaloneServer({ dir, port: 0 }), base = `http://127.0.0.1:${app.port}`, page = await browser.newPage();
+  try {
+    const doc = (await fetch(`${base}/api/health`).then(r => r.json())).doc, word = p => p.tracks.find(t => t.id === 't9').items[0].props.text;
+    const film = text => { const p = createProject({ name: '示例' }); p.tracks.unshift({ id: 't9', type: 'text', name: '', locked: false, hidden: false, muted: false, items: [makeItem(p, { id: 'a1', kind: 'text', start: 0, duration: 30, props: { text } })], extra: {} }); return p; };
+    await writeFile(doc, toOtioString(film('现在的')));
+    const json = (r, x) => r.fulfill({ status: 200, contentType: 'application/json', body: typeof x === 'string' ? x : JSON.stringify(x) });
+    const answers = { cues: { id: 'v', variant: '', cues: [], rev: 'r' }, tree: { head: 'n2', ask: null, nodes: [{ id: 'n1', parent: null, at: 1, label: '最早留下的', kind: 'start' }, { id: 'n2', parent: 'n1', at: 2, label: '现在', kind: 'notes' }] }, doc: toOtioString(film('以前的')), changes: { changes: [] } };
+    await page.route('**/edit/cut/**', r => { const x = answers[new URL(r.request().url()).pathname.split('/').at(-1)]; return x ? json(r, x) : r.fulfill({ status: 404, body: '{}' }); });
+    // 第一次存回 500；补存的那次等到放行
+    let puts = 0, again, letGo; const retried = new Promise(r => { again = r; }), open = new Promise(r => { letGo = r; });
+    await page.route('**/vibecut/doc?**', async r => { if (r.request().method() !== 'PUT') return r.continue(); if (!puts++) return r.fulfill({ status: 500, body: '没存上' }); await open; await r.continue(); again(); });
+    await page.goto(`${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=zh`);
+    await page.waitForFunction(() => document.body.dataset.ready === '1' && window.vibecut.notes?.state.ready);
+    await page.evaluate(async () => { vibecut.act({ type: 'text', id: 'a1', value: '刚改的' }); await vibecut.saved(); });
+    await page.evaluate(async () => { await vibecut.notes.tree.open(); document.querySelector('.vt-row[data-node="n1"]').click(); });
+    await page.waitForFunction(() => document.body.hasAttribute('data-viewing'));
+    assert.equal(word(await page.evaluate(() => vibecut.project)), '以前的', '画面上是以前的那版');
+    letGo(); await retried; await page.evaluate(() => vibecut.saved());
+    assert.equal(word(fromOtio(JSON.parse(await readFile(doc, 'utf8')))), '刚改的', '文件里是手上这一版');
+    await page.evaluate(() => vibecut.notes.tree.shut());
+    await page.waitForFunction(() => !document.body.hasAttribute('data-viewing'));
+    assert.equal(word(await page.evaluate(() => vibecut.project)), '刚改的');
+  } finally {
+    await page.close(); await app.close?.();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

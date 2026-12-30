@@ -2,7 +2,7 @@
 // 给 Agent 的命令行（看、做操作、加素材、识别字幕、SRT）。素材是合成的，不用真素材。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile, writeFile, access } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, access, open, unlink } from 'node:fs/promises';
 import { execFile, spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,8 +13,9 @@ import { handleDoc, handleFile, handleWave, mediaPaths } from '../../../vibecut/
 import { fromOtio, toOtioString } from '../../../vibecut/engine/core/otio.mjs';
 import { createProject, makeItem, beatsIn } from '../../../vibecut/engine/core/model.mjs';
 import { apply, OPS } from '../../../vibecut/engine/core/ops.mjs';
+import { decorProblem } from '../../../vibecut/engine/core/decor.mjs';
 import { groupWords } from '../../../vibecut/engine/core/srt.mjs';
-import { readDoc, writeDoc, edit, hold, lockState, StaleError, LockedError } from '../../../vibecut/engine/store.mjs';
+import { readDoc, writeDoc, edit, hold, lockState, exclusive, StaleError, LockedError } from '../../../vibecut/engine/store.mjs';
 import { solid } from '../../../vibecut/engine/tools/media.mjs';
 import { findMainRoot } from '../common/paths.mjs';
 import { until } from './until.mjs';
@@ -169,13 +170,24 @@ test('写入闸门：死掉的进程留下的闸门会被清掉，几个进程�
   // 每个人写的不一样（一样的话写完版本不变，后面的照样对得上）
   const tries = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => writeDoc(file, { ...p, name: `第${i}个` }, { rev })));
   assert.equal(tries.filter(t => t.status === 'fulfilled').length, 1);
-  assert.ok(tries.filter(t => t.status === 'rejected').every(t => t.reason instanceof StaleError));
+  assert.deepEqual(tries.filter(t => t.status === 'rejected' && !(t.reason instanceof StaleError)).map(t => String(t.reason?.stack || t.reason)), [], '没写成的都是因为版本变了');
   // 自己（活着）的进程号：等着、不清，等不到报错
   await writeFile(`${file}.writing`, String(process.pid));
   const t0 = Date.now();
   await assert.rejects(writeDoc(file, p, { rev: (await readDoc(file)).rev }), /一直有人在写/);
   assert.ok(Date.now() - t0 >= 4500);
   await rm(`${file}.writing`);
+});
+
+test('写入闸门（Windows）：别人刚删掉的闸门还在收尾、被别的程序短暂占着，跟有人在写一样等；一直不行报原来的错；别的系统上当场报', async () => {
+  const { file } = await seed('闸门占着'), gate = `${file}.writing`, busy = code => Object.assign(new Error(code), { code });
+  const codes = ['EPERM', 'EBUSY', 'EACCES'], stuck = ['EBUSY', 'EPERM'];
+  const io = { win: true, create: (...a) => { const c = codes.shift(); return c ? Promise.reject(busy(c)) : open(...a); }, remove: p => { const c = stuck.shift(); return c ? Promise.reject(busy(c)) : unlink(p); } };
+  assert.equal(await exclusive(file, async () => { await access(gate); return 'ok'; }, io), 'ok');
+  assert.deepEqual([codes, stuck], [[], []]);
+  await assert.rejects(access(gate), { code: 'ENOENT' }, '占着删不掉的过一会儿再删，不留着挡住以后的');
+  await assert.rejects(exclusive(file, async () => {}, { win: true, create: async () => { throw busy('EACCES'); } }), { code: 'EACCES' });
+  await assert.rejects(exclusive(file, async () => {}, { win: false, create: async () => { throw busy('EPERM'); } }), { code: 'EPERM' });
 });
 
 test('命令行：命令名写错、工程不存在，都不占锁；带封面的歌是音频，HEIC 不收', async () => {
@@ -473,6 +485,37 @@ execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=white:s
   const [l, r] = [at(60, 180), at(210, 180)];
   assert.ok(l[0] > 180 && l[2] < 80, `左边该是红的：${l}`);
   assert.ok(r[2] > 180 && r[0] < 80, `右边该透出蓝的：${r}`);
+});
+
+test('防抖：画面换成稳过的一份新素材（只做用到的那一截，存好了再用不重做）；原片找过脸的，挡脸位置不沿用、没重找不给导出；原片上贴着东西的不做', async () => {
+  const fake = path.join(dir, 'fake-steady.mjs'), log = path.join(dir, 'steady.txt');
+  await writeFile(fake, `import { execFileSync } from 'node:child_process'; import { appendFileSync } from 'node:fs';
+const a = process.argv.slice(2), opt = k => a[a.indexOf(k) + 1]; appendFileSync(${JSON.stringify(log)}, a.slice(2).join(' ') + '\\n');
+execFileSync('ffmpeg', ['-y', '-v', 'error', '-ss', opt('--start'), '-t', opt('--seconds'), '-i', a[0], a[1]]); console.log('{"zoom":1.05}');`);
+  process.env.VIBECUT_STEADY = `"${process.execPath}" "${fake}"`;
+  await fakeTools();
+  const list = JSON.parse(await readFile(process.env.VIBECUT_MODELS, 'utf8')), f = path.join(dir, 'model-raft.bin');
+  await writeFile(f, 'x');
+  list.push({ id: 'raft-small', path: f, url: 'https://example.com/m', sha256: createHash('sha256').update('x').digest('hex'), size: 1, license: 'MIT', commercial: true });
+  await writeFile(process.env.VIBECUT_MODELS, JSON.stringify(list));
+  const src = await solid({ dir, color: 'red', hz: 440, seconds: 3, width: 270, height: 360, name: 'shaky.mp4' });
+  const m = { name: 'shaky', url: pathToFileURL(src).href, duration: 90, video: true, audio: true, width: 270, height: 360 };
+  const file = await soundSeed('防抖', { m1: m, m2: { ...m, faces: { fps: 30, size: 0.1, scanned: [[0, 90]], tracks: [] } } }, [['main', { start: 0, duration: 30, media: 'm1', in: 30 }], ['main', { start: 30, duration: 30, media: 'm2' }]]);
+  const [a, b] = (await readDoc(file)).project.tracks[0].items.map(c => c.id);
+  const one = JSON.parse(await cli('steady', file, a)); assert.match(path.basename(one.files[0]), /^steady-raft-picture-.*\.mp4$/);
+  let { project } = await readDoc(file); const c = audioOf(project, a), made = project.media[c.media];
+  assert.deepEqual([made.made, made.from, made.badge, made.audio, c.in, c.duration], ['steady-raft', undefined, '防抖', true, 0, 30]);
+  assert.deepEqual(project.media.m1.url, m.url, '原片不动');
+  assert.equal(await readFile(log, 'utf8'), '--strength 1 --max-zoom 1.12 --start 1 --seconds 1\n');
+  await assert.rejects(cli('steady', file, a), /「防抖」做出来的素材/);
+  await cli('do', file, JSON.stringify({ type: 'replace', id: a, media: 'm1', in: 30 })); assert.deepEqual(JSON.parse(await cli('steady', file, a)).files, one.files, '换回原片再做，直接用做好的');
+  assert.equal((await readFile(log, 'utf8')).trim().split('\n').length, 1);
+  await cli('steady', file, b); ({ project } = await readDoc(file));
+  assert.match(decorProblem(project, audioOf(project, b)), /还没找过脸/);
+  await assert.rejects(cli('export', file, path.join(dir, '防抖.mp4')), /faces/, '没重找脸不给导出');
+  const pinned = await soundSeed('防抖贴图', { m1: m, m3: { name: '箭头', url: 'file:///a.png', duration: 0, video: true, audio: false, width: 20, height: 20 } }, [['main', { start: 0, duration: 30, media: 'm1' }]]);
+  await cli('do', pinned, JSON.stringify({ type: 'attach', media: 'm1', item: { media: 'm3', from: 0, to: 20, x: 0.5, y: 0.5, width: 0.2 } }));
+  await assert.rejects(cli('steady', pinned, (await readDoc(pinned)).project.tracks[0].items[0].id), /贴着图片或动画/);
 });
 
 test('插件放进一个目录就能用：plugins 列得出来，run 照它交回的操作改工程（算一步）；它只能写自己的数据', async () => {

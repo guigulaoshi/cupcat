@@ -3,7 +3,7 @@
 import { fromOtio, toOtioString } from '../core/otio.mjs';
 import { createProject, EditError, end, findItem, mainTrack, allItems, rootOf, versionsOf, offsetOf } from '../core/model.mjs';
 import { createHistory, perform, undo, redo, view, LIMIT } from '../core/history.mjs';
-import { cutPoints, markerPoints, step, leftOf, rightOf } from '../core/select.mjs';
+import { carry, cutPoints, markerPoints, step, leftOf, rightOf } from '../core/select.mjs';
 import { mountTimeline } from './timeline.js';
 import { keymap, actionOf, label } from './keys.js';
 import { openShortcuts } from './shortcuts.js';
@@ -11,10 +11,12 @@ import { ICONS } from './icons.js';
 import { createPreview, mediaSrc, side } from './preview.js';
 import { layoutText } from './text.js';
 import { frameTexts } from '../core/render.mjs';
+import { COVERS, boxAt, coverOf, decorOf, decorProblem, usedRange } from '../core/decor.mjs';
 import { apply } from '../core/ops.mjs';
 import { openReselect } from './reselect.js';
 import { thumbs } from './thumbs.js';
 import { wave, peaksOf, paintWhole } from './wave.js';
+import { mountCues } from './cues.js';
 
 const $ = id => document.getElementById(id);
 const h = (tag, cls, attrs = {}) => { const el = document.createElement(tag); if (cls) el.className = cls; for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, v); return el; };
@@ -23,9 +25,11 @@ const TOOLS = [['select', '选择', 'toolSelect'], ['left', '向左全选', 'too
 const LINK_TYPES = [['text', '文字'], ['sticker', '贴纸'], ['effect', '特效'], ['audio', '音频'], ['video', '视频']];
 
 let history = null, keys = keymap(), clipboard = null, tl = null, preview = null, peek = null;
+// 正在看版本树上以前的一版：{ project 那一版, at 看之前播放头在哪 }。只换画出来的（ui.project）；history 一直是文件里的这一版，存、重做、重读照旧
+let viewing = null;
 const done = [];
 const ui = {
-  get project() { return history.present; },
+  get project() { return viewing?.project || history.present; },
   sel: new Set(),
   state: { playhead: 0, ppf: 2, tool: 'select', hover: null, rate: 0 },
   act, select, toast, render: () => render(),
@@ -36,6 +40,9 @@ const ui = {
   peek: (project, f) => { peek = project ? { project, at: f } : null; drawPlayer(); },
   zoomed: () => drawZoom(),
   headsChanged: () => drawToolbar(),
+  // 刻度上要标出来的：改过的几段、批注
+  changeSpans: () => (notes?.changes || []).map(c => ({ from: Math.round(c.from * ui.project.fps), to: Math.round(c.to * ui.project.fps) })),
+  cueFrames: () => (notes?.list || []).filter(c => typeof c.time === 'number').map(c => Math.round(c.time * ui.project.fps)),
 };
 
 // ——— 工程文件：地址带 ?file=<本机路径> 时，工程文件是唯一的原本——每做一步就存进去；文件被别人（Agent 的命令）改了就重新读，
@@ -73,7 +80,7 @@ async function save(tries = 0) {
   const text = toOtioString(history.present);
   const res = await fetch(docUrl(), { method: 'PUT', headers: { 'If-Match': rev || '' }, body: text }).catch(() => null);
   const saved = res?.ok && await res.json().catch(() => null);
-  if (saved) { rev = saved.rev; sent = []; return; }
+  if (saved) { rev = saved.rev; sent = []; notes?.touched(); return; }
   back();
   // 连不上、回话断在半路、服务这会儿写不进（5xx）：不知道写进去没有，记着，过一会儿再存，一步都不丢
   const lost = !res || res.ok || res.status >= 500;
@@ -139,6 +146,7 @@ async function reload(keep = true) {
   if (unsaved && landed(text, p)) { rev = now; return; }
   if (unsaved) { if (pending?.length) replay(p, now, pending); return; }
   rev = now;
+  notes?.touched();
   if (JSON.stringify(p) === JSON.stringify(history.present)) return;
   tl.cancel();
   history = { past: keep ? [...history.past, history.present].slice(-LIMIT) : history.past, present: p, future: [] };
@@ -221,6 +229,8 @@ function watch() {
 // finishing：锁来的时候手上正做着的那一步（框里写的、弹窗里选好的），锁着也收下，留着等解锁再存
 let finishing = false;
 function act(op) {
+  if (viewing) { toast('在看以前的一版，回到这一版才能改'); render(); return null; }
+  if (notes?.on && !finishing) { toast('先发送或取消正在写的批注'); render(); return null; }
   if (!finishing && busy()) { render(); return null; }
   const before = history.present;
   try { history = perform(history, op); } catch (error) {
@@ -245,6 +255,7 @@ function select(ids, live = false) {
 const total = () => Math.max(0, ...allItems(ui.project).map(end));
 // stay：在时间轴上点、拖的，时间轴不跟着翻页（播放头本来就在鼠标下面）
 function seek(f, stay = false) {
+  if (notes?.on) return;   // 正在写批注：画面冻在那一帧
   ui.state.playhead = Math.max(0, Math.round(f));
   // 放着的时候跳过去，从新位置接着放
   ui.state.pos = Math.max(0, f);
@@ -336,8 +347,8 @@ function drawToolbar() {
   btn.firstElementChild.outerHTML = ICONS[t[0]];
   btn.title = btn.ariaLabel = t[1];
   for (const item of document.querySelectorAll('[data-tool]')) item.setAttribute('aria-checked', String(item.dataset.tool === ui.state.tool));
-  document.querySelector('#toolbar [data-action="undo"]').disabled = !history.past.length;
-  document.querySelector('#toolbar [data-action="redo"]').disabled = !history.future.length;
+  document.querySelector('#toolbar [data-action="undo"]').disabled = !!viewing || !history.past.length;
+  document.querySelector('#toolbar [data-action="redo"]').disabled = !!viewing || !history.future.length;
   document.querySelector('#toolbar [data-action="delete"]').disabled = !ui.sel.size;
   document.body.dataset.tool = ui.state.tool;
   drawZoom();
@@ -350,16 +361,18 @@ function drawPlayer() {
   if (ui.state.rate && !textDrag) peek = null;
   const p = peek?.project || ui.project, last = Math.max(0, total() - 1);
   // 放着的时候只跟播放头；预览轴只在停着时跟鼠标。放到结尾停在最后一帧
-  const hovering = !peek && p.settings.preview && ui.state.hover != null && !ui.state.rate, at = peek ? peek.at : hovering ? ui.state.hover : ui.state.playhead;
+  const hovering = !peek && !notes?.on && p.settings.preview && ui.state.hover != null && !ui.state.rate, at = peek ? peek.at : hovering ? ui.state.hover : ui.state.playhead;
   const f = peek ? peek.at : Math.min(Math.floor(at), last);
   $('screen').style.setProperty('--ar', String(p.width / p.height));
-  preview ||= createPreview($('picture'), () => peek?.project || ui.project, on => { $('picture-loading').hidden = !on; });
+  preview ||= createPreview($('picture'), () => peek?.project || ui.project, on => { $('picture-loading').hidden = !on; }, () => docFile || '',
+    id => { const c = allItems(ui.project).find(x => x.id === id); toast(`动画「${ui.project.media[c?.media]?.name || ''}」画不出来，让 Agent 看看`); });
   if (!asleep()) preview.show(f, hovering ? 0 : ui.state.rate);
   $('clock').textContent = tc(Math.min(at, total()));
   $('length').textContent = tc(total());
   // 放着的时候每帧都到这里：图标只在放、停换的时候换（每帧换的话，按下和松开之间按钮里的图标已经不是同一个，点不中）
   const icon = ui.state.rate ? 'pause' : 'play';
   nowSub();
+  notes?.now();
   textBox();
   if ($('play').dataset.icon !== icon) { $('play').dataset.icon = icon; $('play').innerHTML = ICONS[icon]; $('play').title = ui.state.rate ? '暂停' : '播放'; }
 }
@@ -386,9 +399,9 @@ function textBox() {
 }
 function mountTextDrag() {
   const screen = $('screen');
-  screen.addEventListener('pointermove', e => { if (!textDrag) screen.style.cursor = !locked && textAt(e) ? 'move' : ''; });
+  screen.addEventListener('pointermove', e => { if (!textDrag) screen.style.cursor = !locked && !notes?.on && textAt(e) ? 'move' : ''; });
   screen.addEventListener('pointerdown', e => {
-    if (e.button !== 0 || locked) return;
+    if (e.button !== 0 || locked || notes?.on) return;
     const c = textAt(e);
     if (!c) return;
     e.preventDefault();
@@ -508,6 +521,7 @@ function drawSide(fresh = false) {
   if (paneVisible('props')) drawProps();
   if (paneVisible('subs')) drawSubs();
   if (fresh && paneVisible('publish')) drawDeliver();
+  if (fresh && paneVisible('cues')) void notes?.load();
 }
 
 // 排期里能选的平台（编号同发布记录），按这个次序摆
@@ -531,8 +545,9 @@ async function drawDeliver() {
   let title = m?.copy?.find(c => c.name === '标题')?.text || '', titleEn = m?.copy?.find(c => c.name === '英文标题')?.text || '';
   const plan = { at: m?.plan?.at || '', platforms: [...(m?.plan?.platforms || PLAN_NAMES.map(([p]) => p).filter(p => p !== 'tiktok' && p !== 'x'))] };
   const put = what => (delivering = delivering.then(() => fetch(url, { method: 'PUT', body: JSON.stringify(what) }).then(r => { if (!r.ok) throw new Error(); }).catch(() => toast('没存上'))));
-  const save = () => put({ tags });
-  const savePlan = () => put({ plan });
+  // 只送动过的：页面开着的时候手机、Agent 可能改过别的
+  const saveTag = (how, t) => put({ tags: { [how]: [t] } });
+  const savePlan = what => put({ plan: { [what]: plan[what] } });
   const titleBox = h('input', 'pub-title', { type: 'text', placeholder: '标题', 'aria-label': '标题' });
   titleBox.value = title;
   titleBox.addEventListener('change', () => { const v = titleBox.value.replace(/\s+/g, ' ').trim(); titleBox.value = v; if (v !== title) { title = v; put({ title }); } });
@@ -554,7 +569,7 @@ async function drawDeliver() {
         if (done) return;
         done = true;
         const v = box.value.replace(/^#/, '').replace(/\s+/g, ' ').trim();
-        if (keep && v && !tags.includes(v)) { tags.push(v); save(); }
+        if (keep && v && !tags.includes(v)) { tags.push(v); saveTag('add', v); }
         drawTags();
       };
       box.addEventListener('keydown', e => {
@@ -569,7 +584,7 @@ async function drawDeliver() {
     tagRow.replaceChildren(...tags.map(t => {
       const tag = h('span', 'tag'), x = h('button', 'tag-x', { type: 'button', title: '删掉这个标签', 'aria-label': `删掉标签 ${t}` });
       x.textContent = '×';
-      x.addEventListener('click', () => { tags.splice(tags.indexOf(t), 1); save(); drawTags(); });
+      x.addEventListener('click', () => { tags.splice(tags.indexOf(t), 1); saveTag('drop', t); drawTags(); });
       tag.append(Object.assign(h('span', 'tag-text'), { textContent: t }), x);
       return tag;
     }), add);
@@ -580,7 +595,7 @@ async function drawDeliver() {
   when.addEventListener('change', () => {
     const t = when.value ? new Date(when.value) : null;
     const at = t && Number.isFinite(t.getTime()) ? t.toISOString() : '';
-    if (at !== plan.at) { plan.at = at; savePlan(); }
+    if (at !== plan.at) { plan.at = at; savePlan('at'); }
   });
   picks.append(...PLAN_NAMES.map(([p, name]) => {
     const b = h('button', 'pub-platform', { type: 'button', 'data-p': p, 'aria-pressed': String(plan.platforms.includes(p)) });
@@ -590,7 +605,7 @@ async function drawDeliver() {
       plan.platforms = PLAN_NAMES.map(([x]) => x).filter(x => (x === p ? on : plan.platforms.includes(x)));
       b.setAttribute('aria-pressed', String(on));
       enBox.hidden = !plan.platforms.includes('tiktok');
-      savePlan();
+      savePlan('platforms');
     });
     return b;
   }));
@@ -757,7 +772,7 @@ function drawProps() {
   // 正在填倍数、拖滑杆的不重画
   const typing = document.activeElement;
   if (typing && f && pane.contains(typing) && typing.matches('.prop-speed-in, .prop-speed-slide[data-drag]') && typing.dataset.id === f.item.id) return;
-  if (!c) { pane.replaceChildren(...(f ? [...speedRows(f.item, f.track), ...versionRows(f.item)] : [])); return; }
+  if (!c) { pane.replaceChildren(...(f ? [...faceRows(f.item, f.track), ...speedRows(f.item, f.track), ...versionRows(f.item)] : [])); return; }
   const box = h('div', 'prop'), label = h('label', null, { for: 'prop-text' }), area = h('textarea', null, { id: 'prop-text', 'data-id': c.id, rows: 4 });
   label.textContent = '文字';
   area.value = c.props.text || '';
@@ -800,6 +815,35 @@ function speedRows(c, track) {
   line.append(slider, input, x);
   box.append(label, line);
   return [box];
+}
+
+// 这一段里的脸：每人一行，一张小图、几种挡法。挡法记在人身上，同一个人在哪一段都一样；不用挡脸的工程不画，没找过、没找全的说一声
+function faceRows(c, track) {
+  const p = ui.project, m = decorOf(p, c.media), why = decorProblem(p, c);
+  if (!m?.faces && !why) return [];
+  const box = h('div', 'prop prop-faces'), label = h('label');
+  label.textContent = '挡脸'; box.append(label);
+  if (why) { const s = h('p', 'prop-warn'); s.textContent = '这一段有脸没找全，不能导出，让 Agent 重新找一次脸'; box.append(s); }
+  const [a, b] = usedRange(p, c), seen = new Map(), stickers = [...new Set(Object.values(p.people || {}).map(x => x.cover?.media).filter(Boolean))];
+  for (const t of m?.faces?.tracks || []) for (const r of t.runs) if (r[0][0] < b && r.at(-1)[0] >= a && !seen.has(t.who)) {
+    const k = r.filter(q => q[0] >= a && q[0] < b).reduce((x, q) => (!x || q[3] * q[4] > x[3] * x[4] ? q : x), null) || [Math.max(a, r[0][0]), ...boxAt({ runs: [r] }, Math.max(a, r[0][0]))];
+    seen.set(t.who, k);
+  }
+  for (const [who, [f, x, y, w, high]] of seen) {
+    const line = h('div', 'prop-face'), img = h('img', null, { alt: '', loading: 'lazy' }), side = Math.max(2, Math.round(Math.min(m.width, m.height, Math.max(w * m.width, high * m.height) * 1.6))), at = (v, size) => Math.min(size - side, Math.max(0, Math.round(v * size - side / 2)));
+    img.src = `${mediaSrc(m).replace('/vibecut/file?', '/vibecut/thumbs?')}&at=${f / p.fps}&box=${at(x, m.width)},${at(y, m.height)},${side}`;
+    const name = h('span', 'prop-face-name', { translate: 'no' }); name.textContent = p.people?.[who]?.name || '';
+    const now = coverOf(p, { who }), list = h('div', 'prop-choices', { role: 'group', 'aria-label': '怎么挡' });
+    for (const [kind, text] of Object.entries(COVERS)) {
+      if (kind === 'sticker' && !stickers.length) continue;
+      const btn = h('button', 'prop-choice', { type: 'button', 'aria-pressed': String(now.kind === kind), ...(track.locked ? { disabled: '' } : {}) });
+      btn.textContent = text;
+      btn.addEventListener('click', () => { if (now.kind !== kind) act({ type: 'person', id: who, cover: { kind, ...(kind === 'sticker' ? { media: stickers[0] } : {}) } }); });
+      list.append(btn);
+    }
+    line.append(img, name, list); box.append(line);
+  }
+  return seen.size || why ? [box] : [];
 }
 
 // 视频、音频片段的版本：同一个原片做出来的（降噪、抠像……）在这里点着换。视频分「画面」「声音」两行（声音只列跟现在的画面从原片同一帧做起的），音频只有「声音」；只有原片的不画
@@ -931,8 +975,8 @@ function mountSplit() {
 // ——— 素材：视频、图像、音频三段；按住拖到时间轴，点＋加到播放头处。格子按素材自己的宽高比，一样高 ———
 // 图片放进时间轴先给 3 秒
 const IMAGE_SECONDS = 3;
-const mediaKind = m => !m.video ? 'audio' : m.duration > 0 ? 'video' : 'image';
-const KIND_NAMES = [['video', '视频'], ['image', '图像'], ['audio', '音频']];
+const mediaKind = m => m.graphic ? 'graphic' : !m.video ? 'audio' : m.duration > 0 ? 'video' : 'image';
+const KIND_NAMES = [['video', '视频'], ['image', '图像'], ['graphic', '动画'], ['audio', '音频']];
 // 素材栏只露原片：从它做出来的版本（降噪、抠像……）收在它这一格里（格子叠着画），片段在「属性」里换版本
 function drawMedia() {
   const p = ui.project, list = $('media-list'), all = Object.entries(p.media).filter(([id]) => rootOf(p, id) === id);
@@ -947,7 +991,7 @@ function drawMedia() {
 function tilesOf(entries) {
   const p = ui.project;
   return entries.map(([id, m]) => {
-    const kind = mediaKind(m), what = { kind, media: id, name: m.name || '', duration: kind === 'image' ? IMAGE_SECONDS * p.fps : m.duration };
+    const kind = mediaKind(m), what = { kind: kind === 'graphic' ? 'video' : kind, media: id, name: m.name || '', duration: kind === 'image' ? IMAGE_SECONDS * p.fps : m.graphic ? m.fresh?.frames || 5 * p.fps : m.duration };
     const tile = h('div', `tile ${kind}${versionsOf(p, id).length > 1 ? ' stack' : ''}`, { 'data-media': id, title: m.name || id }), name = h('span', 'tile-name', { translate: 'no' }), add = h('button', 'tile-add', { type: 'button', title: '添加到轨道', 'aria-label': '添加到轨道' });
     name.textContent = m.name || id;
     add.textContent = '+';
@@ -970,7 +1014,7 @@ function tilesOf(entries) {
       requestAnimationFrame(paint);
     }
     tile.append(name, add);
-    if (kind !== 'image') tile.append(Object.assign(h('span', 'tile-time'), { textContent: span(m.duration) }));
+    if (kind !== 'image' && kind !== 'graphic') tile.append(Object.assign(h('span', 'tile-time'), { textContent: span(m.duration) }));
     tile.addEventListener('pointerdown', e => { if (e.button === 0 && !e.target.closest('.tile-add')) dragMedia(e, tile, what); });
     return tile;
   });
@@ -1010,7 +1054,7 @@ function dragMedia(e, tile, what) {
 }
 
 // ——— 播放：J K L 和空格；按帧走 ———
-let last = 0, looping = false;
+let last = 0, looping = false, loopSpan = null;   // loopSpan：选版时来回放的那一段
 function loop(t) {
   if (!ui.state.rate) { looping = false; return; }
   try {
@@ -1019,8 +1063,8 @@ function loop(t) {
     const stopAt = Math.max(0, total() - 1);
     if ((ui.state.rate > 0 && ui.state.pos >= stopAt) || (ui.state.rate < 0 && ui.state.pos <= 0)) { ui.state.pos = Math.min(stopAt, Math.max(0, ui.state.pos)); ui.state.rate = 0; }
     const pos = ui.state.pos;
-    seek(pos);
-    ui.state.pos = pos;
+    seek(loopSpan && pos >= loopSpan.to ? loopSpan.from : pos);
+    ui.state.pos = loopSpan && pos >= loopSpan.to ? loopSpan.from : pos;
   } finally {
     if (ui.state.rate) requestAnimationFrame(loop); else looping = false;
   }
@@ -1029,8 +1073,8 @@ function loop(t) {
 window.cupcatPause = () => { if (ui.state.rate) play(0); };
 // 切走时睡下：停播、关掉点开看的素材、关掉推送、放掉读视频的连接（应用里连同一个本机地址最多六条，睡着的页不占）；
 // 切回来醒：重新接推送（接上就收到最新版本，改过就重读）、重画这一帧。还没起来的醒了不用做什么，boot 会接
-window.cupcatSleep = () => { window.__cupcatAsleep = true; window.cupcatPause(); document.getElementById('viewer')?.close(); document.getElementById('reselect-dialog')?.cupcatCancel?.(); stopWatch(); preview?.release(); };
-window.cupcatWake = () => { window.__cupcatAsleep = false; if (!history) return; if (docFile) { watch(); queue(() => reload()); } drawPlayer(); };
+window.cupcatSleep = () => { window.__cupcatAsleep = true; window.cupcatPause(); notes?.sleep(); document.getElementById('viewer')?.close(); document.getElementById('reselect-dialog')?.cupcatCancel?.(); stopWatch(); preview?.release(); };
+window.cupcatWake = () => { window.__cupcatAsleep = false; if (!history) return; if (docFile) { watch(); queue(() => reload()); void notes?.load(); } drawPlayer(); };
 window.addEventListener('message', e => {
   if (e.data?.catbox === 'shown' && typeof e.data.on === 'boolean') {
     if (e.data.on) window.cupcatWake();
@@ -1045,6 +1089,7 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('focus', () => { if (!asleep() && history && docFile) watch(); });
 function play(rate) {
+  if (rate && notes?.on) return;
   if (rate && asleep() && document.visibilityState === 'visible') { window.__cupcatAsleep = false; if (docFile) watch(); }
   const was = ui.state.rate;
   ui.state.rate = rate;
@@ -1096,9 +1141,9 @@ const ACTIONS = {
   prevMarker: () => seek(step(markerPoints(ui.project), ui.state.playhead, -1)),
   group: () => act({ type: 'group', ids: selected() }),
   ungroup: () => ui.sel.size && act({ type: 'ungroup', id: selected()[0] }),
-  copy: () => { if (ui.sel.size) clipboard = selected().map(id => findItem(ui.project, id)).filter(Boolean).map(f => ({ item: structuredClone(f.item), track: f.track.id })); },
+  copy: () => { if (ui.sel.size) { const got = selected().map(id => findItem(ui.project, id)).filter(Boolean); clipboard = { items: got.map(f => ({ item: structuredClone(f.item), track: f.track.id })), ...carry(ui.project, got.map(f => f.item)) }; } },
   cut: () => { ACTIONS.copy(); ACTIONS.delete(); },
-  paste: () => clipboard && act({ type: 'paste', items: clipboard, at: ui.state.playhead }),
+  paste: () => clipboard && act({ type: 'paste', ...clipboard, own: true, at: ui.state.playhead }),
   selectAll: () => select(ui.project.tracks.filter(t => !t.locked).flatMap(t => t.items.map(c => c.id))),
   deselect: () => { for (const m of document.querySelectorAll('.tb-menu')) m.hidden = true; select([]); },
   freeze: () => {
@@ -1116,7 +1161,41 @@ const ACTIONS = {
   },
   reselect,
 };
-function run(name) { ACTIONS[name]?.(); }
+const LOOK = new Set(['play', 'playForward', 'playBackward', 'stop', 'frameBack', 'frameForward', 'secondBack', 'secondForward', 'prevCut', 'nextCut', 'home', 'end', 'zoomIn', 'zoomOut', 'zoomFit', 'copy']);
+function run(name) { if (!notes?.on && (!viewing || LOOK.has(name))) ACTIONS[name]?.(); }
+
+// ——— 批注（cues.js）：写的时候画面冻住，时间轴、工具条都按不动 ———
+let notes = null;
+// 看版本树上以前的一版：画面和时间轴换成那一版，只能看不能改；null 换回来
+async function viewNode(node, opt = {}) {
+  const mine = viewNode.turn = (viewNode.turn || 0) + 1;
+  play(0);
+  let p = null;
+  if (node) {
+    const r = await fetch(`/edit/cut/tree/doc?${new URLSearchParams({ id: notes.state.id, variant: notes.state.variant, node })}`).catch(() => null);
+    try { p = r?.ok ? fromOtio(await r.json()) : null; } catch { p = null; }
+    if (mine !== viewNode.turn) return;
+    if (!p) return toast('这一版没留下来');
+  }
+  const at = viewing ? viewing.at : ui.state.playhead;
+  tl.cancel(); ui.sel = new Set();
+  viewing = p && { project: p, at };
+  if (!p) ui.state.playhead = ui.state.pos = Math.min(at, total());
+  document.body.toggleAttribute('data-viewing', !!p);
+  loopSpan = p && opt.to > opt.from ? { from: Math.round(opt.from * p.fps), to: Math.round(opt.to * p.fps) } : null;
+  render();
+  if (loopSpan) { seek(loopSpan.from); play(1); }
+}
+function mountNotes() {
+  notes = mountCues({
+    view: viewNode, went: () => { viewNode.turn = (viewNode.turn || 0) + 1; play(0); loopSpan = null; if (viewing) { viewing = null; document.body.removeAttribute('data-viewing'); render(); } queue(() => reload()); },
+    file: docFile, toast, rev: () => String(rev || '').replace(/"/g, ''), fps: () => ui.project.fps, at: () => ui.state.playhead, playing: () => !!ui.state.rate, asleep, seek: f => seek(Math.min(f, Math.max(0, total() - 1))), pause: () => { if (ui.state.rate) play(0); drawPlayer(); },
+    spoken: s => { const f = s * ui.project.fps; return captionTracks(ui.project).flatMap(t => t.items).find(c => f >= c.start && f < end(c))?.props.text || ''; },
+    stamp: s => stamp(Math.round(s * ui.project.fps)),
+    show: () => { if (layoutMode === 'three') rightTab = 'cues'; else sideTab = 'cues'; drawSide(); },
+    marked: () => tl.render(),
+  });
+}
 
 document.addEventListener('pointerdown', e => { for (const m of document.querySelectorAll('.tb-menu')) if (m.classList.contains('clip-menu') ? !m.contains(e.target) : !m.hidden && !m.parentElement.contains(e.target)) { if (m.classList.contains('clip-menu')) m.remove(); else m.hidden = true; } });
 let kHeld = false;
@@ -1128,6 +1207,7 @@ document.addEventListener('keydown', e => {
   // 在打字的框里按键不算快捷键；滑块、勾选框不算打字
   const field = e.target.closest?.('input:not([type="range"]):not([type="checkbox"]), textarea, [contenteditable="true"]');
   if (field) { if (e.key === 'Escape' && !(e.isComposing || e.keyCode === 229)) field.blur(); return; }
+  if (notes?.on) { if (e.key === 'Escape') { e.preventDefault(); notes.escape(); } return; }   // 写了东西的按 Esc 不丢
   if (tl.dragging) { e.preventDefault(); return; }
   if (e.code === 'KeyK' && !e.repeat) kHeld = true;
   const name = actionOf(keys, e);
@@ -1194,7 +1274,7 @@ async function boot() {
   const zoom = Number(params.get('zoom'));
   if (zoom > 0) tl.zoomTo(zoom, 0, tl.headWidth); else tl.fit();
   tl.showMain();
-  if (docFile) watch();
+  if (docFile) { watch(); mountNotes(); }
   $('boot-loading')?.remove();
   document.body.dataset.ready = '1';
 }
@@ -1208,7 +1288,7 @@ function bootFailed(error) {
   document.body.replaceChildren(wrap);
 }
 self.vibecut = {
-  get project() { return history.present; },
+  get project() { return ui.project; },
   get history() { return history; },
   get done() { return done; },
   get selected() { return [...ui.sel]; },
@@ -1216,6 +1296,7 @@ self.vibecut = {
   get rate() { return ui.state.rate; },
   get rev() { return rev; },
   get locked() { return locked; },
+  get notes() { return notes; },
   // 拖着的时候来了锁：先记着，松手才锁上（测试等它确认锁已经到了）
   get lockPending() { return !!lockLater; },
   // 存完了以后回（测试用）

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -186,4 +186,48 @@ test('自定义命令按空格拆开，带空格的路径用双引号括起来',
   const { splitCommand } = await import('../engine/plugins/lib.mjs');
   assert.deepEqual(splitCommand('"C:\\Program Files\\nodejs\\node.exe" "D:\\我的 脚本\\a.mjs" --x 1'), ['C:\\Program Files\\nodejs\\node.exe', 'D:\\我的 脚本\\a.mjs', '--x', '1']);
   assert.deepEqual(splitCommand('node  a.mjs'), ['node', 'a.mjs']);
+});
+
+test('插件用工具自己环境里的 Python，不碰系统里没装依赖的 python3；没有环境的退回系统的或说清楚装什么；指定的优先', { skip: IS_WIN && '假的 Python 是 sh 写的' }, () => {
+  const { dir, cb, wt } = fake();
+  try {
+    const vc = path.join(wt, 'templates', 'vibecut'), log = path.join(dir, 'log.txt'), sys = path.join(dir, 'sysbin'), work = path.join(dir, 'work');
+    for (const f of ['engine/plugins', 'engine/core/root.mjs', 'engine/tools/portable.mjs', 'engine/tools/tool-dirs.mjs', 'engine/tool-dirs.json', 'scripts']) cpSync(path.join(tpl, f), path.join(vc, f), { recursive: true });
+    // 假的 Python：记下是哪一个、跑的什么，照各个工具的样子交出文件
+    const py = (f, name) => { rmSync(f, { force: true }); put(f, `#!/bin/sh\necho "${name} $*" >> "${log}"\nmkdir -p "${work}/htdemucs/in"; for x in sound htdemucs/in/vocals htdemucs/in/no_vocals; do echo x > "${work}/$x.wav"; done\n`); chmodSync(f, 0o755); };
+    const venv = name => path.join(cb, 'tools', name, 'venv', 'bin', 'python');
+    py(path.join(sys, 'python3'), 'system');
+    const go = (id, env = {}) => {
+      rmSync(log, { force: true }); mkdirSync(work, { recursive: true });
+      const r = spawnSync(process.execPath, [path.join(vc, 'engine', 'plugins', id, 'run.mjs')], { encoding: 'utf8', cwd: dir, input: JSON.stringify({ input: path.join(dir, 'in.wav'), work, params: { size: 1024 }, fps: 30 }), env: { PATH: `${sys}:/usr/bin:/bin`, HOME: dir, VIBECUT_WORKSPACE: path.join(dir, 'empty'), ...env } });
+      return { ...r, ran: existsSync(log) ? readFileSync(log, 'utf8') : '' };
+    };
+    for (const id of ['repair-clearvoice', 'denoise-df3']) { const r = go(id); assert.equal(r.status, 0, r.stderr); assert.match(r.ran, /^system .*\.py /, `${id} 没装环境，用系统的`); }
+    for (const [id, what] of [['separate-demucs', /Demucs 没装/], ['matte-birefnet', /抠像要的 Python 环境没装/], ['steady-raft', /防抖要的 Python 环境没装/]]) { const r = go(id); assert.equal(r.status, 1); assert.match(r.stderr, what); assert.equal(r.ran, ''); }
+    for (const n of ['clearvoice', 'demucs', 'birefnet-portrait']) py(venv(n), n);
+    assert.match(go('repair-clearvoice').ran, /^clearvoice .*fix_wind_breath\.py /);
+    assert.match(go('denoise-df3').ran, /^clearvoice .*denoise_speech\.py /);
+    assert.match(go('separate-demucs').ran, /^demucs -m demucs -n htdemucs /);
+    assert.match(go('matte-birefnet').ran, /^birefnet-portrait .*matte-video-birefnet\.py /);
+    assert.match(go('steady-raft').ran, /^birefnet-portrait .*steady_video\.py /);
+    py(path.join(dir, 'my own', 'py'), 'mine');
+    assert.match(go('repair-clearvoice', { VIBECUT_PYTHON: `"${path.join(dir, 'my own', 'py')}"` }).ran, /^mine .*fix_wind_breath\.py /);
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('直接用系统 python3 跑脚本：缺包时换到工具环境里重跑同一条命令，只换一次；那里也没有就说明白', { skip: IS_WIN && '假的 Python 是 sh 写的' }, () => {
+  const { dir, cb, wt } = fake(), [cmd, ...pre] = python();
+  try {
+    const vc = path.join(wt, 'templates', 'vibecut'), scripts = path.join(vc, 'scripts');
+    cpSync(path.join(tpl, 'scripts'), scripts, { recursive: true }); cpSync(path.join(tpl, 'engine', 'tool-dirs.json'), path.join(vc, 'engine', 'tool-dirs.json'));
+    put(path.join(scripts, 'probe.py'), "import sys\nfrom tool_dirs import use_venv\nuse_venv('clearvoice/venv', 'no_such_pkg', must='soft' not in sys.argv)\nprint('went on')\n");
+    const go = (...args) => spawnSync(cmd, [...pre, path.join(scripts, 'probe.py'), ...args], { encoding: 'utf8', cwd: dir, env: { ...process.env, VIBECUT_WORKSPACE: '', VIBECUT_VENV_TRIED: '' } });
+    const none = go('a'); assert.equal(none.status, 1); assert.match(none.stderr, /没装 no_such_pkg/); assert.doesNotMatch(none.stderr, /Traceback/);
+    assert.equal(go('soft').stdout.trim(), 'went on');
+    const py = path.join(cb, 'tools', 'clearvoice', 'venv', 'bin', 'python'); rmSync(py, { force: true });
+    put(py, '#!/bin/sh\necho "venv ran $2 $3"; exit 7\n'); chmodSync(py, 0o755);
+    const r = go('a b', 'c'); assert.deepEqual([r.status, r.stdout.trim()], [7, 'venv ran a b c'], '参数、退出码原样带过去');
+    rmSync(py); put(py, `#!/bin/sh\nexec ${[cmd, ...pre].join(' ')} "$@"\n`); chmodSync(py, 0o755);
+    const twice = go('a'); assert.equal(twice.status, 1); assert.match(twice.stderr, /没装 no_such_pkg/, '那里也没有：不来回换');
+  } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

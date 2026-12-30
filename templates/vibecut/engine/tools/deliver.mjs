@@ -15,6 +15,7 @@ import { children, works } from './plugins.mjs';
 import { evenSize, exportProject, mediaFile, STAMP_KEY, tmpFor } from './export.mjs';
 import { mixSounds, RATE } from './mix.mjs';
 import { renameRetry } from './portable.mjs';
+import { CAPTIONS_OFF, checkCaptions } from './captions.mjs';
 
 export const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/, LABELS = '剪辑版本.json', DELIVERABLES = 'deliverables.json';
 // 文件名里不能有的字换成减号
@@ -298,13 +299,17 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
     if (pre.checks.length) log(`交付检查（${path.basename(out)}）\n${report(pre.checks)}`);
     throw new Error(pre.reason);
   }
+  // 剪过声音、字幕没跟着动的：出画面以前就拦下
+  const words = await checkCaptions(file, project, { log });
+  if (words && !words.ok) { log(`交付检查（${path.basename(out)}）\n${report([{ name: '字幕跟声音', ...words }])}`); throw new Error(`交付检查没过，final 没换：${CAPTIONS_OFF}（${words.detail}）`); }
   const target = pre.target;
   const tmp = tmpFor(out);
   works.add(tmp);
   await mkdir(path.dirname(out), { recursive: true });
   try {
-    await exportProject(project, tmp, { rev, progress });
+    await exportProject(project, tmp, { rev, doc: file, progress });
     const checks = checkDelivery(project, rev, await readStamp(tmp).catch(() => ''), await measure(tmp), target);
+    if (words) checks.push({ name: '字幕跟声音', ...words });
     const cover = await findCover(file, project);
     if (cover) {
       const c = await checkCoverFrame0(tmp, cover.file, { rel: cover.rel });

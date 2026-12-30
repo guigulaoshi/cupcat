@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { handle } from '../serve.mjs';
+import { children, sweep, works } from './plugins.mjs';
 import { IS_MAC, IS_WIN } from './portable.mjs';
 
 // 本机能用的 Chrome 内核浏览器；找不到给 ''
@@ -23,9 +24,9 @@ export function findChrome(env = process.env) {
 const CHROME = findChrome();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// files：Map(地址 → 本机文件)，页面里 fetch、<img> 用得到
-export async function openPage({ files = new Map() } = {}) {
-  if (!CHROME) throw new Error('导出带文字的画面要用 Chrome（或 Edge），这台电脑上没找到；装上 Chrome 或设 VIBECUT_CHROME 指向它');
+// files：Map(地址 → 本机文件)，页面里 fetch、<img> 用得到；go(地址) 打开这个小服务上的一页；offline 时除了本机一概连不上。send 直接发 DevTools 命令
+export async function openPage({ files = new Map(), offline = false } = {}) {
+  if (!CHROME) throw new Error('导出带文字、动画的画面要用 Chrome（或 Edge），这台电脑上没找到；装上 Chrome 或设 VIBECUT_CHROME 指向它');
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/blank.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<!doctype html><meta charset="utf-8"><body></body>'); }
@@ -34,11 +35,17 @@ export async function openPage({ files = new Map() } = {}) {
     if (!(await handle(req, res, url))) { res.writeHead(404); res.end(); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await sweep(tmpdir(), 'vibecut-chrome-');
   const profile = await mkdtemp(path.join(tmpdir(), 'vibecut-chrome-'));
-  const child = spawn(CHROME, ['--headless=new', '--mute-audio', '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore', windowsHide: true });
+  works.add(profile);
+  const child = spawn(CHROME, ['--headless=new', '--mute-audio', '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', ...(offline ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : []), 'about:blank'], { stdio: 'ignore', windowsHide: true });
   // 地址指到不存在或不能跑的文件：spawn 异步报 error，不接整个导出进程就崩了；记下来，下面等端口时马上报
   let spawnErr = null;
   child.on('error', e => { spawnErr = e; });
+  // 命令被打断时先等它退、再删它的目录（process.mjs）
+  if (child.pid) children.add(child);
+  let left = false;
+  child.once('exit', () => { left = true; children.delete(child); });
   const kill = () => child.kill();
   process.once('exit', kill);
   let ws;
@@ -47,11 +54,11 @@ export async function openPage({ files = new Map() } = {}) {
     child.kill(); process.removeListener('exit', kill);
     await new Promise(r => server.close(r));
     await sleep(100);
-    await rm(profile, { recursive: true, force: true }).catch(() => {});
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).then(() => works.delete(profile), () => {});
   };
   try {
     let port = 0;
-    for (let i = 0; i < 120 && !port && !spawnErr; i++) { await sleep(100); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
+    for (let i = 0; i < 120 && !port && !spawnErr && !left; i++) { await sleep(100); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
     if (!port) throw new Error(spawnErr ? `导出要用的后台 Chrome 起不来（${CHROME}：${spawnErr.code || spawnErr.message}）` : '导出要用的后台 Chrome 没起来');
     let target;
     for (let i = 0; i < 40 && !target; i++) { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); if (!target) await sleep(100); }
@@ -74,12 +81,22 @@ export async function openPage({ files = new Map() } = {}) {
     });
     const run = async expression => {
       const r = (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result;
-      if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || '后台 Chrome 里出错');
+      if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n    at ')[0].replace(/^(?:Uncaught )?(?:Error: )+/, '') || '后台 Chrome 里出错');
       return r?.result?.value;
     };
     await send('Page.enable');
     await send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/blank.html` });
     for (let i = 0; i < 50 && !(await run(`document.readyState === 'complete' && location.pathname === '/blank.html'`).catch(() => false)); i++) await sleep(100);
-    return { run, close };
+    // 打开一页（先回空白页，同一个地址再开也是新的一页）
+    const go = async at => {
+      const base = `http://127.0.0.1:${server.address().port}`, there = async (u, ok) => {
+        await send('Page.navigate', { url: `${base}${u}` });
+        for (let i = 0; i < 100; i++) { if (await run(ok).catch(() => false)) return; await sleep(50); }
+        throw new Error('后台 Chrome 里这一页没打开');
+      };
+      await there('/blank.html', `location.pathname === '/blank.html'`);
+      await there(at, `location.pathname === ${JSON.stringify(at.split('#')[0])}`);
+    };
+    return { run, send, go, close };
   } catch (e) { await close(); throw e; }
 }

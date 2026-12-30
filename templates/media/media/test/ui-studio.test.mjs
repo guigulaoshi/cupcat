@@ -152,7 +152,7 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     // 直播间报警
     assert.equal(await b.run(`document.getElementById('alarm').hidden`), true, '没事的时候没有报警');
     await b.run(`joined.youtube = { connected: true, online: 1234, kind: 'alert', notice: '因违规被中断直播' }; outputs.bilibili = { saved: true, state: 'connecting', droppedAt: Date.now() - 5000, why: 'Connection reset' }; paintPush()`);
-    assert.deepEqual(await b.run(`[document.getElementById('alarm').hidden, document.getElementById('alarm').textContent, getComputedStyle(document.getElementById('alarm')).backgroundColor]`), [false, 'B站：平台断开了推流，正在重连：Connection reset；YouTube：直播间显示“因违规被中断直播”', 'rgb(229, 52, 43)']);
+    assert.deepEqual(await b.run(`document.getElementById('alarm').getAnimations().forEach(a => a.finish()); /* 刚报警时底色在闪，闪完是什么色就量什么色 */ [document.getElementById('alarm').hidden, document.getElementById('alarm').textContent, getComputedStyle(document.getElementById('alarm')).backgroundColor]`), [false, 'B站：平台断开了推流，正在重连：Connection reset；YouTube：直播间显示“因违规被中断直播”', 'rgb(229, 52, 43)']);
     assert.deepEqual([(await row('YouTube')).status, await b.run(`document.querySelector('.push img[alt="YouTube"]').closest('li').className`)], ['直播间显示“因违规被中断直播”', 'alarm'], '那个平台那一行也写红');
     await b.run(`joined.youtube = { connected: true, online: 1234, kind: 'off', notice: '直播已结束' }; outputs.bilibili = { saved: false, state: 'off' }; paintPush()`);
     assert.equal(await b.run(`document.getElementById('alarm').textContent`), 'YouTube：在推，可直播间显示“直播已结束”');

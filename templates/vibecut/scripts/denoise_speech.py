@@ -20,7 +20,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_lock import file_lock as lock  # noqa: E402
-from tool_dirs import tool_path, mark_tool, model_builds  # noqa: E402
+from tool_dirs import tool_path, mark_tool, model_builds, use_venv  # noqa: E402
 
 # CatBox 里在总目录 tools/deepfilternet3/，脱离 CatBox 在工作区 .local/audio-tools/deepfilternet3/（规则见 tool_dirs.py）
 # 各系统用哪个文件、校验值照模型清单 engine/models.json；同一台电脑上装着的是别的芯片的版本（转译着跑）也认
@@ -228,6 +228,7 @@ def main():
             p.error('--input, --output, --report and --work-dir are required')
         if not 0 < a.atten_lim_db <= 100:
             p.error('--atten-lim-db must be greater than 0 and at most 100')
+        use_venv('clearvoice/venv', 'numpy', 'scipy', must=False)   # 只有核对错位要用，没有就写「待核」
         process(a)
 
 

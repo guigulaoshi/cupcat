@@ -3,6 +3,8 @@
 // 位置、缩放、旋转、不透明度、音量界面上不做（由 Agent 写进片段的 props），这里照着画、照着放：props.transform { x, y, scale, rotation }、props.opacity、props.volume、props.fadeIn、props.fadeOut（帧）。
 // 声音：主轨和视频轨的原声（分离出去的不算）加音频轨；静音的轨道、停用的片段不放。变速不变调（剪映默认）。
 import { end, mainTrack } from './model.mjs';
+import { graphicSpec } from './graphics.mjs';
+import { clipCovers } from './decor.mjs';
 
 export const DEFAULT_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0 };
 const VISUAL = new Set(['video', 'image']);
@@ -18,17 +20,18 @@ export function sourceSeconds(p, c, f) {
   return (c.in + (c.freeze ? 0 : (f - c.start) * c.speed)) / p.fps;
 }
 
+// HTML 动画按多大画由工程和清单定（core/graphics.mjs 的 graphicSpec）
 // 片段在画布上的位置：素材按比例整个放进画布（不裁），再按 transform 缩放、挪、转。回中心点、画出来的宽高、转角（度）
 export function geometry(p, c) {
-  const m = p.media[c.media] || {}, t = { ...DEFAULT_TRANSFORM, ...c.props.transform };
+  const own = p.media[c.media] || {}, m = own.graphic ? graphicSpec(own.requirements, p) || {} : own, t = { ...DEFAULT_TRANSFORM, ...c.props.transform };
   const mw = m.width || p.width, mh = m.height || p.height, fit = Math.min(p.width / mw, p.height / mh);
   return { cx: p.width / 2 + t.x, cy: p.height / 2 + t.y, width: mw * fit * t.scale, height: mh * fit * t.scale, rotation: t.rotation };
 }
 
 // 片段 c 在第 f 帧那一层
-const layerOf = (p, c, f) => ({ id: c.id, media: c.media, seconds: sourceSeconds(p, c, f), freeze: !!c.freeze, opacity: c.props.opacity ?? 1, ...geometry(p, c) });
+const layerOf = (p, c, f) => ({ id: c.id, media: c.media, seconds: sourceSeconds(p, c, f), freeze: !!c.freeze, opacity: c.props.opacity ?? 1, ...geometry(p, c), covers: clipCovers(p, c, f) });
 
-// 第 f 帧要画的几层，从下往上：[{ id, media, seconds, freeze, opacity, ...geometry }]
+// 第 f 帧要画的几层，从下往上：[{ id, media, seconds, freeze, opacity, ...geometry, covers }]，covers 是这一层上要挡的脸（core/decor.mjs，占画面几成）
 export function frameLayers(p, f) {
   const out = [];
   for (const t of videoTracksBottomUp(p)) {

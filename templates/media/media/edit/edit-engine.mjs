@@ -8,7 +8,7 @@
 // 只放行 videos/ 下各层视频对话的 project/剪辑*.otio（视频对话下面再挂的下级视频对话也算），素材只放行这些工程里引用的文件；手机、平板入口不给（由调用的人挡）。
 import { readFile, writeFile, readdir, stat, lstat, mkdir, realpath, access } from 'node:fs/promises';
 import path from 'node:path';
-import { handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from '../../../vibecut/engine/serve.mjs';
+import { handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, handleGraphic, mediaPaths } from '../../../vibecut/engine/serve.mjs';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { createProject } from '../../../vibecut/engine/core/model.mjs';
 import { check } from '../../../vibecut/engine/core/invariants.mjs';
@@ -199,6 +199,7 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     };
     if (await handleDoc(req, res, url, doc)) return true;
     if (await handleDeliver(req, res, url, doc)) return true;
+    if (await handleGraphic(req, res, url, doc)) return true;
     if (await handleFile(req, res, url, mediaOk)) return true;
     if (await handleThumbs(req, res, url, mediaOk)) return true;
     if (await handleWave(req, res, url, mediaOk)) return true;

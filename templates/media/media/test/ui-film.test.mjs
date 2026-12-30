@@ -31,6 +31,7 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     if (url.pathname === '/edit/cut/film') {
       return cut.handle({ req, res, url, send: (c, b) => { res.writeHead(c); res.end(JSON.stringify(b)); }, body: async () => ({}) });
     }
+    if (/^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)))); }
     if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/api/variants') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -59,7 +60,7 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
     const page = `http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}`;
     await ed.open(page, 390, 700, `!!document.getElementById('v') && !document.body.classList.contains('empty')`);
-    assert.equal(await ed.run(`document.getElementById('buf').hidden`), true, '没按播放不压遮罩');
+    await until(`!document.getElementById('buf').hidden && /电脑正在生成预览/.test(document.getElementById('buf-text').textContent)`, '还没有能看的：没按播放也在画面正中写着进度');
     await ed.run(`(() => { const v = document.getElementById('v'); v.muted = true; v.play().catch(() => {}); })()`);
     await until(`!document.getElementById('buf').hidden`, '按了播放、还没视频：显示缓冲');
     assert.match(await ed.run(`document.getElementById('buf-text').textContent`), /电脑正在生成预览/);
@@ -70,8 +71,8 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     assert.equal(await ed.run(`document.querySelectorAll('input[type="range"]').length`), 0, '只用播放器原生进度条');
     const video = await ed.run(box('#v'));
     assert.equal(video.y, (await ed.run(box('#vtabs'))).bottom, '横屏视频贴顶');
-    const bar = await ed.run(box('.bar'));
-    assert.equal(bar.y, video.bottom, '操作栏紧跟视频');
+    const bar = await ed.run(box('.rail'));
+    assert.equal(bar.y, video.bottom, '按钮排在视频下面');
     assert.ok(bar.bottom < 700, '剩余空间留在下方');
     // 下载暂时没动静（stalled）或等过数据没补发 playing：画面在走就收起遮罩，不一直显示「正在缓冲」
     await ed.run(`document.getElementById('v').dispatchEvent(new Event('stalled'))`);
@@ -100,10 +101,10 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
     await ed.run(`(() => { const v = document.getElementById('v'); v.muted = true; v.play().catch(() => {}); })()`);
     await until(`document.getElementById('v').videoHeight === 320`, '竖屏视频加载');
     const portrait = await ed.run(box('#v'));
-    const actions = await ed.run(box('.bar'));
+    const actions = await ed.run(box('.rail'));
     assert.equal(portrait.y, (await ed.run(box('#vtabs'))).bottom, '竖屏视频贴顶');
     assert.equal(actions.y, portrait.bottom, '操作栏紧跟视频');
-    assert.ok(portrait.h < portrait.w * 320 / 180 && actions.bottom <= 520, '短屏手机上视频缩到操作栏上方');
+    assert.ok(portrait.h < portrait.w * 320 / 180 && actions.bottom <= 520, '短屏手机上视频缩到按钮上方');
     assert.deepEqual(ed.errors, []);
   } finally {
     await ed?.close(); server.close();
@@ -111,7 +112,7 @@ test('预览页：生成中按播放显示缓冲进度，出好后从头放；�
   }
 });
 
-test('素材卡片：列出素材和用没用，从手机导入的文件传上去再加进素材表；导出：导出中显示进度，导好了变「存到手机」、按下带 download=1 取成片', { skip }, async () => {
+test('素材卡片：列出素材和用没用，导入素材的文件传上去再加进素材表；导出：导出中显示进度，导好了自己带 download=1 取成片、不用再按', { skip }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'film-ui2-'));
   const pickFile = path.join(dir, '外拍.png');
   await writeFile(pickFile, 'png');
@@ -124,6 +125,7 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
     const body = async () => { let t = ''; for await (const d of req) t += d; return t; };
     hits.push(`${req.method} ${url.pathname}${url.searchParams.get('download') ? '?download=1' : ''}`);
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
+    if (/^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)))); }
     if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/stream') return json({ key: 'k1', status: 'complete', available: true, mp4: false, url: '/none.m3u8', segments: 1, duration: 6 });
     if (url.pathname === '/edit/cut/assets' && req.method === 'GET') return json({ media });
@@ -143,27 +145,27 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
     const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 100)); } assert.fail(`等不到：${what}`); };
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}`, 390, 700, `!!document.getElementById('v') && !document.body.classList.contains('empty')`);
     await ed.send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: dir });
-    // 导出：按下开始，导出中显示进度，导好了变「存到手机」
-    await until(`!document.getElementById('export').hidden && document.getElementById('export').textContent === '导出高清版'`, '导出按钮');
+    // 导出：按下开始，导出中显示进度，导好了接着存，按钮还叫「导出」
+    await until(`!document.getElementById('export').hidden && document.getElementById('export').textContent === '导出'`, '导出按钮');
     assert.ok((await ed.run(box('#export'))).bottom <= 700, '导出按钮在屏幕内');
     await ed.run(`document.getElementById('export').click()`);
-    await until(`document.getElementById('export').textContent === '存到手机'`, '导好了');
-    await ed.run(`document.getElementById('export').click()`);
+    await until(`/^导出中/.test(document.getElementById('export').textContent)`, '在导');
+    await until(`document.getElementById('export').textContent === '导出' && exportState.status === 'done'`, '导好了');
     for (let i = 0; i < 50 && !hits.includes('GET /edit/cut/file/p%3A%E6%A0%B7%E7%89%87/final/x.mp4?download=1'); i++) await new Promise(r => setTimeout(r, 100));
-    assert.ok(hits.some(h => h.endsWith('/final/x.mp4?download=1')), `按「存到手机」带 download=1 去取：${hits.join(', ')}`);
+    assert.ok(hits.some(h => h.endsWith('/final/x.mp4?download=1')), `导好了带 download=1 去取：${hits.join(', ')}`);
     // 素材卡片
     await ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
     await until(`document.querySelectorAll('#a-list .a-row').length === 2`, '素材列出来');
-    assert.equal(await ed.run(`getComputedStyle(document.querySelector('.stage')).display`), 'none', '素材卡片不显示播放器');
+    assert.equal(await ed.run(`getComputedStyle(document.querySelector('.film')).display`), 'none', '素材卡片不显示播放器');
     // 外壳换深浅色，页面跟着换
     const paper = () => ed.run(`getComputedStyle(document.body).backgroundColor`);
     for (const [tone, want] of [['dark', 'rgb(22, 23, 28)'], ['light', 'rgb(255, 255, 255)']]) {
       await ed.run(`window.postMessage({ catbox: 'tone', tone: '${tone}' }, '*')`);
       await until(`getComputedStyle(document.body).backgroundColor === '${want}'`, `换成 ${tone}（现在是 ${await paper()}）`);
     }
-    assert.deepEqual(await ed.run(`[...document.querySelectorAll('#a-list .a-row')].map(r => [r.querySelector('.a-name').textContent, r.querySelector('.a-badge').textContent])`), [['口播', '已用上'], ['配图', '没用上']]);
+    assert.deepEqual(await ed.run(`[...document.querySelectorAll('#a-list .a-row')].map(r => [r.querySelector('.a-name').textContent, r.querySelector('.a-badge').getAttribute('aria-label')])`), [['口播', '已用上'], ['配图', '没用上']]);
     assert.match(await ed.run(`document.getElementById('a-sum').textContent`), /2 个素材 · 时间轴上用了 1 个/);
-    // 从手机导入：选一个文件，传上去、加进素材表、清单刷新
+    // 导入素材：选一个文件，传上去、加进素材表、清单刷新
     const { root } = (await ed.send('DOM.getDocument')).result;
     const { nodeId } = (await ed.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#pick' })).result;
     await ed.send('DOM.setFileInputFiles', { nodeId, files: [pickFile] });
@@ -177,7 +179,7 @@ test('素材卡片：列出素材和用没用，从手机导入的文件传上�
   }
 });
 
-test('从手机导入：卡住时能取消，取消后接着传下一个；一直没进度自己报出来、能重试；电脑拒收显示原因', { skip }, async () => {
+test('导入素材：卡住时能取消，取消后接着传下一个；一直没进度自己报出来、能重试；电脑拒收显示原因', { skip }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'film-ui3-'));
   const files = ['卡住.mp4', '第二个.mp4'].map(n => path.join(dir, n));
   await writeFile(files[0], Buffer.alloc(30 * 1024 * 1024)); await writeFile(files[1], 'ok');
@@ -188,6 +190,7 @@ test('从手机导入：卡住时能取消，取消后接着传下一个；一�
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     const body = async () => { let t = ''; for await (const d of req) t += d; return t; };
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
+    if (/^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)))); }
     if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/assets' && req.method === 'GET') return json({ media: [] });
     if (url.pathname === '/edit/cut/assets') { added.push(...JSON.parse(await body()).names); return json({ added: 1 }); }
@@ -256,6 +259,7 @@ test('导入入口：主按钮只要图片和视频（安卓直接开照片选�
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     const body = async () => { let t = ''; for await (const d of req) t += d; return t; };
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
+    if (/^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)))); }
     if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'cut', path.basename(url.pathname)))); }
     if (/^\/lang(-en)?\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(here, '..', 'web', path.basename(url.pathname)))); }
     if (url.pathname === '/edit/cut/assets' && req.method === 'GET') return json({ media: [] });

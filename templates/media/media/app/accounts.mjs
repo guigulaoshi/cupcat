@@ -1,7 +1,7 @@
 // 「数据」页里的六个平台创作者后台（ACCOUNT_HOMES），和 Agent 操作它们的指令。
 // 每个平台一个网页，开了就不关：选中的那个盖在「数据」页的 slot 上，别的垫在 CatBox 页面底下照常运行（Agent 在后台照样能操作，host.mjs）。网页登录分区跟随 CatBox 外壳提供的 partition。
-// 读数：用户要的时候（「数据」页的「刷新数据」、bin/page.mjs collect）把开着发布的平台的粉丝、近期数据、最近的作品读一遍，读完一个交一个给服务（/api/accounts/stats）；读数脚本在 scripts/。
-// 一个平台读太久就跳过它接着读下一个，错误写进 app.log；不按时读（见下面「汇总」）。
+// 读数：用户要的时候（「数据」页的「刷新数据」、bin/page.mjs collect）和每晚一次的定时任务来叫时，把开着发布的平台的粉丝、近期数据、最近的作品读一遍，读完一个交一个给服务（/api/accounts/stats）；读数脚本在 scripts/。
+// 一个平台读太久就跳过它接着读下一个，错误写进 app.log；应用自己不按时读（见下面「汇总」）。
 // Agent 的指令（经 control.mjs）：views tabs open show go back reload read click type key scroll eval shot upload collect。
 import { WebContentsView, session, dialog } from 'electron';
 import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'node:fs';
@@ -132,7 +132,7 @@ function message(m) {
 
 // —— 汇总：一个平台一个看不见的临时网页（同一份登录）去它后台，等数出来读下来；读完一个就交给服务存一个（partial），一轮读完再交一次（服务再问官方接口的平台、认新视频），再让数据页重画 ——
 // 一个平台读太久（网页卡在登录页、脚本一直不返回）就不等了：关掉它的网页、记下错误交上去，接着读下一个；卡在登录页的记成登录失效。
-// 只在用户手动要的时候读（「数据」页的「刷新数据」、bin/page.mjs collect），不按时读。像人一样慢慢看：打开后台先停几秒，换页、翻页、换平台之间都停一会儿，长短不一；
+// 用户手动要（「数据」页的「刷新数据」、bin/page.mjs collect）或 CatBox 定时任务来叫（最多每晚一次）才读，应用自己不按时读。像人一样慢慢看：打开后台先停几秒，换页、翻页、换平台之间都停一会儿，长短不一；
 // 一轮读完 GAP 之内再叫读，不读，回一句多久以后再来（平台会把太勤的访问当成机器）
 // LOGIN_WAIT：读之前等网页停在不是登录页的地方最多多久（小红书打开后要过一会儿才自己续上登录跳回来）
 const PLATFORM_MS = 180e3, PLATFORM_ALL_MS = 900e3, LOGIN_WAIT = 60e3, GAP = 30 * 60e3;

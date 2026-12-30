@@ -304,3 +304,85 @@ test('录音没存进设备：录着、上传中、上传失败都提醒别关�
     assert.equal(await ed.run(`document.getElementById('error').hidden`), true);
   } finally { await ed?.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('录音页选麦克风：没准过先问；选了只用那一个、重开还记得；拔掉了用默认的并说一声；录着不能换', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'audio-mic-'));
+  const cut = createEditCut({ dirFor: async () => ({ dir }), vibecutFor: async () => null, sendFile: () => {} });
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
+    if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(cutDir, path.basename(url.pathname)))); }
+    if (url.pathname === '/edit/cut/recorder') { req.headers['user-agent'] = 'Android Mobile'; return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) }); }
+    req.resume(); json(url.pathname === '/api/edit/upload' ? { name: 'take.m4a' } : { files: [], text: '', from: '', rev: '' });
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const ed = await browser(), at = lang => `http://127.0.0.1:${server.address().port}/edit/cut/recorder?id=${encodeURIComponent('p:x')}&lang=${lang}`;
+  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run('document.getElementById("deck").innerText')}`); };
+  // 假设备：准过麦克风以后才有名字，和浏览器一样
+  await ed.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+    window.plugged = { builtin: 'Phone microphone', wireless: 'Wireless receiver with a very long product name USB Audio' }; window.asked = [];
+    window.ok = localStorage.getItem('granted') === '1';
+    const m = navigator.mediaDevices;
+    m.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: ok ? 'default' : '', label: ok ? 'Default' : '' }, ...(ok ? Object.entries(plugged).map(([deviceId, label]) => ({ kind: 'audioinput', deviceId, label })) : []), { kind: 'videoinput', deviceId: 'cam', label: 'Camera' }];
+    m.getUserMedia = async ({ audio }) => { asked.push(audio.deviceId?.exact || ''); if (audio.deviceId && !plugged[audio.deviceId.exact]) throw new DOMException('', 'OverconstrainedError'); ok = true; localStorage.setItem('granted', '1'); return new AudioContext().createMediaStreamDestination().stream; };
+    window.MediaRecorder = class { static isTypeSupported() { return true; } start() { this.state = 'recording'; } stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob(['a']) }); this.onstop(); } };
+  })()` });
+  const $ = i => `document.getElementById('${i}')`, ready = `typeof window.sendFile === 'function' && document.readyState === 'complete'`;
+  const options = () => ed.run(`[...${$('mic')}.options].map(o => o.textContent)`), choose = v => ed.run(`(() => { const s = ${$('mic')}; s.value = '${v}'; s.dispatchEvent(new Event('change')); })()`);
+  const record = async () => { await ed.run(`${$('toggle')}.click()`); await until(`document.body.classList.contains('recording')`, '开始录'); }, finish = async () => { await ed.run(`${$('toggle')}.click()`); await until(`!${$('toggle')}.disabled && !document.body.classList.contains('recording')`, '录完存好'); };
+  try {
+    await ed.open(at('zh'), 360, 700, ready);
+    await until(`!${$('mic-ask')}.hidden && ${$('mic')}.hidden`, '没准过：只有「选择麦克风」');
+    assert.deepEqual(await ed.run('asked'), [], '打开页面不主动问麦克风');
+    await ed.run(`${$('mic-ask')}.click()`);
+    await until(`!${$('mic')}.hidden && ${$('mic-ask')}.hidden`, '问过了，出下拉框');
+    assert.deepEqual(await options(), ['自动（优先蓝牙耳机）', '手机自带', 'Phone microphone', 'Wireless receiver with a very long product name USB Audio']);
+    assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth && ${$('mic')}.getBoundingClientRect().right <= innerWidth`), true, '名字再长也不挤出屏幕');
+    await choose('wireless');
+    await record();
+    assert.equal(await ed.run('asked.at(-1)'), 'wireless');
+    assert.equal(await ed.run(`${$('mic')}.disabled`), true, '录着不能换');
+    if (process.env.SHOT) await writeFile(process.env.SHOT, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
+    await finish();
+    assert.equal(await ed.run(`${$('mic')}.disabled`), false);
+    // 重开后浏览器又没给权限（每次都问的那种）：先开一下拿到名字，再用选的那个录，不说没接上
+    await ed.run(`localStorage.removeItem('granted')`);
+    await ed.open(at('zh'), 360, 700, ready);
+    await until(`!${$('mic-ask')}.hidden && ${$('mic')}.hidden`, '又要问了');
+    await record();
+    assert.deepEqual(await ed.run('asked'), ['', 'wireless']);
+    assert.equal(await ed.run(`${$('toast')}.hidden`), true, '接着的不说没接上');
+    await finish();
+    // 重开还记得；编号变了按名字认
+    await ed.open(at('en'), 360, 700, ready);
+    await until(`${$('mic')}.value === 'wireless'`, '重开还记得');
+    assert.doesNotMatch(await ed.run(`${$('deck')}.innerText`), /[\u4e00-\u9fff]/);
+    await ed.run(`plugged = { builtin: plugged.builtin, moved: plugged.wireless }; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`);
+    await until(`${$('mic')}.value === 'moved'`, '编号变了按名字认');
+    // 拔掉：看得出用不了，录的时候用默认的、说一声；插回来又是它
+    await ed.run(`window.was = plugged; plugged = { builtin: plugged.builtin }; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`);
+    await until(`${$('mic')}.value === 'gone'`, '标出没接上');
+    await record();
+    assert.equal(await ed.run('asked.at(-1)'), '');
+    assert.match(await ed.run(`${$('toast')}.textContent`), /isn’t connected/);
+    await finish();
+    await ed.run(`plugged = was; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`);
+    await until(`${$('mic')}.value === 'moved'`, '插回来');
+    // 列表上有、真打开时却打不开：也退回默认的
+    await ed.run(`(() => { const real = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async c => { if (c.audio.deviceId) throw new DOMException('', 'NotReadableError'); return real(c); }; })()`);
+    await record();
+    assert.equal(await ed.run('asked.at(-1)'), '');
+    await finish();
+    await choose('');
+    // 安卓 App 里（外壳有 catboxHeadset）：自动就连蓝牙耳机、说一声用的是哪个，录完放掉；选了「手机自带」不去连
+    await ed.send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 16; Phone) Chrome/140 Mobile' });
+    await ed.open(at('zh'), 360, 700, ready);
+    await ed.run(`window.held = []; window.catboxHeadset = async () => { held.push('on'); return { name: '示例耳机', release: () => held.push('off') }; }`);
+    await record();
+    assert.match(await ed.run(`${$('toast')}.textContent`), /用「示例耳机」收音/);
+    await finish(); assert.deepEqual(await ed.run('held.splice(0)'), ['on', 'off']);
+    await choose('phone'); assert.equal(await ed.run(`${$('mic')}.value`), 'phone');
+    await record(); await finish(); assert.deepEqual(await ed.run('held.splice(0)'), []);
+    await ed.open(at('zh'), 360, 700, ready); await until(`${$('mic')}.value === 'phone'`, '重开还记得手机自带'); await choose('');
+    assert.equal(await ed.run(`localStorage.getItem('mobile-audio-mic')`), null);
+  } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
+});

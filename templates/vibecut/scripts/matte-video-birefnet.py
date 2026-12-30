@@ -2,12 +2,12 @@
 """逐帧人像抠像（BiRefNet-portrait），输出与原画同尺寸的 8 位灰度遮罩 PNG 序列。
 
 用法：
-  .local/video-fx/venv/bin/python templates/vibecut/scripts/matte-video-birefnet.py \
+  <抠像环境>/bin/python templates/vibecut/scripts/matte-video-birefnet.py \
       IN.mp4 OUT_DIR [--start 秒] [--end 秒] [--fps 30] [--size 1024]
 
 遮罩文件名为 OUT_DIR/000000.png 起，第 i 张对应时刻 start + i/fps。
 画面按 ffmpeg 自动旋转后的方向读取（手机竖拍会是竖的）。
-模型：CatBox 里在总目录 tools/birefnet-portrait，脱离 CatBox 在 ${workspace}/.local/cover-matting/models/BiRefNet-portrait（规则见 tool_dirs.py）；环境 ${workspace}/.local/video-fx/venv。
+模型：CatBox 里在总目录 tools/birefnet-portrait，脱离 CatBox 在 ${workspace}/.local/cover-matting/models/BiRefNet-portrait（规则见 tool_dirs.py）；环境 birefnet-portrait/venv 同一套规则，旧布局在 ${workspace}/.local/video-fx/venv。
 """
 import argparse
 import json
@@ -43,15 +43,15 @@ def workspace_root():
 
 
 def probe(path):
-    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                        "stream=width,height:stream_side_data=rotation", "-of", "json", path],
+    # 用 -show_streams 兼容 ffprobe 4.x（不支持 -show_entries stream_side_data），同时读 tags.rotate 与 side_data_list
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_streams", "-of", "json", path],
                        capture_output=True, text=True, encoding='utf-8', errors='replace', check=True)
     s = json.loads(r.stdout)["streams"][0]
     w, h = s["width"], s["height"]
-    rot = 0
+    rot = int(float((s.get("tags") or {}).get("rotate") or 0))
     for sd in s.get("side_data_list", []) or []:
         if "rotation" in sd:
-            rot = int(sd["rotation"])
+            rot = int(float(sd["rotation"]))
     if abs(rot) % 180 == 90:
         w, h = h, w
     return w, h

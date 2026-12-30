@@ -72,6 +72,23 @@ test('数据库还没建：读到默认值，头一次改设置就建库存下�
   assert.equal(readState({ db, namespace: 'settings', key: 'never', fallback: 'x' }), 'x', '没存过的一样：默认值');
 });
 
+test('读的时候库正建到一半：写之前再读一次，库里本来就没有这一条就照常存；库里有的不拿默认值盖掉', async t => {
+  const dir = await tmp(t), db = path.join(dir, 'a.sqlite3'), store = setting('order', { db }), kept = setting('kept', { db });
+  quiet(t);
+  const half = new DatabaseSync(db); half.exec('CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)'); half.close();
+  assert.deepEqual(await store.read({ v: 0 }), { v: 0 }); assert.deepEqual(await kept.read({ v: 0 }), { v: 0 });
+  await assert.rejects(store.write({ v: 1 }), /没从数据库读出来/, '还是读不出来：不写');
+  // 另一个进程把库建完，还存了 kept
+  await ingest([stateRecord('settings', 'other', 1)], { db });
+  const other = new DatabaseSync(db); other.prepare('INSERT INTO app_state SELECT namespace, ?, ?, updated_at FROM app_state WHERE key = ?').run('kept', '{"v":9}', 'other'); other.close();
+  await store.write({ v: 1 });
+  assert.deepEqual(readState({ db, namespace: 'settings', key: 'order' }), { v: 1 });
+  await assert.rejects(kept.write({ v: 1 }), /没从数据库读出来/);
+  assert.deepEqual(await kept.read(null), { v: 9 }, '库里原来的还在');
+  await kept.write({ v: 10 });
+  assert.deepEqual(await kept.read(null), { v: 10 }, '真读到以后就能改了');
+});
+
 test('写数据库卡住：到时间就停下来说没写成，不一直挂着', async t => {
   // 卡住的写库脚本：起来以后留个记号，然后一直等下去（不会自己退）。到时间那一下由测试放行，不真等 300 毫秒
   const dir = await tmp(t), stuck = path.join(dir, 'stuck.py'), began = path.join(dir, 'began');

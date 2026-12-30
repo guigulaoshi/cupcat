@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from '../serve.mjs';
+import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, handleGraphic, mediaPaths } from '../serve.mjs';
 import { solid } from './media.mjs';
 import { openPage } from './chrome.mjs';
 import { createProject, makeItem } from '../core/model.mjs';
@@ -123,6 +123,7 @@ async function serve(req, res) {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (await handleDoc(req, res, url, f => f === file)) return;
   if (await handleDeliver(req, res, url, f => f === file)) return;
+  if (await handleGraphic(req, res, url, f => f === file)) return;
   if (await handleFile(req, res, url, async f => (await media()).has(f))) return;
   if (await handleThumbs(req, res, url, async f => (await media()).has(f))) return;
   if (await handleWave(req, res, url, async f => (await media()).has(f))) return;

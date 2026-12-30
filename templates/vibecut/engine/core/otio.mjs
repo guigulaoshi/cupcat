@@ -2,18 +2,26 @@
 //
 // 写出来的是合法的 .otio（官方 Python opentimelineio 读得回）：剪切点、轨道、标记、常速变速、定格别的软件也认得；
 // OTIO 里没有的（片段的位置缩放、不透明度、音量、文字内容和样式、联动、组合、轨道类型和锁定隐藏静音、素材表、四个开关）放在 metadata.vibecut 里，带版本号。
+// 文字、HTML 动画（engine/GRAPHICS.md）用 OTIO 的生成器（GeneratorReference）写，generator_kind 是 VibecutText、OGraf；动画的地址、参数、动作安排以生成器 parameters 里的为准。
 // 读进来时不认识的键（别的软件写的 metadata、OTIO 的别的效果、转场）放进各自的 extra，再写出去原样带上。
 // 轨道：工程里从上到下，OTIO 的 Stack 里从下到上（后面的盖住前面的），转的时候倒一下。
-import { SCHEMA_VERSION, createProject, sortItems, rankOf } from './model.mjs';
+import { SCHEMA_VERSION, createProject, rootOf, sortItems, rankOf } from './model.mjs';
+import { KIND as GRAPHIC, isGraphic } from './graphics.mjs';
+import { decorOf, hasDecor } from './decor.mjs';
 
 const RT = (value, rate) => ({ OTIO_SCHEMA: 'RationalTime.1', rate, value });
 const TR = (start, duration, rate) => ({ OTIO_SCHEMA: 'TimeRange.1', duration: RT(duration, rate), start_time: RT(start, rate) });
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const without = (obj, key) => { const out = { ...(obj || {}) }; delete out[key]; return out; };
-const KNOWN_PROJECT = ['version', 'fps', 'width', 'height', 'seq', 'settings', 'media', 'groups', 'plugins'];
+const KNOWN_PROJECT = ['version', 'fps', 'width', 'height', 'seq', 'settings', 'media', 'groups', 'plugins', 'people'];
+// 片段上留的记号：这一段有挡脸。素材表被别的软件弄丢时，靠它知道本来是要挡的，不当成不用挡
+const GUARD = 'VibecutCover';
 const KNOWN_TRACK = ['id', 'type', 'role', 'locked', 'hidden', 'muted'];
-const KNOWN_ITEM = ['id', 'kind', 'props', 'link', 'media'];
+const KNOWN_ITEM = ['id', 'kind', 'props', 'link', 'voice', 'media'];
 
+// 动画引用里也抄一份从清单算出来的（素材表丢了那条，照引用建回来画面不变）；连地址一起记，地址换过的就不算
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+const DERIVED = ['graphicId', 'requirements', 'forward'], KNOWN_REF = ['OTIO_SCHEMA', 'metadata', 'name', 'available_range', 'generator_kind', 'parameters'];
 // —— 写 ——
 export function toOtio(p) {
   const rate = p.fps;
@@ -21,6 +29,7 @@ export function toOtio(p) {
   const ref = c => {
     // 换过素材的以素材表里的为准；原来那种引用（图片序列等）只在没换过时照写
     const m = c.media && p.media[c.media];
+    if (isGraphic(m)) return { available_image_bounds: null, ...(c.extra.refRest || {}), OTIO_SCHEMA: 'GeneratorReference.1', metadata: { ...(c.extra.refMeta || {}), vibecut: { ...(c.extra.refOwn || {}), media: c.media, ...(m.graphicId ? { index: { ...(c.extra.refIndex || {}), url: m.url, ...pick(m, DERIVED) } } : c.extra.refIndex ? { index: c.extra.refIndex } : {}) } }, name: m.name || '', available_range: null, generator_kind: GRAPHIC, parameters: { ...(c.extra.parameters || {}), manifest_url: m.url, data: c.props.data ?? {}, schedule: c.props.schedule ?? [] } };
     if (m) return { OTIO_SCHEMA: 'ExternalReference.1', metadata: { ...(c.extra.refMeta || {}), vibecut: { media: c.media } }, name: m.name || '', available_range: m.duration > 0 ? TR(m.start || 0, m.duration, rate) : null, available_image_bounds: null, target_url: m.url };
     if (c.extra.ref) return c.extra.ref;
     if (c.kind === 'text') return { OTIO_SCHEMA: 'GeneratorReference.1', metadata: {}, name: '', available_range: null, available_image_bounds: null, generator_kind: 'VibecutText', parameters: {} };
@@ -28,10 +37,12 @@ export function toOtio(p) {
   };
   const clip = c => {
     const effects = [];
-    if (c.freeze) effects.push({ OTIO_SCHEMA: 'FreezeFrame.1', metadata: {}, name: '', effect_name: 'FreezeFrame', enabled: true, time_scalar: 0 });
-    else if (c.speed !== 1) effects.push({ OTIO_SCHEMA: 'LinearTimeWarp.1', metadata: {}, name: '', effect_name: 'LinearTimeWarp', enabled: true, time_scalar: c.speed });
+    if (c.freeze) effects.push({ OTIO_SCHEMA: 'FreezeFrame.1', metadata: {}, name: '', ...c.extra.speedFx, effect_name: 'FreezeFrame', enabled: true, time_scalar: 0 });
+    else if (c.speed !== 1) effects.push({ OTIO_SCHEMA: 'LinearTimeWarp.1', metadata: {}, name: '', ...c.extra.speedFx, effect_name: 'LinearTimeWarp', enabled: true, time_scalar: c.speed });
     effects.push(...(c.extra.effects || []));
-    const bee = { ...(c.extra.vibecut || {}), id: c.id, kind: c.kind, props: c.props, ...(c.link ? { link: c.link } : {}) };
+    const guard = c.media && decorOf(p, c.media);
+    if (guard?.faces || guard?.decorLost || p.media[c.media]?.decorLost) effects.push({ OTIO_SCHEMA: 'Effect.1', metadata: {}, name: '挡脸', effect_name: GUARD, enabled: true });
+    const bee = { ...(c.extra.vibecut || {}), id: c.id, kind: c.kind, props: isGraphic(p.media[c.media]) ? without(without(c.props, 'data'), 'schedule') : c.props, ...(c.link ? { link: c.link } : {}), ...(c.voice ? { voice: c.voice } : {}) };
     // OTIO 里片段的时间按素材算（带素材自带的时间码起点）；片段上的标记按素材时间记，片段里第几帧另记在 metadata.vibecut.at，读回来不靠换算
     const zero = (c.media && p.media[c.media]?.start) || 0;
     const at = m => zero + (c.freeze ? c.in : c.in + Math.round(m.at * c.speed));
@@ -56,7 +67,7 @@ export function toOtio(p) {
     const enabled = !(t.hidden || (t.type === 'audio' && t.muted));
     return { OTIO_SCHEMA: 'Track.1', metadata: { ...(t.extra.meta || {}), vibecut: bee }, name: t.name || '', source_range: t.extra.range ?? null, effects: t.extra.effects || [], markers: t.extra.markers || [], enabled, color: null, children, kind: t.type === 'audio' ? 'Audio' : 'Video' };
   };
-  const bee = { ...(p.extra.vibecut || {}), version: SCHEMA_VERSION, fps: p.fps, width: p.width, height: p.height, seq: p.seq, settings: p.settings, media: p.media, groups: p.groups, ...(p.plugins && Object.keys(p.plugins).length ? { plugins: p.plugins } : {}) };
+  const bee = { ...(p.extra.vibecut || {}), version: hasDecor(p) ? SCHEMA_VERSION : Object.values(p.media).some(isGraphic) ? 2 : 1, fps: p.fps, width: p.width, height: p.height, seq: p.seq, settings: p.settings, media: p.media, ...(p.people && Object.keys(p.people).length ? { people: p.people } : {}), groups: p.groups, ...(p.plugins && Object.keys(p.plugins).length ? { plugins: p.plugins } : {}) };
   return {
     OTIO_SCHEMA: 'Timeline.1', metadata: { ...(p.extra.meta || {}), vibecut: bee }, name: p.name || '', global_start_time: p.extra.start ?? null,
     tracks: { OTIO_SCHEMA: 'Stack.1', metadata: p.extra.stackMeta || {}, name: 'tracks', source_range: null, effects: [], markers: p.markers.map(m => marker(m, m.at)), enabled: true, color: null, children: [...p.tracks].reverse().map(track) },
@@ -98,6 +109,7 @@ export function fromOtio(doc) {
     if (isObj(bee.media)) p.media = structuredClone(bee.media);
     if (Array.isArray(bee.groups)) p.groups = structuredClone(bee.groups);
     if (isObj(bee.plugins)) p.plugins = structuredClone(bee.plugins);
+    if (isObj(bee.people)) p.people = structuredClone(bee.people);
   }
   const extraOf = (meta, beeMeta, known) => {
     const out = {}, rest = without(meta, 'vibecut');
@@ -156,8 +168,30 @@ export function fromOtio(doc) {
       if (key !== 'DEFAULT_MEDIA') extra.refKey = key;
       if (c.color != null) extra.color = c.color;
       let media;
-      if (ref?.OTIO_SCHEMA?.startsWith('ExternalReference')) {
-        media = ref.metadata?.vibecut?.media || mediaByUrl.get(ref.target_url);
+      const asked = isObj(ref?.parameters) && ref.generator_kind === GRAPHIC ? ref.parameters : null;
+      if (asked) {
+        media = ref.metadata?.vibecut?.media;
+        // 引用里的地址是原本：素材表里那条对不上就照地址另找、另建
+        if (!isGraphic(p.media[media]) || p.media[media].url !== asked.manifest_url) media = mediaByUrl.get(asked.manifest_url);
+        if (!media || !isGraphic(p.media[media])) {
+          media = id(null, 'm');
+          const own = ref.metadata?.vibecut?.index;
+          p.media[media] = { name: ref.name || '', url: String(asked.manifest_url ?? ''), graphic: true, duration: 0, video: true, audio: false, width: 0, height: 0, ...(own?.url === asked.manifest_url ? pick(own, DERIVED) : {}),
+            fresh: { frames: Math.max(1, f(range.duration)), data: structuredClone(asked.data ?? {}), schedule: structuredClone(asked.schedule ?? []) } };
+          mediaByUrl.set(asked.manifest_url, media);
+        }
+        const { manifest_url, data, schedule, ...rest } = asked, meta = without(ref.metadata, 'vibecut');
+        const refRest = Object.fromEntries(Object.entries(ref).filter(([k, v]) => !KNOWN_REF.includes(k) && !(k === 'available_image_bounds' && v == null))), refOwn = Object.fromEntries(Object.entries(ref.metadata?.vibecut || {}).filter(([k]) => k !== 'media' && k !== 'index'));
+        if (Object.keys(rest).length) extra.parameters = rest;
+        if (Object.keys(meta).length) extra.refMeta = meta;
+        if (Object.keys(refRest).length) extra.refRest = refRest;
+        if (Object.keys(refOwn).length) extra.refOwn = refOwn;
+        const more = Object.fromEntries(Object.entries(ref.metadata?.vibecut?.index || {}).filter(([k]) => k !== 'url' && !DERIVED.includes(k)));
+        if (Object.keys(more).length) extra.refIndex = more;
+      } else if (ref?.OTIO_SCHEMA?.startsWith('ExternalReference')) {
+        media = ref.metadata?.vibecut?.media;
+        // 别的软件换过素材的：引用里的地址跟素材表那条对不上，以引用为准
+        if (!p.media[media] || p.media[media].url !== ref.target_url) media = mediaByUrl.get(ref.target_url);
         if (!media || !p.media[media]) {
           media ||= id(null, 'm');
           const zero = f(ref.available_range?.start_time);
@@ -168,20 +202,25 @@ export function fromOtio(doc) {
         const meta = without(ref.metadata, 'vibecut');
         if (Object.keys(meta).length) extra.refMeta = meta;
       } else if (ref && !(ref.generator_kind === 'VibecutText' || (ref.OTIO_SCHEMA?.startsWith('MissingReference') && !ref.name && !Object.keys(ref.metadata || {}).length))) extra.ref = ref;
-      const effects = c.effects || [], speedFx = effects.find(e => /^(LinearTimeWarp|FreezeFrame)\./.test(e.OTIO_SCHEMA || ''));
+      const effects = (c.effects || []).filter(e => e.effect_name !== GUARD), timing = effects.filter(e => e.enabled !== false && /^(LinearTimeWarp|FreezeFrame|TimeEffect)\./.test(e.OTIO_SCHEMA || ''));
+      // 动画做不了的（叠了好几个、倒放、曲线）原样留着、不拆开（core/graphics.mjs 的 graphicProblem 拦着不让画错）
+      const odd = asked && (timing.length > 1 || (timing[0] && !(timing[0].OTIO_SCHEMA.startsWith('FreezeFrame') || timing[0].time_scalar >= 0)));
+      const speedFx = odd ? undefined : timing.find(e => !e.OTIO_SCHEMA.startsWith('TimeEffect'));
       const freeze = !!speedFx && (speedFx.OTIO_SCHEMA.startsWith('FreezeFrame') || speedFx.time_scalar === 0);
       const speed = speedFx && !freeze ? speedFx.time_scalar : 1;
       const zero = (media && p.media[media].start) || 0;
       // 不到一帧的片段取整后会贴到前一段上：往后挪，至少一帧
       const start = Math.max(Math.round(secs * fps), edge);
       secs += sec(range.duration);
-      const item = { id: itemId(cb.id), kind: cb.kind || (type === 'text' ? 'text' : audio ? 'audio' : 'video'), name: c.name || '', start, duration: Math.max(1, Math.round(secs * fps) - start), ...(media ? { media } : {}), in: f(range.start_time) - zero, speed, ...(freeze ? { freeze: true } : {}), enabled: c.enabled !== false, props: isObj(cb.props) ? cb.props : {}, ...(cb.link ? { link: cb.link } : {}), markers: [], extra };
+      const item = { id: itemId(cb.id), kind: cb.kind || (type === 'text' ? 'text' : audio ? 'audio' : 'video'), name: c.name || '', start, duration: Math.max(1, Math.round(secs * fps) - start), ...(media ? { media } : {}), in: asked ? Math.max(0, range.start_time?.rate === fps ? range.start_time.value : sec(range.start_time) * fps) : f(range.start_time) - zero, speed, ...(freeze ? { freeze: true } : {}), enabled: c.enabled !== false, props: { ...(isObj(cb.props) ? cb.props : {}), ...(asked ? { data: isObj(asked.data) ? asked.data : {}, schedule: Array.isArray(asked.schedule) ? asked.schedule : [] } : {}) }, ...(cb.link ? { link: cb.link } : {}), ...(typeof cb.voice?.media === 'string' && Number.isFinite(cb.voice.at) ? { voice: { media: cb.voice.media, at: cb.voice.at, ...(cb.voice.lead > 0 ? { lead: cb.voice.lead } : {}) } } : {}), markers: [], extra };
       const rest = effects.filter(e => e !== speedFx);
       if (rest.length) item.extra.effects = rest;
+      if (speedFx && (speedFx.name || Object.keys(speedFx.metadata || {}).length)) item.extra.speedFx = { metadata: speedFx.metadata || {}, name: speedFx.name || '' };
       item.markers = (c.markers || []).map(m => {
         const at = m.metadata?.vibecut?.at;
         return markerOf(m, Number.isInteger(at) ? at : freeze ? 0 : Math.round((f(m.marked_range?.start_time) - zero - item.in) / speed));
       });
+      if (media && effects.length !== (c.effects || []).length && !decorOf(p, media)?.faces) p.media[rootOf(p, media)].decorLost = true;
       track.items.push(item);
       last = item.id; gapped = false; edge = item.start + item.duration;
     }

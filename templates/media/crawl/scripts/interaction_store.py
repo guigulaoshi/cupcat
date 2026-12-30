@@ -403,6 +403,11 @@ CREATE TABLE IF NOT EXISTS app_logs (
 CREATE INDEX IF NOT EXISTS idx_app_logs_time ON app_logs(logged_at);
 """
 
+SET_VERSION = (
+    "INSERT INTO schema_meta(key, value) VALUES('schema_version', ?) "
+    "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+)
+
 OLD_TABLES = ("contents", "interactions", "metric_snapshots", "video_groups", "video_records", "projects")
 
 
@@ -425,28 +430,26 @@ def migrate(connection: sqlite3.Connection) -> None:
             if table_exists(connection, name) and not table_exists(connection, f"v1_{name}"):
                 connection.execute(f"ALTER TABLE {name} RENAME TO v1_{name}")
         connection.commit()
-    connection.executescript(SCHEMA_V2)
     if old:
+        connection.executescript(SCHEMA_V2)
         connection.execute("BEGIN IMMEDIATE")
         try:
             migrate_v1(connection)
-            connection.execute(
-                "INSERT INTO schema_meta(key, value) VALUES('schema_version', ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (str(SCHEMA_VERSION),),
-            )
+            connection.execute(SET_VERSION, (str(SCHEMA_VERSION),))
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         connection.execute("VACUUM")
         return
-    connection.execute(
-        "INSERT INTO schema_meta(key, value) VALUES('schema_version', ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (str(SCHEMA_VERSION),),
-    )
-    connection.commit()
+    # 建表和写版本号在同一个事务里：别的进程读库时要么还没有表，要么全建好了，看不到「有表没版本」的半成品
+    try:
+        connection.executescript(f"BEGIN IMMEDIATE;\n{SCHEMA_V2}")
+        connection.execute(SET_VERSION, (str(SCHEMA_VERSION),))
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
 
 
 def clean_string(value: Any, *, required: bool = False, field: str = "value") -> str | None:

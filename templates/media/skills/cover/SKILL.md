@@ -9,7 +9,7 @@ description: 视频封面、配图与动画分镜的通用制作流程与技术�
 
 ## 生图配置与视觉底线
 
-- **生图工具**：使用自媒体设置里选的生图 Agent（设置 → Agent →「生图」，默认跟对话用的同一家）。先查选的是谁：`curl -s "http://127.0.0.1:4319/api/agents?chat=${CATBOX_AGENT:-$CUPCAT_AGENT}"` 的 `image`，指令在 `imageCommands`，模型和强度在 `imageTune`，在提示词里写明用哪个模型、出图质量高还是中；服务没开查库：`sqlite3 .local/media/media.sqlite3 "SELECT json_extract(value_json,'$.image') FROM app_state WHERE namespace='settings' AND key='agents'"`，空或 `same` 就用本段对话的 Agent（不会生图用 Codex）。
+- **生图工具**：在 CatBox 里先读 `GET ${CATBOX_API:-http://127.0.0.1:4500}/api/chat/image?id=<对话编号>`（给 `agent`、`model`、`effort` 和命令，用户在对话底下选的），以它为准。不在 CatBox 里才用自媒体设置里选的（设置 → Agent →「生图」，默认跟对话用的同一家）：`curl -s "http://127.0.0.1:4319/api/agents?chat=${CATBOX_AGENT:-$CUPCAT_AGENT}"` 的 `image`，指令在 `imageCommands`，模型和强度在 `imageTune`，在提示词里写明用哪个模型、出图质量高还是中；服务没开查库：`sqlite3 .local/media/media.sqlite3 "SELECT json_extract(value_json,'$.image') FROM app_state WHERE namespace='settings' AND key='agents'"`，空或 `same` 就用本段对话的 Agent（不会生图用 Codex）。
 - **事实与隐私底线**：颜色和样式不改变证据含义（不因色板扭曲图表标度、增删数据）；真实证据截图和图表忠于原貌；涉及人物隐私和署名按对话文档规则处理，不凭空添加未经授权的口号、头衔或元素。
 - **多语言版本**：若需做双语/外语版，按对话文档偏好决定是否沿用已确认的主视觉；图内必要标题和标签层级分清，按 390px 手机宽核对换行和遮挡，不靠缩字号塞字。
 
@@ -35,7 +35,7 @@ description: 视频封面、配图与动画分镜的通用制作流程与技术�
 
 - 候选和中间稿留 `drafts/封面/`；用户认可的成品才进 `final/`，同步更新 `project/deliverables.json`。认可和授权的边界见 [剪辑](../../../vibecut/SKILL.md#授权边界)。
 - 只看封面试稿时只交指定比例的候选，不动时间线和视频首帧。
-- 完整交付时放进剪辑页“封面”栏按原比例展示，亲眼核对。
+- 完整交付时看剪辑页「发布」最下面的封面，按原比例逐张亲眼核对。
 - 平台上传时选哪一版见 [发布](../publish/SKILL.md#封面)。
 
 ## 配图
@@ -62,7 +62,7 @@ description: 视频封面、配图与动画分镜的通用制作流程与技术�
 
 ## 动画分镜
 
-配图交实际运动的片段和可编辑源文件，一张静图推拉不算动画。每段先在本片镜头表写清：
+动画做成 HTML 动画直接放进剪辑工程（写法见 [命令说明](../../../vibecut/engine/AGENT.md)「HTML 动画」），不先渲成视频；一张静图推拉不算动画。每段先在本片镜头表写清：
 
 - 对应哪句口播，让观众多看懂哪个关系或变化；
 - 谁代表什么，起始状态、动作、结果，方向、数量和因果对不对；
@@ -74,7 +74,7 @@ description: 视频封面、配图与动画分镜的通用制作流程与技术�
 ### 与口播同步
 
 - 图内动作绑在实际说到的词上，不按固定百分比播放。配图在时间线上何时进出、怎么切见 [剪辑](../../../vibecut/SKILL.md#配画面)。
-- 口播或时段改过后，按当前时间线重新分配入场、动作和结果停留并重新渲染；不只裁尾、冻结末帧或整体变速。
+- 口播或时段改过后，按当前时间线重新分配入场、动作和结果停留（时间写在参数里的，用 `graphic-set` 改）；不只裁尾、冻结末帧或整体变速。
 - 全屏配图背景从首帧到末帧完整不透明。人物、道具、标签在背景内分组利落入场，不逐件排队。
 
 ## 排版与验收

@@ -54,7 +54,7 @@ export async function ensureEditor(dir, { port = 4370, tries = 10 } = {}) {
     const h = await probe(p);
     const url = `http://127.0.0.1:${p}`;
     if (h === 'free') free ||= p;
-    else if (h.ok && h.mode === 'standalone' && real(h.dir) === want && await pageOk(url)) return { url, port: p, started: false };
+    else if (h?.ok && h.mode === 'standalone' && h.dir && real(h.dir) === want && await pageOk(url)) return { url, port: p, started: false };
   }
   if (free) {
     const url = `http://127.0.0.1:${free}`;

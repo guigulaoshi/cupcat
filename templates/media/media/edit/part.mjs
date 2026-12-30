@@ -13,6 +13,7 @@ import { createEditCut } from './edit-cut.mjs';
 import { createPhoneShoot } from './phone-shoot.mjs';
 import { createEditEngine } from './edit-engine.mjs';
 import { createCutTools } from './cut-tools.mjs';
+import * as look from '../../../vibecut/engine/tools/look.mjs';
 import { createEditStream } from './edit-stream.mjs';
 import { createPhone } from './phone.mjs';
 import { createTermProxy } from '../platform/term-proxy.mjs';
@@ -49,21 +50,27 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const materials = createEditMaterials({ dirFor: edit.dirFor, idForDir: edit.idForDir });
   const platformChats = createPlatformChats();
   const videoChat = dir => platformChats.chatOf(dir);
-  const sendToVideoChat = async ({ dir, text }) => {
+  // force：那边正忙也收下，排在后面。unsure：没等到回音（那边可能已经收下了）回 'unsure'，不当没发出去；不要它的一律回 false
+  const sendToVideoChat = async ({ dir, text, force = false, ms = 5000, unsure = false }) => {
     const hit = await videoChat(dir);
     if (!hit) return false;
     const s = await fetch(`${platformChats.base}/api/chat/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Catbox': '1' },
-      body: JSON.stringify({ from: 'media', to: hit.id, text, callback: false }),
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => null);
-    return !!s?.ok;
+      body: JSON.stringify({ from: 'media', to: hit.id, text, callback: false, ...(force ? { force: true } : {}) }),
+      signal: AbortSignal.timeout(ms),
+    }).catch(e => (unsure && e?.cause?.code !== 'ECONNREFUSED' ? 'unsure' : null));
+    return s === 'unsure' ? s : !!s?.ok;
   };
-  const cutTools = createCutTools({ dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendToChat: sendToVideoChat, chatBusy: async ({ dir }) => ['run', 'ask'].includes((await videoChat(dir))?.phase), log: text => console.log(text) });
+  const cutTools = createCutTools({ look, dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendToChat: sendToVideoChat, chatBusy: async ({ dir }) => ['run', 'ask'].includes((await videoChat(dir))?.phase), log: text => console.log(text) });
   bus.provide('edit.exporting', () => cutTools.exporting());
+  // 写批注时的语音：交给平台的对话服务转成字（跟对话页的语音输入是同一个）
+  const voice = async ({ bytes, type, signal, partial = false }) => {
+    const r = await fetch(`${platformChats.base}/term/api/voice?id=media`, { method: 'POST', headers: { 'Content-Type': type, 'X-Catbox': '1', ...(partial ? { 'X-Voice-Partial': '1' } : {}) }, body: bytes, signal: AbortSignal.any([signal, AbortSignal.timeout(95000)]) });
+    return { status: r.status, body: await r.json().catch(() => ({ error: '语音识别没连上，再试一次' })) };
+  };
   const cut = createEditCut({ vibecutFor: edit.vibecutFor, dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendFile, fileThumb: files.thumb, streams: cutStreams,
-    tools: cutTools, sendToChat: sendToVideoChat });
+    tools: cutTools, sendToChat: sendToVideoChat, voice, idForDir: edit.idForDir, working: async ({ dir }) => (await videoChat(dir))?.phase === 'run' });
   // 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（phone-shoot.mjs）
   const shoot = createPhoneShoot({ dirFor: edit.dirFor, videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
   // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的
