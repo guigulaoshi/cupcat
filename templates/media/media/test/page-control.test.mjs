@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startControl } from '../app/control.mjs';
+import { until as waitFor } from './until.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const pageScript = path.resolve(here, '../bin/page.mjs');
@@ -36,7 +37,7 @@ test('control.mjs disables 5-min requestTimeout and page.mjs distinguishes timeo
       return { ok: true };
     });
     assert.equal(server.requestTimeout, 0, 'control server must disable default 5-min requestTimeout for long collect calls');
-    for (let i = 0; i < 40 && !existsSync(file); i++) await new Promise(r => setTimeout(r, 25));
+    await waitFor(async () => existsSync(file));
     assert.ok(existsSync(file), 'control.json written');
 
     const ok = await runPage(['tabs'], { CUPCAT_CONTROL_FILE: file });

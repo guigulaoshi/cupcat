@@ -6,7 +6,7 @@
 // 版本记在自定义标签里（use_metadata_tags）：导出后另用 ffmpeg 处理过的成片默认不带过去，核对时就不认。
 // 用法：node engine/tools/export.mjs 工程.otio 成片.mp4；素材按工程里素材的 url（file:// 或本机绝对路径）找。
 import { spawn, execFile } from 'node:child_process';
-import { mkdir, readFile, readdir, stat, utimes, writeFile, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat, writeFile, rm } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { cpus, tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -24,10 +24,12 @@ import { fromOtio } from '../core/otio.mjs';
 import { end } from '../core/model.mjs';
 import { mixSounds, RATE } from './mix.mjs';
 import { readPipe } from './pipe.mjs';
-import { children, sweep, works } from './plugins.mjs';
+import { claim, sweepOld } from './cached.mjs';
+import { children, dropWork, sweep, workDir, works } from './plugins.mjs';
 import { STALL_MS, TRIES, ffmpeg, fileSign, watching, within } from './stall.mjs';
 import { fileOf, renameRetry } from './portable.mjs';
 import { piecesFor } from './pieces.mjs';
+import { HDR_VERSION, sdrOf } from './hdr.mjs';
 import { revOf } from '../store.mjs';
 
 // 成片里记工程版本的标签名
@@ -72,12 +74,11 @@ export async function exportSound(p, out, { file = id => mediaFile(p, id), signa
   const seconds = totalFrames(p) / p.fps;
   if (!seconds) throw new Error('工程是空的，没有声音');
   await sweep(tmpdir(), 'vibecut-sound-');
-  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-sound-')), raw = path.join(dir, 'mix.f32');
-  works.add(dir);
+  const dir = workDir(path.join(tmpdir(), 'vibecut-sound-')), raw = path.join(dir, 'mix.f32');
   try {
     await mixSounds(audioClips(p), seconds, raw, { media: id => p.media[id], file, signal });
     await ffmpeg(['-y', '-v', 'error', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', raw, '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', out], { signal, what: '声音没导出来' });
-  } finally { await rm(dir, { recursive: true, force: true }); works.delete(dir); }
+  } finally { await dropWork(dir); }
 }
 
 // 手机预览的画幅：短边最多 720，宽高取偶数
@@ -158,8 +159,8 @@ export function pickArgs({ at, skip = 0, speed = 1, frames, fps, early = null, h
 }
 
 // 一截画面的 ffmpeg 参数（纯函数）：裸画面（yuv420p）从标准输出出来，正好 to - from 帧。
-// last(素材) 是画面放到第几秒就没了（声音常比画面长）：这一截从那以后才开始的，一直是最后一帧。alpha：底是透明的，出带透明的 yuva420p。captions 是一条条文字轨在这一截里的字（从下往上），每条是一个 ffconcat 清单（见 captionList）；seek(素材, 秒) 见 seekPoint
-export function windowArgs(p, { from: a, to: b }, file = id => mediaFile(p, id), captions = [], { preview = false, seek = () => null, alpha = false, last = () => Infinity } = {}) {
+// last(素材) 是画面放到第几秒就没了（声音常比画面长）：这一截从那以后才开始的，一直是最后一帧。alpha：底是透明的，出带透明的 yuva420p。captions 是一条条文字轨在这一截里的字（从下往上），每条是一个 ffconcat 清单（见 captionList）；seek(素材, 秒) 见 seekPoint；sdr(素材) 是 HDR 素材换颜色的滤镜（hdr.mjs）
+export function windowArgs(p, { from: a, to: b }, file = id => mediaFile(p, id), captions = [], { preview = false, seek = () => null, alpha = false, last = () => Infinity, sdr = () => [] } = {}) {
   const fps = p.fps, inputs = [], graph = [];
   graph.push(`color=c=black${alpha ? '@0' : ''}:s=${p.width}x${p.height}:r=${fps}:d=${num((b - a) / fps)},format=rgba[b0]`);
   let layer = 0;
@@ -181,7 +182,7 @@ export function windowArgs(p, { from: a, to: b }, file = id => mediaFile(p, id),
       head.push(...filter, ...(c.freeze ? [...one, ...stay] : [`trim=end_frame=${frames}`, 'setpts=PTS-STARTPTS']));
     }
     const w = Math.max(1, Math.round(g.width)), h = Math.max(1, Math.round(g.height)), opacity = c.props.opacity ?? 1, rad = g.rotation * Math.PI / 180;
-    const look = [`scale=${w}:${h}`, 'setsar=1', 'format=rgba', ...(opacity < 1 ? [`colorchannelmixer=aa=${num(opacity)}`] : []), ...(rad ? [`rotate=${num(rad)}:ow=rotw(${num(rad)}):oh=roth(${num(rad)}):c=none`] : [])];
+    const look = [`scale=${w}:${h}`, ...sdr(c.media), 'setsar=1', 'format=rgba', ...(opacity < 1 ? [`colorchannelmixer=aa=${num(opacity)}`] : []), ...(rad ? [`rotate=${num(rad)}:ow=rotw(${num(rad)}):oh=roth(${num(rad)}):c=none`] : [])];
     graph.push(`[${inputs.length - 1}:v]${[...head, ...look, `settb=1/${fps}`, `setpts=PTS+${start - a}`].join(',')}[v${layer}]`);
     graph.push(`[b${layer}][v${layer}]overlay=x=${num(g.cx)}-overlay_w/2:y=${num(g.cy)}-overlay_h/2:eof_action=pass:format=auto[b${layer + 1}]`);
     layer++;
@@ -261,10 +262,9 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
   await sweep(tmpdir(), 'vibecut-export-');
   if (!preview) await sweep(path.dirname(out), TMP);
   if (under) p = { ...p, tracks: p.tracks.map(t => (t.type === 'video' ? { ...t, items: t.items.map(c => (isGraphic(p.media[c.media]) ? { ...c, enabled: false } : c)) } : t)) };
-  const words = under ? [] : textClips(p), dir = await mkdtemp(path.join(tmpdir(), 'vibecut-export-')), live = new Set(), to = preview ? out : tmpFor(out);
-  works.add(dir);
+  const words = under ? [] : textClips(p), dir = workDir(path.join(tmpdir(), 'vibecut-export-')), live = new Set(), to = preview ? out : tmpFor(out);
   if (to !== out) works.add(to);
-  let texts = null, tracks = [], blank = '', sound = null, seek = () => null, last = () => Infinity;
+  let texts = null, tracks = [], blank = '', sound = null, seek = () => null, last = () => Infinity, sdr = () => [];
   const start = (args, stdio) => {
     const child = spawn(FF(), args, { stdio, signal, killSignal: 'SIGKILL', windowsHide: true });
     child.err = '';
@@ -281,7 +281,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
   // 一段段出（没变的用存着的），按次序喂给封装的 ffmpeg：画面不再编码，出一段手机就能看一段
   async function joinChunks() {
     await mkdir(chunks, { recursive: true });
-    const plan = chunkPlan(p), stats = new Map(), statOf = async id => { const f = file(id), s = p.media[id].baked ? null : await stat(f).catch(() => null); return [f, s?.size, s?.mtimeMs]; };
+    const plan = chunkPlan(p), stats = new Map(), statOf = async id => { const f = file(id), s = p.media[id].baked ? null : await stat(f).catch(() => null); return [f, s?.size, s?.mtimeMs, ...(sdr(id).length ? ['hdr', HDR_VERSION] : [])]; };
     for (const c of videoClips(p)) if (!stats.has(c.media)) stats.set(c.media, await statOf(c.media));
     const names = plan.map(w => path.join(chunks, `${createHash('sha256').update(JSON.stringify([CHUNK_VERSION, chunkContent(p, w, id => stats.get(id), words)])).digest('hex').slice(0, 32)}.h264`)), total = totalFrames(p), fps = p.fps, making = new Map();
     // 一段没成，别的也停
@@ -291,15 +291,15 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
     const one = async i => {
       const f = names[i], w = plan[i];
       if (!making.has(f)) making.set(f, (async () => {
-        if (await stat(f).catch(() => null)) { const t = new Date(); await utimes(f, t, t).catch(() => {}); return; }
+        if (await claim(f)) return;
         const lists = [], part = path.join(chunks, `.${randomUUID().slice(0, 8)}.h264`);
         for (const t of tracks) { const list = path.join(dir, `${t.id}-c${i}.ffconcat`); await writeFile(list, captionList(t.clips, texts, blank, fps, w)); lists.push(list); }
-        const args = windowArgs(p, w, file, lists, { preview: true, seek, last }).slice(0, -5);   // 后五个是出裸画面的
+        const args = windowArgs(p, w, file, lists, { preview: true, seek, last, sdr }).slice(0, -5);   // 后五个是出裸画面的
         works.add(part);
         try {
           await ffmpeg([...args, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p', ...IS_709, '-r', String(fps), '-bf', '0', '-g', String(Math.round(fps * 2)), '-sc_threshold', '0', '-threads', '4', '-y', '-f', 'h264', part], { signal: stop, stall, what: '导出失败' });
           await renameRetry(part, f);
-        } finally { await rm(part, { force: true }).catch(() => {}); works.delete(part); }
+        } finally { await dropWork(part); }
       })());
       await making.get(f);
       done += w.to - w.from; progress(Math.min(0.98, done / total));
@@ -333,7 +333,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
     if (code !== 0) throw new Error(`导出失败：${tail(mux.err)}`);
     await settleList(out);
     // 三天没用到的段删掉
-    for (const n of await readdir(chunks).catch(() => [])) { const f = path.join(chunks, n), s = await stat(f).catch(() => null); if (s && Date.now() - s.mtimeMs > 3 * 864e5) await rm(f, { force: true }).catch(() => {}); }
+    await sweepOld(chunks, 3 * 864e5, new Set(names.map(f => path.basename(f))));
   }
   const stopChild = child => {
     child.stdout?.destroy();
@@ -342,12 +342,12 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
   };
   try {
     const heard = audioClips(p), was = file;   // 声音照原来的片段放（画面换成挡好的，声音不变）
-    const times = new Map(), lasts = new Map(), look = async q => { for (const c of videoClips(q)) if (c.kind !== 'image' && q.media[c.media]?.duration && !times.has(c.media)) { times.set(c.media, await timesOf(file(c.media))); lasts.set(c.media, await lastOf(file(c.media))); } };
-    seek = (id, t) => seekPoint(times.get(id), t); last = id => lasts.get(id) ?? Infinity;
+    const times = new Map(), lasts = new Map(), colors = new Map(), look = async q => { for (const c of videoClips(q)) if (c.kind !== 'image' && q.media[c.media]?.duration && !times.has(c.media)) { times.set(c.media, await timesOf(file(c.media))); lasts.set(c.media, await lastOf(file(c.media))); colors.set(c.media, await sdrOf(file(c.media))); } };
+    seek = (id, t) => seekPoint(times.get(id), t); last = id => lasts.get(id) ?? Infinity; sdr = id => (p.media[id]?.baked ? [] : colors.get(id) || []);
     if (videoClips(p).some(c => needsCover(p, c))) {
       const say = progress;
       await look(p);
-      p = await bakeCovers(p, doc ? coversCache(doc) : path.join(dir, 'covers'), { windowArgs, file, seek, last, ffmpeg: FF(), IS_709 }, { signal, stall, progress: f => say(f * 0.5) });
+      p = await bakeCovers(p, doc ? coversCache(doc) : path.join(dir, 'covers'), { windowArgs, file, seek, last, sdr, ffmpeg: FF(), IS_709 }, { signal, stall, progress: f => say(f * 0.5) });
       progress = f => say(0.5 + f * 0.5);
       file = id => p.media[id].baked || was(id);
     }
@@ -383,7 +383,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
         await writeFile(list, captionList(t.clips, texts, blank, p.fps, w));
         lists.push(list);
       }
-      const child = start(windowArgs(p, w, file, lists, { preview, seek, last }), ['ignore', 'pipe', 'pipe']);
+      const child = start(windowArgs(p, w, file, lists, { preview, seek, last, sdr }), ['ignore', 'pipe', 'pipe']);
       child.read = readPipe(child.stdout);
       return child;
     };
@@ -441,10 +441,7 @@ export async function exportProject(p, out, { progress = () => {}, file = id => 
     return out;
   } finally {
     await Promise.all([...live].map(stopChild));
-    // 删干净了再从名单里划掉：正删着被打断，退出时还会再收一遍
-    await rm(dir, { recursive: true, force: true });
-    if (to !== out) await rm(to, { force: true });
-    works.delete(dir); works.delete(to);
+    await dropWork(dir, ...(to !== out ? [to] : []));
   }
 }
 

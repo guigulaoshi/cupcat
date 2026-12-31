@@ -2,7 +2,7 @@
 // 只放行 videos/ 下各层视频对话的 project/剪辑.otio 和它们引用的素材；对话在忙不锁。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, writeFile, readFile, symlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
@@ -10,6 +10,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { fromFableCut } from '../../../vibecut/engine/core/fablecut.mjs';
 import { check, roundTrip } from '../../../vibecut/engine/core/invariants.mjs';
+import { makeItem } from '../../../vibecut/engine/core/model.mjs';
+import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { createEditEngine, DOC_NAME } from '../edit/edit-engine.mjs';
 
@@ -114,6 +116,17 @@ test('剪辑页打开项目：没有工程就从剪辑后台的同名工程转�
   assert.deepEqual(a.versions.map(v => v.label), ['剪辑']);
 });
 
+test('新建的空工程画幅照设置：默认跟第一段画面走、只跟这一次；选了固定的就用那个，不再变', async () => {
+  const { root } = await setup(), dirFor = async id => ({ dir: path.join(root, 'videos', id.slice(2)) }), read = async f => fromOtio(JSON.parse(await readFile(f, 'utf8')));
+  const lay = (p, width, height) => { const r = apply(p, { type: 'addMedia', media: { name: 'a', url: pathToFileURL(path.join(root, 'a.mp4')).href, duration: 30, video: true, audio: false, width, height } }); return apply(r.project, { type: 'add', item: makeItem(r.project, { kind: 'video', media: r.result, duration: 30 }), track: 't1', at: 0 }).project; };
+  const made = async (name, canvas) => { await mkdir(path.join(root, 'videos', name)); return read((await createEditEngine({ mainRoot: root, dirFor, ...(canvas && { canvas }) }).open(`p:${name}`)).file); };
+  const auto = await made('默认的'), one = lay(auto, 1920, 1080); assert.deepEqual([one.width, one.height], [1920, 1080], '存进文件再读出来也还跟');
+  const two = lay(one, 1080, 1920); assert.deepEqual([two.width, two.height], [1920, 1080], '第二段不再改');
+  const tall = await made('竖的', async () => '3:4'), kept = lay(tall, 1920, 1080); assert.deepEqual([tall.width, tall.height, kept.width, kept.height], [1080, 1440, 1080, 1440]);
+  const wide = await made('横的', async () => '16:9'); assert.deepEqual([wide.width, wide.height], [1920, 1080]);
+  for (const [i, bad] of [async () => '没有的', async () => { throw new Error('读不出'); }].entries()) assert.equal((await made(`坏的${i}`, bad)).settings.autoSize, true);
+});
+
 test('剪辑后台记了几个版本（中文版、双语版）就转成几个工程文件，默认那版是 剪辑.otio，每版一个标签', async () => {
   const { bee } = await setup();
   const c = await bee.open('p:项目丙');
@@ -131,7 +144,11 @@ test('剪辑页的工程接口：只认各项目的 project/剪辑.otio 和它�
   const { root, bee, media } = await setup();
   const { file } = await bee.open('p:项目甲');
   const real = await import('node:fs/promises').then(f => f.realpath(root));
-  await symlink(path.join(real, '别处.txt'), path.join(real, 'videos', '项目乙', '剪辑.otio')).catch(() => {});
+  // 一个合法的工程放在项目外面，项目丁的 project/ 里用软链指过去：地址看着对，也不给
+  const outside = path.join(real, '外面.otio'), linked = path.join('videos', '项目丁', 'project', DOC_NAME);
+  await copyFile(file, outside);
+  await mkdir(path.join(real, 'videos', '项目丁', 'project'), { recursive: true });
+  await symlink(outside, path.join(real, linked));
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const send = (status, v) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
@@ -143,7 +160,8 @@ test('剪辑页的工程接口：只认各项目的 project/剪辑.otio 和它�
   try {
     assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(file)}`), 200);
     assert.equal(await code(`/api/edit/engine?id=${encodeURIComponent('p:项目乙')}`), 200);
-    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(real, 'videos', '项目乙', '剪辑.otio'))}`), 404);
+    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(real, linked))}`), 404, 'project/ 里的软链不认');
+    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(outside)}`), 404, '项目外的工程不认');
     assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(`${real}/videos/项目甲/project/../project/${DOC_NAME}`)}`), 404);
     assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(real, '别处.txt'))}`), 404);
     const realMedia = await import('node:fs/promises').then(f => f.realpath(media('ma')));
@@ -154,7 +172,7 @@ test('剪辑页的工程接口：只认各项目的 project/剪辑.otio 和它�
     const alias = path.join(await mkdtemp(path.join(tmpdir(), 'edit-alias-')), 'root');
     await symlink(real, alias, 'junction');
     assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(alias, 'videos', '项目甲', 'project', DOC_NAME))}`), 200);
-    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(alias, 'videos', '项目乙', 'project', '..', '剪辑.otio'))}`), 404);
+    assert.equal(await code(`/vibecut/doc?path=${encodeURIComponent(path.join(alias, linked))}`), 404);
   } finally { server.close(); }
 });
 

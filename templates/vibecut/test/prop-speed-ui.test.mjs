@@ -90,10 +90,13 @@ test('时间轴：直接滚滚轮缩放，鼠标底下那一帧留在原处；�
     await page.waitForFunction(z1 => Number(document.querySelector('.tb-zoom').value) < z1, z1);
     // ⇧+滚轮：不缩放
     const z2 = await zoom();
+    await page.evaluate(() => { window.__wheels = 0; addEventListener('wheel', () => { window.__wheels++; }, { capture: true, passive: true }); });
     await page.keyboard.down('Shift');
     await page.mouse.wheel(0, -300);
     await page.keyboard.up('Shift');
-    await page.mouse.wheel(0, 0);
+    // 页面真收到这一下、又画过两帧，还没变才算不缩放
+    await page.waitForFunction(() => window.__wheels > 0);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     assert.equal(await zoom(), z2, '按着 ⇧ 不缩放');
   } finally {
     await page.close();

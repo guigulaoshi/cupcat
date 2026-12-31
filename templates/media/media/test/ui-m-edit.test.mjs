@@ -47,7 +47,7 @@ test('手机剪辑网页：钥匙进得来，项目在清单里；预览两个�
     await until(`(() => {
       const imgs = [...(${frame}).querySelectorAll('#a-list img')];
       return imgs.length === 3 && imgs.every(img => img.complete && img.naturalWidth > 0);
-    })()`, '剪辑素材里的三张视频缩略图', 5000);
+    })()`, '剪辑素材里的三张视频缩略图');
     assert.deepEqual(await b.run(`Promise.all([...(${frame}).querySelectorAll('#a-list img')].map(async img => (await fetch(img.src)).headers.get('content-type')))`), ['image/jpeg', 'image/jpeg', 'image/jpeg']);
     await click('发布');
     await until(`(${frame})?.body?.innerText.includes(${JSON.stringify(TITLE)})`, '「发布」页的标题');
@@ -56,7 +56,7 @@ test('手机剪辑网页：钥匙进得来，项目在清单里；预览两个�
     await until(`(() => {
       const imgs = [...document.querySelectorAll('#filelist img')];
       return imgs.length === 3 && imgs.every(img => img.complete && img.naturalWidth > 0);
-    })()`, '手机素材列表里的三张视频缩略图', 5000);
+    })()`, '手机素材列表里的三张视频缩略图');
     await b.run(`document.querySelector('#filelist img').closest('button').click()`);
     assert.equal(await b.run(`new URL(document.querySelector('#viewer video').poster).searchParams.get('thumb')`), '1');
     assert.equal(await b.run(`document.querySelector('#viewer video').paused`), true);
@@ -68,7 +68,7 @@ test('手机剪辑网页：钥匙进得来，项目在清单里；预览两个�
       const { root } = (await b.send('DOM.getDocument')).result;
       const { nodeId } = (await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: '#pick' })).result;
       await b.send('DOM.setFileInputFiles', { nodeId, files: [file] });
-      await until(`document.getElementById('jobs').childElementCount === 0 && document.getElementById('filelist').innerText.includes('手机传的')`, '传上去的文件进了清单', 10000);
+      await until(`document.getElementById('jobs').childElementCount === 0 && document.getElementById('filelist').innerText.includes('手机传的')`, '传上去的文件进了清单');
     } finally { await rm(dir, { recursive: true, force: true }); }
     assert.deepEqual(b.errors, [], '页面里有脚本出错');
   } finally { await b?.close(); await close(); }

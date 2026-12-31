@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { web, CHROME, sleep, browser } from './browser.mjs';
+import { web, CHROME, sleep, settle, browser } from './browser.mjs';
 import { until } from './until.mjs';
 
 // YouTube、TikTok 的读法（仿的是照真的直播间核对过的结构）：在真浏览器里放一页仿真的弹幕栏，跑插件的读取脚本，看它报给服务的是什么。
@@ -45,16 +45,16 @@ test('插件读 YouTube、TikTok 直播间：发言、付费留言当礼物、�
     const ytAll = yt.flatMap(x => x.messages);
     assert.deepEqual(ytAll.map(m => [m.kind, m.author, m.text || m.gift, m.value ?? null]), [['chat', '小明', '你好❤世界', null], ['chat', '路人甲', '主播会不会因为违规被封', null], ['gift', '大方', 'Super Chat', 360], ['chat', '大方', '加油', null]], '发言（表情拼回文字）、付费留言（$5 约 36 元）和它带的话；系统提示不要；第二秒不重复报');
     assert.deepEqual(yt.at(-1).stage, { kind: '', notice: '' }, '观众在聊天里说“违规”“封”不算直播间的提示');
-    for (let i = 0; i < 60 && !(await b.run('window.view')); i++) await sleep(100);
+    await until(async () => await b.run('window.view'));
     assert.deepEqual(await b.run('[window.opened, window.view]'), [1, 'all'], '聊天框从 Top chat 切到 Live chat（所有消息），先打开菜单再点');
     await b.send('Page.navigate', { url: `${base}/1234567` });
-    let bili = []; for (let i = 0; i < 60 && bili.flatMap(x => x.messages).length < 2; i++) { await sleep(100); bili = await b.run('window.sent || []').catch(() => []); }
+    let bili = await settle(() => b.run('window.sent || []'), x => x?.flatMap(y => y.messages).length >= 2) || [];
     await nextBeat(); bili = await b.run('window.sent');
     assert.deepEqual(bili.flatMap(x => x.messages).map(m => [m.externalId, m.author, m.text]), [['bili-d1', '甲', '列表上的'], ['bili-d2', '乙', '列表没画出来的']], 'B站：列表读到的加上往回取补上的，重复的只报一次');
     assert.match((await b.run('window.asked'))[0], /gethistory\?roomid=1234567/);
     // 看直播页面里嵌着的聊天框不带 v（是 /live_chat?continuation=…）：编号从外面那一页取，人数也从外面那一页读
     await b.send('Page.navigate', { url: `${base}/watch?v=live42` });
-    let inner = null; for (let i = 0; i < 40 && !inner?.length; i++) { await sleep(100); inner = await b.run(`document.getElementById('chatframe').contentWindow.sent`).catch(() => null); }
+    const inner = await settle(() => b.run(`document.getElementById('chatframe').contentWindow.sent`), x => x?.length);
     assert.deepEqual([inner[0].platform, inner[0].room.id, inner[0].room.title, inner[0].online], ['youtube', 'live42', 'Demo Live Stream', 7]);
     const tt = await read(`${base}/@someone/live`);
     assert.deepEqual([tt[0].platform, tt[0].room.id, tt[0].room.title, tt[0].online], ['tiktok', 'someone', '某人 (@someone)', 12000]);

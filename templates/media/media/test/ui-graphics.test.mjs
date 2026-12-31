@@ -5,11 +5,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { CHROME, browser } from './browser.mjs';
+import { CHROME, browser, settle } from './browser.mjs';
 import { editor } from './engine-page.mjs';
 import { createEditCut } from '../edit/edit-cut.mjs';
 import { createEditStream, render } from '../edit/edit-stream.mjs';
@@ -21,9 +20,11 @@ import { addOption, askChoice, readTree, startChoice } from '../../../vibecut/en
 import { addGraphic, setGraphic } from '../../../vibecut/engine/tools/graphics.mjs';
 import { findChrome } from '../../../vibecut/engine/tools/chrome.mjs';
 import { native, page } from '../../../vibecut/test/_graphics.mjs';
+import { until as waitFor } from './until.mjs';
+import { pageFile } from './film-page.mjs';
 
 const skip = (!CHROME && '这台机器上没有 chrome-headless-shell') || (!findChrome() && '这台机器没有 Chrome');
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), run = promisify(execFile);
+const run = promisify(execFile);
 
 // 主轨白底图，上面网页动画、卡片两层，最上面一条字；400×300
 async function project(t) {
@@ -63,7 +64,7 @@ test('电脑剪辑页：动画按先后叠在画面和字中间，跳到哪画�
   for (let i = 0; i < 4; i++) { await at(80); assert.equal((await at(55))[0], 'w', '第 55 帧红块已经挪开了'); }
   await page.run(`vibecut.act({ type: 'trim', id: ${JSON.stringify(ids[0])}, edge: 'end', delta: -30 })`); await page.run('vibecut.saved()');
   await setGraphic(doc, ids[0], { color: '#00ff00' });
-  const until = async (want, f) => { for (let i = 0; i < 60; i++) { if (await at(f) === want) return; await new Promise(r => setTimeout(r, 100)); } assert.equal(await at(f), want); };
+  const until = async (want, f) => assert.equal(await settle(() => at(f), x => x === want), want);
   await until('rwgrgm', 30);
   await setGraphic(doc, ids[0], { boom: 1 });
   await until('wwwrgm', 30);
@@ -76,8 +77,7 @@ test('手机预览页：底下放视频流，动画和字现画；停在哪、�
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (c, b) => { if (res.headersSent) return; res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (url.pathname === '/edit/cut/stream') asked.push(url.search);
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     if (url.pathname === '/edit/cut/text' && lost-- > 0) { res.writeHead(404); return res.end(); }   // 头一次没取到：自己再取，字不能一直缺着
     if (url.pathname === '/edit/cut/text') { most = Math.max(most, ++texts); res.on('close', () => { texts--; }); }
     if (await handle(req, res, url)) return;
@@ -85,15 +85,15 @@ test('手机预览页：底下放视频流，动画和字现画；停在哪、�
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser(); t.after(async () => { await ed.close(); await streams.close(); server.closeAllConnections(); server.close(); });
-  const until = async (cond, what) => { for (let i = 0; i < 400; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), what);
   await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=x&lang=zh`, 390, 700, `document.readyState === 'complete'`);
   await until(`cupcatLive.on() && document.getElementById('v').readyState >= 1`, '视频流和现画的那层');
   await ed.run(`document.querySelectorAll('.v-play,.v-low,#buf,.tl-track,.v-new').forEach(e => { e.style.display = 'none'; })`);   // 按钮挡着颜色
-  const at = async s => { await ed.run(`document.getElementById('v').currentTime = ${s}`); let got = ''; for (let i = 0; i < 80; i++) { got = await look(ed, '#live', SPOTS); if (got === want) return got; await new Promise(r => setTimeout(r, 100)); } return got; };
+  const at = async s => { await ed.run(`document.getElementById('v').currentTime = ${s}`); return settle(() => look(ed, '#live', SPOTS), x => x === want); };
   let want = 'rwbrgm'; assert.equal(await at(1), want); want = 'wrwrgm'; assert.equal(await at(2.1), want); want = 'rwbrgm'; assert.equal(await at(1), want);
   const flow = await ed.run(`key`);
-  await setGraphic(doc, ids[0], { color: '#00ff00' }); await ed.run('tick(false)'); await until(`fresh`, '有新的'); assert.equal(await at(1), want, '没点刷新，画面不变'); await ed.run('reload.onclick()'); await until(`!refreshing && !fresh`, '换上'); want = 'rwgrgm'; assert.equal(await at(1), want);
-  await page(src, '#f0f'); await setGraphic(doc, ids[0], { color: '' }); await addGraphic(doc, src); await ed.run('reload.onclick()'); await until(`!refreshing && !fresh`, '换上'); want = 'rwmrgm'; assert.equal(await at(1), want);
+  await setGraphic(doc, ids[0], { color: '#00ff00' }); await ed.run('tick(false)'); await until(`fresh`, '有新的'); assert.equal(await at(1), want, '没点看新版，画面不变'); await ed.run('renew()'); await until(`!refreshing && !fresh`, '换上'); want = 'rwgrgm'; assert.equal(await at(1), want);
+  await page(src, '#f0f'); await setGraphic(doc, ids[0], { color: '' }); await addGraphic(doc, src); await ed.run('renew()'); await until(`!refreshing && !fresh`, '换上'); want = 'rwmrgm'; assert.equal(await at(1), want);
   assert.equal(await ed.run(`key`), flow, '视频流还是原来那条');
   assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth`), true);
   assert.ok(most >= 1 && most <= 3, `字的图不一下全放出去，免得堵住视频：最多同时 ${most} 张`);
@@ -102,10 +102,21 @@ test('手机预览页：底下放视频流，动画和字现画；停在哪、�
   await ed.run(`document.dispatchEvent(new CustomEvent('live-bad'))`); assert.deepEqual(JSON.parse(await ed.run(`JSON.stringify([document.getElementById('v').paused, document.getElementById('buf').hidden])`)), [true, false], '缺动画的不接着放，转圈');
   await until(`!cupcatLive.on() && key && key !== ${JSON.stringify(flow)}`, '换成整条的'); assert.ok(asked.at(-1).includes('whole=1'));
   await until(`!document.getElementById('v').paused && document.getElementById('v').currentTime >= 1`, '在原来的地方接着放');
-  await ed.run(`(document.getElementById('v').pause(), reload.onclick())`); await until(`cupcatLive.on() && key === ${JSON.stringify(flow)}`, '又现画');
+  await ed.run(`(document.getElementById('v').pause(), renew())`); await until(`cupcatLive.on() && key === ${JSON.stringify(flow)}`, '又现画');
   // 浏览器太旧画不了的，也改要整条的
   const { project: p, rev } = await readDoc(doc); for (const m of Object.values(p.media)) if (m.graphic) m.requirements = [{ engine: [{ type: 'CEF', version: { min: '9999' } }] }]; await writeDoc(doc, p, { rev });
-  await ed.run('reload.onclick()'); await until(`!cupcatLive.on() && key && key !== ${JSON.stringify(flow)}`, '整条的视频流'); assert.ok(asked.at(-1).includes('whole=1'));
+  await ed.run('renew()'); await until(`!cupcatLive.on() && key && key !== ${JSON.stringify(flow)}`, '整条的视频流'); assert.ok(asked.at(-1).includes('whole=1'));
+});
+
+test('字的图：手机正用着的那几张，视频流还没出好、别的版本来清旧图时也不删；以前画的又用上了就续时间', { skip }, async t => {
+  const { doc } = await project(t), streams = createEditStream({ run: o => new Promise((_, no) => o.signal.addEventListener('abort', () => no(new Error('停了')), { once: true })) }); t.after(() => streams.close());
+  const dir = path.join(path.dirname(doc), '.cache', 'mobile-stream-texts'), other = path.join(path.dirname(doc), '剪辑.en.otio'), old = new Date(Date.now() - 10 * 864e5), stray = `${'0'.repeat(64)}.png`;
+  await streams.status(doc); const mine = Object.values((await streams.live(doc)).texts).map(n => `${n}.png`); assert.ok(mine.length);
+  // 十天前画的：再打开这一版，又用上了
+  await writeFile(path.join(dir, stray), 'x'); for (const n of await readdir(dir)) await utimes(path.join(dir, n), old, old);
+  await streams.live(doc);
+  const { project: p } = await readDoc(doc), words = p.tracks.find(x => x.type === 'text').items[0].id; await writeDoc(other, apply(p, { type: 'text', id: words, value: '另一版' }).project, { rev: null }); await streams.live(other);
+  const left = await readdir(dir); assert.ok(mine.every(n => left.includes(n)), left.join()); assert.equal(left.includes(stray), false, '没人用的照清');
 });
 
 test('手机预览页：底下的画面改了、新的还没出好，重开页面放旧的那一版，字和动画也是旧的那一份', { skip }, async t => {
@@ -113,16 +124,18 @@ test('手机预览页：底下的画面改了、新的还没出好，重开页�
   const cut = createEditCut({ vibecutFor: async () => null, sendFile: async () => {}, dirFor: async () => ({ dir: path.dirname(path.dirname(doc)) }), versions: async () => [{ id: '', label: '', file: doc }], streams });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (c, b) => { if (res.headersSent) return; res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     if (await handle(req, res, url)) return;
     if (!(await cut.handle({ req, res, url, send: json, body: async () => ({}) }))) json(404, {});
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser(); t.after(async () => { await ed.close(); await streams.close(); server.closeAllConnections(); server.close(); });
-  const until = async (cond, what) => { for (let i = 0; i < 400; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), what);
   await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=x&lang=zh`, 390, 700, `document.readyState === 'complete'`); await until(`cupcatLive.on() && v.readyState >= 1`, '第一版');
   const first = await ed.run('shownKey');
+  // 边出边放：页面上能放了不等于整份出好；出好了旧版才算留下
+  await waitFor(async () => (await streams.status(doc)).status === 'complete');
+  assert.equal((await streams.live(doc, first))?.texts && true, true, '一出好，现画的那份就已经留下');
   // 字的图几版共用一个目录：旧版的放了十天、另一版来清，也还在
   { const texts = path.join(path.dirname(doc), '.cache', 'mobile-stream-texts'), had = (await readdir(texts)).filter(n => n.endsWith('.png')), old = new Date(Date.now() - 10 * 864e5), other = path.join(path.dirname(doc), '剪辑.en.otio'), now = await readDoc(doc); assert.ok(had.length); await writeFile(path.join(texts, `${'0'.repeat(64)}.png`), 'x');
     for (const n of await readdir(texts)) await utimes(path.join(texts, n), old, old); const t = now.project.tracks.find(t => t.type === 'text'); await writeDoc(other, apply(now.project, { type: 'text', id: t.items[0].id, value: '另一版' }).project, { rev: null }); await streams.live(other); const left = await readdir(texts); assert.ok(had.every(n => left.includes(n)) && !left.includes(`${'0'.repeat(64)}.png`), left.join());
@@ -132,7 +145,7 @@ test('手机预览页：底下的画面改了、新的还没出好，重开页�
   stuck = true; await setGraphic(doc, ids[0], { color: '#00ff00' }); const now = await readDoc(doc); await writeDoc(doc, apply(now.project, { type: 'trim', id: now.project.tracks.find(x => x.type === 'video' && x.items[0]?.kind === 'image').items[0].id, edge: 'end', delta: 30 }).project, { rev: now.rev });
   await ed.run('window.before = 1; location.reload()').catch(() => {}); await until(`!window.before && cupcatLive.on() && v.readyState >= 1 && !document.getElementById('v-new').hidden`, '放旧的');
   await ed.run(`document.querySelectorAll('.v-play,.v-low,#buf,.tl-track,.v-new').forEach(e => { e.style.display = 'none'; }); v.currentTime = 1`);
-  let got = ''; for (let i = 0; i < 80 && got !== 'rwbrgm'; i++) { got = await look(ed, '#live', SPOTS); await new Promise(r => setTimeout(r, 100)); }
+  const got = await settle(() => look(ed, '#live', SPOTS), x => x === 'rwbrgm');
   assert.deepEqual([got, await ed.run('shownKey') === first, await ed.run('Math.round(v.duration)')], ['rwbrgm', true, 3], '颜色也是旧的那一份');
 });
 
@@ -152,16 +165,15 @@ test('手机选版：Agent 端出几版自己弹出来，点哪版画面当场�
   const cut = createEditCut({ vibecutFor: async () => null, sendFile: async () => {}, dirFor: async () => ({ dir: path.dirname(path.dirname(doc)) }), versions: async () => [{ id: '', label: '', file: doc }], streams, sendToChat: async x => { sent.push(x); return true; } });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (c, b) => { if (res.headersSent) return; res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     if (await handle(req, res, url)) return;
     if (!(await cut.handle({ req, res, url, send: json, body: async () => { let x = ''; for await (const d of req) x += d; return JSON.parse(x || '{}'); } }))) json(404, {});
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser(); t.after(async () => { await ed.close(); await streams.close(); server.closeAllConnections(); server.close(); });
-  const until = async (cond, what) => { for (let i = 0; i < 300; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；${await ed.run('document.body.innerText')}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；${await ed.run('document.body.innerText')}`);
   // 停在第 1 秒看方块（它会动）；换的时候会自己来回放
-  const block = async want => { let got = ''; await ed.run(`document.querySelectorAll('.v-play,.v-low,#buf,#v-seen,.v-new').forEach(e => { e.style.opacity = 0; }), span && (span.on = false, span = null), document.getElementById('v').pause(), document.getElementById('v').currentTime = 1`); for (let i = 0; i < 80; i++) { got = (await look(ed, '#live', [[120, 120]])); if (got === want) return got; await new Promise(r => setTimeout(r, 100)); } return got; };
+  const block = async want => { await ed.run(`document.querySelectorAll('.v-play,.v-low,#buf,#v-seen,.v-new').forEach(e => { e.style.opacity = 0; }), span && (span.on = false, span = null), document.getElementById('v').pause(), document.getElementById('v').currentTime = 1`); return settle(() => look(ed, '#live', [[120, 120]]), x => x === want); };
   await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=x&lang=zh`, 390, 780, `document.readyState === 'complete'`);
   await until(`document.querySelectorAll('.vt-o').length === 2 && document.querySelectorAll('.vt-o video').length === 2 && cupcatLive.on()`, '选版弹出来');
   const say = q => ed.run(`document.querySelector('${q}').textContent`), pressed = () => ed.run(`document.querySelector('.vt-o[aria-pressed=true]').dataset.node`);
@@ -211,7 +223,7 @@ test('电脑选版和版本树：弹窗里点哪版播放器和时间轴就换�
   const cut = createEditCut({ vibecutFor: async () => null, sendFile: async () => {}, idForDir: () => 'x', dirFor: async () => ({ id: 'x', dir: path.dirname(path.dirname(doc)) }), versions: async () => [{ id: '', label: '', file: doc }], streams, sendToChat: async x => { sent.push(x); return true; } });
   page.answer((req, res, url) => (url.pathname.startsWith('/edit/cut/') ? cut.handle({ req, res, url, send: (c, b) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); }, body: async () => { let x = ''; for await (const d of req) x += d; return JSON.parse(x || '{}'); } }) : false));
   await page.openFile(doc, (await readDoc(doc)).project);
-  const until = async (cond, what) => { for (let i = 0; i < 200; i++) { if (await page.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；${await page.run('document.body.innerText')}`); };
+  const until = (cond, what) => waitFor(() => page.run(cond), async () => `${what}；${await page.run('document.body.innerText')}`);
   const color = () => page.run(`(() => { const m = vibecut.project.tracks.flatMap(t => t.items).find(c => c.id === '${ids[0]}'); return m.props.data?.color; })()`);
   await until(`document.querySelectorAll('.vt-o').length === 2 && document.body.hasAttribute('data-viewing') && !vibecut.locked`, '选版弹出来');
   assert.equal(await color(), '#ff00ff');

@@ -13,6 +13,7 @@ import { createEditProjects } from '../edit/edit-projects.mjs';
 import { createEditEngine } from '../edit/edit-engine.mjs';
 import { handleDeliver } from '../../../vibecut/engine/serve.mjs';
 import { createAccounts } from '../manage/accounts.mjs';
+import { until as waitFor } from './until.mjs';
 
 const SKILL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FFMPEG = 'ffmpeg', FFPROBE = 'ffprobe';
@@ -43,7 +44,7 @@ test('从直播记录「剪这条」到管理的日历：开项目、截原片�
 
   // 剪这条
   clips.start('L1');
-  for (let i = 0; i < 100 && (await clips.status('L1')).state !== 'done'; i++) await new Promise(r => setTimeout(r, 20));
+  await waitFor(async () => (await clips.status('L1')).state === 'done');
   const { project } = await clips.pick('L1', 0);
   assert.equal(project, 'p:测试口播');
   assert.deepEqual(said, ['p:测试口播'], '交给了这个项目的 Agent');

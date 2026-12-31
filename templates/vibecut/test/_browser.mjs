@@ -1,5 +1,5 @@
 // 剪辑界面测试共用：从 CATBOX_TOOLS、仓库旁边的 tools/ 或本机 node_modules 加载 Playwright，
-// 优先起无头 chrome-headless-shell（不弹窗、不抢焦点）；找不到 Playwright 时返回 null。
+// 优先起无头 chrome-headless-shell（不弹窗、不抢焦点）；找不到、起不来见 missing()。
 import { createRequire } from 'node:module';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -50,11 +50,9 @@ function loadPlaywright() {
 
 export async function openBrowser() {
   const pw = loadPlaywright();
-  if (!pw) return null;
+  if (!pw) return missing('没装 Playwright（装：npm i playwright && npx playwright install chromium-headless-shell）');
   const exe = headlessShell();
-  try {
-    return await pw.chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
-  } catch {
-    return null;
-  }
+  return pw.chromium.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) }).catch(e => missing(`无头浏览器起不来：${e.message}`));
 }
+// 平时缺浏览器就跳过界面测试；推送档（CATBOX_NEED_BROWSER）里算没过，不能整批没测还说全过
+function missing(why) { if (process.env.CATBOX_NEED_BROWSER === '1') throw new Error(why); return null; }

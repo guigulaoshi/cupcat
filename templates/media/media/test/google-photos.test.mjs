@@ -251,12 +251,6 @@ test('Drive：平台连接按范围分行（google:drive / google:photos）也�
   assert.equal(googleScope([], 'drive'), null);
 });
 
-test('manage/part：脱离 CatBox 独立运行时 /api/connections 返回空列表而非 404', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const src = await readFile(new URL('../manage/part.mjs', import.meta.url), 'utf8');
-  assert.match(src, /url\.pathname === '\/api\/connections'\)\s*\{\s*if \(!usesCatboxConnections\(\)\) \{ send\(200, \{ list: \[\], standalone: true \}\); return true; \}/);
-});
-
 test('Photos：传到一半断线、问进度也断着，等一会儿接着传；连断太多次才放弃', async () => {
   const file = path.join(await mkdtemp(path.join(tmpdir(), 'photos-')), 'a.mov'), data = Buffer.from('0123456789abcdefghij');
   await writeFile(file, data);

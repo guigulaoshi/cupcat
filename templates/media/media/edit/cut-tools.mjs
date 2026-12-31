@@ -5,7 +5,7 @@
 //   失败时给原因编号 why（loudness 没定响度、loud 响度没达到、changed 导的时候工程改了、interrupted 导到一半服务停了、failed 别的），页面照编号说话，原文只进日志。
 // 成片里记的工程版本等于工程现在的版本、帧数也对得上才算导好了，手机直接下载；工程又改过、或成片没有版本标记（拷进来的、另外处理过的）都算过期，要重新导。
 import { spawn } from 'node:child_process';
-import { mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,14 +13,15 @@ import { fromOtio } from '../../../vibecut/engine/core/otio.mjs';
 import { rootOf } from '../../../vibecut/engine/core/model.mjs';
 import { usedRange } from '../../../vibecut/engine/core/decor.mjs';
 import { idsOf, realFile, steadyFrom, usedIds, usersOf } from '../../../vibecut/engine/in-use.mjs';
-import { fitParts } from '../../../vibecut/engine/core/fit.mjs';
 import { notesOf } from '../../../vibecut/engine/tools/notes.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { totalFrames } from '../../../vibecut/engine/core/render.mjs';
 import { edit, hold, LockedError, lockState, revOf } from '../../../vibecut/engine/store.mjs';
 import { finalPath, preflightAudio, readFinal, whole } from '../../../vibecut/engine/tools/deliver.mjs';
 import { CAPTIONS_OFF } from '../../../vibecut/engine/tools/captions.mjs';
-import { fileOf, killTree, withFileLock } from '../lib/portable.mjs';
+import { fileOf, killTree } from '../lib/portable.mjs';
+import { kindInside, secondsInside } from './edit-files.mjs';
+import { signOf, sized, sampled, wholeOf } from './same.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const CUT_CLI = path.resolve(here, '..', '..', '..', 'vibecut', 'engine', 'tools', 'cli.mjs');
@@ -31,33 +32,12 @@ const SOURCE_MEDIA = /\.(mp4|mov|m4v|webm|mkv|m4a|mp3|wav|aac|ogg|opus|flac|png|
 const kindOf = name => (IMAGES.test(name) ? 'image' : VIDEOS.test(name) ? 'video' : AUDIOS.test(name) ? 'audio' : 'other');
 const localPath = fileOf;
 
-export function createCutTools({ dirFor, versions, node = process.execPath, cli = CUT_CLI, addMedia = null, preflight = preflightAudio, sendToChat = null, chatBusy = async () => false, look = null, reviewMs = 20000, reviewLostMs = 2 * 36e5, maxAutoFix = 2, fixPollMs = 3000, fixSettleMs = 30000, fixTimeoutMs = 10 * 60 * 1000, log = () => {} }) {
+export function createCutTools({ dirFor, versions, node = process.execPath, cli = CUT_CLI, addMedia = null, preflight = preflightAudio, sendToChat = null, chatBusy = async () => false, smalls = null, titles = null, maxAutoFix = 2, fixPollMs = 3000, fixSettleMs = 30000, fixTimeoutMs = 10 * 60 * 1000, log = () => {} }) {
   const pick = (vs, variant) => vs.find(x => x.id === variant) || vs.find(x => x.id === '') || vs[0];
   const fileUrl = (id, rel, info = null) => {
     const v = info ? `${Math.round(info.mtimeMs)}-${info.size}` : '';
     return `/edit/cut/file/${encodeURIComponent(id)}/${rel.split(/[\\/]/).map(encodeURIComponent).join('/')}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
   };
-
-  // 量素材晃不晃（vibecut/engine/tools/look.mjs）：看素材清单时没量过的排上，一条视频一条视频地在后台量，不耽误别的；量不了的电脑不量
-  const looking = new Map(), lookStop = new AbortController();
-  let lookTail = Promise.resolve();
-  async function steadyOf(home, files) {
-    const out = new Map();
-    if (!look?.canLook()) return out;
-    const dir = look.lookDir(home), want = [];
-    for (const f of files) { const parts = await look.looked(f, dir); if (parts) out.set(f, { steady: parts }); else if (looking.get(f) !== 'bad') want.push(f); }
-    for (const f of want) out.set(f, { looking: true });
-    const fresh = want.filter(f => !looking.has(f));
-    for (const f of fresh) looking.set(f, 'wait');
-    if (fresh.length) lookTail = lookTail.then(async () => {
-      try { if (!lookStop.signal.aborted) await look.lookAll(fresh, dir, { slow: true, signal: lookStop.signal }); for (const f of fresh) looking.delete(f); } catch (e) {
-        // 这次没量成的不反复试，服务重启后再说
-        for (const f of fresh) looking.set(f, 'bad');
-        if (!lookStop.signal.aborted) log(`剪辑：素材晃不晃没量成：${e.message}`);
-      }
-    });
-    return out;
-  }
 
   // 这一版的素材清单：合并已有工程的素材表与 sources/ 目录里的媒体文件（尚未建工程的新项目也能直接看到刚上传的素材和录音）
   const media = async (id, variant = '') => (await gather(id, variant))?.out || null;
@@ -67,76 +47,77 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     if (!where) return null;
     const v = pick(await versions(id), variant);
     let p = null;
-    const home = path.resolve(where.dir), files = new Map(), out = [], videos = [], seen = new Set(), noted = new Map();
-    const markSeen = async f => {
-      seen.add(path.resolve(f));
-      const real = await realpath(f).catch(() => null);
-      if (real) seen.add(real);
+    const home = path.resolve(where.dir), files = new Map(), out = [], videos = [], seen = new Set(), noted = new Map(), came = new Map();   // came：什么时候传进来的
+    const cameAt = s => s?.birthtimeMs || s?.mtimeMs || 0;
+    // 在不在项目里按解开软链以后的位置算，跟送文件的（edit-cut.mjs 的 inProject）同一个说法：不在的手机上放不了，标 outside
+    const homeReal = await realpath(home).catch(() => home);
+    const place = async f => {
+      const real = await realpath(f).catch(() => null), rel = real?.startsWith(homeReal + path.sep) ? path.relative(homeReal, real) : '';
+      return { real, rel, served: !!rel && !rel.split(path.sep).some(x => x.startsWith('.')) };
     };
     if (v) {
       p = fromOtio(JSON.parse(await readFile(v.file, 'utf8')));
       const used = usedIds(p);   // 用着的是防抖过的、降噪过的，也算原片用上了
       for (const [k, m] of Object.entries(p.media)) {
         if (!m || m.from || m.graphic || steadyFrom(p, k)) continue;   // HTML 动画在工程里管，手机的素材页不列；防抖过的归在原片名下
-        const f = localPath(m.url), rel = f ? path.relative(home, f) : '';
-        const inside = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+        let f = localPath(m.url);
+        const { real, rel, served } = f ? await place(f) : {};
+        if (f) { seen.add(path.resolve(f)); if (real) seen.add(real); }
+        if (rel && path.relative(home, f).startsWith('..')) f = path.join(home, rel);   // 项目目录本身经过软链：换成从项目目录算的写法
         const info = f ? await stat(f).then(s => (s.isFile() ? s : null), () => null) : null;
-        if (f) await markSeen(f);
         if (info) files.set(k, f);
         out.push({
           id: k, name: m.name || (f ? path.basename(f) : k),
           kind: IMAGES.test(f || m.name || '') ? 'image' : m.video ? 'video' : m.audio ? 'audio' : 'other',
           duration: (Number(m.duration) || 0) / p.fps, used: used.has(k), missing: !info,
-          ...(inside && info ? { url: fileUrl(id, rel, info) } : {}),
+          ...(served && info ? { url: fileUrl(id, rel, info) } : info && !rel ? { outside: true } : {}),
         });
+        came.set(k, cameAt(info));
         if (info && m.video && m.duration > 0 && !IMAGES.test(f)) videos.push([out.at(-1), f]);
       }
     }
     // 补入 sources/ 目录里尚未写入工程素材表的媒体文件（例如刚上传的录音或新项目尚未创建 剪辑.otio 时的素材）
-    const homeReal = await realpath(home).catch(() => home);
     const srcDir = path.join(home, 'sources');
     for (const n of await readdir(srcDir).catch(() => [])) {
       if (n.startsWith('.') || n.endsWith('.lock') || !SOURCE_MEDIA.test(n)) continue;
       const f = path.join(srcDir, n);
       if (seen.has(path.resolve(f))) continue;
-      const real = await realpath(f).catch(() => null);
-      if (!real || !real.startsWith(homeReal + path.sep) || seen.has(real)) continue;
+      const { real, rel } = await place(f);
+      if (!real || seen.has(real)) continue;
+      // 指到项目外面的只列名字，不读它
+      if (!rel) { out.push({ id: `source:${n}`, name: path.parse(n).name, kind: kindOf(n), duration: 0, used: false, missing: false, outside: true }); came.set(`source:${n}`, cameAt(await lstat(f).catch(() => null))); continue; }
       const info = await stat(real).then(s => (s.isFile() ? s : null), () => null);
       if (!info) continue;
+      const kind = await kindInside(real, n, info);
       out.push({
         id: `source:${n}`,
         name: path.parse(n).name,
-        kind: kindOf(n),
-        duration: 0,
+        kind,
+        duration: ['video', 'audio'].includes(kind) ? await secondsInside(real, info) : 0,
         used: false,
         missing: false,
         url: fileUrl(id, `sources/${n}`, info),
       });
-      files.set(`source:${n}`, real);
-      if (kindOf(n) === 'video') videos.push([out.at(-1), real]);
+      const at = path.join(home, rel);   // 从项目目录算的写法：项目目录经过软链时，素材分析也对得上
+      files.set(`source:${n}`, at); came.set(`source:${n}`, cameAt(info));
+      if (kind === 'video') videos.push([out.at(-1), at]);
     }
-    const steady = await steadyOf(home, videos.map(([, f]) => f));
-    // 哪几秒适合用、AI 是不是正在看
-    const notes = await notesOf(home), waiting = await waitingOf(home), done = {}, mine = new Set(), times = new Map(videos.map(([x, f]) => [x, steady.get(f)]));
-    for (const x of out) {
-      const f = files.get(x.id), note = f && ['video', 'image'].includes(x.kind) ? await notes(f) : null, t = times.get(x), rel = f ? relOf(home, f) : '';
-      if (note) noted.set(x.id, note);
-      const asked = waiting[rel];
-      if (asked) mine.add(rel);
-      if (asked && note && !note.old && (asked.s !== 'sent' || note.at >= asked.at)) done[rel] = null; else if (asked && sendToChat) { if (inReview(asked)) x.reviewing = 'look'; else if (asked.s === 'wait') x.reviewing = 'wait'; else if (asked.s === 'lost') x.unsent = true; }
-      const fit = x.kind === 'video' ? fitParts(t?.steady?.at(-1)?.to || x.duration, { steady: t?.steady, note }) : null;
-      if (fit) x.fit = fit;
-      if (t?.looking) x.looking = true;
+    // 手机上放的小版本：做好的给地址，没有的后台排上
+    if (smalls) for (const [x, f] of videos) if (!x.outside) {
+      const info = await stat(f).catch(() => null), name = info && await smalls.of(home, f, info).catch(() => '');
+      if (name) x.small = `/edit/cut/small/${encodeURIComponent(id)}/${name}`;
     }
-    for (const k of Object.keys(waiting)) if (!mine.has(k)) done[k] = null;   // 素材已经删了、挪走了
-    if (Object.keys(done).length) { await saveWaiting(home, done).catch(() => {}); for (const k of Object.keys(done)) delete waiting[k]; }
-    // 用上的在前，同一组里按名字
-    out.sort((a, b) => Number(b.used) - Number(a.used) || a.name.localeCompare(b.name, 'zh'));
-    const got = { out, files, p, home, where, noted, waiting };
-    if (!reviewTimers.has(home) && !sending.has(home) && queued(got).length) reviewSoon(id, home);   // 服务重启过：没发的接着发
-    return got;
+    // AI 看过、写下拍了什么的（素材分析.json）：手机上只给这一句，别的是 Agent 自己剪的时候用的
+    const notes = await notesOf(home);
+    for (const x of out) { const f = files.get(x.id), note = f && ['video', 'image'].includes(x.kind) ? await notes(f) : null; if (note) noted.set(x.id, { summary: note.summary, ...(note.old ? { old: true } : {}) }); }
+    // 说内容的短名字（titles.mjs）：起好的带上，没有的后台排上，先标着正在起
+    const called = titles && await titles.open(home);
+    if (called) for (const x of out) { const f = files.get(x.id), info = f && ['video', 'image'].includes(x.kind) ? await stat(f).catch(() => null) : null; if (info) Object.assign(x, called(f, info.size, x.kind, x.duration)); }
+    // 新传进来的在最上面，不分种类、用没用上；文件不在了的在最后
+    out.sort((a, b) => came.get(b.id) - came.get(a.id) || b.name.localeCompare(a.name, 'zh', { numeric: true }));
+    return { out, files, p, home, where, noted };
   }
-  // 「详情」：一条素材对剪辑的人有用的。fit 是哪几秒适合用（绿）、不适合（红）；note 是 AI 看过写下的；used 是片子里用了哪几秒、放在成片第几秒
+  // 「详情」：一条素材。note 是 AI 看过写下的那句拍了什么（没看过是 null）；used 是片子里用了哪几秒、放在成片第几秒
   async function detail(id, variant, mediaId) {
     const got = await gather(id, variant);
     return got ? detailOf(got, mediaId) : null;
@@ -148,71 +129,58 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     const list = await Promise.all(got.out.map(async m => await detailOf(got, m.id) || m)), rev = createHash('sha256').update(JSON.stringify(list)).digest('hex').slice(0, 16);
     return rev === have ? { rev, same: true } : { rev, media: list };
   }
-  const shown = note => { if (!note) return null; const { work, ...rest } = note; return rest; };   // work 是 Agent 自己用的，不往手机上送
   async function detailOf(got, mediaId) {
     const m = got.out.find(x => x.id === mediaId), f = got.files.get(mediaId);
     if (!m || !f) return null;
     const { p } = got, used = [];
-    if (p) for (const t of p.tracks) if (t.type === 'video' && !t.hidden) for (const c of t.items) {
-      if (!c.enabled || !c.media) continue;
-      const root = rootOf(p, c.media), s = steadyFrom(p, root);
-      if (root !== mediaId && s !== mediaId) continue;
+    if (p) for (const t of p.tracks) if ((t.type === 'video' || t.type === 'audio') && !t.hidden && !(t.type === 'audio' && t.muted)) for (const c of t.items) {
+      if (!c.enabled) continue;
+      const hitMedia = c.media && (rootOf(p, c.media) === mediaId || steadyFrom(p, rootOf(p, c.media)) === mediaId);
+      const hitSound = c.props?.sound && (rootOf(p, c.props.sound) === mediaId || steadyFrom(p, rootOf(p, c.props.sound)) === mediaId);
+      if (!hitMedia && !hitSound) continue;
+      const refId = hitMedia ? c.media : c.props.sound, root = rootOf(p, refId), s = steadyFrom(p, root);
       const at = s ? p.media[root].was?.in : 0, [a, b] = usedRange(p, c);
       used.push({ at: c.start / p.fps, long: c.duration / p.fps, ...(at != null && m.duration ? { from: (a + at) / p.fps, to: (b + at) / p.fps } : {}), ...(s ? { steady: true } : {}) });
     }
-    return { ...m, seconds: m.fit?.at(-1).to || m.duration, inUse: m.used, used: used.sort((a, b) => a.at - b.at), note: shown(got.noted.get(mediaId)) };
+    return { ...m, seconds: m.duration, inUse: m.used, used: used.sort((a, b) => a.at - b.at), note: got.noted.get(mediaId) || null };
   }
-  // —— AI 看素材：手机传上来的自己排上，攒一会儿一起发给这条视频的 Agent，看完它用 describe 写下来，哪几秒适合用、拍了什么就都有了 ——
-  // 记在项目的 project/.cache/待看素材.json，服务重启也不丢：{ 相对路径: { s, at, n } }。
-  // s：wait 排着还没发（n 是发了几次没发成）；sent 发出去了、在看（发之前就先记上：派的时候叫醒对话可能很久，不能当没发又派一遍）；lost 几次都没发出去，不再试
-  const waitFile = home => path.join(home, 'project', '.cache', '待看素材.json'), reviewTimers = new Map(), sending = new Map();
   const relOf = (home, f) => path.relative(home, f).split(path.sep).join('/');
-  const stateOf = v => (typeof v === 'number' ? { s: v ? 'sent' : 'wait', at: v, n: 0 } : v && typeof v === 'object' ? v : null);   // 早先只记一个时间
-  const waitingOf = home => readFile(waitFile(home), 'utf8').then(JSON.parse).then(x => Object.fromEntries(Object.entries(x || {}).map(([k, v]) => [k, stateOf(v)]).filter(([, v]) => v)), () => ({}));
-  const saveWaiting = (home, list) => withFileLock(waitFile(home), async () => {
-    const now = { ...await waitingOf(home), ...list };
-    for (const k of Object.keys(now)) if (now[k] == null) delete now[k];
-    await mkdir(path.dirname(waitFile(home)), { recursive: true }); await writeFile(waitFile(home), JSON.stringify(now));
-  });
-  // 发出去这么久还没写下来的不再当它在看：详情里又能点「让 AI 看一遍」
-  const inReview = x => x?.s === 'sent' && Date.now() - x.at < reviewLostMs;
-  function reviewSoon(id, home, ms = reviewMs) {
-    if (closed || !sendToChat) return;
-    clearTimeout(reviewTimers.get(home));
-    const timer = setTimeout(() => { reviewTimers.delete(home); void reviewNow(id).catch(e => log(`剪辑：让 AI 看素材没发出去：${e.message}`)); }, ms);
-    timer.unref?.(); reviewTimers.set(home, timer);
+
+  const register = async (v, files) => (addMedia || (await import('../../../vibecut/engine/tools/cli.mjs')).addMedia)(v.file, files, { who: 'agent' });
+  // 每个文件还有哪几版的素材表里没有它
+  async function lacking(vs, files) {
+    const out = new Map(files.map(f => [f, []]));
+    for (const v of vs) { const p = fromOtio(JSON.parse(await readFile(v.file, 'utf8'))); for (const f of files) if (!(await idsOf(p, await realFile(f))).length) out.get(f).push(v); }
+    return out;
   }
-  // 能发的：排着、已经在素材表里的
-  const queued = got => got.out.filter(m => got.waiting[relOf(got.home, got.files.get(m.id) || got.home)]?.s === 'wait' && !m.id.startsWith('source:'));
-  async function reviewNow(id) {
-    const got = await gather(id, ''), v = pick(await versions(id), '');
-    if (!got || !v || closed) return;
-    const list = queued(got);
-    if (list.length && !(await sendReview(got, v, list, true))) { const n = Math.max(1, ...Object.values(await waitingOf(got.home)).filter(x => x.s === 'wait').map(x => x.n)); if (n < REVIEW_TRIES) reviewSoon(id, got.home, reviewMs * 3 ** n); }   // 一时派不出去：过一会儿再派，越隔越久
+  // 手机要导入的这个文件（大小、摘要）项目里有没有一样的：先看 sources/，再看素材表里放在项目别处的。
+  // 有就回 { name, at }：at 是从项目目录算的路径；哪一版的素材表里还没有，一并加上。没有回 null。大文件摘要对上、还没报整个文件的（whole），回 { check: true }：要手机再算一遍整个的
+  async function same(id, { size, sign, whole = '' }) {
+    const where = await dirFor(id, { exact: true });
+    if (!where || !(size > 0) || !/^[a-f0-9]{64}$/.test(sign)) return null;
+    const home = path.resolve(where.dir), homeReal = await realFile(home), vs = await versions(id, { exact: true }), like = await sized(path.join(home, 'sources'), size);
+    for (const v of vs) {
+      const p = await readFile(v.file, 'utf8').then(t => fromOtio(JSON.parse(t))).catch(() => null);
+      for (const m of Object.values(p?.media || {})) {
+        if (!m || m.from || m.graphic) continue;
+        const f = await realFile(localPath(m.url)), rel = path.relative(homeReal, f), at = path.join(home, rel);
+        if (!f.startsWith(homeReal + path.sep) || rel.split(path.sep).some(x => x.startsWith('.')) || like.includes(at)) continue;
+        if (await stat(f).then(s => s.isFile() && s.size === size, () => false)) like.push(at);
+      }
+    }
+    for (const f of like) {
+      if (!SOURCE_MEDIA.test(f) || await signOf(f).catch(() => '') !== sign) continue;
+      if (sampled(size)) { if (!whole) return { check: true }; if (await wholeOf(f).catch(() => '') !== whole) continue; }
+      if (path.dirname(f) !== path.join(home, 'sources')) for (const v of (await lacking(vs, [f])).get(f)) await register(v, [f]);   // sources/ 里的由页面接着调 add
+      return { name: path.basename(f), at: relOf(home, f) };
+    }
+    return null;
   }
-  // 一个项目一次只派一份。auto：自己排上的，几次没派出去就算了；用户点的没派出去当场说
-  const REVIEW_TRIES = 4;
-  async function sendReview(got, v, list, auto = false) {
-    const { home } = got;
-    while (sending.has(home)) await sending.get(home);
-    const gate = Promise.withResolvers(); sending.set(home, gate.promise);
-    try {
-      const rel = m => relOf(home, got.files.get(m.id)), now = await waitingOf(home), doc = relOf(home, v.file);
-      list = list.filter(m => !inReview(now[rel(m)]));   // 等的工夫里别人派了的
-      if (!list.length) return true;
-      await saveWaiting(home, Object.fromEntries(list.map(m => [rel(m), { s: 'sent', at: Date.now(), n: 0 }])));
-      const ok = await sendToChat({ dir: got.where.dir, force: true, ms: 60000, unsure: true, text: `先把${list.length > 1 ? `这 ${list.length} 条` : '这条'}素材预处理好，不改剪辑：\n${list.map(m => `- ${m.id}「${m.name}」${rel(m)}`).join('\n')}\n怎么分析照你自己剪片子时最好的办法来，该看的、该听写的、该量的都做掉，剪的时候直接用（剪辑技能「素材预处理」）。做完每条用 \`describe ${doc} <素材编号> '<JSON>'\` 记下来（写法见 templates/vibecut/engine/AGENT.md）：你自己剪的时候要用的细节全写进 work；其余几项是给用户看的，只为让他心里有数，用大白话，短，不写术语和数值。最后一句话说看好了几条就行。` }).catch(() => false);
-      if (ok) return true;   // 没等到回音（unsure）的也算发了：多半已经收下，再发就是两遍
-      await saveWaiting(home, Object.fromEntries(list.map(m => { const was = now[rel(m)], n = (was?.s === 'wait' ? was.n || 0 : 0) + 1; return [rel(m), auto ? { s: n < REVIEW_TRIES ? 'wait' : 'lost', at: Date.now(), n } : was || null]; })));
-      return false;
-    } finally { sending.delete(home); gate.resolve(); }
-  }
-  // 「让 AI 看一遍」：以前的素材、想重看一遍的。正在看的不再派
-  async function askNote(id, variant, mediaId) {
-    const got = await gather(id, variant), m = got?.out.find(x => x.id === mediaId), v = pick(await versions(id), variant);
-    if (!m || !got.files.get(mediaId)) return { status: 404, error: '没有这个素材' };
-    if (!v || mediaId.startsWith('source:')) return { status: 409, error: '这条还没加进剪辑工程，先让 Agent 建好工程' };
-    return sendToChat && await sendReview(got, v, [m]) ? { ok: true } : { status: 502, error: '没发给对话，请稍后再试' };
+
+  // 刚传上来的马上去起名字，排在最前面，不等它
+  async function titleNew(home, files) {
+    const called = titles && await titles.open(home, { first: true });
+    if (called) for (const f of files) { const info = await stat(f), kind = await kindInside(f, path.basename(f), info); if (['video', 'image'].includes(kind)) called(f, info.size, kind, kind === 'video' ? await secondsInside(f, info) : 0); }
   }
 
   // 手机传进 sources/ 的几个文件加进每一版的素材表；尚无工程时文件已在 sources/，media() 会直接列出
@@ -225,13 +193,13 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
       if (path.dirname(f) === dir && await stat(f).then(s => s.isFile(), () => false)) files.push(f);
     }
     if (!files.length) return { added: 0 };
+    void titleNew(path.resolve(where.dir), files).catch(() => {});
     const vs = await versions(id, { exact: true });
     if (!vs.length) return { added: files.length };
-    const doAdd = addMedia || (await import('../../../vibecut/engine/tools/cli.mjs')).addMedia;
-    for (const v of vs) await doAdd(v.file, files, { who: 'agent' });
-    log(`剪辑：手机加了 ${files.length} 个素材`);
-    const home = path.resolve(where.dir), look1 = files.filter(f => ['video', 'image'].includes(kindOf(f)));
-    if (look1.length && sendToChat) { await saveWaiting(home, Object.fromEntries(look1.map(f => [relOf(home, f), { s: 'wait', at: Date.now(), n: 0 }]))); reviewSoon(id, home); }   // 传完自己让 AI 看
+    // 每一版都登记过的不用再加，传上来只登记，看、量、听写等剪到它的时候 Agent 自己做（剪辑技能「素材用到才看」）
+    const lack = await lacking(vs, files), fresh = files.filter(f => lack.get(f).length === vs.length);
+    for (const v of vs) { const mine = files.filter(f => lack.get(f).includes(v)); if (mine.length) await register(v, mine); }
+    if (fresh.length) log(`剪辑：手机加了 ${fresh.length} 个素材`);
     return { added: files.length };
   }
 
@@ -276,7 +244,8 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
         if (m) { name = m.name || mid; target = await realFile(localPath(m.url)); }
       }
       const mine = target.startsWith(sourcesReal + path.sep);
-      if (!target || (mid.startsWith('source:') && !mine)) return { status: 404, error: '找不到这个素材' };
+      if (target && mid.startsWith('source:') && !mine) return { status: 409, error: '这个素材在项目外面，请在电脑上处理' };
+      if (!target) return { status: 404, error: '找不到这个素材' };
       const keep = whyKeep(await users(target), vs);
       if (keep) throw refuse(keep);
       // 每一版都先试着去掉一遍，全行才动第一版：不留下有的去掉了、有的没去掉
@@ -286,8 +255,7 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
       // 移文件前再看一遍：哪一版又登记上了就留着
       if (mine) for (const v of vs) if ((await idsOf(await read(v), target)).length) throw refuse(LOCKED);
       const trashed = mine && await stat(target).then(() => true, () => false);
-      if (trashed) await trash(target);
-      if (trashed) await saveWaiting(home, { [relOf(home, path.join(home, 'sources', path.relative(sourcesReal, target)))]: null }).catch(() => {});   // 排着让 AI 看的也不看了
+      if (trashed) { await trash(target); await smalls?.drop(home, path.join(home, path.relative(path.dirname(sourcesReal), target))); }
       log(`剪辑：手机删了素材 ${name}`);
       return { ok: true, removed: mid.startsWith('source:') ? name : mid, trashed };
     } catch (e) {
@@ -549,6 +517,6 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     return exportStatus(id, variant);
   }
   const exporting = () => [...jobs.values()].some(j => j.status === 'running' || j.status === 'fixing');
-  const close = () => { closed = true; lookStop.abort(); for (const t of reviewTimers.values()) clearTimeout(t); for (const f of [...fixTimers.keys()]) clearFixTimer(f); };
-  return { media, detail, details, askNote, add, remove, exportStatus, startExport, cancelExport, exporting, close };
+  const close = () => { closed = true; smalls?.close(); titles?.close(); for (const f of [...fixTimers.keys()]) clearFixTimer(f); };
+  return { media, detail, details, add, same, remove, exportStatus, startExport, cancelExport, exporting, close };
 }

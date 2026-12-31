@@ -120,7 +120,7 @@
   });
 
   // —— 等数据：蜂蜜色转圈；头一次就读失败写「没连上」加「重试」，不画成「还没有收集资料」 ——
-  const spinner = () => { const d = el('div', 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+  const spinner = () => { const d = el('div', 'cb-loading cb-page'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
   let listed = false;
 
   // —— 列表 ——
@@ -130,8 +130,9 @@
   };
   const fmtDate = at => new Date(at).toLocaleDateString(dateLocale(), { month: 'numeric', day: 'numeric' });
   const section = (title, count) => { const s = el('section', 'mat-sec'), h = el('h2', null, title); if (count != null) h.append(el('span', 'mat-count', String(count))); s.append(h); return s; };
+  let sent = 0, seen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
   async function draw() {
-    let d;
+    const n = ++sent; let d;
     if (!project.dir && !project.id) {
       d = { scripts: [], links: [], docs: [], images: [] };
     } else {
@@ -144,7 +145,8 @@
       if (!listed) { const f = el('div', 'cb-fail'), b = el('button', null, '重试'); b.type = 'button'; b.onclick = () => { list.replaceChildren(spinner()); draw(); }; f.append(el('span', null, '没连上'), b); list.replaceChildren(f); }
       return;
     }
-    id = d.id || id;
+    if (n < seen) return;
+    seen = n; id = d.id || id;
     listed = true;
     if (!d.scripts?.length && !d.links.length && !d.docs.length && !d.images.length) {
       const empty = el('div', 'mat-empty');

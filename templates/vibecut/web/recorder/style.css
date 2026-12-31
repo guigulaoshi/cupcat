@@ -50,6 +50,7 @@ button:disabled { opacity: .4; cursor: default; }
 .wide .prompt-col { flex: none; }
 .text-button { border: 0; background: none; min-height: 30px; padding: 4px 10px; color: var(--mute); white-space: nowrap; }
 .text-button:hover:not(:disabled) { color: var(--ink); }
+#prompter.loading { position: relative; }
 #prompter { overflow-y: auto; background: var(--wash); color: var(--ink); border-radius: 12px; padding: 14px 20px 0; line-height: 1.6; scrollbar-width: none; }
 /* 稿子底下留大半框的空，最后一行也能滚到上面去 */
 #prompter::after { content: ""; display: block; height: 60%; }

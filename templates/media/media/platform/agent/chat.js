@@ -206,7 +206,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !(e.isComp
 $('stopit').onclick = () => post('api/agent/stop');
 const hidden = () => { try { return !!window.frameElement?.hasAttribute('data-off'); } catch { return false; } };
 if (!phone) { if (!hidden()) text.focus(); window.addEventListener('focus', () => { if (!hidden()) text.focus(); }); }
-window.visualViewport?.addEventListener('resize', () => { if (phone) document.body.style.height = `${window.visualViewport.height}px`; });
+window.visualViewport?.addEventListener('resize', () => { document.body.style.height = phone ? `${window.visualViewport.height}px` : ''; });
 
 // 厂商、模型、强度：输入框下面三个下拉，旁边是这个模型还剩多少额度（5 小时、每周）。
 // 剪辑页（外面那一层）告诉这一段能选哪些、现在是哪个、还剩多少；选了告诉它，由它存、交接、重开（见 web/edit.js）

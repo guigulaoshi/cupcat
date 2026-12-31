@@ -21,7 +21,12 @@ function withSources(p, ids) {
 export const onTimeline = p => withSources(p, allItems(p).flatMap(c => [c.media, c.props?.sound]).filter(Boolean));
 export const usedIds = p => withSources(p, [...onTimeline(p), ...Object.values(p.media).flatMap(m => (m.attach || []).map(d => d.media)), ...Object.values(p.people || {}).map(x => x.cover?.media).filter(Boolean)]);
 
-export const realFile = async f => (f ? realpath(f).catch(() => path.resolve(f)) : '');
+// 真实路径。文件已经没了的，解开它最近还在的那层目录再拼上：项目目录经过软链时，删掉前后算出来的是同一个
+export async function realFile(f) {
+  if (!f) return '';
+  const full = path.resolve(f), up = path.dirname(full);
+  return realpath(full).catch(async () => (up === full ? full : path.join(await realFile(up), path.basename(full))));
+}
 // 这份工程里指着这个文件（真实路径）的素材，连同从它做出来的；从后往前删得掉：做出来的排在来处前面
 export async function idsOf(p, target, real = realFile) {
   const want = foldPath(target), own = new Set();

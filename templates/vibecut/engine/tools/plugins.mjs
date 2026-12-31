@@ -3,6 +3,7 @@
 // 每次都现扫（放进一个新文件夹，不用重启、不用改别的代码就认得）。plugin.json 写错的、编号重了的、入口文件不在的不算数，另列出来说哪里不对。
 // 处理插件（kind: process）是子进程：runProcess 把一个 JSON 写进它的标准输入，读它标准输出最后一行的 JSON（规矩见 core/plugins.mjs）。
 import { spawn } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -54,6 +55,10 @@ export async function pluginFile(id, rel) {
 export const children = new Set();
 // 正在用的工作目录和临时文件：命令被打断时跟子进程一起收掉（process.mjs）
 export const works = new Set();
+// 建一个临时工作目录（prefix 后面接随机字）：建和登记在同一步里，中间没有能被打断的空当。要用临时目录都走它，不自己 mkdtemp
+export function workDir(prefix) { const dir = mkdtempSync(prefix); works.add(dir); return dir; }
+// 用完了：删干净了才从名单里划掉；没删掉的（还被占着、正删着被打断）退出时再收一遍
+export const dropWork = (...files) => Promise.all(files.map(f => rm(f, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).then(() => { works.delete(f); }, () => {})));
 // 被强杀的命令来不及收的：dir 里 prefix 开头、一天没动过的删掉（新的可能是别的命令正在用）
 export async function sweep(dir, prefix) {
   for (const n of await readdir(dir).catch(() => [])) {

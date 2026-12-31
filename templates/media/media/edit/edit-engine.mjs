@@ -21,7 +21,11 @@ import { foldPath, nativePath, strayNetPath } from '../lib/portable.mjs';
 export const DOC_NAME = '剪辑.otio', LABELS = '剪辑版本.json';
 const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/;
 
-export function createEditEngine({ mainRoot, dirFor, create: creating = true, fablecutDb = path.join(mainRoot, '.local', 'ai-cut', 'workspace.sqlite'), log = () => {} }) {
+// 新视频的画幅（设置「剪辑」里选）：auto 跟第一段画面走，别的是固定的宽高
+export const CANVAS = { auto: { autoSize: true }, '3:4': { width: 1080, height: 1440 }, '9:16': { width: 1080, height: 1920 }, '16:9': { width: 1920, height: 1080 }, '1:1': { width: 1080, height: 1080 } };
+
+// canvas()：现在选的是哪种画幅
+export function createEditEngine({ mainRoot, dirFor, canvas = async () => 'auto', create: creating = true, fablecutDb = path.join(mainRoot, '.local', 'ai-cut', 'workspace.sqlite'), log = () => {} }) {
   let videosReal = '';
   const videos = async () => (videosReal ||= await realpath(path.join(mainRoot, 'videos')).catch(() => path.join(mainRoot, 'videos')));
   const realOrAbsent = async (p, want) => {
@@ -98,6 +102,7 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
     try { await writeDoc(file, project, { rev: null }); } catch (error) { if (!(await exists(file))) throw error; }
   }
   // 第一次打开：剪辑后台记了几个版本就转几个，没记就转最新版，剪辑后台里没有就建空的
+  const blank = async name => createProject({ name, ...(CANVAS[await Promise.resolve(canvas()).catch(() => 'auto')] || CANVAS.auto) });
   async function first(dir, name) {
     const fromFable = revision => { try { const got = readFableCut({ project: name, revision, db: fablecutDb }); return check(got.project).length ? null : got.project; } catch { return null; } };
     let versions = [];
@@ -112,14 +117,14 @@ export function createEditEngine({ mainRoot, dirFor, create: creating = true, fa
         labels.push({ file, label: v.label });
       }
       if (labels.length) {
-        if (!(await exists(path.join(dir, DOC_NAME)))) await create(path.join(dir, DOC_NAME), fromFable(versions[0].revision) || createProject({ name }));
+        if (!(await exists(path.join(dir, DOC_NAME)))) await create(path.join(dir, DOC_NAME), fromFable(versions[0].revision) || await blank(name));
         await writeFile(path.join(dir, LABELS), JSON.stringify(labels, null, 2) + '\n');
         log(`剪辑：${name} 从剪辑后台转过来 ${labels.length} 个版本`);
         return;
       }
     }
     const project = fromFable();
-    await create(path.join(dir, DOC_NAME), project || createProject({ name }));
+    await create(path.join(dir, DOC_NAME), project || await blank(name));
     log(`剪辑：建好 ${name} 的工程${project ? '（从剪辑后台转过来）' : ''}`);
   }
   // 项目的几个版本：剪辑版本.json 里记的、文件在的，加上目录里别的 剪辑*.otio

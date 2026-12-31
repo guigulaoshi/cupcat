@@ -58,7 +58,7 @@ function row(s) {
 let sig = '', showPub = false;
 // listed：清单读到过一次；还没读到时清单位置转圈，头一次就读失败写「没连上」加「重试」（不先画成空清单）
 let listed = false, listFailed = false;
-const spinner = () => { const d = el('div', 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+const spinner = (kind = '') => { const d = el('div', `cb-loading ${kind}`.trim()); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
 const failBox = retry => { const d = el('div', 'cb-fail'), b = el('button', '', '重试'); b.type = 'button'; b.onclick = retry; d.append(el('span', '', '没连上'), b); return d; };
 function section(text, fold) {
   const b = el(fold ? 'button' : 'div', 'msec');
@@ -79,7 +79,7 @@ function draw() {
   if (now === sig) return;
   sig = now;
   const at = list.scrollTop;
-  if (!listed) { replaceList([listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner()]); return; }
+  if (!listed) { replaceList([listFailed ? failBox(() => { listFailed = false; draw(); refresh(); }) : spinner('cb-page')]); return; }
   const doing = items.filter(x => !x.pub && !x.scheduled && !x.publishing), publishing = items.filter(x => x.publishing), ahead = items.filter(x => !x.pub && x.scheduled), done = items.filter(x => x.pub);
   replaceList([...(doing.length ? [section('草稿'), ...doing.map(row)] : []), ...(ahead.length ? [section('定时'), ...ahead.map(row)] : []), ...(publishing.length ? [section('发布中'), ...publishing.map(row)] : []), ...(done.length || next != null ? [section('已发布', true), ...(showPub ? done.map(row) : [])] : [])]);
   list.scrollTop = at;
@@ -96,10 +96,12 @@ async function more() {
 }
 const fill = () => { if (!list.hidden && next != null && (showPub || !items.some(x => x.pub)) && list.scrollTop + list.clientHeight > list.scrollHeight - 300) more(); };
 list.addEventListener('scroll', fill, { passive: true });
+let listSent = 0, listSeen = 0, fileSent = 0, fileSeen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
 async function refresh() {
-  const had = Math.min(200, Math.max(30, items.length)), j = await page(0, had);
+  const n = ++listSent, had = Math.min(200, Math.max(30, items.length)), j = await page(0, had);
   if (!j) { if (!listed) { listFailed = true; draw(); } return; }
-  listed = true; listFailed = false;
+  if (n < listSeen) return;
+  listSeen = n; listed = true; listFailed = false;
   const head = j.sessions || [];
   items = items.length > head.length && j.next != null ? [...head, ...items.slice(had).filter(s => !head.some(x => x.id === s.id))] : head;
   if (items.length <= head.length) next = j.next;
@@ -272,8 +274,9 @@ async function files() {
   const box = $('filelist');
   // 先转圈；读失败写「没连上」加「重试」，不说「已经没有项目目录」
   if (box.dataset.id !== pick) { box.dataset.id = pick; box.replaceChildren(spinner()); }
-  const id = pick, j = await getJson(`/api/edit/files?id=${encodeURIComponent(id)}`);
-  if (id !== pick) return;
+  const n = ++fileSent, id = pick, j = await getJson(`/api/edit/files?id=${encodeURIComponent(id)}`);
+  if (id !== pick || n < fileSeen) return;
+  if (j) fileSeen = n;
   if (!j) { box.replaceChildren(failBox(() => { box.replaceChildren(spinner()); files(); })); return; }
   const local = !!j.local;
   for (const a of document.querySelectorAll('.actions .act')) a.toggleAttribute('hidden', !local);
@@ -351,7 +354,8 @@ async function pump() {
       } finally {
         job.sending = null;
       }
-      if (got?.ok) { job.li.remove(); if (pick === job.id && tab === 'files') files(); }
+      if (got?.same) { job.pct.textContent = '已经有了'; job.bar.value = 1; setTimeout(() => job.li.remove(), 3000); }
+      else if (got?.ok) { job.li.remove(); if (pick === job.id && tab === 'files') files(); }
       else if (got?.why !== 'cancel') {
         job.bar.value = 0; job.retry.hidden = false; job.pct.classList.add('bad');
         job.pct.textContent = { stall: '没有进度，停下了', offline: '断开了，没传上' }[got?.why] || got?.error || '没传上';

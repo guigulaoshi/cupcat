@@ -92,3 +92,20 @@ test('可选卡片：默认样子、开关、排序、按需取数、重画、�
     assert.deepEqual(b.errors ?? [], []);
   } finally { await b.close?.(); await site.done(); }
 });
+
+test('「数据」页在手机上：一个平台一行、五项各占一列，数字不叠；经平台转发打开时封面地址带着转发的前缀', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome' }, async () => {
+  const site = await serve(), b = await browser(), at = Date.now() - 3600e3, db = process.env.INTERACTION_STORE_DB;
+  const v = (id, play) => ({ id, title: '手机排版', at, seconds: 60, cover: 'https://p3-sign.douyinpic.com/x.jpeg', play, like: 12345, collect: 3456, share: 789, comment: 4567 });
+  const stats = Object.fromEntries(['douyin', 'weixin', 'xiaohongshu', 'bilibili'].map((p, i) => [p, { fans: 1, videos: [v(`${p}:9`, 10 ** (i + 2) * 3)] }]));
+  try {
+    await ingest([...Object.keys(stats).map(p => platformReadRecord(p, { fans: 1 }, at)), ...toRecords(stats, at)], { db }); await ingest([groupRecord([Object.keys(stats).map(p => `${p}:9`)])], { db });
+    // 装成在 /svc/<端口>/ 下面：地址换掉再画
+    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: `history.replaceState(null, '', '/svc/4319' + location.pathname + location.search)` });
+    await b.open(site.url.replace(/\/studio$/, '/accounts?lang=zh'), 360, 780, `[...document.querySelectorAll('.vcard')].some(c => c.textContent.includes('手机排版') && c.querySelectorAll('.vchart:not(.gap)').length === 4)`);
+    const got = await b.run(`(() => { const c = [...document.querySelectorAll('.vcard')].find(x => x.textContent.includes('手机排版')), rows = [...c.querySelectorAll('.vchart:not(.gap)')], box = e => e.getBoundingClientRect(), nums = r => [...r.querySelectorAll('.cbar b')].map(e => { const g = document.createRange(); g.selectNodeContents(e); return box(g); });
+      const heads = [...c.querySelectorAll('.vlabels span')].map(e => [e.textContent, Math.round(box(e).left)]);
+      return { heads: heads.map(h => h[0]), lined: rows.every(r => nums(r).every((n, i) => Math.abs(n.left - heads[i][1]) < 2)), apart: rows.every(r => nums(r).every((n, i, a) => !i || n.left >= a[i - 1].right)), stacked: rows.every((r, i) => !i || box(r).top >= box(rows[i - 1]).bottom), even: new Set(rows.slice(1).map((r, i) => Math.round(box(r).top - box(rows[i]).top))).size, fits: document.documentElement.scrollWidth <= innerWidth }; })()`);
+    assert.deepEqual(got, { heads: ['播放', '点赞', '收藏', '转发', '评论'], lined: true, apart: true, stacked: true, even: 1, fits: true });
+    await until(() => b.run(`performance.getEntriesByType('resource').some(x => new URL(x.name).pathname === '/svc/4319/api/accounts/cover')`), '封面到带前缀的地址去取'); assert.equal(await b.run(`performance.getEntriesByType('resource').some(x => new URL(x.name).pathname === '/api/accounts/cover')`), false);
+  } finally { await b.close(); await site.done(); }
+});

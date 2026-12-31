@@ -147,7 +147,7 @@ test('终端服务：只报了焦点、点击、滚轮之后程序跟着出的�
 test('终端服务：命令结束会话就结束、再开就重开；一开就结束连着三次就不再自己重开，点「再试一次」才开；Claude 应用里正聊着的要「接过来」；没有对话的不开 shell', async () => {
   const { term, call, until } = await setup();
   const open = (id, body = {}) => call('/api/open?id=' + encodeURIComponent(id), { method: 'POST', body: JSON.stringify(body) });
-  const gone = async id => { for (let i = 0; i < 50 && !term.sessions.get(id)?.exited; i++) await new Promise(r => setTimeout(r, 50)); assert.ok(term.sessions.get(id).exited, id); };
+  const gone = async id => { await waitFor(async () => term.sessions.get(id)?.exited); assert.ok(term.sessions.get(id).exited, id); };
   try {
     for (let i = 0; i < 3; i++) { assert.equal((await open('p:起不来')).status, 200, `第 ${i + 1} 次`); await gone('p:起不来'); }
     assert.deepEqual([(await open('p:起不来')).status], [503], '连着三次一开就结束：不再自己重开');
@@ -253,7 +253,7 @@ test('剪辑页的清单：正在剪的（有音视频素材的项目）在前�
   // 项目表：本地的、库里有发布记录的项目各一行
   const { DatabaseSync } = await import('node:sqlite');
   const want = [['旧物改造', 'scheduled', 1], ['晨跑日记', 'editing', 1]];
-  const projects = async () => { let rows = []; for (let i = 0; i < 40; i++) { const d = new DatabaseSync(db, { readOnly: true }); try { rows = d.prepare('SELECT name, status, local FROM works WHERE name IS NOT NULL ORDER BY name').all().map(r => [r.name, r.status, r.local]); } catch { /* 表还没建 */ } finally { d.close(); } if (JSON.stringify(rows) === JSON.stringify(want)) break; await new Promise(r => setTimeout(r, 100)); } return rows; };
+  const projects = async () => { let rows = []; await waitFor(() => { const d = new DatabaseSync(db, { readOnly: true }); try { rows = d.prepare('SELECT name, status, local FROM works WHERE name IS NOT NULL ORDER BY name').all().map(r => [r.name, r.status, r.local]); } finally { d.close(); } return JSON.stringify(rows) === JSON.stringify(want); }, () => `作品表变成想要的，现在是 ${JSON.stringify(rows)}`); return rows; };
   assert.deepEqual(await projects(), want);
   assert.deepEqual(kept.sessions.map(s => [s.title, s.local, s.pub]), [['晨跑日记', true, false], ['旧物改造', true, false], ['周末去山里露营', false, true]]);
   // 预定发布、还没到点的不算已经发布：排在本地项目后面、已发布前面，最近要发的在前
@@ -295,8 +295,7 @@ test('剪辑页的清单：本地还留着的项目，该发的平台都公开�
   await pub(db, '旧物改造', { target: 'xiaohongshu', status: 'published' });
   assert.equal((await row('旧物改造')).pub, true);
   const { DatabaseSync } = await import('node:sqlite');
-  let status = '';
-  for (let i = 0; i < 40 && status !== 'published'; i++) { const d = new DatabaseSync(db, { readOnly: true }); try { status = d.prepare("SELECT status FROM works WHERE name = '旧物改造'").get()?.status || ''; } catch { /* 表还没建 */ } finally { d.close(); } if (status !== 'published') await new Promise(r => setTimeout(r, 100)); }
+  const status = await waitFor(() => { const d = new DatabaseSync(db, { readOnly: true }); try { return d.prepare("SELECT status FROM works WHERE name = '旧物改造' AND status = 'published'").get()?.status; } finally { d.close(); } }, '作品表里记成已发布');
   assert.equal(status, 'published', '作品表里也记成已发布');
 });
 
@@ -354,23 +353,25 @@ test('终端服务：会话收掉时，里面还在跑的程序一定被带走�
     await call('/api/in' + Q, { method: 'POST', body: `${nap} & echo started-$((1+1))\r` });
     await until('p:测试项目', 'started-2');
     // 放到后台的那个先分出一份 shell 再换成 sleep：echo 打出来时它可能还没换过去，等它出现
-    for (let i = 0; i < 50 && alive() !== 1; i++) await new Promise(r => setTimeout(r, 100));
+    await waitFor(async () => alive() === 1);
     assert.equal(alive(), 1);
     await call('/api/close' + Q, { method: 'POST' });
-    for (let i = 0; i < 50 && alive(); i++) await new Promise(r => setTimeout(r, 100));
+    await waitFor(async () => !(alive()));
     assert.equal(alive(), 0, '关掉会话以后，后台那个 sleep 也没了');
   } finally { await term.close(); }
 });
 
 test('终端服务：没有窗口接着、很久没动静的会话自己关掉', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'idle-')));
-  const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], resolve: async () => ({ cwd: root, command: 'exec /bin/sh' }), idleMs: 30, sweepMs: 20 });
+  const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], resolve: async () => ({ cwd: root, command: 'exec /bin/sh' }), idleMs: 3600e3, sweepMs: 20 });
   try {
     await fetch(`http://127.0.0.1:${term.port}/api/open?id=v:0123456789ab`, { method: 'POST', body: '{}', headers: { Cookie: `cupcat_term=${term.token}` } });
     const s = term.sessions.get('v:0123456789ab');
     assert.ok(s && !s.exited);
+    // 一小时没动静才关：把它上次有动静的时刻往前拨过一小时，不赌几十毫秒里来不来得及看
     assert.equal(typeof s.activeAt, 'number');
-    for (let i = 0; i < 50 && term.sessions.has('v:0123456789ab'); i++) await new Promise(r => setTimeout(r, 30));
+    s.activeAt -= 3601e3;
+    await waitFor(() => !term.sessions.has('v:0123456789ab'), '没动静的会话自己关掉');
     assert.equal(term.sessions.has('v:0123456789ab'), false, '无窗口且超时的会话会被自动收掉');
     assert.equal(s.closing, true);
   } finally { await term.close(); }

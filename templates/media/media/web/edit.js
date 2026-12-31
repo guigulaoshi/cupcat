@@ -10,7 +10,7 @@ if (!/^[pv]:/.test(pick)) pick = '';
 let items = [], next = 0, loading = false, naming = false;
 // listed：清单读到过一次；还没读到时清单位置转圈，头一次就读失败写「没连上」（不先画成空清单）
 let listed = false, listFailed = false;
-const spinner = (inline = false) => { const d = el(inline ? 'span' : 'div', inline ? 'cb-loading inline' : 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+const spinner = (inline = false) => { const d = el(inline ? 'span' : 'div', inline ? 'cb-loading inline' : 'cb-loading cb-pane'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
 const failBox = retry => { const d = el('div', 'cb-fail'), b = el('button', '', '重试'); b.type = 'button'; b.onclick = retry; d.append(el('span', '', '没连上'), b); return d; };
 // 每条的 Agent 在干嘛（/api/edit/phases，见 platform/agent/phase.mjs）：在干活的整条底色流动；在等别的东西（上传、后台任务、定时）右边一个空心圈；
 // 在等你（问了问题、要你批准，或者干完了你还没看过）右边一个实心黄点；干完了你也看过了，什么都不标。
@@ -451,18 +451,20 @@ const shown = id => { const st = phases[id]; return st?.phase === 'done' ? (id !
 // 清单要不要重画：只看画出来的样子变没变（终端每出一个字时间都变，不能拿它比，不然一直重画、流光一直从头扫）
 const drawn = () => JSON.stringify([items.map(x => [x.id, x.title, x.thumb, x.cover, x.pub, x.scheduled, x.publishing]), pick, naming, listed, listFailed, Object.keys(phases).sort().map(id => [id, shown(id), phases[id].why])]);
 // 各条在干嘛问得勤一些（只问开着终端的那几条，服务那边记录没变就不重读）
+let pollSent = 0, pollSeen = 0, listSent = 0, listSeen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
 async function poll() {
-  const j = await fetch('/api/edit/phases').then(r => (r.ok ? r.json() : null)).catch(() => null);
-  if (!j) return;
-  phases = j.phases || {};
+  const n = ++pollSent, j = await fetch('/api/edit/phases').then(r => (r.ok ? r.json() : null)).catch(() => null);
+  if (!j || n < pollSeen) return;
+  pollSeen = n; phases = j.phases || {};
   if (!covered) look(pick);
   const now = drawn();
   if (now !== sig) { sig = now; draw(); }
 }
 async function refresh() {
-  const had = Math.min(200, Math.max(30, items.length)), j = await get(0, had);
+  const n = ++listSent, had = Math.min(200, Math.max(30, items.length)), j = await get(0, had);
   if (!j) { if (!listed) { listFailed = true; draw(); } return; }
-  listed = true; listFailed = false;
+  if (n < listSeen) return;
+  listSeen = n; listed = true; listFailed = false;
   const head = j.sessions || [];
   items = items.length > head.length && j.next != null ? [...head, ...items.slice(had).filter(s => !head.some(x => x.id === s.id))] : head;
   if (items.length <= head.length) next = j.next;

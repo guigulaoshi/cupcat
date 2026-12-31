@@ -34,6 +34,8 @@ test('资料页：全项目扫描分四块（文稿、清单、文档与附件�
   await put('project/剪辑.made/out.png', '衍生图');
   await put('project/deliverables.json', '{}');
   await put('project/剪辑.otio', '{}');
+  // 剪辑自己存的不算资料；用户自己放在 project/ 里的照列
+  for (const f of ['历史/剪辑/a1.otio.gz', '历史/剪辑/log.jsonl', '历史/剪辑/tree.json', '素材分析.json', 'cues.json', '剪辑版本.json', '剪辑.en.made/b.json']) await put(`project/${f}`, '{}');
   await put('sources/汇总.md', '# 汇总\n正文');
   await put('sources/资料/简报.pdf', '%PDF-1.4');
   await put('sources/资料/表格.xlsx', 'xlsx');
@@ -70,6 +72,10 @@ test('资料页：全项目扫描分四块（文稿、清单、文档与附件�
     { dir: 'sources/screens', items: [{ path: 'sources/screens/a.png', name: 'a.png' }, { path: 'sources/screens/b.jpg', name: 'b.jpg' }] },
   ]);
   assert.equal(await m.doc('p:p', 'project/文稿/大纲.md'), '# 大纲\n第一段');
+  assert.equal(await m.doc('p:p', 'project/素材分析.json'), null, '没列的也不给看');
+  // 只有剪辑自己存的文件：是空的
+  await mkdir(path.join(root, 'q2', 'project', '历史', '剪辑'), { recursive: true }); await writeFile(path.join(root, 'q2', 'project', '历史', '剪辑', 'log.jsonl'), '{}'); await writeFile(path.join(root, 'q2', 'project', '素材分析.json'), '{}');
+  const blank = await createEditMaterials({ dirFor: async () => ({ dir: path.join(root, 'q2') }) }).data('p:q2'); assert.deepEqual([blank.scripts, blank.links, blank.docs, blank.images], [[], [], [], []]);
   assert.equal(await m.doc('p:p', 'project/文案.txt'), '口播词');
   assert.equal(await m.doc('p:p', 'drafts/字幕.srt'), '1\n00:00:00,000 --> 00:00:01,000\n你好');
   assert.equal(await m.doc('p:p', 'sources/汇总.md'), '# 汇总\n正文');
@@ -117,7 +123,7 @@ test('资料页：一个目录里文件再多也最多列 2000 个', async () =>
 test('资料页：钥匙和登录态不列、不给看、不给下载；一大堆图片和音视频不把后面的文稿挤没', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'mat-many-'));
   const put = async (rel, text = 'x') => { await mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await writeFile(path.join(dir, rel), text); };
-  const secret = ['cookies.json', 'token.json', 'sources/a.pem', 'id_rsa', 'client_secret_1.json', 'db.sqlite3', 'sources/.env.local', 'client_secret.txt', 'youtube-client.json', 'bili-live-open.json', 'sources/phone-key', 'tablet-key'];
+  const secret = ['cookies.json', 'token.json', 'sources/a.pem', 'id_rsa', 'client_secret_1.json', 'db.sqlite3', 'sources/.env.local', 'client_secret.txt', 'youtube-client.json', 'bili-live-open.json', 'sources/phone-key', 'tablet-key', 'a/app.db-wal', 'data.sqlite-wal', 'x.sqlite3-shm', 'x.db', 'y.sqlite-journal'];
   for (const f of secret) await put(f);
   await Promise.all(Array.from({ length: 2005 }, (_, i) => put(`drafts/frames/${i}.jpg`)));
   await put('project/文稿/稿.md'); await put('sources/z.pdf');
@@ -177,11 +183,4 @@ test('资料页：刚新建尚无工程/素材的合法目录传 ?dir= 返回 20
   } finally {
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
-});
-
-test('资料页：别的扩展名的数据库日志文件（.db-wal、.sqlite-wal）也不列', async () => {
-  const src = await (await import('node:fs/promises')).readFile(new URL('../edit/edit-materials.mjs', import.meta.url), 'utf8');
-  const secret = new RegExp(/const SECRET = \/(.*)\/i;/.exec(src)[1], 'i');
-  for (const n of ['a/app.db-wal', 'data.sqlite-wal', 'x.sqlite3-shm', 'x.db', 'y.sqlite-journal']) assert.match(n, secret, n);
-  assert.doesNotMatch('笔记.md', secret);
 });

@@ -11,6 +11,7 @@ import { IS_WIN } from '../lib/portable.mjs';
 import { createPhone, phoneKey, phoneTls } from '../edit/phone.mjs';
 import { createApp } from '../server.mjs';
 import { createEditProjects } from '../edit/edit-projects.mjs';
+import { until as waitFor } from './until.mjs';
 
 // 自签名证书的 https：测试里不验证书
 function get(url, { method = 'GET', headers = {}, body } = {}) {
@@ -123,6 +124,9 @@ test('上传和文件清单：存进项目的 sources/，重名不覆盖，没�
     assert.equal(two.name, '素材-2.mov');
     assert.equal(await readFile(path.join(root, 'videos', '手机测试', 'sources', '素材.mov'), 'utf8'), 'abc');
     assert.equal((await readdir(path.join(root, 'videos', '手机测试', 'sources'))).filter(n => n.startsWith('.')).length, 0);
+    // 内容一样的不留第二份，回原来那份；这时说不要，删不到原来的
+    const nonce = 'b'.repeat(32), again = await (await up({ id, name: '换个名.mov', up: nonce }, 'abc')).json(); assert.deepEqual([again.name, again.same], ['素材.mov', true]);
+    await up({ drop: nonce }, ''); assert.deepEqual((await readdir(path.join(root, 'videos', '手机测试', 'sources'))).sort(), ['素材-2.mov', '素材.mov'].sort());
     const odd = await (await up({ id, name: '.hidden' }, 'z')).json();
     assert.match(odd.name, /^上传-\d{8}-\d{6}$/);
     // 名字太长：截短主名，扩展名留着（剪辑靠它认是视频）；同名的照样加序号
@@ -139,17 +143,18 @@ test('上传和文件清单：存进项目的 sources/，重名不覆盖，没�
 test('上传能取消：半截的、手机断开的、一直没动静的都不留文件；刚传完说不要的也删；别的文件不动', async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'phone-drop-')));
   await mkdir(path.join(root, 'videos'), { recursive: true });
-  const edit = createEditProjects({ mainRoot: root, desktopDir: path.join(root, 'sessions'), transcriptRoot: path.join(root, 'logs'), ownFile: path.join(root, 'own.json'), cacheDir: path.join(root, 'cache'), published: async () => [], agentShell: async () => ({ start: 'sh', resume: 'sh' }), uploadIdle: 400 });
+  const make = more => createEditProjects({ mainRoot: root, desktopDir: path.join(root, 'sessions'), transcriptRoot: path.join(root, 'logs'), ownFile: path.join(root, 'own.json'), cacheDir: path.join(root, 'cache'), published: async () => [], agentShell: async () => ({ start: 'sh', resume: 'sh' }), ...more });
+  const edit = make(), hasty = make({ uploadIdle: 200 });   // hasty 只测「没动静」：别的几步不能被它抢先停掉
   const { id } = await edit.create('取消测试');
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const send = (s, v) => { res.writeHead(s, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(v)); };
-    if (!(await edit.handle({ req, res, url, send, body: async () => ({}) }))) send(404, {});
+    if (!(await (url.searchParams.get('up') === '3'.repeat(32) ? hasty : edit).handle({ req, res, url, send, body: async () => ({}) }))) send(404, {});
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port, dir = path.join(root, 'videos', '取消测试', 'sources');
   const list = async () => (await readdir(dir).catch(() => [])).sort();
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await cond()) return; await new Promise(r => setTimeout(r, 20)); } assert.fail(`等不到：${what}（${await list()}）`); };
+  const until = (cond, what) => waitFor(() => cond(), async () => `${what}（${await list()}）`);
   const where = q => `/api/edit/upload?${new URLSearchParams(q)}`;
   // 只发一点就停住的上传
   const half = up => { const q = http.request({ host: '127.0.0.1', port, method: 'POST', path: where({ id, name: 'a.mp4', up }), headers: { 'Content-Length': 1000000 } }); q.on('error', () => {}); q.write('abc'); return q; };
@@ -166,11 +171,11 @@ test('上传能取消：半截的、手机断开的、一直没动静的都不�
     await until(async () => await parts() === 1, '半截文件');
     gone.destroy();
     await until(async () => await parts() === 0, '手机断开后半截文件删掉');
-    half('3'.repeat(32));
-    await until(async () => await parts() === 1, '半截文件');
+    const idle = half('3'.repeat(32)), cut = new Promise(ok => idle.on('close', ok));
+    await cut;   // 电脑那边自己断的
     await until(async () => await parts() === 0, '没动静的自己停、删掉');
     // 传完才说不要：删这一份；同名的另一份、自动拷来的都不动
-    const put = up => fetch(`http://127.0.0.1:${port}${where({ id, name: 'a.mp4', up })}`, { method: 'POST', body: '整份' }).then(r => r.json());
+    const put = up => fetch(`http://127.0.0.1:${port}${where({ id, name: 'a.mp4', up })}`, { method: 'POST', body: `整份${up}` }).then(r => r.json());
     assert.equal((await put('4'.repeat(32))).name, 'a.mp4');
     assert.equal((await put('5'.repeat(32))).name, 'a-2.mp4');
     assert.equal(await drop('5'.repeat(32)), true);

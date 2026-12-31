@@ -64,7 +64,7 @@ test('坏工程存不进去，文件不变', async () => {
 
 test('锁：Agent 占着时界面写不进，Agent 自己写得进；放手后留一小会儿再解开；界面这时写得进', async () => {
   const { file, rev } = await seed('锁');
-  const lease = await hold(file, 'agent', { lease: 400, renew: 100, grace: 150 });
+  const lease = await hold(file, 'agent', { lease: 20000, renew: 20, grace: 20000 });
   assert.equal((await lockState(file)).who, 'agent');
   const { project } = await readDoc(file), next = apply(project, { type: 'split', ids: [], at: 30 }).project;
   await assert.rejects(writeDoc(file, next, { rev, who: 'ui' }), LockedError);
@@ -76,13 +76,16 @@ test('锁：Agent 占着时界面写不进，Agent 自己写得进；放手后�
   const left = await lockState(file);
   assert.equal(left?.who, 'agent');
   assert.equal(await lockState(file, left.until + 1), null, '放手后只留一小会儿，不再续');
+  assert.ok(left.until - Date.now() <= 20000, '从放手那一刻起算，不是照旧租约');
+  // 再占一次、放手后只留一眨眼：真的等它过去
+  await (await hold(file, 'agent', { grace: 50 })).release();
   await until(async () => (await lockState(file)) === null, '放手后留的那一小会儿过去、锁解开');
   await writeDoc(file, apply(next, { type: 'split', ids: [], at: 200 }).project, { rev: agent.rev, who: 'ui' });
 });
 
 test('锁不会一直锁着：占着锁的进程被杀掉，没人续期，过一会儿自己解开', async () => {
   const { file } = await seed('死锁');
-  const code = `import { hold } from ${JSON.stringify(pathToFileURL(path.join(BEE, 'store.mjs')).href)}; await hold(${JSON.stringify(file)}, 'agent', { lease: 400, renew: 100 }); console.log('held'); setInterval(() => {}, 1000);`;
+  const code = `import { hold } from ${JSON.stringify(pathToFileURL(path.join(BEE, 'store.mjs')).href)}; await hold(${JSON.stringify(file)}, 'agent', { lease: 3000, renew: 100 }); console.log('held'); setInterval(() => {}, 1000);`;
   const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: ['ignore', 'pipe', 'inherit'] });
   const gone = new Promise(r => child.once('exit', r));
   try {
@@ -173,9 +176,9 @@ test('写入闸门：死掉的进程留下的闸门会被清掉，几个进程�
   assert.deepEqual(tries.filter(t => t.status === 'rejected' && !(t.reason instanceof StaleError)).map(t => String(t.reason?.stack || t.reason)), [], '没写成的都是因为版本变了');
   // 自己（活着）的进程号：等着、不清，等不到报错
   await writeFile(`${file}.writing`, String(process.pid));
-  const t0 = Date.now();
-  await assert.rejects(writeDoc(file, p, { rev: (await readDoc(file)).rev }), /一直有人在写/);
-  assert.ok(Date.now() - t0 >= 4500);
+  const now = await readFile(file, 'utf8');
+  await assert.rejects(exclusive(file, () => writeFile(file, '闯进来了'), { wait: 200 }), /一直有人在写/);
+  assert.deepEqual([await readFile(`${file}.writing`, 'utf8'), await readFile(file, 'utf8')], [String(process.pid), now], '活着的进程的闸门没被清、没人闯进去写');
   await rm(`${file}.writing`);
 });
 
@@ -186,7 +189,7 @@ test('写入闸门（Windows）：别人刚删掉的闸门还在收尾、被别�
   assert.equal(await exclusive(file, async () => { await access(gate); return 'ok'; }, io), 'ok');
   assert.deepEqual([codes, stuck], [[], []]);
   await assert.rejects(access(gate), { code: 'ENOENT' }, '占着删不掉的过一会儿再删，不留着挡住以后的');
-  await assert.rejects(exclusive(file, async () => {}, { win: true, create: async () => { throw busy('EACCES'); } }), { code: 'EACCES' });
+  await assert.rejects(exclusive(file, async () => {}, { win: true, wait: 200, create: async () => { throw busy('EACCES'); } }), { code: 'EACCES' });
   await assert.rejects(exclusive(file, async () => {}, { win: false, create: async () => { throw busy('EPERM'); } }), { code: 'EPERM' });
 });
 

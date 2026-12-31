@@ -203,6 +203,7 @@ const t = (key, ...args) => {
 let statusKey = 'statusReady';
 let storageKey = '';
 let noticeKey = '';
+let errorSay = null;   // 报错记的是「怎么说」不是说好的字：正亮着时切换语言也跟着换
 let savedCount = 0, libraryLoaded = false;
 
 function setStatus(key) {
@@ -248,6 +249,7 @@ function applyLangText() {
   if ($('trash-summary')) $('trash-summary').textContent = t('trashSummary');
   if (storageKey) $('storage').textContent = t(storageKey);
   if (noticeKey) $('notice').textContent = t(noticeKey);
+  paintError();
   for (const el of document.querySelectorAll('[data-i18n]')) {
     const k = el.dataset.i18n;
     if (k) el.textContent = t(k);
@@ -326,13 +328,15 @@ async function firstChunk(id) {
 async function api(route, options = {}) {
   // 连不上、超时、回来的不是 JSON（反代的错误页）：都只说一句看得懂的，不露原始报错
   const target = typeof route === 'string' && route.startsWith('/') ? route.slice(1) : route;
-  const response = await fetch(target, { ...options, headers: { ...(projectIdentity ? { 'X-Recorder-Project': projectIdentity } : {}), ...options.headers }, signal: AbortSignal.timeout(options.timeout || 30000) }).catch(() => { throw new Error(t('errLoad')); });
+  const response = await fetch(target, { ...options, headers: { ...(projectIdentity ? { 'X-Recorder-Project': projectIdentity } : {}), ...options.headers }, signal: AbortSignal.timeout(options.timeout || 30000) }).catch(() => { throw fail(() => t('errLoad')); });
   const data = await response.json().catch(() => ({}));
   // 服务端的话是中文，英文界面换成通用的一句；status、data 给调用的人看是哪种错
-  if (!response.ok) throw Object.assign(new Error(data.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(data.error)) ? data.error : t('actionFail')), { status: response.status, data });
+  if (!response.ok) throw fail(() => (data.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(data.error)) ? data.error : t('actionFail')), { status: response.status, data });
   return data;
 }
-function error(message) { $('error').textContent = message; $('error').hidden = !message; }
+function error(say) { errorSay = say || null; paintError(); }
+function paintError() { const text = errorSay ? errorSay() : ''; $('error').textContent = text; $('error').hidden = !text; }
+const fail = (say, more = {}) => Object.assign(new Error(say()), { say }, more), said = e => (e.say ? e.say() : e.message);
 function format(seconds) {
   const s = Math.max(0, Math.floor(seconds || 0)), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return (h ? h + ':' : '') + String(h ? m : Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
@@ -359,10 +363,22 @@ function closeMedia() {
   media = null; $('preview').srcObject = null; paint();
 }
 async function fill(kind, select, current, key) {
-  const list = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === kind && !(kind === 'videoinput' && VIRTUAL.test(d.label)));
+  const all = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === kind && !(kind === 'videoinput' && VIRTUAL.test(d.label)));
+  // 「默认」「通话」是系统给的别名：不列，用着它时写它指的那个真设备
+  const alias = d => ['default', 'communications'].includes(d.deviceId), real = all.filter(d => !alias(d)), list = real.length ? real : all, on = all.find(d => d.deviceId === current);
+  if (on && alias(on)) current = (list.find(d => d.label && on.label.endsWith(d.label)) || list.find(d => d.groupId && d.groupId === on.groupId))?.deviceId || current;
   select.replaceChildren(...list.map((d, i) => Object.assign(document.createElement('option'), { value: d.deviceId, textContent: d.label || (kind === 'videoinput' ? t('camFallback', i + 1) : t('micFallback', i + 1)), selected: d.deviceId === current })));
   select.hidden = !list.length;
 }
+// 插上、拔掉设备：正在用的没了就换到还接着的，上次选的又接上了就换回它，框里跟着变；录着的不动
+navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+  if (busy() || opening || !media) return;
+  const ids = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).map(d => d.deviceId);
+  if (busy() || opening || !media) return;
+  const at = track => track?.getSettings().deviceId, [a] = media.getAudioTracks(), [v] = media.getVideoTracks(), back = (key, track) => { const want = localStorage.getItem(key); return want && ids.includes(want) && at(track) !== want; };
+  if (media.getTracks().some(x => x.readyState === 'ended') || back('recorder-mic', a) || (v && back('recorder-camera', v))) return void reopenMedia();
+  await fill('audioinput', $('mic'), at(a)); if (v) await fill('videoinput', $('camera'), at(v));
+});
 let camFailed = false;
 async function openMedia() {
   if (busy() || document.hidden || window.__cupcatAsleep) return;
@@ -385,7 +401,7 @@ async function openMedia() {
         media = await navigator.mediaDevices.getUserMedia({ audio: { ...audioWanted, ...(mic ? { deviceId: { ideal: mic } } : {}) }, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, deviceId: { exact: real.deviceId } } });
       }
       camFailed = camOn && !media.getVideoTracks().length;
-      $('preview').srcObject = camOn ? media : null; await listen(media); error('');
+      $('preview').srcObject = camOn ? media : null; await listen(media); error(null);
       await fill('audioinput', $('mic'), media.getAudioTracks()[0]?.getSettings().deviceId, 'recorder-mic');
       if (camOn) {
         const vt = media.getVideoTracks()[0];
@@ -396,20 +412,21 @@ async function openMedia() {
       if (media) { media.getTracks().forEach(tr => tr.stop()); media = null; }
       $('preview').srcObject = null;
       camFailed = camOn;
-      let notFoundMsg = camOn ? t('errNoCam') : t('errNoMic');
+      let notFound = camOn ? 'errNoCam' : 'errNoMic';
       if (e.name === 'NotFoundError' && camOn) {
         const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
         const hasMic = devs.some(d => d.kind === 'audioinput');
         const hasCam = devs.some(d => d.kind === 'videoinput' && !VIRTUAL.test(d.label));
-        if (!hasMic && hasCam) notFoundMsg = t('errNoMic');
+        if (!hasMic && hasCam) notFound = 'errNoMic';
       }
-      error(
+      const cam = camOn;
+      error(() => (
         e.name === 'NotAllowedError' ? t('errPerm')
-          : e.name === 'NotFoundError' ? notFoundMsg
+          : e.name === 'NotFoundError' ? t(notFound)
           : e.name === 'NotReadableError' ? t('errInUse')
           : (lang === 'zh' && /[\u4e00-\u9fff]/.test(e.message || '')) ? e.message
-          : (camOn ? t('errOpenCamMic') : t('errOpenMic'))
-      );
+          : (cam ? t('errOpenCamMic') : t('errOpenMic'))
+      ));
     }
     paint();
   })().finally(() => { opening = null; if (window.__cupcatAsleep || document.hidden) closeMedia(); });
@@ -616,7 +633,7 @@ function saveScript(keepalive = false) {
   scriptSaving = scriptSaving.then(async () => {
     const text = $('prompt-text').value; if (text === scriptSaved || !scriptReady || clash) return;
     const got = await sendScript(text, keepalive).catch(() => null);
-    if (got) { scriptSaved = text; scriptBase = got.rev; scriptFrom = got.from; error(''); } else if (!clash) error(t('errScriptSave'));
+    if (got) { scriptSaved = text; scriptBase = got.rev; scriptFrom = got.from; error(null); } else if (!clash) error(() => t('errScriptSave'));
   });
   return scriptSaving;
 }
@@ -650,7 +667,7 @@ async function keepChunk(id, index, blob) {
       setStorage('storageCached');
       if (n >= (recorder?.state === 'inactive' ? 5 : 60)) {
         writeFailed = e;
-        error(t('errChunkSave', e.message));
+        error(() => t('errChunkSave', said(e)));
         if (recorder && recorder.state !== 'inactive') recorder.stop();
         return;
       }
@@ -688,7 +705,7 @@ function player(take) {
   const heading = document.createElement('div'); heading.className = 'take-heading';
   const title = document.createElement('h3'); title.setAttribute('translate', 'no'); title.textContent = take.name; title.title = take.name;
   const remove = document.createElement('button'); remove.textContent = t('del'); remove.className = 'text-button danger'; remove.setAttribute('aria-label', t('delAria', take.name));
-  const rowError = document.createElement('p'); rowError.className = 'row-error'; rowError.setAttribute('role', 'alert'); rowError.hidden = true;
+  const rowError = document.createElement('p'); rowError.className = 'row-error'; rowError.setAttribute('role', 'alert'); rowError.hidden = true; let rowSay = null;
   heading.append(title, remove);
   const audio = document.createElement(take.video ? 'video' : 'audio'); audio.preload = 'metadata'; if (take.video) { audio.className = 'take-video'; audio.playsInline = true; } audio.src = 'audio/' + take.id;
   const canvas = document.createElement('canvas'); canvas.className = 'waveform'; canvas.setAttribute('aria-label', t('waveformAria', take.name));
@@ -706,6 +723,7 @@ function player(take) {
     waveform(canvas, take.peaks, position / take.duration);
   };
   const refreshLang = () => {
+    if (rowSay) rowError.textContent = rowSay();
     remove.textContent = deleting ? t('deleting') : t('del');
     remove.setAttribute('aria-label', t('delAria', take.name));
     canvas.setAttribute('aria-label', t('waveformAria', take.name));
@@ -720,7 +738,7 @@ function player(take) {
   const seekTo = position => { const value = Math.max(0, Math.min(take.duration, position)); if (audio.readyState) audio.currentTime = value; else pendingSeek = value; seek.value = String(value); update(); };
   play.onclick = async () => {
     try { if (audio.paused) { for (const other of players) if (other.audio !== audio) other.audio.pause(); await audio.play(); } else audio.pause(); }
-    catch { error(t('errPlay')); }
+    catch { error(() => t('errPlay')); }
   };
   audio.onplay = () => { play.textContent = t('pause'); play.setAttribute('aria-label', t('pauseAria', take.name)); cancelAnimationFrame(frameId); animate(); };
   audio.onpause = () => { play.textContent = t('play'); play.setAttribute('aria-label', t('playAria', take.name)); cancelAnimationFrame(frameId); update(); };
@@ -735,7 +753,7 @@ function player(take) {
   remove.onclick = async () => {
     deleting = true; remove.disabled = true; remove.textContent = t('deleting'); rowError.hidden = true; audio.pause();
     try { await api('/api/recordings/' + take.id, { method: 'DELETE' }); await loadLibrary(); setNotice('noticeDeleted'); }
-    catch (e) { deleting = false; rowError.textContent = t('errDelete', e.message); rowError.hidden = false; remove.disabled = false; remove.textContent = t('del'); }
+    catch (e) { deleting = false; rowSay = () => t('errDelete', said(e)); rowError.textContent = rowSay(); rowError.hidden = false; remove.disabled = false; remove.textContent = t('del'); }
   };
   window.swipeDelete?.(item, remove, t('del'));   // 录音室进程还是旧的时取不到 swipe.js，列表照常显示
   requestAnimationFrame(update); return item;
@@ -751,7 +769,7 @@ async function loadLibrary() {
     const row = document.createElement('div'); row.className = 'deleted-row';
     const name = document.createElement('span'); name.setAttribute('translate', 'no'); name.textContent = take.name;
     const restore = document.createElement('button'); restore.dataset.i18n = 'restore'; restore.textContent = t('restore'); restore.className = 'text-button';
-    restore.onclick = async () => { restore.disabled = true; try { await api('/api/trash/' + take.id + '/restore', { method: 'POST' }); await loadLibrary(); await loadDrafts(); setNotice('noticeRestored'); } catch (e) { error(e.message); restore.disabled = false; } };
+    restore.onclick = async () => { restore.disabled = true; try { await api('/api/trash/' + take.id + '/restore', { method: 'POST' }); await loadLibrary(); await loadDrafts(); setNotice('noticeRestored'); } catch (e) { error(() => said(e)); restore.disabled = false; } };
     row.append(name, restore); $('trash-list').append(row);
   }
 }
@@ -763,8 +781,8 @@ async function loadDrafts() {
     const title = document.createElement('p'); title.setAttribute('translate', 'no'); title.textContent = s.name;
     const save = document.createElement('button'); save.dataset.i18n = 'saveDraft'; save.textContent = t('saveDraft');
     const remove = document.createElement('button'); remove.dataset.i18n = 'deleteDraft'; remove.textContent = t('deleteDraft'); remove.className = 'text-button danger';
-    save.onclick = async () => { save.disabled = true; try { await pump(s.id); await api('/api/sessions/' + s.id + '/finish', { method: 'POST', timeout: 300000 }); await loadLibrary(); await loadDrafts(); } catch (e) { error(e.message); save.disabled = false; } };
-    remove.onclick = async () => { remove.disabled = true; try { await api('/api/sessions/' + s.id, { method: 'DELETE' }); await loadDrafts(); await loadLibrary(); } catch (e) { error(e.message); remove.disabled = false; } };
+    save.onclick = async () => { save.disabled = true; try { await pump(s.id); await api('/api/sessions/' + s.id + '/finish', { method: 'POST', timeout: 300000 }); await loadLibrary(); await loadDrafts(); } catch (e) { error(() => said(e)); save.disabled = false; } };
+    remove.onclick = async () => { remove.disabled = true; try { await api('/api/sessions/' + s.id, { method: 'DELETE' }); await loadDrafts(); await loadLibrary(); } catch (e) { error(() => said(e)); remove.disabled = false; } };
     row.append(title, save, remove); $('draft-list').append(row);
   }
 }
@@ -774,30 +792,30 @@ async function finish() {
     await writes;
     if (writeFailed) throw Object.assign(new Error(t('errChunkSave', writeFailed.message)), { status: 422 });
     await pump(activeSession.id); await api('/api/sessions/' + activeSession.id + '/finish', { method: 'POST', timeout: 300000 });
-    activeSession = null; pendingFinish = false; $('start').disabled = false; setStatus('statusSaved'); setStorage(''); error(''); paint();
-    try { await loadLibrary(); await loadDrafts(); } catch (e) { error(t('errSavedListFail', e.message)); }
+    activeSession = null; pendingFinish = false; $('start').disabled = false; setStatus('statusSaved'); setStorage(''); error(null); paint();
+    try { await loadLibrary(); await loadDrafts(); } catch (e) { error(() => t('errSavedListFail', said(e))); }
   } catch (e) {
     // 这一条本身存不了（没录到能放的声音这类），重试也没用：放回「没存完的」里能删能再存，接着能录下一条
     if (e.status === 422) {
-      activeSession = null; pendingFinish = false; setStatus('statusReady'); setStorage(''); error(e.message); paint();
+      activeSession = null; pendingFinish = false; setStatus('statusReady'); setStorage(''); error(() => said(e)); paint();
       await loadDrafts().catch(() => {});
       return;
     }
-    error(t('errSaveIncomplete', e.message)); setStatus('statusWaitingSave'); $('retry').hidden = false;
+    error(() => t('errSaveIncomplete', said(e))); setStatus('statusWaitingSave'); $('retry').hidden = false;
   }
 }
 $('start').onclick = async () => {
   if (busy() || !media) return;
-  error(''); setNotice('');
+  error(null); setNotice('');
   const video = camOn && media.getVideoTracks().length > 0;
   $('start').disabled = true; setStatus(video ? 'statusPrepVideo' : 'statusPrepAudio');
   try {
-    if (!window.MediaRecorder) throw new Error(t('errNoRecorder'));
+    if (!window.MediaRecorder) throw fail(() => t('errNoRecorder'));
     if (video && needsCanvas()) { tall = framedStream(); stream = tall.stream; }
     else stream = video ? media : new MediaStream(media.getAudioTracks());
     const kinds = video ? ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'] : ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'];
     const mime = kinds.find(k => MediaRecorder.isTypeSupported(k));
-    if (!mime) throw new Error(t('errNoMime'));
+    if (!mime) throw fail(() => t('errNoMime'));
     activeSession = await api('/api/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mime }) });
     recorder = new MediaRecorder(stream, video ? { mimeType: mime, audioBitsPerSecond: 192000, videoBitsPerSecond: 8000000 } : { mimeType: mime, audioBitsPerSecond: 192000 });
     nextIndex = 0; writes = Promise.resolve(); writeFailed = null; elapsed = 0;
@@ -809,7 +827,7 @@ $('start').onclick = async () => {
         const blob = event.data.slice(offset, offset + 8 * 1024 * 1024), index = nextIndex++;
         writes = writes.then(() => keepChunk(id, index, blob));
       }
-      writes.then(() => pump(id)).catch(e => { setStorage('storageCached'); error(t('errChunkSave', e.message)); });
+      writes.then(() => pump(id)).catch(e => { setStorage('storageCached'); error(() => t('errChunkSave', said(e))); });
     };
     let stopped = false;
     const handleStop = async () => {
@@ -829,20 +847,20 @@ $('start').onclick = async () => {
     };
     recorder.onstop = handleStop;
     recorder.onerror = () => {
-      error(t('errRecInterrupted'));
+      error(() => t('errRecInterrupted'));
       if (recorder?.state === 'inactive') void handleStop();
       else setTimeout(() => { if (!stopped && (!recorder || recorder.state === 'inactive')) void handleStop(); }, 500);
     };
     const audioTrack = media.getAudioTracks()[0];
     if (audioTrack) audioTrack.onended = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
     const videoTrack = video ? media.getVideoTracks()[0] : null;
-    if (videoTrack) videoTrack.onended = () => { if (recorder && recorder.state !== 'inactive') error(t('errCamLost')); };
+    if (videoTrack) videoTrack.onended = () => { if (recorder && recorder.state !== 'inactive') error(() => t('errCamLost')); };
     recorder.start(1000); activeAt = performance.now();
     timer = setInterval(() => { clock(); if (activeSession) pump(activeSession.id).catch(() => {}); }, 500);
     paint(); lockPrompt(true);
     setStatus(video ? 'statusRecVideo' : 'statusRecAudio'); setStorage(''); $('pause').textContent = t('pause'); $('pause').disabled = false; $('stop').disabled = false; document.body.classList.add('recording'); working(true);
   } catch (e) {
-    release(); setStatus('statusNotStarted'); error(e.message);
+    release(); setStatus('statusNotStarted'); error(() => said(e));
     if (activeSession) { await api('/api/sessions/' + activeSession.id, { method: 'DELETE' }).catch(() => {}); activeSession = null; }
     paint();
   }
@@ -859,7 +877,7 @@ applyLangText();
 try { const projectContext = await api('/api/context'); projectIdentity = encodeURIComponent(projectContext.projectDir); $('project').textContent = projectContext.project; await Promise.all([loadLibrary(), loadDrafts(), loadScript()]); }
 catch {
   // 读失败不画成「0 条」：收掉转圈，说一句没连上
-  error(t('errLoad')); $('prompter').classList.remove('loading');
+  error(() => t('errLoad')); $('prompter').classList.remove('loading');
   if (!scriptReady) { scriptFailed = true; scriptBar(); lockPrompt(false); }
   if (!libraryLoaded) $('list').replaceChildren();
 }

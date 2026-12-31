@@ -5,13 +5,13 @@
 // 响度目标：交付清单 project/deliverables.json 的 loudness（{ lufs, tp, tolerance? }）优先，没写就取时间轴上用着的响度插件做的声音记下的参数；
 //   都没有就不导，要求先把响度做进工程。工程里本来就没有声音的不查响度。
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { readDoc } from '../store.mjs';
 import { allItems } from '../core/model.mjs';
 import { audioClips, totalFrames } from '../core/render.mjs';
-import { children, works } from './plugins.mjs';
+import { children, dropWork, workDir, works } from './plugins.mjs';
 import { evenSize, exportProject, mediaFile, STAMP_KEY, tmpFor } from './export.mjs';
 import { mixSounds, RATE } from './mix.mjs';
 import { renameRetry } from './portable.mjs';
@@ -248,14 +248,13 @@ const report = checks => checks.map(c => `  ${c.ok ? '过  ' : '不过'}  ${c.na
 export async function measureAudio(p, { file = id => mediaFile(p, id), signal } = {}) {
   const clips = audioClips(p), seconds = totalFrames(p) / p.fps;
   if (!clips.length || !seconds) return { lufs: NaN, tp: NaN, silent: true };
-  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-preflight-')), raw = path.join(dir, 'mix.f32');
-  works.add(dir);
+  const dir = workDir(path.join(tmpdir(), 'vibecut-preflight-')), raw = path.join(dir, 'mix.f32');
   try {
     await mixSounds(clips, seconds, raw, { media: id => p.media[id], file, signal });
     const { stderr } = await run(ffmpeg(), ['-hide_banner', '-nostats', '-f', 'f32le', '-ar', String(RATE), '-ac', '2', '-i', raw, '-af', 'ebur128=peak=true', '-f', 'null', '-']);
     const sum = stderr.slice(stderr.lastIndexOf('Summary')), num = re => { const m = re.exec(sum); return m ? Number(m[1]) : NaN; };
     return { lufs: num(/I:\s+(-?[\d.]+) LUFS/), tp: num(/True peak:\s+Peak:\s+(-?[\d.]+) dBFS/), silent: false };
-  } finally { await rm(dir, { recursive: true, force: true }).catch(() => {}); works.delete(dir); }
+  } finally { await dropWork(dir); }
 }
 
 // 音频响度与真峰值预检：不渲染画面即可提前发现未做响度、响度偏离目标或混音真峰值超限
@@ -325,5 +324,5 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
     await renameRetry(tmp, out);
     log(`交付好了 ${out}（工程版本 ${rev}）`);
     return { out, rev, skipped: false, checks };
-  } finally { await rm(tmp, { force: true }).catch(() => {}); works.delete(tmp); }
+  } finally { await dropWork(tmp); }
 }

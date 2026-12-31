@@ -8,7 +8,7 @@
 
 ## 装
 
-- macOS 或 Windows（Windows 上只有数据页，直播暂只支持 macOS），Node.js 22.13 以上（用自带的 `node:sqlite`），Python 3（写自媒体数据库）。
+- macOS 或 Windows（Windows 上可以用数据页和剪辑，直播暂只支持 macOS），Node.js 22.13 以上（用自带的 `node:sqlite`），Python 3（写自媒体数据库）。
 - 直播要 OBS Studio（开 WebSocket 服务器、带密码）、obs-shaderfilter 插件、`brew install mediamtx ffmpeg`。
 - 在 CatBox 里跑：CatBox 的 Mac 应用（`~/CatBox/platform`）建一段「哈基杯」对话（`<对话目录>/.catbox/chat.json` 写 `"template": "media"`，模板清单是 `templates/media/template.json`），它按需带起服务、挂上 `app/`。
 - 主播资料：`cp config/profile.example.json config/profile.json`，填名字和各平台直播间地址；第一次起服务时导进自媒体数据库，之后这个文件可以删掉。
@@ -28,7 +28,7 @@ node scripts/start.mjs   # 只起服务：http://127.0.0.1:4319/studio
 ```bash
 npm test                              # 不带界面的，约半分钟，不联网、不碰真数据
 npm run test:all                      # 全部，连界面和手机的
-node --test test/ui-studio.test.mjs   # 只跑一个文件
+node --import ./test/_tmp.mjs --test --test-timeout=600000 test/ui-studio.test.mjs   # 只跑一个文件
 ```
 
 界面测试（`test/ui-*.test.mjs`）要本机有 Chrome，没有会跳过；`CUPCAT_CHROME` 可以指到别的 Chromium 内核浏览器。

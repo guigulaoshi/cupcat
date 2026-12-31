@@ -11,8 +11,15 @@ import { createProject, makeItem } from '../engine/core/model.mjs';
 import { toOtio } from '../engine/core/otio.mjs';
 
 import { openBrowser } from './_browser.mjs';
+import { until } from './_until.mjs';
 const browser = openBrowser ? await openBrowser() : null;
 const skip = !browser && '没有无头浏览器';
+// 圈离规定的那一点差多少：整页的比 center 30% / 26px，分栏的比那一栏 30% 高处，盖着的比正中
+const off = (page, sel) => page.evaluate(q => { const e = document.querySelector(q), s = getComputedStyle(e, '::before'), r = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect(), whole = e.classList.contains('cb-page'), y = r.top + parseFloat(s.top);
+  if (e.classList.contains('cb-cover')) return [r.top - p.top, r.left - p.left, r.width - p.width, r.height - p.height].map(Math.abs);
+  return whole ? [y - 0.3 * (innerHeight - 26) - 2, r.left + parseFloat(s.left) + 11 - innerWidth / 2].map(Math.abs) : [y - r.top - 0.3 * r.height + 5.8, r.left + parseFloat(s.left) + 11 - r.left - r.width / 2, r.height > 100 ? 0 : 99, r.top - p.top, r.width - p.width].map(Math.abs); }, sel);
+const spot = async (page, sel) => { const got = await off(page, sel); assert.ok(got.every(x => x <= 1.5), `${sel} ${got}`); };
+const shot = async (page, name) => { if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${name}.png` }); };
 const hold = () => { let release; const held = new Promise(r => { release = r; }); return { held, release }; };
 test.after(() => browser?.close());
 
@@ -43,6 +50,8 @@ test('剪辑页：工程读到之前整页转圈，发布栏读清单时转圈�
     await page.waitForSelector('#boot-loading.cb-loading');
     assert.ok(await page.locator('#boot-loading').isVisible());
     assert.deepEqual(await page.evaluate(() => { const s = getComputedStyle(document.getElementById('boot-loading'), '::before'); return [s.width, s.animationName]; }), ['22px', 'cb-spin']);
+    for (const size of [{ width: 390, height: 780 }, { width: 1280, height: 720 }]) { await page.setViewportSize(size); await spot(page, '#boot-loading'); }
+    await shot(page, 'boot');
     docHold.release();
     await page.waitForFunction(() => document.body.dataset.ready === '1');
     assert.equal(await page.locator('#boot-loading').count(), 0);
@@ -50,6 +59,8 @@ test('剪辑页：工程读到之前整页转圈，发布栏读清单时转圈�
     await page.click('#side-tabs [data-tab="publish"]');
     await page.waitForSelector('#publish .cb-loading');
     assert.equal(await page.locator('#publish .pub-title').count(), 0);
+    await spot(page, '#publish .cb-loading'); await shot(page, 'publish');
+    await page.evaluate(() => { document.getElementById('picture-loading').hidden = false; }); await spot(page, '#picture-loading'); await shot(page, 'picture'); await page.evaluate(() => { document.getElementById('picture-loading').hidden = true; });
     deliverHold.release();
     await page.waitForSelector('#publish .pub-title');
     assert.equal(await page.inputValue('#publish .pub-title'), '一个标题');
@@ -85,6 +96,7 @@ test('录像页：录好的和稿子读到之前转圈、条数先空着，读�
     assert.ok(await page.locator('#script-loading').isVisible());
     assert.ok(!(await page.locator('#prompt-text').isVisible()), '稿子没读到时不露空框');
     assert.deepEqual(await page.evaluate(() => { const s = getComputedStyle(document.querySelector('#list .cb-loading'), '::before'); return [s.width, s.animationName]; }), ['22px', 'cb-spin']);
+    for (const [name, size] of [['rec-phone', { width: 390, height: 780 }], ['rec-desk', { width: 1280, height: 720 }]]) { await page.setViewportSize(size); await shot(page, name); await spot(page, '#script-loading'); }
     lib.release(); script.release();
     await page.waitForFunction(() => document.getElementById('count').textContent === '0 条');
     assert.equal(await page.locator('#list .cb-loading').count(), 0);
@@ -136,6 +148,37 @@ test('录像页：收到外壳 shown=false 时立即释放麦克风，shown=true
     await page.waitForFunction(() => window.__mic.active === 0);
     await page.evaluate(() => window.postMessage({ catbox: 'shown', on: true }, '*'));
     await page.waitForFunction(() => window.__mic.opens === 2 && window.__mic.active > 0);
+  } finally {
+    await page.close();
+    await new Promise(r => server.close(r));
+    server.closeAllConnections?.();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('录像页中英文：带 ?lang=en 打开、外壳发消息切换，当场换过来；英文界面没有残留中文，词典两种一一对应，按钮不折行', { skip }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-rec-lang-'));
+  const server = await createRecorderServer({ projectDir: root, token: 'lang-token', port: 0 });
+  const page = await browser.newPage({ viewport: { width: 620, height: 900 } });
+  try {
+    // 摄像头、麦克风打不开：报错正亮着，切换语言时它也得跟着换
+    await page.addInitScript(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError'); }; });
+    await page.goto(`http://127.0.0.1:${server.address().port}/?key=lang-token&lang=en`);
+    // 页面上人看得到、读屏念得到的字
+    const texts = () => page.evaluate(() => [document.title, document.body.innerText, ...[...document.querySelectorAll('[aria-label],[title],[placeholder]')].flatMap(e => ['aria-label', 'title', 'placeholder'].map(k => e.getAttribute(k) || ''))].join('\n'));
+    const chinese = /[\u4e00-\u9fff]/, to = async lang => { await page.evaluate(l => window.postMessage({ catbox: 'lang', lang: l }, '*'), lang); await page.waitForFunction(l => document.documentElement.lang === l, lang === 'en' ? 'en' : 'zh-CN'); };
+    await page.waitForFunction(() => document.documentElement.lang === 'en' && document.getElementById('count').textContent && !document.getElementById('error').hidden);
+    const wrong = () => page.evaluate(() => document.getElementById('error').textContent);
+    assert.equal(await wrong(), 'Camera or microphone permission denied.');
+    assert.doesNotMatch(await texts(), chinese);
+    const en = await page.title();
+    await to('zh'); assert.match(await page.title(), chinese); assert.match(await page.evaluate(() => document.getElementById('stop').textContent), chinese); assert.match(await wrong(), chinese);
+    await to('en'); assert.equal(await page.title(), en); assert.doesNotMatch(await texts(), chinese);
+    // 这会儿没显示的提示（出错、存储状态这些）也都有英文
+    const src = await page.evaluate(() => fetch('/app.js').then(r => r.text())), dict = new Function(`return (${/const I18N = (\{[\s\S]*?\n\});/.exec(src)[1]})`)();
+    assert.deepEqual(Object.keys(dict.en).sort(), Object.keys(dict.zh).sort());
+    assert.deepEqual(Object.entries(dict.en).filter(([, v]) => chinese.test(String(typeof v === 'function' ? v('test', '1') : v))).map(([k]) => k), []);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('button')].filter(b => getComputedStyle(b).whiteSpace !== 'nowrap').map(b => b.id || b.className)), []);
   } finally {
     await page.close();
     await new Promise(r => server.close(r));
@@ -303,7 +346,28 @@ test('录音：中途有一块写不进浏览器缓存，等一会儿补上，�
     await page.waitForFunction(() => !document.getElementById('start').disabled);
     await page.click('#start');
     await page.waitForFunction(() => window.__puts >= 4);
-    for (const end = Date.now() + 8000; new Set(sent).size < 3 && Date.now() < end;) await new Promise(r => setTimeout(r, 50));
+    await until(() => new Set(sent).size >= 3, '三块都传出去');
     assert.deepEqual([...new Set(sent)].slice(0, 3), [0, 1, 2], '一块不缺、按顺序');
+  } finally { await page.close(); app.closeAllConnections?.(); await new Promise(r => app.close(r)); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('录音室选麦克风：不列「默认」，写它指的那个真设备；上次选的拔掉了换到还接着的，插回来换回它，框里跟着变', { skip }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vibecut-mic-')), app = await createRecorderServer({ projectDir: dir, port: 0, token: 'mic-token' }), page = await browser.newPage();
+  page.setDefaultTimeout(20000);
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('recorder-cam', 'off'); localStorage.setItem('recorder-mic', 'usb');
+      AudioContext.prototype.resume = async () => {};
+      const real = { inner: 'Inner Mic', usb: 'USB Mic' }; window.plugged = ['inner']; window.tracks = [];
+      const m = navigator.mediaDevices;
+      m.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'default', label: `Default - ${real[plugged[0]]}`, groupId: 'g' }, ...plugged.map(k => ({ kind: 'audioinput', deviceId: k, label: real[k], groupId: k }))];
+      m.getUserMedia = async ({ audio }) => { const s = new AudioContext().createMediaStreamDestination().stream, k = audio.deviceId?.ideal, at = plugged.includes(k) ? k : 'default'; for (const x of s.getTracks()) { x.getSettings = () => ({ deviceId: at }); x.at = at === 'default' ? plugged[0] : at; tracks.push(x); } return s; };
+      window.plug = list => { plugged = list; for (const x of tracks) if (!list.includes(x.at)) x.stop(); m.dispatchEvent(new Event('devicechange')); };
+    });
+    await page.goto(`http://127.0.0.1:${app.address().port}/?key=mic-token&lang=zh`);
+    const at = v => page.waitForFunction(x => document.getElementById('mic').value === x, v), names = () => page.evaluate(() => [...document.getElementById('mic').options].map(o => o.textContent));
+    await at('inner'); assert.deepEqual(await names(), ['Inner Mic']);
+    await page.evaluate(() => plug(['inner', 'usb'])); await at('usb'); assert.deepEqual(await names(), ['Inner Mic', 'USB Mic']);
+    await page.evaluate(() => plug(['inner'])); await at('inner'); assert.deepEqual(await names(), ['Inner Mic']);
   } finally { await page.close(); app.closeAllConnections?.(); await new Promise(r => app.close(r)); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

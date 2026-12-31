@@ -2,7 +2,7 @@
 //   scaffold 给普通网页配清单和外壳；readPackage 读包、核对清单、算指纹；store 把包、图片复制进工程的 graphics/（按指纹，之后不变）；
 //   check 检查画面是不是只由参数、动作安排和时间决定；bake 导出时逐帧截成带透明的视频。
 import { createHash } from 'node:crypto';
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { cpus } from 'node:os';
 import path from 'node:path';
@@ -15,8 +15,10 @@ import { allItems, findItem } from '../core/model.mjs';
 import { apply } from '../core/ops.mjs';
 import { needsCover, spread } from '../core/decor.mjs';
 import { edit, readDoc, writeDoc } from '../store.mjs';
+import { claim, sweepOld } from './cached.mjs';
+import { BIG, canShrink, smallOf } from './small-images.mjs';
 import { openPage } from './chrome.mjs';
-import { works } from './plugins.mjs';
+import { dropWork, workDir, works } from './plugins.mjs';
 import { ffmpeg } from './stall.mjs';
 import { fileOf, renameRetry } from './portable.mjs';
 
@@ -98,8 +100,8 @@ const encode = parts => parts.map(encodeURIComponent).join('/');
 async function place(to, write) {
   if (existsSync(to)) return;
   await mkdir(path.dirname(to), { recursive: true });
-  const part = await mkdtemp(path.join(path.dirname(to), '.part-'));
-  try { await write(part); await renameRetry(path.join(part, 'x'), to).catch(e => { if (!existsSync(to)) throw e; }); } finally { await rm(part, { recursive: true, force: true }); }
+  const part = workDir(path.join(path.dirname(to), '.part-'));
+  try { await write(part); await renameRetry(path.join(part, 'x'), to).catch(e => { if (!existsSync(to)) throw e; }); } finally { await dropWork(part); }
 }
 // 包复制进工程，回清单的地址
 export async function store(doc, pkg) {
@@ -221,11 +223,13 @@ async function outsideFonts(s) {
 const ff = (args, opt) => ffmpeg(args, { ...opt, what: '动画没装成视频' });
 
 const KEEP_MS = 14 * 864e5;
+// 一个动画包里的图加起来超过这么大就提醒
+const HEAVY = 4 * 1048576;
 // 渲一段：times 是每一帧画动画的哪一刻。几个后台浏览器分着截；挨着的同一刻只截一次
 async function render(file, out, { spec, inputs, times, fps, name, signal, stall, progress }) {
-  const dir = await mkdtemp(`${out}.`), part = `${dir}.mov`, uniq = [...new Set(times)], many = Math.max(1, Math.min(4, Math.floor(cpus().length / 2), Math.ceil(uniq.length / 30)));
+  const dir = workDir(`${out}.`), part = `${dir}.mov`, uniq = [...new Set(times)], many = Math.max(1, Math.min(4, Math.floor(cpus().length / 2), Math.ceil(uniq.length / 30)));
   let next = 0, done = 0, broken = false;
-  works.add(dir); works.add(part);
+  works.add(part);
   try {
     const png = i => path.join(dir, `${i}.png`);
     const one = async () => {
@@ -239,7 +243,7 @@ async function render(file, out, { spec, inputs, times, fps, name, signal, stall
     await writeFile(list, ['ffconcat version 1.0', ...times.map(t => `file ${at.get(t)}.png\noption framerate ${fps}\nduration ${1 / fps}`)].join('\n'));
     await ff(['-y', '-v', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-frames:v', String(times.length), '-fps_mode', 'passthrough', '-r', String(fps), '-c:v', 'copy', part], { signal, stall });
     await renameRetry(part, out);
-  } finally { await rm(dir, { recursive: true, force: true }); await rm(part, { force: true }); works.delete(dir); works.delete(part); }
+  } finally { await dropWork(dir, part); }
 }
 
 // 几处同时要同一段的只渲一次：谁不要了只是自己不等，都不要了才停
@@ -292,12 +296,11 @@ export async function bake(p, doc, cache, { signal, stall, progress = () => {}, 
   const total = jobs.reduce((n, j) => n + j.times.length, 0);
   let before = 0;
   for (const j of jobs) {
-    if (existsSync(j.out)) { const t = new Date(); await utimes(j.out, t, t).catch(() => {}); }
-    else await together(j.out, async (stop, tell) => render(j.file, j.out, { ...j, inputs: await inline(doc, j.inputs), fps: p.fps, name: j.m.name, signal: stop, stall, progress: tell }), { signal, progress: f => progress((before + f * j.times.length) / total) });
+    if (!await claim(j.out)) await together(j.out, async (stop, tell) => render(j.file, j.out, { ...j, inputs: await inline(doc, j.inputs), fps: p.fps, name: j.m.name, signal: stop, stall, progress: tell }), { signal, progress: f => progress((before + f * j.times.length) / total) });
     before += j.times.length; progress(before / total);
   }
   // 命令被强杀时没渲完的那份（名字是 <键>.mov. 开头的）放一天就清
-  for (const n of await readdir(cache).catch(() => [])) { const f = path.join(cache, n), s = await stat(f).catch(() => null); if (s && Date.now() - s.mtimeMs > (n.includes('.mov.') ? 864e5 : KEEP_MS)) await rm(f, { recursive: true, force: true }).catch(() => {}); }
+  await sweepOld(cache, n => (n.includes('.mov.') ? 864e5 : KEEP_MS), new Set(jobs.map(j => path.basename(j.out))));
   const media = { ...p.media }, to = new Map();
   for (const j of jobs) { const id = `${j.c.id}~baked`; media[id] = { name: j.m.name, url: '', baked: j.out, duration: j.times.length, video: true, audio: false, alpha: true, width: j.spec.width, height: j.spec.height }; to.set(j.c.id, id); }
   return { ...p, media, tracks: p.tracks.map(t => ({ ...t, items: t.items.map(c => (to.has(c.id) ? { ...c, media: to.get(c.id), in: 0, speed: 1, freeze: false } : c)) })) };
@@ -322,6 +325,10 @@ export async function addGraphic(doc, src, { data = {}, seconds, exit, name } = 
   const seen = await check(file, { spec, inputs: await inline(doc, fresh), ms: frames * 1000 / fps }), notes = [];
   if (!engineOk(manifest.renderRequirements, seen.chrome)) throw new Error(`「${manifest.name}」要的浏览器版本，这台电脑的 Chrome（${seen.chrome}）对不上，画不准`);
   if (seen.blank) notes.push('抽查的几处都没画出东西：看看参数是不是没给全、动画是不是空的');
+  // 图太大：手机预览自动用压小的（先做好，不用等到手机来要），原图多大还是说一声
+  const pics = (await Promise.all(pkg.files.filter(canShrink).map(async f => ({ f, size: (await stat(path.join(path.dirname(file), f))).size })))).sort((a, b) => b.size - a.size), heavy = pics.reduce((n, x) => n + x.size, 0), mb = n => `${(n / 1048576).toFixed(1)} MB`;
+  await Promise.all(pics.filter(x => x.size >= BIG).map(x => smallOf(path.join(path.dirname(file), x.f), path.dirname(doc)).catch(() => '')));
+  if (heavy > HEAVY) notes.push(`包里的图一共 ${mb(heavy)}（最大的 ${pics[0].f} ${mb(pics[0].size)}）：手机预览会自动用压小的，最好还是先缩到画面里用得到的大小再加`);
   if (seen.fonts.length) notes.push(`用了没放进包的字体（${seen.fonts.slice(0, 4).join('、')}）：手机上看到的字会跟成片不一样，最好把字体文件放进包`);
   const old = p => Object.entries(p.media).filter(([, m]) => isGraphic(m) && m.graphicId === manifest.id && m.url !== url).map(([id]) => id);
   // 换过去的每一段照这时最新的工程先都验好，再一步改完；存的时候又有人改了就重来一遍

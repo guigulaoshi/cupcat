@@ -16,6 +16,8 @@ import { renderTexts } from '../../../vibecut/engine/tools/text-images.mjs';
 import { revOf } from '../../../vibecut/engine/store.mjs';
 import { shots } from '../../../vibecut/engine/core/shots.mjs';
 import { exportProject, mediaFile, previewSize } from '../../../vibecut/engine/tools/export.mjs';
+import { HDR_VERSION, TO_JPEG, hdrOf } from '../../../vibecut/engine/tools/hdr.mjs';
+import { claim, namesIn, sweepOld } from '../../../vibecut/engine/tools/cached.mjs';
 import { piecesWhole, sweepPieces } from '../../../vibecut/engine/tools/pieces.mjs';
 
 const KEEP = 6;
@@ -51,7 +53,7 @@ async function makePoster(dir) {
   if (!src) return false;
   try {
     const bin = process.env.VIBECUT_FFMPEG || process.env.FFMPEG || 'ffmpeg';
-    await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', src, '-frames:v', '1', '-q:v', '4', tmp], { timeout: 15000, windowsHide: true }, e => e ? reject(e) : resolve()));
+    await new Promise((resolve, reject) => execFile(bin, ['-y', '-v', 'error', '-i', src, '-frames:v', '1', '-vf', TO_JPEG, '-q:v', '4', tmp], { timeout: 15000, windowsHide: true }, e => e ? reject(e) : resolve()));
     await renameRetry(tmp, out);
     return true;
   } catch {
@@ -70,7 +72,7 @@ export function createEditStream({ run = render } = {}) {
   async function keyOf(file, whole) {
     const text = await readFile(file, 'utf8'), p = fromOtio(JSON.parse(text)), live = whole ? null : liveOf(p);
     const media = await Promise.all(Object.keys(p.media).sort().map(async id => {
-      try { const f = mediaFile(p, id), s = await stat(f); return [id, f, s.size, s.mtimeMs]; } catch { return [id, '']; }
+      try { const f = mediaFile(p, id), s = await stat(f), hdr = p.media[id].video ? await hdrOf(f) : ''; return [id, f, s.size, s.mtimeMs, ...(hdr ? [hdr, HDR_VERSION] : [])]; } catch { return [id, '']; }
     }));
     return { p, live, rev: revOf(text), key: sha(JSON.stringify(live ? ['bee-stream-under-v4', underneath(p, live), media.filter(x => !live.media[x[0]])] : ['bee-stream-v4', text, media])) };
   }
@@ -88,9 +90,14 @@ export function createEditStream({ run = render } = {}) {
   // 几个版本底下的画面一样时共用一份视频流（同一个 key、同一个目录），各自的字不一样：跟着版本走的（是哪一版、现画的动画和字）一个版本一个文件，不互相盖掉
   const own = (file, what) => `${what}-${sha(path.basename(file)).slice(0, 16)}.json`;
   // 出好的在旁边记下是哪个工程的哪一版：工程或做法变了、新的还没出好时，页面先放它（lastGood）
+  async function writeAtomic(filePath, data) {
+    const tmp = `${filePath}.${process.hrtime.bigint()}.tmp`;
+    await writeFile(tmp, data);
+    await renameRetry(tmp, filePath);
+  }
   async function note(file, job, rev) {
-    await writeFile(path.join(job.dir, 'complete.json'), JSON.stringify({ key: job.key, pieces: job.pieces }));
-    await writeFile(path.join(job.dir, own(file, 'doc')), JSON.stringify({ key: job.key, pieces: job.pieces, under: job.under, rev, shots: job.shots, duration: job.duration, width: job.width, height: job.height }));
+    await writeAtomic(path.join(job.dir, 'complete.json'), JSON.stringify({ key: job.key, pieces: job.pieces }));
+    await writeAtomic(path.join(job.dir, own(file, 'doc')), JSON.stringify({ key: job.key, pieces: job.pieces, under: job.under, rev, shots: job.shots, duration: job.duration, width: job.width, height: job.height }));
     (job.noted ||= new Map()).set(file, rev);
   }
   // 同一个工程以前出好、现在还能放的最近一份；要现画动画和字的，那一份也得留着（live-*.json）。没有回 null
@@ -112,8 +119,9 @@ export function createEditStream({ run = render } = {}) {
   // 出完了的留最近几份，别的删掉
   async function prune(root) {
     const all = await Promise.all((await readdir(root).catch(() => [])).filter(n => /^[a-f0-9]{64}$/.test(n)).map(async n => ({ n, at: (await stat(path.join(root, n)).catch(() => null))?.mtimeMs || 0 })));
-    const using = new Set([...latest.values(), ...[...jobs.values()].filter(j => j.status === 'queued' || j.status === 'rendering').map(j => j.dir)]);
-    for (const { n } of all.sort((a, b) => b.at - a.at).slice(KEEP)) if (!using.has(path.join(root, n))) await rm(path.join(root, n), { recursive: true, force: true });
+    // 删到哪一份才看它有没有人要：前面删着的工夫里可能又用上了
+    const using = d => [...latest.values()].includes(d) || [...jobs.values()].some(j => j.dir === d && (j.status === 'queued' || j.status === 'rendering'));
+    for (const { n } of all.sort((a, b) => b.at - a.at).slice(KEEP)) if (!using(path.join(root, n))) await rm(path.join(root, n), { recursive: true, force: true });
     await sweepPieces(path.join(path.dirname(root), 'mobile-stream-pieces'), (await readdir(root).catch(() => [])).map(n => path.join(root, n, 'pieces.json')));
   }
   // 这一版的预览：还没出就排上出；retry 是上次出错了再来一次。file 是工程文件。
@@ -125,9 +133,18 @@ export function createEditStream({ run = render } = {}) {
     const old = await lastGood(file, !!opts.whole, got.key);
     return old ? { ...got, old } : got;
   }
-  // 用户不等了：现在这一版不出了（出到一半的收掉），以前出好的照看。工程再改、或点了接着生成才再出
+  // 用户不等了：现在这一版不出了（出到一半且别的版本没在共用才收掉），以前出好的照看。工程再改、或点了接着生成才再出
   async function stop(file) {
-    const mine = [...latest].filter(([want]) => want.endsWith(`\n${file}`)).map(([, dir]) => jobs.get(dir)).filter(j => j && ['queued', 'rendering'].includes(j.status));
+    const mine = [];
+    for (const [want, dir] of [...latest]) {
+      if (!want.endsWith(`\n${file}`)) continue;
+      latest.delete(want);
+      const j = jobs.get(dir);
+      if (!j || !['queued', 'rendering'].includes(j.status)) continue;
+      // 别的版本还共用这一份视频流时不中止，避免误杀其他版本的预览
+      if ([...latest.values()].includes(dir)) continue;
+      mine.push(j);
+    }
     for (const j of mine) { j.stopped = true; j.ctl.abort(); }
     await Promise.all(mine.map(j => j.over));
     return mine.length;
@@ -183,10 +200,10 @@ export function createEditStream({ run = render } = {}) {
         await makePoster(dir);
         job.pieces = await exists(path.join(dir, 'pieces.json'));
         await note(file, job, at);
+        // 现画的那份也留一份在旁边：下回新的没出好时，旧的画面配旧的字。留好了才算出好，一出好就改工程的也有旧的可放
+        if (live) await liveFor(file, p, dir).catch(e => console.error('剪辑：现画的那份没留下：', e.message));
         job.status = 'complete'; job.message = '出好了';
         await prune(cacheOf(file));
-        // 现画的那份也留一份在旁边：下回新的没出好时，旧的画面配旧的字
-        if (live) await liveFor(file, p, dir).catch(e => console.error('剪辑：现画的那份没留下：', e.message));
       } catch (e) {
         job.status = 'failed'; job.message = job.ctl.signal.aborted ? '有新的一版了' : '没出来'; job.why = job.stopped ? 'stopped' : e.cover ? 'cover' : '';   // 挡脸没做完的不是坏了：说清楚要先找脸
         if (!job.ctl.signal.aborted && !abort.signal.aborted) console.error('剪辑：手机预览没出来：', e.message);
@@ -199,7 +216,11 @@ export function createEditStream({ run = render } = {}) {
   const textsOf = file => path.join(path.dirname(file), '.cache', 'mobile-stream-texts');
   // key：要以前出好的那一份的（lastGood 给的）
   async function live(file, key = '') {
-    if (key) return /^[a-f0-9]{64}$/.test(key) ? readFile(path.join(cacheOf(file), key, own(file, 'live')), 'utf8').then(JSON.parse).catch(() => null) : null;
+    if (key) {
+      const got = /^[a-f0-9]{64}$/.test(key) ? await readFile(path.join(cacheOf(file), key, own(file, 'live')), 'utf8').then(JSON.parse).catch(() => null) : null;
+      await Promise.all(Object.values(got?.texts || {}).map(n => claim(path.join(textsOf(file), `${n}.png`))));   // 页面接着就来取这些图
+      return got;
+    }
     const { p, live: part, key: at } = await keyOf(file, false), dir = path.join(cacheOf(file), at);
     return part ? liveFor(file, p, await exists(path.join(dir, 'complete.json')) ? dir : '') : null;
   }
@@ -207,19 +228,19 @@ export function createEditStream({ run = render } = {}) {
     const p = await fillIndex(file, project), part = liveOf(p);
     if (!part) return null;
     const dir = textsOf(file), names = new Map(textClips(p).map(c => [c.id, sha(JSON.stringify([1, p.width, p.height, c.name, c.props]))])), missing = [];
-    for (const c of textClips(p)) if (!(await exists(path.join(dir, `${names.get(c.id)}.png`)))) missing.push(c);
+    for (const c of textClips(p)) if (!await claim(path.join(dir, `${names.get(c.id)}.png`))) missing.push(c);   // 用上了就续时间：这一份还没留下（live-*.json）时，别的版本来清也不会删
     if (missing.length) {
       await mkdir(dir, { recursive: true });
       const work = await mkdtemp(path.join(dir, '.part-'));
       try { for (const [id, f] of await renderTexts(p, missing, work)) await renameRetry(f, path.join(dir, `${names.get(id)}.png`)); } finally { await rm(work, { recursive: true, force: true }); }
     }
     // 几版共用一个目录：各份留着的（live-*.json）还要用的也不删，先放旧版时字才在
-    const kept = await Promise.all((await readdir(cacheOf(file)).catch(() => [])).map(async n => {
-      const at = path.join(cacheOf(file), n), names = (await readdir(at).catch(() => [])).filter(f => /^live-[a-f0-9]+\.json$/.test(f));
-      return (await Promise.all(names.map(f => readFile(path.join(at, f), 'utf8').then(x => Object.values(JSON.parse(x).texts || {})).catch(() => [])))).flat();
-    }));
-    const keep = new Set([...names.values(), ...kept.flat()].map(n => `${n}.png`));
-    for (const n of await readdir(dir).catch(() => [])) { const f = path.join(dir, n), s = keep.has(n) ? null : await stat(f).catch(() => null); if (s && Date.now() - s.mtimeMs > 7 * 864e5) await rm(f, { recursive: true, force: true }); }
+    const lists = (await Promise.all((await readdir(cacheOf(file)).catch(() => [])).map(async n => {
+      const at = path.join(cacheOf(file), n);
+      return (await readdir(at).catch(() => [])).filter(f => /^live-[a-f0-9]+\.json$/.test(f)).map(f => path.join(at, f));
+    }))).flat();
+    const kept = await namesIn(lists, x => Object.values(x.texts || {}).map(n => `${n}.png`));
+    if (kept) await sweepOld(dir, 7 * 864e5, new Set([...[...names.values()].map(n => `${n}.png`), ...kept]));
     const got = { rev: sha(JSON.stringify(part)), project: part, texts: Object.fromEntries(names) };
     if (keepIn) { const tmp = path.join(keepIn, `.live-${process.hrtime.bigint()}`); await writeFile(tmp, JSON.stringify(got)).then(() => renameRetry(tmp, path.join(keepIn, own(file, 'live')))).catch(() => {}); }   // 刚被清掉的那一份不留也罢
     return got;

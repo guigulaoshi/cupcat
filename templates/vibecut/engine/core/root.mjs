@@ -1,7 +1,7 @@
 // 独立的项目/工作区根目录查找（零 CatBox / cupcat 强依赖）：
 // 优先读环境变量 VIBECUT_WORKSPACE / CUPCAT_MAIN_ROOT；
-// 其次看当前工作目录是否像视频工作区（含 project/、videos/ 或 .local/）；
-// 若在 CatBox 总仓库里，回 chats/ 下用自媒体模板（media）的那段对话的目录，没有就回仓库根；不在 Git 里回当前工作目录。
+// 在 CatBox 总仓库里跑（不管站在哪个目录），用自媒体模板（media）的那段对话的目录；
+// 站在总仓库外面、当前目录像视频工作区（含 project/、videos/ 或 .local/）的用当前目录；都不是的回仓库根，不在 Git 里回当前目录。
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -25,24 +25,34 @@ export function mediaChat(chats) {
   return '';
 }
 
+// cwd 往上找：它自己在哪段用自媒体模板的对话里（repo 以内）
+function chatAround(cwd, repo) {
+  for (let d = cwd; d.startsWith(repo + path.sep); d = path.dirname(d)) {
+    try { if (JSON.parse(readFileSync(path.join(d, '.catbox', 'chat.json'), 'utf8')).template === 'media') return d; } catch { /* 不是对话 */ }
+  }
+  return '';
+}
+// 在 cwd 里跑、程序在仓库 repo 里（不在 Git 里是 ''）时用哪个工作区。
+// 站在总仓库里的一律用自媒体那段对话：单条视频的目录里也有 project/，不能当成工作区（那下面没有装过工具）
+export function pickRoot(cwd, repo) {
+  const inside = d => !!d && (cwd === d || cwd.startsWith(d + path.sep)), chat = repo ? mediaChat(path.join(repo, 'chats')) : '';
+  if (chat && inside(repo)) return chatAround(cwd, repo) || chat;
+  if (!inside(appRoot) && isWorkspaceDir(cwd)) return cwd;
+  return chat || repo || cwd;
+}
+
 export function findMainRoot() {
   const envRoot = process.env.VIBECUT_WORKSPACE || process.env.CUPCAT_MAIN_ROOT;
   if (envRoot) return envRoot;
   if (found) return found;
-  const cwd = process.cwd();
-  if (cwd !== appRoot && !cwd.startsWith(appRoot + path.sep) && isWorkspaceDir(cwd)) {
-    return (found = cwd);
-  }
+  let repo = '';
   try {
     const common = execFileSync('git', ['-C', here, 'rev-parse', '--path-format=absolute', '--git-common-dir'], {
       encoding: 'utf8',
       timeout: 5000,
       stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
-    if (path.basename(common) === '.git') {
-      const repo = path.dirname(common);
-      return (found = mediaChat(path.join(repo, 'chats')) || repo);
-    }
+    if (path.basename(common) === '.git') repo = path.normalize(path.dirname(common));
   } catch { /* 不在 Git 里 */ }
-  return (found = cwd);
+  return (found = pickRoot(process.cwd(), repo));
 }

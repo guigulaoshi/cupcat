@@ -12,6 +12,7 @@ import { editor } from './engine-page.mjs';
 import { createProject } from '../../../vibecut/engine/core/model.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { readDoc, writeDoc } from '../../../vibecut/engine/store.mjs';
+import { until as waitFor } from './until.mjs';
 
 const run = promisify(execFile);
 test('挡脸：播放器里那块看不清、别处照旧，跟着放大走；角标、属性里改挡法当场变、存得进；没找全的标红、说一声', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async t => {
@@ -28,7 +29,7 @@ test('挡脸：播放器里那块看不清、别处照旧，跟着放大走；�
   await writeDoc(doc, p, { rev: null });
   const page = await editor(); t.after(() => page.close());
   await page.openFile(doc, p);
-  const until = async (cond, what) => { for (let i = 0; i < 200; i++) { if (await page.run(cond)) return; await new Promise(go => setTimeout(go, 50)); } assert.fail(`等不到：${what}`); };
+  const until = (cond, what) => waitFor(() => page.run(cond), what);
   await until('!vibecut.locked', '解锁');
   const look = async f => { await page.run(`vibecut.seek(${f})`); await page.run(`vibecut.painted(${f})`); return page.run(`(() => { const c = document.getElementById('picture'), sheets = [c, ...document.querySelectorAll('#screen canvas')], g = c.getContext('2d'); return [[200, 150], [200, 20], [20, 150], [380, 150], [40, 30]].map(([x, y]) => { const [r, G, b] = g.getImageData(x, y, 1, 1).data; return b > 180 && r < 90 ? 'b' : r > 200 && G > 200 && b > 180 ? 'w' : r > 180 && G < 90 ? 'r' : G > 180 && r < 90 ? 'g' : '~'; }).join(''); })()`); };
   assert.equal(await look(10), '~wrgb');

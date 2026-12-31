@@ -347,7 +347,7 @@ test('剪辑：素材分视频、图像、音频三页；点素材上的＋加�
   await ed.open(p);
   // 素材页分视频、图像、音频三段
   const shown = () => ed.run(`[...document.querySelectorAll('#media-list .media-group')].map(g => g.querySelector('h3').textContent + ':' + [...g.querySelectorAll('.tile')].map(t => t.dataset.media).join(','))`);
-  assert.deepEqual(await shown(), ['视频:m1,m2', '图像:m4', '音频:m3']);
+  assert.deepEqual(await shown(), ['视频:m2,m1', '图像:m4', '音频:m3']);
   await ed.seek(150);
   await ed.clickOn('[data-media="m2"] .tile-add');
   const ops = [{ type: 'add', item: { kind: 'video', name: '空镜', duration: 600, media: 'm2' }, track: 't1', at: 150 }];

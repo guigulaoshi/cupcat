@@ -1,13 +1,16 @@
-// 钥匙和登录态只放 CatBox 运行目录的 secrets/media（common/paths.mjs 的 secret）：旧位置 .local/media 里的读到就搬过去；对话目录 .local 里不许再有钥匙类文件（它会进每小时快照）
+// 钥匙和登录态只放 CatBox 运行目录的 secrets/media（common/paths.mjs 的 secret）：旧位置 .local/media 里的读到就搬过去；落在对话目录 .local 里的查得出来
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, lstatSync } from 'node:fs';
-import { mkdtemp, mkdir, writeFile, readFile, stat, utimes } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, rm, writeFile, readFile, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { IS_WIN } from '../lib/portable.mjs';
-import { secret, secretsDir, secretsFor, findMainRoot } from '../common/paths.mjs';
+import { SECRETS, secret, secretsDir, secretsFor } from '../common/paths.mjs';
+import { strayKeys } from '../common/stray-keys.mjs';
 
 const KEYS = ['CUPCAT_SECRETS', 'CUPCAT_RUNTIME', 'CATBOX_HOME', 'CATBOX_STAGING', 'CATBOX_TEST', 'CUPCAT_MAIN_ROOT'];
 async function withEnv(env, fn) {
@@ -58,23 +61,17 @@ test('测试、试用版、平台测试：钥匙用它们自己的目录，不�
   await withEnv({ CUPCAT_MAIN_ROOT: main }, async () => { assert.equal(secret('phone-key'), path.join(old, 'phone-key')); });
 });
 
-// 钥匙类文件：令牌、应用凭据、推流码、配对钥匙、私钥、签名钥匙串、Cookie、本机服务口令
-const SECRET_NAME = /^(youtube-client|youtube-token|drive-token|bili-live-open|term)\.json$|^(tablet-key|phone-key|access-token|mobile-access-token)$|\.(key|keystore|jks|p12|pfx)$|^client_secret.*\.json$|^cookies(\.(json|txt|sqlite))?$|^login data$/i;
-const SKIP = new Set(['node_modules', 'venv', '.venv', 'deps', 'site-packages', 'models', '.git', '.cache', 'cache']);
-function scan(dir, depth, out) {
-  if (depth < 0) return out;
-  let list = []; try { list = readdirSync(dir, { withFileTypes: true }); } catch { return out; }
-  for (const d of list) {
-    const p = path.join(dir, d.name);
-    if (d.isSymbolicLink()) continue;
-    if (d.isDirectory()) { if (!SKIP.has(d.name) && !/venv$/.test(d.name)) scan(p, depth - 1, out); }
-    else if (SECRET_NAME.test(d.name) && lstatSync(p).isFile()) out.push(p);
-  }
-  return out;
-}
-
-test('对话目录的 .local 里没有钥匙类文件（会进每小时快照）：都在 CatBox 运行目录的 secrets/media', () => {
-  const local = path.join(findMainRoot(), '.local');
-  const found = scan(local, 4, []).map(p => path.relative(local, p));
-  assert.deepEqual(found, [], `这些钥匙还在 .local 里，搬到钥匙目录（node bin/secret-path.mjs <名字> 会搬；不在名单里的手动挪到运行目录的 secrets/media/ 下同样的子路径）：${found.join('、')}`);
+test('查 .local 里有没有落下的钥匙：钥匙类文件认得出，几层深的也找；依赖、模型、软链和平常的文件不算；命令行有就报出来、退出码不是 0', async () => {
+  const main = await mkdtemp(path.join(tmpdir(), 'stray-')), local = path.join(main, '.local');
+  const put = async rel => { await mkdir(path.dirname(path.join(local, rel)), { recursive: true }); await writeFile(path.join(local, rel), 'x'); };
+  const check = () => spawnSync(process.execPath, [fileURLToPath(new URL('../bin/secret-path.mjs', import.meta.url)), '--check'], { encoding: 'utf8', env: { ...process.env, CUPCAT_MAIN_ROOT: main } });
+  await put('media/稿.txt'); await put('media/node_modules/x/cert.key'); await put('media/models/a.key');
+  assert.deepEqual(strayKeys(local), []);
+  assert.equal(check().status, 0);
+  for (const f of ['media/youtube-token.json', 'media/a/b/phone-tls.key', 'crawl/cookies.json', 'x/Login Data']) await put(f);
+  // 名单里的一样都不漏：以后加进名单的也自动认
+  for (const n of SECRETS) { const f = n === 'push' ? 'media/push/douyin' : `media/${n}`; await put(f); assert.ok(strayKeys(local).includes(path.join(local, ...f.split('/'))), n); if (f !== 'media/youtube-token.json') await rm(path.join(local, f)); }
+  assert.deepEqual(strayKeys(local).map(p => path.relative(local, p).split(path.sep).join('/')).sort(), ['crawl/cookies.json', 'media/a/b/phone-tls.key', 'media/youtube-token.json', 'x/Login Data']);
+  const r = check();
+  assert.equal(r.status, 1); assert.match(r.stdout + r.stderr, /youtube-token\.json/);
 });

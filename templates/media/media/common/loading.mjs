@@ -6,6 +6,6 @@ import { fileURLToPath } from 'node:url';
 
 const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web', 'loading.css'), 'utf8');
 export const LOADING_CSS = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, '').trim();
-// 一块转圈 / 一行里的小圈；label 是给读屏的（英文页传英文）
-export const loading = (label = '正在读') => `<div class="cb-loading" role="status" aria-label="${label}"></div>`;
+// 转圈 / 一行里的小圈；label 是给读屏的（英文页传英文），kind 是落在哪：cb-page 整页、cb-pane 一栏、cb-cover 盖在画面上，不写是页面里的一块
+export const loading = (label = '正在读', kind = '') => `<div class="${`cb-loading ${kind}`.trim()}" role="status" aria-label="${label}"></div>`;
 export const loadingInline = (label = '正在读') => `<span class="cb-loading inline" role="status" aria-label="${label}"></span>`;

@@ -11,19 +11,21 @@
   });
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const day = at => { const d = new Date(at); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
-  let last = null;
+  let last = null, sent = 0, seen = 0;   // sent、seen：问的先后，后问的已经画上了，先问的晚到就不用
   async function load() {
-    let got = null;
+    const n = ++sent; let got = null;
     try { const r = await fetch('/api/persona', { cache: 'no-store' }); if (r.ok) got = await r.json(); } catch { /* 服务在重启 */ }
     const doc = $('doc');
     if (!got) {
       if (last) return;   // 读过一次就留着上次的
       const box = el('div', 'persona-empty'), again = el('button', '', '重试');
-      again.type = 'button'; again.onclick = () => { doc.replaceChildren(el('div', 'cb-loading')); void load(); };
+      again.type = 'button'; again.onclick = () => { doc.replaceChildren(el('div', 'cb-loading cb-page')); void load(); };
       box.append(el('b', '', '没连上'), again);
       doc.removeAttribute('translate'); doc.replaceChildren(box);
       return;
     }
+    if (n < seen) return;
+    seen = n;
     if (last && last.at === got.at && last.text === got.text) return;
     last = { at: got.at, text: got.text };
     if (!got.text.trim()) {

@@ -66,8 +66,8 @@ button { font: inherit; color: inherit; }
 .cover[hidden] { display: none; }
 .cover p { margin: 0; color: var(--mute); font-size: 16px; letter-spacing: .04em; }
 /* 在等（正在打开、正在恢复）：只转蜂蜜色的圈（loading.svg，和 CatBox 外壳同一个），字留给读屏 */
+.cover.wait { background: var(--paper) url(loading.svg) center 30% / 26px no-repeat; }
 .cover.wait p { font-size: 0; }
-.cover.wait p::after { content: ""; display: block; width: 26px; height: 26px; background: url(loading.svg) center / contain no-repeat; }
 .cover button { border: 0; border-radius: 12px; padding: 11px 30px; background: var(--honey); color: var(--honey-ink); font: 700 16px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
 :root[data-phone] #log { padding: 10px 12px 6px; }
 :root[data-phone] .say textarea { min-height: 42px; font-size: 16px; }

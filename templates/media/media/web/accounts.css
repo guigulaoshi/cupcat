@@ -65,6 +65,7 @@ td small.up { color: #12a150; } td small.down { color: #d23b2a; }
 /* 视频卡里：播放、点赞、收藏、转发、评论五个小图并排（窄了自动换行），图里一个平台一根条，条后面是数 */
 .vcharts { display: grid; gap: 8px 16px; }
 /* 所有平台排成一行，平台多了每个就窄一点，不换行 */
+.vlabels { display: none; }
 .vcharts.platform { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px 10px; }
 .crow.gap { background: transparent; }
 .vchart h4 { margin: 0 0 3px; font-size: 12px; font-weight: 600; color: var(--mute); }
@@ -167,6 +168,20 @@ html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
   .overview-grid > .card-slot { padding: 12px 14px; }
   .vcard { grid-template-columns: 64px minmax(0, 1fr); gap: 12px; }
   .thumb { width: 64px; }
+  /* 一个平台一行：前面一点平台的颜色，后面各项各占一列；数字在上、条是底下一道细的，再窄也不叠 */
+  .vcharts.platform { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .vlabels, .vcharts.platform .vchart { display: grid; grid-template-columns: 8px; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; gap: 6px; }
+  .vlabels span { font-size: 11px; color: var(--mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vcharts.platform .vchart.gap { display: none; }
+  html[lang=en] .vlabels span { font-size: 10px; overflow: visible; }
+  .vlabels::before { content: ""; }
+  .vcharts.platform .vchart::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); }
+  .vcharts.platform .vwarn { top: -3px; right: -8px; }
+  .vcharts.platform .crow { display: block; height: 19px; }
+  .vcharts.platform .clabel { display: none; }
+  .vcharts.platform .cbar { background: linear-gradient(var(--wash), var(--wash)) 0 100% / 100% 3px no-repeat; border-radius: 0; box-sizing: border-box; padding-top: 16px; }
+  .vcharts.platform .cbar i { position: static; height: 3px; }
+  .vcharts.platform .cbar b, .vcharts.platform .cbar b.in { left: 0 !important; right: auto; top: 0; line-height: 15px; color: var(--ink) !important; }
 }
 
 /* 直播卡：左边不放封面，写「直播」和时长 */

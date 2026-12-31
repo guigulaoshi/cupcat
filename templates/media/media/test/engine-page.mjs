@@ -34,7 +34,7 @@ const MOD = { Alt: 1, Ctrl: 2, Mod: 4, Shift: 8 };
 
 // 一个浏览器、一个假服务，一条条测试轮流用：open(工程) 换工程重新打开页面
 export async function editor() {
-  let project = sample(), docFile = null, stalled = null, watchFails = 0, extra = null;
+  let project = sample(), docFile = null, stalled = null, watchFails = 0, extra = null, lag = null;
   // 正连着的读素材、推送请求各几条；stall() 以后读素材的请求先卡住，放行了才回
   const flight = { file: 0, watch: 0 }, hosts = new Set(), watchRes = new Set();
   const server = http.createServer(async (req, res) => {
@@ -44,6 +44,7 @@ export async function editor() {
     if (kind) { flight[kind]++; hosts.add(`${kind}:${req.headers.host.split(':')[0]}`); res.on('close', () => flight[kind]--); }
     if (kind === 'watch') { watchRes.add(res); res.on('close', () => watchRes.delete(res)); }
     if (kind === 'file' && stalled) await stalled;
+    if (lag) await lag(url);
     if (await handleDoc(req, res, url, file => file === docFile)) return;
     if (await handleGraphic(req, res, url, file => file === docFile)) return;
     if (await handleDeliver(req, res, url, file => file === docFile)) return;
@@ -68,6 +69,8 @@ export async function editor() {
     async openFile(file, p = sample()) { project = p; docFile = file; await b.open(`${base.replace('doc=/doc.otio', `file=${encodeURIComponent(file)}`)}`, 1440, 900, `document.body.dataset.ready === '1'`); },
     // 剪辑服务以外的接口（批注这些）由测试自己答：回 true 是答了
     answer(fn) { extra = fn; },
+    // 每个请求先过一遍 fn(url)：装成慢网
+    slow(fn) { lag = fn; },
     run: expr => b.run(expr),
     inflight: () => ({ ...flight }),
     // 读素材、推送请求用过的主机名（file:localhost 这样）

@@ -65,8 +65,8 @@
     }
   ],
   "test": {
-    "command": "node --test --test-timeout=600000 test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs",
+    "command": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs test/python.test.mjs",
     "cwd": "{template}",
-    "push": "npm test"
+    "push": "npm run test:push"
   }
 }

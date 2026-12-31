@@ -1,14 +1,16 @@
 // 导出、出手机预览以前把要挡脸的片段先挡好：每段做成一段正好那么多帧的视频（变速、定格、裁剪算在里面），再当普通素材叠。
 // 一样的不重做：存在工程旁边的 .cache/covers/，两个星期没用到的清掉。没挡全的（decorProblem）当场报错，不出露脸的画面。
+import { HDR_VERSION } from './hdr.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readdir, rm, stat, utimes } from 'node:fs/promises';
+import { mkdir, stat } from 'node:fs/promises';
 import { cpus } from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { coverFrames, coversAt, decorOf, decorProblem, needsCover } from '../core/decor.mjs';
 import { geometry, videoClips } from '../core/render.mjs';
 import { allItems } from '../core/model.mjs';
-import { children, works } from './plugins.mjs';
+import { claim, sweepOld } from './cached.mjs';
+import { children, dropWork, works } from './plugins.mjs';
 import { renameRetry } from './portable.mjs';
 import { STALL_MS, fileSign, tries, watching, within } from './stall.mjs';
 
@@ -26,8 +28,8 @@ export async function checkCovers(p, file, { all = false } = {}) {
   if (bad.length) throw Object.assign(new Error(`挡脸没做完，不能导出：${bad.slice(0, 3).map(([c, why]) => `片段 ${c.id}「${c.name}」${why}`).join('；')}${bad.length > 3 ? `；还有 ${bad.length - 3} 段` : ''}`), { cover: true });
 }
 
-// 回把要挡的片段换成挡好的视频的工程；没有要挡的原样回。tools 由 export.mjs 给：{ windowArgs, file, seek, last, ffmpeg, IS_709 }
-export async function bakeCovers(p, cache, { windowArgs, file, seek, last, ffmpeg, IS_709 }, { signal, stall = STALL_MS, progress = () => {} } = {}) {
+// 回把要挡的片段换成挡好的视频的工程；没有要挡的原样回。tools 由 export.mjs 给：{ windowArgs, file, seek, last, sdr, ffmpeg, IS_709 }
+export async function bakeCovers(p, cache, { windowArgs, file, seek, last, sdr = () => [], ffmpeg, IS_709 }, { signal, stall = STALL_MS, progress = () => {} } = {}) {
   const jobs = [];
   for (const c of videoClips(p).filter(x => needsCover(p, x))) {
     const m = p.media[c.media], root = decorOf(p, c.media), g = geometry(p, c), one = c.kind === 'image' || c.freeze || !m.duration, frames = one ? 1 : c.duration;
@@ -37,7 +39,7 @@ export async function bakeCovers(p, cache, { windowArgs, file, seek, last, ffmpe
     for (const x of covers.flat()) if (x.kind === 'sticker' && x.w * W > (biggest.get(x.media)?.width || 0)) biggest.set(x.media, { media: x.media, file: file(x.media), width: Math.max(1, Math.round(x.w * W)), height: Math.max(1, Math.round(x.h * H)) });
     const alpha = !!m.alpha, stickers = [...biggest.values()], only = { ...c, start: 0, duration: frames, props: {} };
     const mini = { fps: p.fps, width: W, height: H, media: p.media, tracks: [{ id: 'main', type: 'video', role: 'main', hidden: false, items: [only] }] };
-    const key = sha(JSON.stringify([VERSION, alpha, await statKey(file(c.media)), c.kind, c.in, c.speed, !!c.freeze, frames, W, H, p.fps, covers.map(l => l.map(x => [x.kind, x.media || '', x.x, x.y, x.w, x.h].map(v => (typeof v === 'number' ? Math.round(v * 1e5) : v)))), await Promise.all(stickers.map(s => statKey(s.file)))]));
+    const key = sha(JSON.stringify([VERSION, alpha, [...await statKey(file(c.media)), ...(sdr(c.media).length ? ['hdr', HDR_VERSION] : [])], c.kind, c.in, c.speed, !!c.freeze, frames, W, H, p.fps, covers.map(l => l.map(x => [x.kind, x.media || '', x.x, x.y, x.w, x.h].map(v => (typeof v === 'number' ? Math.round(v * 1e5) : v)))), await Promise.all(stickers.map(s => statKey(s.file)))]));
     jobs.push({ c, m, W, H, alpha, frames, one, covers, stickers, mini, out: path.join(cache, `${key}.${one ? 'png' : alpha ? 'mkv' : 'mp4'}`) });
   }
   if (!jobs.length) return p;
@@ -46,15 +48,14 @@ export async function bakeCovers(p, cache, { windowArgs, file, seek, last, ffmpe
   const work = async () => {
     for (let j; (j = todo.shift());) {
       stop.throwIfAborted();
-      if (await stat(j.out).catch(() => null)) { const t = new Date(); await utimes(j.out, t, t).catch(() => {}); }
-      else {
+      if (!await claim(j.out)) {
         const part = path.join(cache, `.${randomUUID().slice(0, 8)}-${path.basename(j.out)}`), fps = String(p.fps), raw = ['-f', 'rawvideo', '-pix_fmt', j.alpha ? 'yuva420p' : 'yuv420p', '-s', `${j.W}x${j.H}`, '-r', fps, ...IS_709, '-i', 'pipe:0'];
         works.add(part);
         try {
-          await tries(() => runWorker({ ffmpeg, decode: windowArgs(j.mini, { from: 0, to: j.frames }, file, [], { seek, last, alpha: j.alpha }), width: j.W, height: j.H, alpha: j.alpha, covers: j.covers, stickers: j.stickers,
+          await tries(() => runWorker({ ffmpeg, decode: windowArgs(j.mini, { from: 0, to: j.frames }, file, [], { seek, last, sdr, alpha: j.alpha }), width: j.W, height: j.H, alpha: j.alpha, covers: j.covers, stickers: j.stickers,
             encode: ['-y', '-v', 'error', ...raw, ...(j.one ? ['-frames:v', '1', '-c:v', 'png'] : j.alpha ? ['-c:v', 'ffv1', ...IS_709] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-g', fps, ...IS_709, '-movflags', '+faststart']), part] }, { signal: stop, stall, file: part, onFrame: n => { at.set(j.out, n); say(); } }), '挡脸', { signal: stop });
           await renameRetry(part, j.out);
-        } catch (e) { throw signal?.aborted ? signal.reason : new Error(`片段 ${j.c.id}「${j.c.name}」挡脸没做成：${e.message}`); } finally { await rm(part, { force: true }).catch(() => {}); works.delete(part); }
+        } catch (e) { throw signal?.aborted ? signal.reason : new Error(`片段 ${j.c.id}「${j.c.name}」挡脸没做成：${e.message}`); } finally { await dropWork(part); }
       }
       at.set(j.out, j.frames); say();
     }
@@ -62,7 +63,7 @@ export async function bakeCovers(p, cache, { windowArgs, file, seek, last, ffmpe
   let first = null;
   await Promise.all(Array.from({ length: Math.max(1, Math.min(4, Math.floor(cpus().length / 3))) }, () => work().catch(e => { first ||= e; group.abort(); })));
   if (first) throw first;
-  for (const n of await readdir(cache).catch(() => [])) { const f = path.join(cache, n), s = await stat(f).catch(() => null); if (s && Date.now() - s.mtimeMs > KEEP_MS) await rm(f, { force: true }).catch(() => {}); }
+  await sweepOld(cache, KEEP_MS, new Set(jobs.map(j => path.basename(j.out))));
   const media = { ...p.media }, to = new Map();
   for (const j of jobs) { const id = `${j.c.id}~covered`; media[id] = { ...j.m, url: '', faces: undefined, attach: undefined, from: undefined, baked: j.out, duration: j.one ? 0 : j.frames, width: j.W, height: j.H }; to.set(j.c.id, { id, one: j.one }); }
   return { ...p, media, tracks: p.tracks.map(t => ({ ...t, items: t.items.map(c => { const x = to.get(c.id); if (!x) return c; const { freeze, ...rest } = c; return { ...rest, ...(x.one ? { kind: 'image' } : {}), media: x.id, in: 0, speed: 1 }; }) })) };

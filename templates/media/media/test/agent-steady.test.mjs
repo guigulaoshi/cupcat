@@ -9,8 +9,8 @@ import { createSession } from '../platform/agent/session.mjs';
 import { createAgentHost } from '../platform/agent/host.mjs';
 import { explainError, whenText } from '../platform/agent/plain.mjs';
 import { DRIVERS } from './fake-agents/drivers.mjs';
+import { until } from './until.mjs';
 
-const until = async (check, what, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (check()) return; await new Promise(r => setTimeout(r, 10)); } assert.fail(`等不到：${what}`); };
 const notes = s => s.snapshot().items.filter(x => x.k === 'note').map(x => x.text);
 const lastAi = s => s.snapshot().items.findLast(x => x.k === 'ai')?.text || '';
 const pendingAsk = s => s.snapshot().items.findLast(x => x.k === 'ask' && !x.done);
@@ -18,7 +18,7 @@ const dir = async () => realpath(await mkdtemp(path.join(tmpdir(), 'agent-steady
 
 async function open(agent, extra = {}) {
   const logs = [], seen = [];
-  const s = createSession({ id: `p:${agent}`, agent, drivers: DRIVERS, options: { cwd: await dir() }, log: l => logs.push(l), stillMs: 150, stopMs: 400, ...extra });
+  const s = createSession({ id: `p:${agent}`, agent, drivers: DRIVERS, options: { cwd: await dir() }, log: l => logs.push(l), stillMs: 60000, stopMs: 60000, ...extra });
   s.listen(m => seen.push(m));
   await s.start();
   return { s, logs, seen };
@@ -65,7 +65,7 @@ test('过期的卡片：驱动那边已经没有这个提问了，答的时候�
 });
 
 test('好几分钟没动静：告诉页面（stuck），一出声就收回；你点的停下不算出错', async () => {
-  const { s, seen, logs } = await open('claude');
+  const { s, seen, logs } = await open('claude', { stillMs: 150 });
   try {
     s.send('SLOW');
     await until(() => s.stuck, '算卡住了');

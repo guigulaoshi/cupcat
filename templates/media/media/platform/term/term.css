@@ -14,8 +14,8 @@ body { display: flex; flex-direction: column; background: var(--paper); color: v
 .cover[hidden] { display: none; }
 .cover p { margin: 0; color: var(--mute); font-size: 16px; letter-spacing: .04em; }
 /* 在等（正在打开、正在恢复）：只转蜂蜜色的圈（loading.svg，和 CatBox 外壳同一个），字留给读屏 */
+.cover.wait { background: var(--paper) url(loading.svg) center 30% / 26px no-repeat; }
 .cover.wait p { font-size: 0; }
-.cover.wait p::after { content: ""; display: block; width: 26px; height: 26px; background: url(loading.svg) center / contain no-repeat; }
 .cover button { border: 0; border-radius: 12px; padding: 11px 30px; background: var(--honey); color: #2b1f00; font: 700 16px -apple-system, "PingFang SC", sans-serif; cursor: pointer; }
 /* 手机上（phone=1）：底下的输入框和一排常用键 */
 .say { flex: none; padding: 6px 8px calc(8px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))); border-top: 1px solid var(--line); background: var(--paper); }

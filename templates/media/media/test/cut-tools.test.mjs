@@ -5,19 +5,24 @@
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { createProject, makeItem } from '../../../vibecut/engine/core/model.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { edit, hold, readDoc, writeDoc } from '../../../vibecut/engine/store.mjs';
 import { addMedia } from '../../../vibecut/engine/tools/cli.mjs';
 import { addOption, askChoice, pickOption, startChoice, turn } from '../../../vibecut/engine/tree.mjs';
-import { writeNote } from '../../../vibecut/engine/tools/notes.mjs';
+import { probe } from '../../../vibecut/engine/tools/media.mjs';
+import { createSmalls, shrink } from '../edit/small.mjs';
+import { signOf, wholeOf } from '../edit/same.mjs';
 import { createCutTools } from '../edit/cut-tools.mjs';
 import { createEditCut } from '../edit/edit-cut.mjs';
+import { until as waitFor } from './until.mjs';
 
 const ffmpeg = await new Promise(r => execFile('ffmpeg', ['-version'], e => r(!e)));
 // 量整体响度（单声道按双声道量，跟导出的一样）
@@ -40,19 +45,19 @@ async function setup() {
   return { root, dir, doc, en, versions, dirFor };
 }
 
-test('素材清单：用上的在前、标出用没用；在项目里的给地址；传进 sources/ 的文件加进每一版的素材表，不在 sources/ 的不认', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+test('素材清单：新传进来的在最上面、标出用没用；在项目里的给地址；传进 sources/ 的文件加进每一版的素材表，不在 sources/ 的不认', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
   const { root, dir, en, versions, dirFor } = await setup();
   try {
     const tools = createCutTools({ dirFor, versions });
     const list = await tools.media('p:样片');
-    assert.deepEqual(list.map(m => [m.name, m.kind, m.used]), [['口播', 'video', true], ['配图', 'image', false]]);
-    assert.ok(Math.abs(list[0].duration - 1) < 0.2, `时长按秒给，不是帧数：${list[0].duration}`);
-    assert.match(list[1].url, new RegExp(`^/edit/cut/file/${encodeURIComponent('p:样片')}/sources/${encodeURIComponent('配图.png')}\\?v=\\d+-\\d+$`));
+    assert.deepEqual(list.map(m => [m.name, m.kind, m.used]), [['配图', 'image', false], ['口播', 'video', true]]);
+    assert.ok(Math.abs(list[1].duration - 1) < 0.2, `时长按秒给，不是帧数：${list[1].duration}`);
+    assert.match(list[0].url, new RegExp(`^/edit/cut/file/${encodeURIComponent('p:样片')}/sources/${encodeURIComponent('配图.png')}\\?v=\\d+-\\d+$`));
     assert.equal(await tools.media('p:没有'), null);
     // 手机传了一个新文件
     await sh(['-f', 'lavfi', '-i', 'color=c=blue:size=64x64', '-frames:v', '1', path.join(dir, 'sources', '外拍.png')]);
     assert.deepEqual(await tools.add('p:样片', ['外拍.png', '../别处.png', '不存在.png']), { added: 1 });
-    assert.ok((await tools.media('p:样片')).some(m => m.name === '外拍' && !m.used), '默认那版加上了');
+    assert.deepEqual((await tools.media('p:样片')).map(m => [m.name, m.used]), [['外拍', false], ['配图', false], ['口播', true]], '默认那版加上了，刚传的在最上面');
     assert.ok((await readDoc(en)).project.media && Object.values((await readDoc(en)).project.media).some(m => m.name === '外拍'), '英文版也加上了');
     // 还没登记进工程表的 sources/ 新录音也会自动出现在素材列表里（且不与已有工程素材重复）
     await writeFile(path.join(dir, 'sources', '配音-新.m4a'), 'audio');
@@ -62,75 +67,142 @@ test('素材清单：用上的在前、标出用没用；在项目里的给地�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('素材晃不晃在后台量：第一次看清单时排上、先标着在量，量好了带上结果；问多少次只排一遍；没量成的不反复试；量不了的电脑什么都不写', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
-  const { root, versions, dirFor } = await setup(), asked = [], done = new Map(), parts = [{ from: 0, to: 1, kind: 'steady' }];
-  let able = true, go = null;
-  const look = { canLook: () => able, lookDir: d => d, looked: async f => done.get(f) || null, lookAll: async files => { asked.push(files.map(f => path.basename(f))); await new Promise((ok, no) => { go = { ok: () => { for (const f of files) done.set(f, parts); ok(); }, no: () => no(new Error('坏了')) }; }); } };
-  const clip = async tools => { const m = (await tools.media('p:样片')).find(x => x.name === '口播'); return [m.fit, m.looking]; };
-  const tools = createCutTools({ dirFor, versions, look });
+test('素材传上来只登记，用到才看：不派给对话、不排定时、不在后台量；旧版排着没发的也不再发；清单和详情里没有抖不抖、能不能用', { skip: ffmpeg ? false : '没有 ffmpeg' }, async t => {
+  const { root, dir, versions, dirFor } = await setup(), sent = [], late = [], was = process.env.VIBECUT_STEADY, mark = path.join(root, '量过了');
+  // 量晃动的脚本换成会留记号的；定时一排就记下来：过一阵才派的也看得出
+  await writeFile(path.join(root, 'steady.mjs'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(mark)}, '');`); process.env.VIBECUT_STEADY = `"${process.execPath}" "${path.join(root, 'steady.mjs')}"`;
+  const tools = createCutTools({ dirFor, versions, sendToChat: async x => { sent.push(x); return true; } });
   try {
-    assert.deepEqual(await clip(tools), [undefined, true]); assert.deepEqual(await clip(tools), [undefined, true]);
-    assert.equal((await tools.media('p:样片')).find(x => x.name === '配图').looking, undefined, '图片不量');
-    assert.deepEqual(asked, [['口播.mp4']]);
-    go.ok(); assert.deepEqual(await clip(tools), [[{ from: 0, to: 1, ok: true }], undefined]);
-    done.clear(); const again = createCutTools({ dirFor, versions, look }); await clip(again); await new Promise(r => setImmediate(r)); go.no(); await new Promise(r => setImmediate(r));
-    assert.deepEqual([await clip(again), asked.length], [[undefined, undefined], 2], '没量成：不写、不再排');
-    able = false; assert.deepEqual([await clip(createCutTools({ dirFor, versions, look })), asked.length], [[undefined, undefined], 2]);
+    const old = path.join(dir, 'project', '.cache', '待看素材.json'); await mkdir(path.dirname(old), { recursive: true }); await writeFile(old, JSON.stringify({ 'sources/口播.mp4': { s: 'wait', at: 1, n: 0 }, 'sources/配图.png': { s: 'sent', at: Date.now(), n: 0 } }));
+    await sh(['-f', 'lavfi', '-i', 'color=blue:s=64x64:d=1', '-pix_fmt', 'yuv420p', path.join(dir, 'sources', '新一.mp4')]);
+    const real = globalThis.setTimeout; t.mock.method(globalThis, 'setTimeout', (fn, ms, ...a) => { late.push(ms); return real(fn, ms, ...a); });
+    await tools.add('p:样片', ['新一.mp4']); const list = await tools.media('p:样片'), all = await tools.details('p:样片', '');
+    t.mock.restoreAll();
+    assert.deepEqual(list.map(m => m.name).sort(), ['口播', '新一', '配图'].sort(), '传上来就在清单里'); assert.ok(list.find(m => m.name === '新一').url, '能看');
+    assert.deepEqual([sent, late, existsSync(mark)], [[], [], false]);
+    for (const m of [...list, ...all.media]) for (const k of ['fit', 'looking', 'reviewing', 'unsent', 'parts']) assert.ok(!(k in m), `${m.name} 不该有 ${k}`);
+  } finally { if (was == null) delete process.env.VIBECUT_STEADY; else process.env.VIBECUT_STEADY = was; tools.close(); await rm(root, { recursive: true, force: true }); }
+});
+test('素材清单：只有声音的 webm 算音频、头上没写时长的也量得出；软链到项目外面的列出来标明放不了、不给地址也不读；项目目录本身经过软链照样给地址', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, doc, versions, dirFor } = await setup(), made = [], smalls = { of: async (_h, f) => { made.push(path.basename(f)); return ''; }, close() {} };
+  try {
+    const src = path.join(dir, 'sources'), out = path.join(root, '外面.mp4'), link = path.join(root, '入口');
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'sine=d=2', '-c:a', 'libopus', '-live', '1', '-f', 'webm', path.join(src, '旁白.webm')]);
+    await sh(['-f', 'lavfi', '-i', 'color=c=green:s=64x64:r=30:d=1', '-pix_fmt', 'yuv420p', out]); await symlink(out, path.join(src, '没进表.mp4'));
+    await symlink(out, path.join(src, '进了表.mp4')); await addMedia(doc, [path.join(src, '进了表.mp4')]);
+    const tools = createCutTools({ dirFor, versions, smalls }), list = await tools.media('p:样片'), of = n => list.find(m => m.name === n);
+    assert.equal(of('旁白').kind, 'audio'); assert.ok(Math.abs(of('旁白').duration - 2) < 0.2, `${of('旁白').duration}`);
+    // 同一个外面的文件进了素材表，另一个指着它的链接不重复列
+    assert.deepEqual([of('进了表').outside, of('进了表').url, of('进了表').missing, of('没进表')], [true, undefined, false, undefined]);
+    assert.equal(of('口播').outside, undefined); assert.ok(of('口播').url); assert.equal(made.some(n => n.includes('进了表')), false, '外面的不做小版本');
+    await rm(path.join(src, '没进表.mp4')); await copyFile(out, path.join(root, '外面二.mp4')); await symlink(path.join(root, '外面二.mp4'), path.join(src, '没进表.mp4'));
+    const lone = (await tools.media('p:样片')).find(m => m.name === '没进表'); assert.deepEqual([lone.outside, lone.url, lone.kind, lone.id], [true, undefined, 'video', 'source:没进表.mp4']);
+    const no = await tools.remove('p:样片', 'source:没进表.mp4'); assert.equal(no.status, 409); assert.match(no.error, /项目外面/); assert.ok(await stat(path.join(root, '外面二.mp4')));
+    await symlink(dir, link); const via = await createCutTools({ dirFor: async () => ({ dir: link }), versions }).media('p:样片');
+    assert.deepEqual(via.filter(m => ['口播', '配图', '旁白'].includes(m.name)).map(m => [m.name, m.url?.includes('/sources/')]).sort(), [['口播', true], ['旁白', true], ['配图', true]].sort());
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('素材的小版本：看清单时后台做，做好了清单和详情给地址，短边 720、半秒一个关键帧；原片换了重做、旧的不留；原片本来就小的不做；没做成的不反复试；删素材跟着删', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, versions, dirFor } = await setup(), was = process.env.VIBECUT_TRASH, clip = path.join(dir, 'sources', '大片.mp4'), small = path.join(dir, 'project', '.cache', 'small');
+  const shoot = seconds => sh(['-y', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1440:rate=60', '-f', 'lavfi', '-i', 'sine', '-t', String(seconds), '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', clip]);
+  let made = 0, fail = false; const logs = [], smalls = createSmalls({ log: t => logs.push(t), make: (...a) => { made++; if (fail) throw new Error('坏了'); return shrink(...a); } }), tools = createCutTools({ dirFor, versions, smalls });
+  const big = async () => (await tools.media('p:样片')).find(m => m.name === '大片'), names = async () => (await readdir(small)).sort();
+  process.env.VIBECUT_TRASH = path.join(root, 'trash');
+  try {
+    await shoot(1);
+    assert.equal((await big()).small, undefined, '没做好先放原片'); await big(); await smalls.idle();
+    const one = (await big()).small; assert.match(one, /^\/edit\/cut\/small\/p%3A%E6%A0%B7%E7%89%87\/[a-f0-9]{16}-[a-f0-9]{16}\.mp4$/);
+    assert.equal((await tools.detail('p:样片', '', 'source:大片.mp4')).small, one);
+    const file = path.join(small, path.basename(one)), v = await probe(file), keys = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', file], { encoding: 'utf8' }).split('\n').map(parseFloat).filter(Number.isFinite);
+    assert.deepEqual([v.streams[0].width, v.streams[0].height, v.streams[0].codec, v.streams[1]?.type, keys.filter(t => t < 1)], [720, 960, 'h264', 'audio', [0, 0.5]]); assert.ok((await stat(file)).size < (await stat(clip)).size * 0.7);
+    // 「口播」原片本来就小：试一次就记住，不留小版本
+    assert.equal((await tools.media('p:样片')).find(m => m.name === '口播').small, undefined); assert.equal((await names()).filter(n => n.endsWith('.raw')).length, 1); assert.equal(made, 2);
+    await shoot(1.5); await big(); await smalls.idle(); const two = (await big()).small; assert.notEqual(two, one); assert.deepEqual((await names()).filter(n => n.endsWith('.mp4')), [path.basename(two)], '以前那版不留'); assert.equal(made, 3);
+    fail = true; await shoot(0.5); await big(); await smalls.idle(); await big(); await smalls.idle(); assert.equal(made, 4, '没做成的不反复试'); assert.equal((await big()).small, undefined); assert.match(logs.join(), /大片\.mp4 的小版本没做成/);
+    assert.equal((await names()).some(n => n.startsWith('.')), false, '做到一半的不留');
+    assert.equal((await tools.remove('p:样片', 'source:大片.mp4')).trashed, true); assert.deepEqual((await names()).filter(n => n.endsWith('.mp4')), []);
+  } finally { if (was == null) delete process.env.VIBECUT_TRASH; else process.env.VIBECUT_TRASH = was; tools.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('项目目录经过软链：删素材时做好的小版本跟着删，正在做的当场停；别的项目里同名的不受影响', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, versions } = await setup(), was = process.env.VIBECUT_TRASH, link = path.join(root, '入口'), via = path.join(link, '样片'), small = path.join(dir, 'project', '.cache', 'small'), stopped = [];
+  await symlink(path.join(root, 'videos'), link, 'junction');
+  let hang = false; const began = [], smalls = createSmalls({ make: (src, out, { signal }) => (hang ? new Promise((_, no) => { began.push(src); signal.addEventListener('abort', () => { stopped.push(src); no(new Error('停了')); }, { once: true }); }) : writeFile(out, 'x')) });
+  const linked = async (...a) => (await versions(...a)).map(v => ({ ...v, file: path.join(link, path.relative(path.join(root, 'videos'), v.file)) })), tools = createCutTools({ dirFor: async () => ({ dir: via }), versions: linked, smalls });
+  const until = async ok => { await waitFor(async () => ok()); assert.ok(ok()); };
+  process.env.VIBECUT_TRASH = path.join(root, 'trash');
+  try {
+    for (const n of ['一', '二']) await copyFile(path.join(dir, 'sources', '口播.mp4'), path.join(dir, 'sources', `${n}.mp4`));
+    await tools.media('p:样片'); await smalls.idle(); const mine = async n => (await tools.media('p:样片')).find(m => m.name === n)?.small, one = path.basename(await mine('一')), two = path.basename(await mine('二'));
+    assert.equal((await tools.remove('p:样片', 'source:一.mp4')).trashed, true);
+    const left = await readdir(small); assert.equal(left.includes(one), false, '删掉的那条'); assert.ok(left.includes(two), '别的留着');
+    // 正在做的：停下，不等它做完
+    await writeFile(path.join(dir, 'sources', '三.mp4'), Buffer.concat([await readFile(path.join(dir, 'sources', '二.mp4')), Buffer.alloc(9)])); hang = true; await tools.media('p:样片'); await until(() => began.length === 1);
+    assert.equal((await tools.remove('p:样片', 'source:三.mp4')).trashed, true); await smalls.idle(); assert.equal(stopped.length, 1);
+    // 两个项目里都有 sources/四.mp4：删这边的，那边正在做的照做
+    const other = path.join(root, 'videos', '另一条'), f = path.join(other, 'sources', '四.mp4'); await mkdir(path.dirname(f), { recursive: true }); await writeFile(f, 'x'.repeat(99)); await smalls.of(other, f, await stat(f)); await until(() => began.length === 2);
+    await smalls.drop(via, path.join(via, 'sources', '四.mp4')); assert.equal(stopped.length, 1); await smalls.drop(other, f); await smalls.idle(); assert.equal(stopped.length, 2);
+  } finally { if (was == null) delete process.env.VIBECUT_TRASH; else process.env.VIBECUT_TRASH = was; tools.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('导入去重：大小和摘要一样的认出来，不管叫什么名字；内容差一点的、软链、项目外的不算；素材表里放在别处的也认，没登记的那几版补上', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, doc, en, versions, dirFor } = await setup(), tools = createCutTools({ dirFor, versions }), src = path.join(dir, 'sources');
+  const ask = async f => tools.same('p:样片', { size: (await stat(f)).size, sign: await signOf(f) }), mine = path.join(root, '手机上的.mp4');
+  try {
+    await copyFile(path.join(src, '口播.mp4'), mine); assert.deepEqual(await ask(mine), { name: '口播.mp4', at: 'sources/口播.mp4' });
+    const bytes = await readFile(mine); bytes[bytes.length >> 1] ^= 1; await writeFile(mine, bytes); assert.equal(await ask(mine), null);
+    const far = path.join(root, '外面.png'); await sh(['-f', 'lavfi', '-i', 'color=c=green:size=64x64', '-frames:v', '1', far]); await symlink(far, path.join(src, '链接.png')); assert.equal(await ask(far), null);
+    // 放在子目录、只有一版登记过
+    const deep = path.join(src, '手机', '外拍.png'); await mkdir(path.dirname(deep)); await copyFile(far, deep); assert.equal(await ask(far), null, '没登记的子目录不翻'); await addMedia(doc, [deep]);
+    const has = async f => Object.values((await readDoc(f)).project.media).some(m => m.url === pathToFileURL(deep).href); assert.equal(await has(en), false);
+    assert.deepEqual(await ask(far), { name: '外拍.png', at: 'sources/手机/外拍.png' }); assert.equal(await has(en), true);
+    assert.equal(await tools.same('p:没有', { size: 1, sign: 'a'.repeat(64) }), null); assert.equal(await tools.same('p:样片', { size: 0, sign: '../x' }), null);
+    // 已经登记过的再加一次：不多一条
+    await tools.add('p:样片', ['口播.mp4']); const n = async () => Object.keys((await readDoc(doc)).project.media).length, was = await n();
+    await tools.add('p:样片', ['口播.mp4']); assert.equal(await n(), was);
+    // 大文件：头中尾一样、中间不同的不是同一个；真一样的要报了整个文件的才算
+    const long = Buffer.alloc((9 << 20) + 5, 3), kept = path.join(src, '长.mp4'), phone = path.join(root, '长的.mp4'); await writeFile(kept, long); await writeFile(phone, long); const q = async f => ({ size: long.length, sign: await signOf(f) });
+    assert.deepEqual(await tools.same('p:样片', await q(phone)), { check: true }); assert.deepEqual(await tools.same('p:样片', { ...await q(phone), whole: await wholeOf(phone) }), { name: '长.mp4', at: 'sources/长.mp4' });
+    long[2 << 20] = 4; await writeFile(phone, long); assert.equal(await signOf(phone), await signOf(kept), '摘要看不出'); assert.equal(await tools.same('p:样片', { ...await q(phone), whole: await wholeOf(phone) }), null); await rm(kept);
+    // 大文件只看三处，两边算得一样
+    const big = path.join(root, '大.bin'); await writeFile(big, Buffer.alloc((4 << 20) + 7, 5)); const b = await readFile(big), P = 1 << 20, at = [0, Math.floor((b.length - P) / 2), b.length - P], h = createHash('sha256'); for (const x of at) h.update(b.subarray(x, x + P)); assert.equal(await signOf(big), h.digest('hex'));
   } finally { tools.close(); await rm(root, { recursive: true, force: true }); }
 });
 
-test('素材详情：哪几秒适合用、片子里用了哪几秒、AI 写下的话；防抖过的归在原片名下、跟着算用上、用着时原片删不掉；让 AI 看一遍发给对话', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
-  const { root, dir, doc, versions, dirFor } = await setup(), sent = [];
-  const look = { canLook: () => true, lookDir: d => d, looked: async () => [{ from: 0, to: 1.5, kind: 'steady' }, { from: 1.5, to: 2, kind: 'wild' }], lookAll: async () => {} };
-  let up = true; const tools = createCutTools({ dirFor, versions, look, sendToChat: async x => { sent.push(x); return up; } });
+test('素材详情：录音列出放在片子哪几秒，静音的轨不算', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, doc, versions, dirFor } = await setup(), tools = createCutTools({ dirFor, versions });
   try {
-    const [clip, pic] = await tools.media('p:样片');
+    await copyFile(path.join(dir, 'sources', '口播.mp4'), path.join(dir, 'sources', '旁白.m4a'));
+    const { project, rev } = await readDoc(doc), r = apply(project, { type: 'addMedia', media: { name: '旁白', url: pathToFileURL(path.join(dir, 'sources', '旁白.m4a')).href, duration: 60, video: false, audio: true } });
+    const p = structuredClone(r.project), track = { id: 'voice', type: 'audio', name: '', locked: false, hidden: false, muted: false, extra: {}, items: [{ ...structuredClone(p.tracks.find(t => t.role === 'main').items[0]), id: 'v1', kind: 'audio', media: r.result, start: 15, in: 30, duration: 15 }] };
+    p.tracks.push(track); await writeDoc(doc, p, { rev });
+    const used = async () => (await tools.detail('p:样片', '', r.result)).used.map(u => [u.at, u.long, u.from, u.to]);
+    assert.deepEqual(await used(), [[0.5, 0.5, 1, 1.5]]);
+    const now = await readDoc(doc); now.project.tracks.find(t => t.id === 'voice').muted = true; await writeDoc(doc, now.project, { rev: now.rev }); assert.deepEqual(await used(), []);
+  } finally { tools.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test('素材详情：片子里用了哪几秒、拍了什么一句话，Agent 自己用的都不给；防抖过的归在原片名下、跟着算用上、用着时原片删不掉', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
+  const { root, dir, doc, versions, dirFor } = await setup(), tools = createCutTools({ dirFor, versions });
+  try {
+    const [pic, clip] = await tools.media('p:样片');
     let d = await tools.detail('p:样片', '', clip.id);
     const all = await tools.details('p:样片', ''); assert.deepEqual(all.media.find(x => x.id === clip.id), d, '一次给齐的跟单条要的一样'); assert.deepEqual(await tools.details('p:样片', '', all.rev), { rev: all.rev, same: true });
-    assert.deepEqual([d.fit, d.seconds, d.note, d.used], [[{ from: 0, to: 1.5, ok: true }, { from: 1.5, to: 2, ok: false }], 2, null, [{ at: 0, long: 1, from: 0, to: 1 }]]);
-    assert.equal(await tools.detail('p:样片', '', 'm99'), null); assert.equal((await tools.detail('p:样片', '', pic.id)).fit, undefined);
-    assert.deepEqual(await tools.askNote('p:样片', '', clip.id), { ok: true });
-    assert.equal((await tools.detail('p:样片', '', clip.id)).reviewing, 'look', '写着 AI 正在看'); assert.deepEqual([await tools.askNote('p:样片', '', clip.id), sent.length], [{ ok: true }, 1], '正在看的不再派一遍'); assert.ok(sent[0].force && sent[0].dir === dir && sent[0].text.includes('describe project/剪辑.otio') && sent[0].text.includes(clip.id) && sent[0].text.includes('sources/口播.mp4'), sent[0].text);
-    up = false; assert.equal((await tools.askNote('p:样片', '', pic.id)).status, 502); assert.equal((await tools.detail('p:样片', '', pic.id)).reviewing, undefined, '没派出去的不写在看');
-    await writeNote(dir, path.join(dir, 'sources', '口播.mp4'), { summary: '一片红', use: '转场', work: '逐帧：全红', parts: [{ from: 0, to: 1, text: '糊', good: false }] }, 1); d = await tools.detail('p:样片', '', clip.id); assert.equal(d.note.work, undefined, 'Agent 自己用的不送给手机'); assert.deepEqual([d.note.summary, d.note.use, d.fit, d.reviewing], ['一片红', '转场', [{ from: 0, to: 1, ok: false }, { from: 1, to: 1.5, ok: true }, { from: 1.5, to: 2, ok: false }], undefined], 'AI 说了算，看完了');
+    assert.deepEqual([d.seconds, d.note, d.used], [1, null, [{ at: 0, long: 1, from: 0, to: 1 }]]);
+    assert.equal(await tools.detail('p:样片', '', 'm99'), null);
+    // 旧版写下的带着 use、good：页面上也只剩那一句拍了什么
+    await mkdir(path.join(dir, 'project'), { recursive: true }); const film = path.join(dir, 'sources', '口播.mp4');
+    await writeFile(path.join(dir, 'project', '素材分析.json'), JSON.stringify({ version: 1, items: { 'sources/口播.mp4': { summary: '一片红', use: '转场', warn: '别剪进片子', sound: '不用原声', who: '没人', work: '逐帧：全红', parts: [{ from: 0, to: 1, text: '糊', good: false }], size: (await stat(film)).size, at: 1 } } }));
+    d = await tools.detail('p:样片', '', clip.id); assert.deepEqual(d.note, { summary: '一片红' });
     // 换成防抖过的一份：从原片第 6 帧起
     await copyFile(path.join(dir, 'sources', '口播.mp4'), path.join(dir, 'project', 'steady.mp4'));
     const { project, rev } = await readDoc(doc), url = project.media[clip.id].url;
     let r = apply(project, { type: 'addMedia', media: { name: '口播（防抖）', label: '防抖', made: 'steady-raft', was: { url, in: 6 }, url: pathToFileURL(path.join(dir, 'project', 'steady.mp4')).href, duration: 30, video: true, audio: true, width: 240, height: 320 } });
     r = apply(r.project, { type: 'replace', id: project.tracks.find(t => t.role === 'main').items[0].id, media: r.result, in: 0 }); await writeDoc(doc, r.project, { rev });
-    const list = await tools.media('p:样片'); assert.deepEqual(list.map(m => [m.name, m.used]), [['口播', true], ['配图', false]]);
+    const list = await tools.media('p:样片'); assert.deepEqual(list.map(m => [m.name, m.used]), [['配图', false], ['口播', true]]);
     d = await tools.detail('p:样片', '', clip.id); assert.equal(d.used.length, 1); assert.deepEqual([d.used[0].steady, Math.round(d.used[0].from * 30)], [true, 6]);
     assert.equal((await tools.remove('p:样片', clip.id)).status, 409, '防抖过的还在用，原片不让删');
-  } finally { tools.close(); await rm(root, { recursive: true, force: true }); }
-});
-
-test('手机传上来的素材自己让 AI 看：连着传的攒成一次发，音频不看；发不出去过一会儿再发；服务重启过接着发；写下来了才算看完', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
-  const { root, dir, versions, dirFor } = await setup(), sent = []; let up = false;
-  const make = more => createCutTools({ dirFor, versions, reviewMs: 60, sendToChat: async x => { sent.push(x.text); return up; }, ...more }), find = async (tools, name) => (await tools.media('p:样片')).find(x => x.name === name), until = async (ok, what) => { for (const end = Date.now() + 15000; Date.now() < end;) { if (await ok()) return; await new Promise(r => setTimeout(r, 20)); } assert.fail(what); };
-  let tools = make({ reviewMs: 300 });
-  try {
-    await sh(['-f', 'lavfi', '-i', 'sine=d=1', path.join(dir, 'sources', '录音.m4a')]); await sh(['-f', 'lavfi', '-i', 'color=blue:s=64x64:d=1', '-pix_fmt', 'yuv420p', path.join(dir, 'sources', '新一.mp4')]); await sh(['-f', 'lavfi', '-i', 'color=green:s=64x64', '-frames:v', '1', path.join(dir, 'sources', '新二.png')]);
-    await tools.add('p:样片', ['新一.mp4']); await tools.add('p:样片', ['新二.png', '录音.m4a']); assert.deepEqual([sent.length, (await find(tools, '新一')).reviewing, (await find(tools, '新二')).reviewing, (await find(tools, '录音')).reviewing, (await find(tools, '口播')).reviewing], [0, 'wait', 'wait', undefined, undefined]);
-    await until(() => sent.length === 1, '攒成一次发'); assert.ok(sent[0].includes('新一.mp4') && sent[0].includes('新二.png') && !sent[0].includes('录音') && !sent[0].includes('口播.mp4'), sent[0]);
-    // 没发出去、服务又重启了：打开素材页就接着发
-    tools.close(); up = true; tools = make(); await find(tools, '新一'); await until(() => sent.length === 2, '重启后接着发'); assert.ok(sent[1].includes('新一.mp4') && sent[1].includes('新二.png')); await until(async () => (await find(tools, '新一')).reviewing === 'look', '记着发过了'); await writeNote(dir, path.join(dir, 'sources', '新一.mp4'), { summary: '看过了' }, 1); assert.deepEqual([(await find(tools, '新一')).reviewing, (await find(tools, '新二')).reviewing], [undefined, 'look']);
-    // 发出去很久都没写下来的：不再说正在看，能再叫一次
-    tools.close(); tools = make({ reviewLostMs: 0 }); assert.equal((await find(tools, '新二')).reviewing, undefined); assert.equal(sent.length, 2);
-  } finally { tools.close(); await rm(root, { recursive: true, force: true }); }
-});
-
-test('让 AI 看素材不重复派：派的时候很久没回音也只派一次，连点只派一次；几次都没派出去就停下写明、还能再点；删掉的不再惦记', { skip: ffmpeg ? false : '没有 ffmpeg' }, async () => {
-  const { root, dir, versions, dirFor } = await setup(), sent = []; let answer = async () => true; const wait = path.join(dir, 'project', '.cache', '待看素材.json'), until = async (ok, what) => { for (const end = Date.now() + 15000; Date.now() < end;) { if (await ok()) return; await new Promise(r => setTimeout(r, 10)); } assert.fail(what); };
-  const tools = createCutTools({ dirFor, versions, reviewMs: 5, sendToChat: async x => { sent.push(x); return answer(); } }), find = async name => (await tools.media('p:样片')).find(x => x.name === name), add = async (n, color) => { await sh(['-f', 'lavfi', '-i', `color=${color}:s=64x64`, '-frames:v', '1', path.join(dir, 'sources', `${n}.png`)]); await tools.add('p:样片', [`${n}.png`]); };
-  try {
-    // 对话半天没回：这期间别处再问、再点，都不多派；最后没等到回音也算派了
-    const slow = Promise.withResolvers(); answer = () => slow.promise; await add('甲', 'blue'); await until(() => sent.length === 1, '派了'); const id = (await find('甲')).id;
-    assert.equal((await find('甲')).reviewing, 'look', '还没回就算在看'); const more = [tools.askNote('p:样片', '', id), tools.askNote('p:样片', '', id)]; slow.resolve('unsure'); assert.deepEqual(await Promise.all(more), [{ ok: true }, { ok: true }]); assert.equal(sent.length, 1); assert.equal(sent[0].unsure, true); assert.equal((await find('甲')).reviewing, 'look');
-    // 一直派不出去：试几次就停，写明没交出去；用户再点又能派
-    sent.length = 0; answer = async () => false; await add('乙', 'green'); await until(async () => (await find('乙')).unsent, '停下写明'); assert.equal(sent.length, 4); assert.equal((await find('乙')).reviewing, undefined); for (let i = 0; i < 20; i++) await tools.media('p:样片'); assert.equal(sent.length, 4, '再怎么问清单也不再自己试');
-    answer = async () => true; assert.deepEqual(await tools.askNote('p:样片', '', (await find('乙')).id), { ok: true }); assert.deepEqual([(await find('乙')).reviewing, (await find('乙')).unsent], ['look', undefined]);
-    // 素材没了：不留着空转
-    await rm(path.join(dir, 'sources', '乙.png')); await writeFile(wait, JSON.stringify({ ...JSON.parse(await readFile(wait, 'utf8')), 'sources/早没了.mp4': 0 })); await tools.media('p:样片'); assert.ok(!('sources/早没了.mp4' in JSON.parse(await readFile(wait, 'utf8'))), '对不上素材的清掉'); assert.equal(sent.length, 5);
   } finally { tools.close(); await rm(root, { recursive: true, force: true }); }
 });
 
@@ -266,8 +338,8 @@ test('尚无剪辑工程的新项目：素材列表直接列出 sources/ 里的�
   try {
     const tools = createCutTools({ dirFor: async id => (id === 'p:新片' ? { dir } : null), versions: async () => [] });
     const list = await tools.media('p:新片');
-    assert.deepEqual(list.map(m => [m.name, m.kind, m.used]), [['配音-01', 'audio', false], ['外拍', 'video', false]]);
-    assert.match(list[0].url, new RegExp(`^/edit/cut/file/${encodeURIComponent('p:新片')}/sources/${encodeURIComponent('配音-01.m4a')}\\?v=\\d+-\\d+$`));
+    assert.deepEqual(list.map(m => [m.name, m.kind, m.used, !!m.outside, !!m.url]), [['越界', 'image', false, true, false], ['外拍', 'video', false, false, true], ['配音-01', 'audio', false, false, true]], '指到项目外面的列出来，但不给地址');
+    assert.match(list[2].url, new RegExp(`^/edit/cut/file/${encodeURIComponent('p:新片')}/sources/${encodeURIComponent('配音-01.m4a')}\\?v=\\d+-\\d+$`));
     assert.deepEqual(await tools.add('p:新片', ['配音-01.m4a', '不存在.m4a']), { added: 1 });
     assert.equal(await tools.media('p:不存在'), null);
     assert.equal(await tools.add('p:不存在', ['配音-01.m4a']), null);
@@ -420,7 +492,6 @@ if (!good) { process.stderr.write('交付检查没过，final 没换：响度（
   const touch = async () => { const { project, rev } = await readDoc(doc); await writeDoc(doc, { ...project, name: `${project.name}·` }, { rev }); };
   return { root, list, sent, tools, touch, cli, exports: async () => (await readFile(runs, 'utf8')).length, status: () => tools.exportStatus('p:样片') };
 }
-const waitFor = async (cond, what) => { for (const end = Date.now() + 20000; Date.now() < end;) { if (await cond()) return; await new Promise(r => setTimeout(r, 25)); } assert.fail(`等不到：${what}`); };
 
 test('导出时字幕没跟上声音：先照声音对一遍再接着导，只对一次；还有对不上的说清原因', async () => {
   const x = await fakeLoud(), calls = path.join(x.root, 'calls.txt'), read = () => readFile(calls, 'utf8').then(s => s.trim().split('\n'), () => []);

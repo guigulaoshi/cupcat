@@ -24,7 +24,7 @@ test('窄屏（390×844）上下堆叠不裁切右侧栏，桌面端（1280×800
     p.tracks.unshift({ id: 't9', type: 'text', name: '', locked: false, hidden: false, muted: false, items: [makeItem(p, { kind: 'text', start: 0, duration: 3 * p.fps, props: { text: '字' } })], extra: {} });
     await writeFile(doc, JSON.stringify(toOtio(p)));
     await page.goto(`${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=en`);
-    await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 10000 });
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
 
     const narrow = await page.evaluate(() => {
       const r = id => { const b = document.getElementById(id).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height }; };
@@ -74,7 +74,7 @@ test('窄屏（390×844）上下堆叠不裁切右侧栏，桌面端（1280×800
 
     // 切回窄屏：侧栏堆叠在下方，#side-head padding-right 恢复 8px
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('side-head')).paddingRight) === 8, null, { timeout: 5000 });
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.getElementById('side-head')).paddingRight) === 8);
   } finally {
     await page.close();
     await app.close();

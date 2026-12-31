@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import childProcess, { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,8 @@ import { pathToFileURL } from 'node:url';
 import { createProject, makeItem } from '../engine/core/model.mjs';
 import { captionList, encodeArgs, exportProject, seekPoint, settleList, windowArgs, windows, WINDOW_CLIPS } from '../engine/tools/export.mjs';
 import { mixSounds, RATE } from '../engine/tools/mix.mjs';
+import { stallClock } from './_stall-clock.mjs';
+import { until } from './_until.mjs';
 
 const hasFfmpeg = (() => { try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 const skip = !hasFfmpeg && '没有 ffmpeg';
@@ -132,7 +135,7 @@ test('混音只预读少量短片段，重叠的声音全保留', { skip }, t =>
   assert.ok(Math.abs(all / one - overlap.length) < 0.01);
 }));
 
-test('一截卡在半路：停掉，从断的那一帧接着来，成片跟没卡过的一模一样；中途取消不留 ffmpeg', { skip: skip || (process.platform === 'win32' && '假 ffmpeg 是脚本，要能直接执行') }, () => temp(async dir => {
+test('一截卡在半路：停掉，从断的那一帧接着来，成片跟没卡过的一模一样；中途取消不留 ffmpeg', { skip: skip || (process.platform === 'win32' && '假 ffmpeg 是脚本，要能直接执行') }, t => temp(async dir => {
   const url = pathToFileURL(source(dir)).href, p = project(url, 9), good = path.join(dir, 'good.mp4'), out = path.join(dir, 'out.mp4');
   await exportProject(p, good);
   const before = process.env.VIBECUT_FFMPEG, fake = path.join(dir, 'ffmpeg.mjs'), log = path.join(dir, 'log');
@@ -152,7 +155,10 @@ else child.on('close', code => process.exit(code ?? 1));
   await chmod(fake, 0o755);
   process.env.VIBECUT_FFMPEG = fake;
   try {
-    await exportProject(p, out, { stall: 8000 });   // 比忙的时候起一个假 ffmpeg 要的工夫长，没卡的不会被当成卡
+    // 那一个吐的一帧半都编进去了、还在等它，才过一次时限；没卡的再慢也不会被当成卡
+    const STALL = 54321, clock = stallClock(t, STALL); let sent = 0; const made = exportProject(p, out, { stall: STALL, progress: x => { sent = x * 90; } });
+    await Promise.race([made, until(() => clock.waiting() && windows(p).some(w => Math.abs(sent - w.from - 1.5) < 1e-6), () => `卡在半路，现在编了 ${sent} 帧`)]);
+    clock.pass(STALL); await made;
     assert.equal((await readFile(log, 'utf8')).length, windows(p).length + 1);
     const md5 = f => execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-map', '0:v', '-f', 'md5', '-']).toString();
     assert.equal(md5(out), md5(good));
@@ -196,18 +202,26 @@ test('画面比声音短的素材：末尾停在最后一帧，不露黑', { ski
   assert.ok(light.every(x => x > 128));
 }));
 
-test('编码器收完画面不退出：期限内报错，不一直挂着，原来的成片不动', { skip: skip || (process.platform === 'win32' && '假 ffmpeg 是脚本，要能直接执行') }, () => temp(async dir => {
+test('编码器收完画面不退出：期限内报错，不一直挂着，原来的成片不动', { skip: skip || (process.platform === 'win32' && '假 ffmpeg 是脚本，要能直接执行') }, t => temp(async dir => {
   const p = project(pathToFileURL(source(dir)).href, 2), out = path.join(dir, 'out.mp4'), fake = path.join(dir, 'ffmpeg.mjs'), before = process.env.VIBECUT_FFMPEG;
   await writeFile(out, '旧片');
   await writeFile(fake, `#!${process.execPath}
 import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
-if (args.includes('libx264')) { process.stdin.resume(); setInterval(() => {}, 1000); }
+if (args.includes('libx264')) { process.stdin.resume().on('end', () => writeFileSync(${JSON.stringify(path.join(dir, 'fed'))}, '')); setInterval(() => {}, 1000); }
 else spawn('ffmpeg', args, { stdio: 'inherit' }).on('close', code => process.exit(code ?? 1));
 `);
   await chmod(fake, 0o755);
   process.env.VIBECUT_FFMPEG = fake;
-  try { await assert.rejects(exportProject(p, out, { stall: 2000 }), /编码卡住不动/); } finally { if (before === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = before; }
+  // 画面全喂给它了才开始过时间
+  const STALL = 54321, clock = stallClock(t, STALL); let over = false;
+  try {
+    const stuck = assert.rejects(exportProject(p, out, { stall: STALL }), /编码卡住不动/).finally(() => { over = true; });
+    await Promise.race([stuck, until(() => existsSync(path.join(dir, 'fed')), '画面全喂完')]);
+    while (!over) { await Promise.race([stuck, until(() => over || clock.waiting(), '在等编码器退出')]); clock.pass(STALL); }
+    await stuck;
+  } finally { if (before === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = before; }
   assert.equal(await readFile(out, 'utf8'), '旧片');
 }));
 

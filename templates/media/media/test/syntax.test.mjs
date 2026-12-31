@@ -3,15 +3,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
+const run = promisify(execFile), here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
 test('语法：web/*.js、*.mjs、bin/*.mjs、app/*.mjs、app/*.cjs 都能编译', async () => {
   const files = [...(await readdir(path.join(root, 'web'))).filter(n => n.endsWith('.js')).map(n => path.join('web', n)), ...(await readdir(root)).filter(n => n.endsWith('.mjs')), ...(await readdir(path.join(root, 'bin'))).filter(n => n.endsWith('.mjs')).map(n => path.join('bin', n)), ...(await readdir(path.join(root, 'app'))).filter(n => /\.[cm]js$/.test(n)).map(n => path.join('app', n))];
   const bad = [];
-  for (const f of files) { try { execFileSync(process.execPath, ['--check', path.join(root, f)], { stdio: 'pipe' }); } catch (e) { bad.push(`${f}: ${String(e.stderr).split('\n').find(l => /Error/.test(l)) || e.message}`); } }
+  const left = [...files];
+  await Promise.all(Array.from({ length: Math.max(2, availableParallelism() - 2) }, async () => { for (let f; (f = left.shift());) await run(process.execPath, ['--check', path.join(root, f)]).catch(e => bad.push(`${f}: ${String(e.stderr).split('\n').find(l => /Error/.test(l)) || e.message}`)); }));
   assert.deepEqual(bad, []);
 });
 

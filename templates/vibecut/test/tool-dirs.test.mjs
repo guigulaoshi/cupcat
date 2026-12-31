@@ -192,7 +192,7 @@ test('插件用工具自己环境里的 Python，不碰系统里没装依赖的 
   const { dir, cb, wt } = fake();
   try {
     const vc = path.join(wt, 'templates', 'vibecut'), log = path.join(dir, 'log.txt'), sys = path.join(dir, 'sysbin'), work = path.join(dir, 'work');
-    for (const f of ['engine/plugins', 'engine/core/root.mjs', 'engine/tools/portable.mjs', 'engine/tools/tool-dirs.mjs', 'engine/tool-dirs.json', 'scripts']) cpSync(path.join(tpl, f), path.join(vc, f), { recursive: true });
+    for (const f of ['engine/plugins', 'engine/core/root.mjs', 'engine/tools/portable.mjs', 'engine/tools/tool-dirs.mjs', 'engine/tools/hdr.mjs', 'engine/tool-dirs.json', 'scripts']) cpSync(path.join(tpl, f), path.join(vc, f), { recursive: true });
     // 假的 Python：记下是哪一个、跑的什么，照各个工具的样子交出文件
     const py = (f, name) => { rmSync(f, { force: true }); put(f, `#!/bin/sh\necho "${name} $*" >> "${log}"\nmkdir -p "${work}/htdemucs/in"; for x in sound htdemucs/in/vocals htdemucs/in/no_vocals; do echo x > "${work}/$x.wav"; done\n`); chmodSync(f, 0o755); };
     const venv = name => path.join(cb, 'tools', name, 'venv', 'bin', 'python');

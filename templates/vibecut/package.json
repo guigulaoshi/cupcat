@@ -9,7 +9,8 @@
   },
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test --test-timeout=600000 test/*.test.mjs"
+    "test": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/*.test.mjs",
+    "test:push": "node --import ./test/_need-browser.mjs --import ./test/_tmp.mjs --test --test-timeout=600000 test/*.test.mjs"
   },
   "license": "MIT"
 }

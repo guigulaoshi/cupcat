@@ -13,8 +13,6 @@ import { secretsDir } from '../common/paths.mjs';
 import { usesCatboxConnections } from '../common/catbox-connections.mjs';
 import { catboxRoot, toolPath } from '../../../vibecut/engine/tools/tool-dirs.mjs';
 
-const HOME = homedir();
-const h = p => path.join(HOME, p);
 // 模型：认得的写上谁在用。ggml 由 whisper.cpp 跑；.pt 是 Python 版 Whisper，只有音乐视频认歌词用 base
 const FILE_USE = [
   [/^base\.pt$/, () => '音乐视频认歌词'],
@@ -40,18 +38,20 @@ export const SIDES = ['剪辑工具', '其他工具', '缓存', '视频数据', 
 const VIBECUT_MODELS = fileURLToPath(new URL('../../../vibecut/engine/models.json', import.meta.url)), VIBECUT_PLUGINS = fileURLToPath(new URL('../../../vibecut/engine/plugins/', import.meta.url));
 const KINDS = ['模型', '命令行工具', '程序', '剪辑', '哈基杯', '视频项目', '原本', '直播', '设置', '密钥', '素材', '没在用'];
 // catbox：CatBox 总目录（'' 表示不在 CatBox）；剪辑的工具和模型在 CatBox 里放总目录 tools/<名>/，不在放 repo 的旧目录（规则见 vibecut 的 tool-dirs.mjs）
-export async function scanTools({ repo, skill, runtime, recordDir, liveModel, obsDir = h('Movies'), db, secrets = secretsDir(), catbox = catboxRoot() }) {
+// home、brewRoot：用户目录和 Homebrew 装东西的地方，测试指到临时目录
+export async function scanTools({ repo, skill, runtime, recordDir, liveModel, home = homedir(), brewRoot = '/opt/homebrew/Cellar', obsDir = path.join(home, 'Movies'), db, secrets = secretsDir(), catbox = catboxRoot() }) {
+  const h = p => path.join(home, p);
   const groups = [];
   const push = (side, kind, item) => { let g = groups.find(x => x.side === side && x.name === kind); if (!g) groups.push(g = { side, name: kind, items: [] }); g.items.push(item); };
   const add = async (side, kind, name, use, p, keep) => { if (await exists(p)) push(side, kind, { name, use, path: p, size: await sizeOf(p), at: await mtime(p), ...(keep ? { keep } : {}) }); };
   const local = path.join(repo, '.local');
-  const T = rel => toolPath(rel, { root: catbox, workspaces: [repo] }), R = f => path.join(runtime, f), S = f => path.join(secrets, f), L = f => path.join(local, f), app = f => path.join(HOME, 'Library', 'Application Support', f);
+  const T = rel => toolPath(rel, { root: catbox, workspaces: [repo] }), R = f => path.join(runtime, f), S = f => path.join(secrets, f), L = f => path.join(local, f), app = f => path.join(home, 'Library', 'Application Support', f);
 
   // —— 剪辑工具 ——
   for (const f of await list(h('.cache/whisper'))) await add('剪辑工具', '模型', f, fileUse(f), h(`.cache/whisper/${f}`));
   for (const f of await list(T('silero-vad'))) if (f !== 'tool.json') await add('剪辑工具', '模型', f, fileUse(f), path.join(T('silero-vad'), f));
   await add('剪辑工具', '模型', 'BiRefNet-portrait', '人像抠像', T('birefnet-portrait'));
-  await add('剪辑工具', '模型', 'ClearVoice（MossFormer2）', '风声、换气多时的降噪', T('clearvoice'));
+  await add('剪辑工具', '模型', 'ClearVoice（MossFormer2）', '户外风声大时的降噪', T('clearvoice'));
   await add('剪辑工具', '模型', 'DeepFilterNet3', '口播降噪（平常用这个）', T('deepfilternet3'));
   await add('剪辑工具', '模型', 'FunASR', '直播转写、剪辑逐字转写', T('funasr'));
   await add('剪辑工具', '模型', 'Fish Speech S2', '语音合成', T('fish-s2'));
@@ -75,7 +75,7 @@ export async function scanTools({ repo, skill, runtime, recordDir, liveModel, ob
   const liveModels = liveModel ? path.dirname(liveModel) : R('models');
   for (const f of await list(liveModels)) await add('其他工具', '模型', f, fileUse(f), path.join(liveModels, f));
   await add('其他工具', '程序', '直播抠像器', '直播 RVM 抠像的 Python 环境和模型', R('matting'));
-  for (const [name, [side, use]] of Object.entries(BREW)) await add(side, '命令行工具', name, use, `/opt/homebrew/Cellar/${name}`);
+  for (const [name, [side, use]] of Object.entries(BREW)) await add(side, '命令行工具', name, use, path.join(brewRoot, name));
 
   // —— 缓存：删了也没事，下次用到自动再生成，只是慢一点 ——
   await add('缓存', '剪辑', '剪辑缓存', '剪辑预览、抽帧', L('ai-cut/cache'));

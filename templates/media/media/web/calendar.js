@@ -33,14 +33,16 @@ const keep = () => { try { localStorage.setItem(KEY, JSON.stringify({ view, year
 
 let byDay = new Map(), loaded = false;   // loaded：读到过一次（没读到之前日历位置转圈，不先画空日历）
 const spin = () => { const d = el('div', 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };   // 日子 → { videos: [], lives: [] }
+let sent = 0, seen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
 async function load() {
-  let data;
+  const n = ++sent; let data;
   try { const r = await fetch('/api/calendar'); if (!r.ok) throw new Error(); data = await r.json(); } catch {
     // 读失败：画过的照旧留着；还没画过就在日历的位置说一声没连上（不先画一张空日历），点「重试」再读
     if (!loaded && ui) { const f = el('div', 'cb-fail'), b = el('button', '', '重试'); b.type = 'button'; b.onclick = () => { ui.grid.replaceChildren(spin()); void load(); }; f.append(el('span', '', '没连上'), b); ui.grid.replaceChildren(f); }
     return;
   }
-  loaded = true;
+  if (n < seen) return;
+  seen = n; loaded = true;
   byDay = new Map();
   const put = (at, kind, x) => { const k = dayKey(new Date(at)); if (!byDay.has(k)) byDay.set(k, { videos: [], lives: [] }); byDay.get(k)[kind].push(x); };
   for (const v of data.videos || []) put(v.at, 'videos', v);
@@ -84,7 +86,7 @@ function videoChip(v) {
   // 剪辑页「发布」排好、还没去平台定时的（planned）：点线框，小图用剪辑清单那张，点一下去剪辑打开这条
   const c = el('div', v.planned ? 'ev video scheduled planned' : v.scheduled ? 'ev video scheduled' : 'ev video');
   const src = v.planned ? `/api/edit/thumb?id=${encodeURIComponent(v.item)}` : v.cover ? `/api/accounts/cover?u=${encodeURIComponent(v.cover)}` : '';
-  if (src) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = src; img.onerror = () => img.remove(); c.append(img); }
+  if (src) { const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer'; img.src = svcUrl(src); img.onerror = () => img.remove(); c.append(img); }
   if (v.planned) c.onclick = () => appShell?.postMessage({ op: 'mode', mode: 'edit', item: v.item });
   const t = el('div', 'vtext'); t.append(el('span', 'evt', v.title));
   if (v.scheduled) {
@@ -93,7 +95,8 @@ function videoChip(v) {
     t.append(dots);
   } else t.append(heatBars(v));
   c.append(t);
-  c.title = `${v.title}\n${[...ORDER, 'x'].map(p => v.platforms.find(x => x.p === p)).filter(Boolean).map(x => `${NAMES[x.p]}　${v.planned ? '排好了' : x.scheduled ? '定时发布' : `热度 ${big(heatOf(x))}`}`).join('\n')}`;
+  c.dataset.firstRaw = '';
+  c.title = `${v.title}\n${[...ORDER, 'x'].map(p => v.platforms.find(x => x.p === p)).filter(Boolean).map(x => `${NAMES[x.p]}　${v.planned ? `排好了　${clock(x.at)}` : x.scheduled ? '定时发布' : `热度 ${big(heatOf(x))}`}`).join('\n')}`;
   return c;
 }
 

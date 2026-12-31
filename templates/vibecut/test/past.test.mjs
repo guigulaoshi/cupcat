@@ -12,7 +12,7 @@ import { apply } from '../engine/core/ops.mjs';
 import { fromOtio, toOtio } from '../engine/core/otio.mjs';
 import { changes } from '../engine/core/changes.mjs';
 import { BURST_MS, KEEP, keepPast, listPast, pastDir, readPast } from '../engine/past.mjs';
-import { edit, lockState, readDoc, writeDoc } from '../engine/store.mjs';
+import { edit, hold, lockState, readDoc, writeDoc } from '../engine/store.mjs';
 import { addOption, askChoice, dropChoice, goTo, nodeText, pickOption, readTree, startChoice, turn, unturn } from '../engine/tree.mjs';
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'engine', 'tools', 'cli.mjs');
@@ -102,7 +102,8 @@ test('版本树：执行批注起一个点，选版一版一个分支，选了�
     const { tree } = await askChoice(file), [x, y] = tree.ask.options;
     assert.deepEqual([tree.ask.text, tree.ask.rec, tree.head, await word()], ['开头用哪句？', y, y, '乙'], '先放上推荐的');
     assert.deepEqual(await shape(), ['->n1 最早留下的', `n1>${b.id} 执行 3 条批注`, `${b.id}>${x} A 甲`, `${b.id}>${y}* B 乙`]);
-    await assert.rejects(pickOption(file, x, { byUser: true }), /正在改/, 'Agent 占着的时候不让换');
+    const lock = await hold(file, 'agent', { grace: 50 });
+    try { await assert.rejects(pickOption(file, x, { byUser: true }), /正在改/, 'Agent 占着的时候不让换'); } finally { await lock.release(); }
     while (await lockState(file)) await new Promise(r => setTimeout(r, 50));
     assert.equal((await pickOption(file, x, { byUser: true })).node.ask, '开头用哪句？'); assert.equal(await word(), '甲');
     await assert.rejects(pickOption(file, y), /选过了/);

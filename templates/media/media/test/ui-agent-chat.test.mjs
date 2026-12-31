@@ -10,13 +10,14 @@ import { CHROME, sleep, browser } from './browser.mjs';
 import { createTerm } from '../term/term-server.mjs';
 import { DRIVERS, env } from './fake-agents/drivers.mjs';
 import { createClaudeDriver } from '../platform/agent/drivers/claude.mjs';
+import { until as waitFor } from './until.mjs';
 
 test('对话页：打开就是对话；打字回车送出、回答显示出来；Agent 问问题出选项，点了就答；没有换成终端的按钮', { skip: !existsSync(CHROME) }, async () => {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'chat-ui-')));
   const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], drivers: DRIVERS,
     resolve: async () => ({ cwd: root, command: 'echo 这是终端; exec /bin/sh', spec: { agent: 'claude', tune: {}, last: true } }) });
   const b = await browser();
-  const wait = async (expr, what) => { for (let i = 0; i < 50; i++) { if (await b.run(expr).catch(() => false)) return; await sleep(100); } assert.fail(`等不到：${what}`); };
+  const wait = (expr, what) => waitFor(() => b.run(expr), what);
   try {
     const id = encodeURIComponent('p:对话');
     await b.open(`http://127.0.0.1:${term.port}/enter?t=${term.token}&id=${id}&tone=light`, 900, 700, `!!document.getElementById('cover')?.hidden`);
@@ -128,7 +129,7 @@ test('对话页：在干活却好几分钟没动静出「停下」「重开」�
   const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], drivers: DRIVERS, agentTune: { stillMs: 300, stopMs: 500, log: () => {} },
     resolve: async () => ({ cwd: root, command: 'exec /bin/sh', spec: { agent: 'claude', tune: {}, last: true } }) });
   const b = await browser();
-  const wait = async (expr, what) => { for (let i = 0; i < 60; i++) { if (await b.run(expr).catch(() => false)) return; await sleep(100); } assert.fail(`等不到：${what}`); };
+  const wait = (expr, what) => waitFor(() => b.run(expr), what);
   const say = t => b.run(`(() => { const t = document.getElementById('text'); t.value = ${JSON.stringify(t)}; t.dispatchEvent(new Event('input')); document.getElementById('go').click(); })()`);
   try {
     await b.open(`http://127.0.0.1:${term.port}/enter?t=${term.token}&id=p:卡&tone=light`, 900, 700, `!!document.getElementById('cover')?.hidden`);
@@ -159,7 +160,7 @@ test('对话页：Agent 起不来（找不到命令）时出错的那一层上�
   const term = await createTerm({ port: 0, runtimeDir: path.join(root, 'run'), mainRoot: root, shell: ['/bin/sh'], drivers: { claude: (o, e) => createClaudeDriver({ bin: '/没有/这个/claude', env, ...o }, e) },
     resolve: async () => ({ cwd: root, command: 'echo 这是终端; exec /bin/sh', spec: { agent: 'claude', tune: {}, last: true } }) });
   const b = await browser();
-  const wait = async (expr, what) => { for (let i = 0; i < 50; i++) { if (await b.run(expr).catch(() => false)) return; await sleep(100); } assert.fail(`等不到：${what}`); };
+  const wait = (expr, what) => waitFor(() => b.run(expr), what);
   try {
     await b.open(`http://127.0.0.1:${term.port}/enter?t=${term.token}&id=p:坏&tone=light`, 900, 700, `!document.querySelector('#cover button').hidden`);
     assert.match(await b.run(`document.querySelector('#cover p').textContent`), /找不到命令/);

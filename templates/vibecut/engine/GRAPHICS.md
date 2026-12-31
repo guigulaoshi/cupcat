@@ -25,7 +25,7 @@ HTML 动画（标题、人名条、示意图、图表、整条动画片）是时
 4. **不联网**，不读包外的文件。包里只用这几种引用，路径写死、相对引用它的那个文件：脚本的 `import … from './x.mjs'`、`import('./x.mjs')`、`new URL('./x.png', import.meta.url)`，HTML 的 `src`、`href`，CSS 的 `url()`、`@import`。用别的办法读文件的收不了，有符号链接的也不收。天气、行情这类数据，做的时候取好写进参数。
 5. 不出声、不放视频：声音放工程的音频轨，视频放视频轨。
 6. 没画的地方是透明的；颜色按 sRGB。
-7. 用到的字体应该放进包。没放的用当时那台设备的字体，手机上看到的会跟成片不一样，加进来时提醒。
+7. 用到的字体应该放进包。没放的用当时那台设备的字体，手机上看到的会跟成片不一样，加进来时提醒。图先缩到画面里用得到的大小再放进包，加起来太大时也提醒。
 
 **普通网页**：画面能跳到任意一刻的网页（`index.html`）配上通用外壳 `graphic.mjs` 就是一个包。外壳把网页用 `srcdoc` 放进内层 iframe，最前面放一小段控制脚本，跟它用消息说话：
 
@@ -125,8 +125,8 @@ GDD 类型是 `file-path/image-path`、或者 `file-path` 而没写后缀、只�
 
 ## 六、放的一端（宿主）
 
-1. 次序：`load({ data, renderType: 'non-realtime', renderCharacteristics })` → `setActionsSchedule({ schedule })` → `goToTime({ timestamp })` 任意次 → 拆掉整个框（框没了动画也就没了，不另叫 `dispose()`）。返回的 `statusCode` 是 4xx、5xx 的算出错。一个动画一次只做一件，新的一刻来了，中间没来得及画的可以跳过；停下来时必须画到准确的那一刻。没准备好的不显示。往回跳画不准的（`forward`），往回跳时重新载入一份再画。
-2. 一段动画一个 `iframe sandbox="allow-scripts"`，不给 `allow-same-origin`。服务每次启动现生成一把钥匙，给每个包一个猜不到的地址 `/vibecut/graphic/<口令>/`，页面和包里的文件都从这个地址下面原样送；页面带响应头 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; …`，只放行这个地址、页内的和 `data:`、`blob:`。装它的页面带 `frame-src`，只放行送动画的地址，动画不能把自己的框跳到别处去。口令只换得到这一个包里的文件：送的时候照真实位置核对还在包目录里、哪一级都不是符号链接，参数的图片只许是 `graphics/files/` 里的普通文件，由宿主换成 `data:` 交进去；`graphics/files/` 里的图本来就是给这份工程的动画用的，参数里写着哪张就交哪张。隔离的框不带登录 Cookie，经别的服务转发时按口令放行。双方用 `postMessage`，核对来源窗口、实例和请求编号。
+1. 次序：`load({ data, renderType: 'non-realtime', renderCharacteristics })` → `setActionsSchedule({ schedule })` → `goToTime({ timestamp })` 任意次 → 拆掉整个框（框没了动画也就没了，不另叫 `dispose()`）。返回的 `statusCode` 是 4xx、5xx 的算出错。一个动画一次只做一件，新的一刻来了，中间没来得及画的可以跳过；停下来时必须画到准确的那一刻。没画出来以前显示加载动画，不露黑。看过的框留着几个（最久没用的先拆），闲着时把离得近的先载好；手机上让着视频流。往回跳画不准的（`forward`），往回跳时重新载入一份再画。
+2. 一段动画一个 `iframe sandbox="allow-scripts"`，不给 `allow-same-origin`。服务每次启动现生成一把钥匙，给每个包一个猜不到的地址 `/vibecut/graphic/<口令>/`，页面和包里的文件都从这个地址下面原样送（给手机的，大图换成像素大小不变、压小了的 WebP，存在 `.cache/graphic-small/`；导出、检查和电脑预览用原图）；页面带响应头 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; …`，只放行这个地址、页内的和 `data:`、`blob:`。装它的页面带 `frame-src`，只放行送动画的地址，动画不能把自己的框跳到别处去。口令只换得到这一个包里的文件：送的时候照真实位置核对还在包目录里、哪一级都不是符号链接，参数的图片只许是 `graphics/files/` 里的普通文件，由宿主换成 `data:` 交进去；`graphics/files/` 里的图本来就是给这份工程的动画用的，参数里写着哪张就交哪张。隔离的框不带登录 Cookie，经别的服务转发时按口令放行。双方用 `postMessage`，核对来源窗口、实例和请求编号。
 3. 导出用的后台浏览器另外关掉网络。
 4. 有上限：包的大小、准备多久、画一帧多久；超了算出错。
 5. 一段动画出错：那一段不画，别的照常，说一声。导出、交付遇到就停，说明原因。

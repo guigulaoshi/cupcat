@@ -11,6 +11,7 @@ import { toOtioString, fromOtio } from '../engine/core/otio.mjs';
 import { apply } from '../engine/core/ops.mjs';
 
 import { openBrowser } from './_browser.mjs';
+import { until } from './_until.mjs';
 const browser = openBrowser ? await openBrowser() : null;
 const skip = !browser && '没有无头浏览器';
 test.after(() => browser?.close());
@@ -98,7 +99,7 @@ test('剪辑页：拖到一半 Agent 占了工程，这一下照样拖完不缩�
     await page.mouse.move(x, y);
     await page.mouse.down();
     for (let k = 1; k <= 5; k++) await page.mouse.move(x - k * 8, y);
-    const lease = await hold(doc, 'agent', { lease: 600, renew: 150, grace: 50, what: '换配图' });
+    const lease = await hold(doc, 'agent', { grace: 50, what: '换配图' });
     await page.waitForFunction(() => vibecut.lockPending || vibecut.locked);
     for (let k = 6; k <= 10; k++) await page.mouse.move(x - k * 8, y);
     await page.mouse.up();
@@ -113,9 +114,9 @@ test('剪辑页：拖到一半 Agent 占了工程，这一下照样拖完不缩�
     const { project: cur, rev } = await readDoc(doc);
     await writeDoc(doc, apply(cur, { type: 'text', id: a.id, value: 'Agent 改' }).project, { rev });
     await lease.release();
-    await page.waitForFunction(() => !vibecut.locked, null, { timeout: 5000 });
+    await page.waitForFunction(() => !vibecut.locked);
     // 解锁后界面把留着的那一步存上：等到文件里出现拖过的长度
-    for (let i = 0; i < 50 && (await onDisk()).find(x => x.id === b.id).duration !== shorter; i++) await new Promise(r => setTimeout(r, 100));
+    await until(async () => (await onDisk()).find(x => x.id === b.id).duration === shorter, '解锁后存上拖过的长度');
     await page.evaluate(() => vibecut.saved());
     const items = await onDisk();
     assert.equal(items.find(x => x.id === a.id).props.text, 'Agent 改');
@@ -186,7 +187,7 @@ test('剪辑页：正在字幕框里打字时 Agent 占了工程，写的字留�
   const box = page.locator(`.sub-text[data-id="${ids[0]}"]`);
   await box.click();
   await box.fill('写到一半');
-  const lease = await hold(doc, 'agent', { lease: 600, renew: 150, grace: 50, what: '换配图' });
+  const lease = await hold(doc, 'agent', { grace: 50, what: '换配图' });
   await page.waitForFunction(() => vibecut.locked);
   assert.equal(await page.evaluate(() => document.activeElement?.matches('textarea') || false), false, '锁着时不能接着打');
   assert.equal(await box.inputValue(), '写到一半');
@@ -270,14 +271,14 @@ test('剪辑页：写进去了但回话断在半路，不重做一遍；服务�
     await page.waitForFunction(() => document.body.textContent.includes('没存进去'));
     assert.equal((await items()).length, 2, '其实写进去了');
     await page.evaluate(id => { vibecut.act({ type: 'text', id, value: '后做的' }); }, id);
-    for (const end = Date.now() + 10000; Date.now() < end && !(await items()).some(x => x.props.text === '后做的');) await new Promise(r => setTimeout(r, 50));
+    await until(async () => (await items()).some(x => x.props.text === '后做的'), '后做的那步存上');
     await page.evaluate(() => vibecut.saved());
     assert.deepEqual((await items()).map(x => [x.start, x.duration]), [[0, 30], [30, 60]], '没多切一刀');
     assert.equal(await page.evaluate(() => vibecut.project.tracks.find(t => t.id === 't9').items.length), 2);
     // 500：改动还在界面上，过一会儿自己存上
     mode = '500'; puts = 0;
     await page.evaluate(id => { vibecut.act({ type: 'text', id, value: '不能丢' }); }, id);
-    for (const end = Date.now() + 10000; Date.now() < end && !(await items()).some(x => x.props.text === '不能丢');) await new Promise(r => setTimeout(r, 50));
+    await until(async () => (await items()).some(x => x.props.text === '不能丢'), '出错以后自己存上');
     assert.ok((await items()).some(x => x.props.text === '不能丢')); assert.equal(puts, 2);
   } finally { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

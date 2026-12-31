@@ -820,7 +820,7 @@ function draw(force) {
   const saying = tab === 'said';
   document.querySelector('.filters').hidden = $('stream-list').hidden = saying; $('saidbox').hidden = !saying; if (saying) { $('empty').textContent = ''; return; }
   // 信息流还没读到过：转圈；头一次没读到写「没连上」（不当成没有人说话）
-  if (!fed) { const list = $('stream-list'), want = feedFailed ? 'cb-fail' : 'cb-loading'; if (!list.querySelector(`:scope > .${want}`)) { const li = el('li', want, feedFailed ? '没连上' : null); if (!feedFailed) { li.setAttribute('role', 'status'); li.setAttribute('aria-label', '正在读'); } list.replaceChildren(li); } $('empty').textContent = ''; return; }
+  if (!fed) { const list = $('stream-list'), want = feedFailed ? 'cb-fail' : 'cb-loading'; if (!list.querySelector(`:scope > .${want}`)) { const li = el('li', feedFailed ? want : 'cb-loading cb-pane', feedFailed ? '没连上' : null); if (!feedFailed) { li.setAttribute('role', 'status'); li.setAttribute('aria-label', '正在读'); } list.replaceChildren(li); } $('empty').textContent = ''; return; }
   const where = $('where').value, find = $('find').value.trim().toLowerCase();
   const sug = new Set(last?.suggest?.ids || []), why = last?.suggest?.why || {};
   const key = JSON.stringify([tab, where, find, person, onStack, data.records.length, data.records.at(-1)?.id, data.records.at(-1)?.count, data.givers.length, data.givers[0]?.yuan, modOpen, modArmed, last?.orders, [...sug], frozen?.size]);
@@ -930,8 +930,10 @@ const volMuted = v => $('volbtn').classList.toggle('muted', Number(v) === 0);
   $('volbtn').onclick = () => { const open = $('volpop').hidden; $('volpop').hidden = !open; $('volbtn').setAttribute('aria-pressed', String(open)); }; }
 $('anon').onchange = async () => { const want = $('anon').checked; if (!await post({ action: 'settings', anon: want })) $('anon').checked = !want; };
 $('person').onclick = () => { person = null; draw(true); };
+let pullSent = 0, pullSeen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
 async function pull() {
-  try { const res = await fetch('/api/feed'); if (res.ok) { data = await res.json(); heat = data.crowd || null; fed = true; draw(); drawHeat(); return; } } catch { /* 服务在重启：下一轮再取 */ }
+  const n = ++pullSent;
+  try { const res = await fetch('/api/feed'); if (res.ok) { const got = await res.json(); if (n < pullSeen) return; pullSeen = n; data = got; heat = data.crowd || null; fed = true; draw(); drawHeat(); return; } } catch { /* 服务在重启：下一轮再取 */ }
   if (!fed) { feedFailed = true; draw(); }   // 头一次就没读到：信息流写「没连上」（一秒半后自己再取），不画成空的
 }
 setInterval(pull, 1500); pull();

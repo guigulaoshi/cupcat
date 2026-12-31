@@ -10,35 +10,44 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEditCut } from '../edit/edit-cut.mjs';
 import { CHROME, browser } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
+import { pageFile } from './film-page.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ffmpeg = await new Promise(r => execFile('ffmpeg', ['-version'], e => r(!e)));
 const skip = !CHROME ? '这台机器上没有 chrome-headless-shell' : !ffmpeg ? '没有 ffmpeg' : false;
 
-test('预览断了自己接上；生成中等着、出好自己放', { skip }, async () => {
+// 几条共用的 20 秒片子（15 兆上下），只编码一次
+let made = null;
+const film = () => made ||= (async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'film-back-')), clip = path.join(dir, 'a.webm');
-  await new Promise((ok, no) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:rate=30', '-t', '12', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '6M', '-minrate', '6M', '-g', '30', clip], e => (e ? no(e) : ok())));
-  const data = await readFile(clip), asked = [];
-  let stream = { key: 'k', status: 'rendering', message: '正在出 40%', available: true, segments: 3, url: '/live.m3u8', mp4: false, duration: 12, width: 640, height: 480 }, cut = 0, mode = 'ok';
+  try {
+    await new Promise((ok, no) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:rate=30', '-t', '20', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '6M', '-minrate', '6M', '-g', '30', clip], e => (e ? no(e) : ok())));
+    return await readFile(clip);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+})();
+
+test('预览断了自己接上；生成中等着、出好自己放', { skip }, async () => {
+    const data = await film(), asked = [];
+  let stream = { key: 'k', status: 'rendering', message: '正在出 40%', available: true, segments: 3, url: '/live.m3u8', mp4: false, duration: 20, width: 640, height: 480 }, cut = 0, mode = 'ok';
   const page = createEditCut({ vibecutFor: async () => null, sendFile: () => {} });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     asked.push(url.pathname);
     if (url.pathname === '/edit/cut/film') return page.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     if (url.pathname === '/edit/cut/stream') return json(stream);
     if (url.pathname !== '/a.webm') return json({}, 404);
     if (mode === 'down') return req.socket.destroy();
     const from = Number(/bytes=(\d+)-/.exec(req.headers.range || '')?.[1] || 0);
     res.writeHead(206, { 'Content-Type': 'video/webm', 'Content-Length': data.length - from, 'Content-Range': `bytes ${from}-${data.length - 1}/${data.length}`, 'Accept-Ranges': 'bytes' });
-    // 第一次只给前三分之一就掐断，之后断网，直到测试放行
-    if (!cut++) { mode = 'down'; return res.write(data.subarray(from, Math.round(data.length / 3)), () => req.socket.destroy()); }
+    // 第一次只给前五分之一（4 秒）就掐断，之后断网，直到测试放行
+    if (!cut++) { mode = 'down'; return res.write(data.subarray(from, Math.round(data.length / 5)), () => req.socket.destroy()); }
     res.end(data.subarray(from));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser(), V = `document.getElementById('v')`;
-  const until = async (cond, what) => { for (let i = 0; i < 300; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；${JSON.stringify(await ed.run(`({ t: ${V}.currentTime, p: ${V}.paused, e: ${V}.error?.message, s: ${V}.src, note: document.getElementById('note').textContent })`))}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；${JSON.stringify(await ed.run(`({ t: ${V}.currentTime, p: ${V}.paused, e: ${V}.error?.message, s: ${V}.src, note: document.getElementById('note').textContent })`))}`);
   try {
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}&lang=zh`, 390, 700, `document.readyState === 'complete' && !document.body.classList.contains('empty')`);
     // 生成中：没有播放键，点一下记着想看，遮罩写着进度；出好了播放键才出来
@@ -57,7 +66,7 @@ test('预览断了自己接上；生成中等着、出好自己放', { skip }, a
     await until(`!${V}.error && !${V}.paused && ${V}.currentTime > 6 && document.getElementById('buf').hidden`, '接上了');
     assert.ok(at > 1, `断在 ${at} 秒`);
     assert.ok(!asked.includes('/live.m3u8'), '没去放还在变长的片单');
-  } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
+  } finally { await ed.close(); server.closeAllConnections(); server.close(); }
 });
 
 test('预览一直放不了：试几次就停下，不没完没了地重接；点一下再试，好了就放', { skip }, async () => {
@@ -71,34 +80,30 @@ test('预览一直放不了：试几次就停下，不没完没了地重接；�
       res.writeHead(200, { 'Content-Type': 'text/javascript' });
       return res.end((await readFile(path.join(root, 'cut', 'film.js'), 'utf8')).replace('Math.min(8000, 500 *', 'Math.min(20, 5 *'));
     }
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     if (url.pathname === '/edit/cut/stream') return json({ key: 'k', status: 'complete', available: true, mp4: true, mp4Url: '/bad.mp4', segments: 1, duration: 6, width: 320, height: 240 });
     if (url.pathname === '/bad.mp4') { asks++; res.writeHead(200, { 'Content-Type': 'video/mp4' }); return res.end('坏的'); }
     json({}, 404);
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const ed = await browser(), until = async (cond, what) => { for (let i = 0; i < 200; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；${await ed.run('document.getElementById("note").textContent')}`); };
+  const ed = await browser(), until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；${await ed.run('document.getElementById("note").textContent')}`);
   try {
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}&lang=zh`, 390, 700, `!!document.getElementById('v').getAttribute('src')`);
     // 静音才许脚本自己放；刚露出来时「不在屏幕里就暂停」还会来一下：按到开始取视频为止
-    for (let i = 0; i < 100 && !asks; i++) { await ed.run(`(v => { v.muted = true; v.play().catch(() => {}); return 1; })(document.getElementById('v'))`); await new Promise(r => setTimeout(r, 50)); }
+    await waitFor(async () => { await ed.run(`(v => { v.muted = true; v.play().catch(() => {}); return 1; })(document.getElementById('v'))`); return asks; }, '去要视频');
     await until(`/放不出来，点这里再试一次/.test(document.getElementById('note').textContent)`, '停下来说一声');
     assert.equal(await ed.run(`document.getElementById('buf').hidden`), true, '停下了就不转圈');
     const had = asks;
     assert.ok(had >= 3 && had <= 20, `试了 ${had} 次`);
     await ed.run(`document.getElementById('note').click()`);
-    for (let i = 0; i < 200 && asks <= had; i++) await new Promise(r => setTimeout(r, 20));
+    await waitFor(async () => !(asks <= had));
     assert.ok(asks > had, '点一下又去取了');
     await until(`/放不出来/.test(document.getElementById('note').textContent)`, '再试还是不行又停下');
   } finally { await ed.close(); server.closeAllConnections(); server.close(); }
 });
 
-test('打开预览就把整条下到手机上：没点播放也下完，之后断了网照样放、照样拖；还没下完就放的，卡住时换成本地那份接着放', { skip }, async t => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'film-hold-')), clip = path.join(dir, 'a.webm');
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await new Promise((ok, no) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:rate=30', '-t', '20', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '6M', '-minrate', '6M', '-g', '30', clip], e => (e ? no(e) : ok())));
-  const data = await readFile(clip), page = createEditCut({ vibecutFor: async () => null, sendFile: () => {} });
+test('打开预览就把整条下到手机上：没点播放也下完，之后断了网照样放、照样拖；还没下完就放的，卡住时换成本地那份接着放', { skip }, async () => {
+  const data = await film(), page = createEditCut({ vibecutFor: async () => null, sendFile: () => {} });
   assert.ok(data.length > 8e6, '够大，播放器自己存不下整条');
   // stuck：播放器自己那条只给开头一截就不动了；held：先不给下整条的，等放行
   for (const stuck of [false, true]) {
@@ -106,8 +111,7 @@ test('打开预览就把整条下到手机上：没点播放也下完，之后�
     const server = http.createServer(async (req, res) => {
       const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
       if (url.pathname === '/edit/cut/film') return page.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
-      const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
-      if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+      if (await pageFile(res, url)) return;
       if (url.pathname === '/edit/cut/stream') return json({ key: 'k', status: 'complete', available: true, mp4: true, mp4Url: '/a.webm', segments: 10, duration: 20, width: 640, height: 480 });
       if (url.pathname !== '/a.webm') return json({}, 404);
       if (down) return req.socket.destroy();
@@ -120,7 +124,7 @@ test('打开预览就把整条下到手机上：没点播放也下完，之后�
       res.end(data.subarray(from));
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
-    const ed = await browser(), V = `document.getElementById('v')`, until = async (cond, what) => { for (let i = 0; i < 400; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；${JSON.stringify(await ed.run(`({ t: ${V}.currentTime, p: ${V}.paused, s: ${V}.src, got: held && [held.got, held.total], buf: document.getElementById('buf-text').textContent })`))}`); };
+    const ed = await browser(), V = `document.getElementById('v')`, until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；${JSON.stringify(await ed.run(`({ t: ${V}.currentTime, p: ${V}.paused, s: ${V}.src, got: held && [held.got, held.total], buf: document.getElementById('buf-text').textContent })`))}`);
     try {
       await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}&lang=zh`, 390, 700, `document.readyState === 'complete' && !document.body.classList.contains('empty')`);
       await ed.run(`${V}.muted = true`);
@@ -145,15 +149,12 @@ test('打开预览就把整条下到手机上：没点播放也下完，之后�
   }
 });
 
-test('刚打开就点时间轴：画面马上去取，后台下载让路；久了没到就转圈；取到了后台从断的那块接着下完', { skip }, async t => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'film-seek-')), clip = path.join(dir, 'a.webm'); t.after(() => rm(dir, { recursive: true, force: true }));
-  await new Promise((ok, no) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x480:rate=30', '-t', '20', '-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-b:v', '6M', '-minrate', '6M', '-g', '30', clip], e => (e ? no(e) : ok())));
-  const data = await readFile(clip), page = createEditCut({ vibecutFor: async () => null, sendFile: () => {} }), log = []; let slow = null, seekGate = null;
+test('刚打开就点时间轴：画面马上去取，后台下载让路；久了没到就转圈；取到了后台从断的那块接着下完', { skip }, async () => {
+  const data = await film(), page = createEditCut({ vibecutFor: async () => null, sendFile: () => {} }), log = []; let slow = null, seekGate = null;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (url.pathname === '/edit/cut/film') return page.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(root, '..', '..', 'vibecut', 'engine', 'web', path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     if (url.pathname === '/edit/cut/stream') return json({ key: 'k', status: 'complete', available: true, mp4: true, mp4Url: '/a.webm', segments: 10, duration: 20, width: 640, height: 480 });
     if (url.pathname !== '/a.webm') return json({}, 404);
     const [, a, b] = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '') || [0, 0, ''], from = Number(a), to = b ? Math.min(Number(b), data.length - 1) : data.length - 1;
@@ -164,13 +165,13 @@ test('刚打开就点时间轴：画面马上去取，后台下载让路；久�
     if (res.destroyed) return; head(); if (from < 1e6) return void res.write(data.subarray(from, from + 2e6)); res.end(data.subarray(from));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const ed = await browser(), V = `document.getElementById('v')`, until = async (cond, what) => { for (let i = 0; i < 400; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；${JSON.stringify(log)}`); };
+  const ed = await browser(), V = `document.getElementById('v')`, until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；${JSON.stringify(log)}`);
   try {
     let letSlow, letSeek; slow = new Promise(r => { letSlow = r; }); seekGate = new Promise(r => { letSeek = r; });
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}&lang=zh`, 390, 700, `document.readyState === 'complete' && !document.body.classList.contains('empty')`);
     await until(`${V}.readyState >= 2 && held.got === 2e6`, '后台在下第二块');
     await ed.run(`${V}.currentTime = 12`); await until(`!document.getElementById('buf').hidden && ${V}.paused`, '停着跳也转圈');
-    for (const end = Date.now() + 8000; !log.at(-1).cut && Date.now() < end;) await ed.run('1'); assert.deepEqual([log.length, log[1].cut], [2, true], '后台那块停下让路，跳的时候不再要新的');
+    await waitFor(() => log.at(-1).cut, '后台那块停下'); assert.deepEqual([log.length, log[1].cut], [2, true], '后台那块停下让路，跳的时候不再要新的');
     letSeek(); await until(`!${V}.seeking && document.getElementById('buf').hidden && Math.abs(${V}.currentTime - 12) < 0.1`, '画面到了');
     slow = null; letSlow(); await until(`${V}.src.startsWith('blob:') && Math.abs(${V}.currentTime - 12) < 0.1`, '接着下完、换成本地那份，还停在那里');
     assert.equal(log[2].from, 2e6, '从断的那块接着下');

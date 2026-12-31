@@ -5,7 +5,7 @@ const NAMES = { douyin: '抖音', weixin: '视频号', xiaohongshu: '小红书',
 const ORDER = ['douyin', 'weixin', 'xiaohongshu', 'bilibili'];
 const color = p => (ORDER.includes(p) ? `var(--pc-${p})` : 'var(--mute)');
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const spinner = () => { const d = el('div', 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+const spinner = () => { const d = el('div', 'cb-loading cb-pane'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
 const failBox = retry => { const d = el('div', 'cb-fail'), b = el('button', '', '重试'); b.type = 'button'; b.onclick = retry; d.append(el('span', '', '没连上'), b); return d; };
 const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; };
 const big = n => (n >= 1e4 ? `${(n / 1e4).toFixed(n >= 1e5 ? 0 : 1)}万` : n.toLocaleString('zh-CN'));
@@ -26,14 +26,16 @@ window.cupcatShown = async () => {
   if (JSON.stringify(next) !== JSON.stringify(lives)) loadList(); else if (lives.find(l => l.id === pick)?.live) loadDetail();
 };
 addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on) void window.cupcatShown(); });   // 猫窝右栏里切回这一页
+let listSent = 0, listSeen = 0, detailSent = 0, detailSeen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
 async function loadList() {
-  let next; try { const r = await fetch('/api/lives'); if (!r.ok) throw new Error(); next = (await r.json()).lives || []; } catch {
+  const n = ++listSent; let next; try { const r = await fetch('/api/lives'); if (!r.ok) throw new Error(); next = (await r.json()).lives || []; } catch {
     // 读失败：列过的照旧留着；还没列过就说一声没连上（不说「还没有直播记录」），点「重试」再读
     if (!listed) { $('livelist').replaceChildren(...[$('pageslot')].filter(Boolean), failBox(() => { $('livelist').replaceChildren(...[$('pageslot')].filter(Boolean), spinner()); loadList(); })); $('livedetail').replaceChildren(); $('livefeed').replaceChildren(); }
     else again();
     return;
   }
-  lives = next; listed = true;
+  if (n < listSeen) return;
+  listSeen = n; lives = next; listed = true;
   if (!lives.some(l => l.id === pick)) pick = lives[0]?.id || '';
   // 列表上面不写标题；最上面是直播里的几页（#pageslot），留着
   const box = $('livelist'), slot = $('pageslot'); box.replaceChildren(...(slot ? [slot] : []));
@@ -59,10 +61,11 @@ async function loadDetail() {
   const box = $('livedetail');
   // 一场都没有时信息流空着
   if (!pick) { box.replaceChildren(); $('livefeed').replaceChildren(); return; }
-  const id = pick;
+  const id = pick, n = ++detailSent;
   let rec; try { const r = await fetch(`/api/lives/${encodeURIComponent(id)}`); if (!r.ok) throw new Error(); rec = await r.json(); } catch { rec = null; }
   // 等的时候换了一场：晚到的不盖掉现在这一场
-  if (id !== pick) return;
+  if (id !== pick || n < detailSeen) return;
+  if (rec) detailSeen = n;
   // 读失败：中栏还在转圈（头一次读）就换成没连上，右栏空着；读到过的照旧留着
   if (rec && !rec.summary) { if (box.querySelector(':scope > .cb-loading')) { box.replaceChildren(); $('livefeed').replaceChildren(); } return; }
   if (!rec) { if (box.querySelector(':scope > .cb-loading')) { box.replaceChildren(failBox(() => { box.replaceChildren(spinner()); loadDetail(); })); $('livefeed').replaceChildren(); } else again(); return; }

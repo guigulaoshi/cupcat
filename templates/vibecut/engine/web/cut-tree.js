@@ -14,7 +14,7 @@ window.cutTree = (() => {
 .vt.pop .vt-row{height:44px}.vt.pop .vt-head{padding:4px 0 2px}.vt-foot{flex:none;display:flex;align-items:center;gap:6px;padding-bottom:4px}.vt-foot .vt-use{flex:1;min-width:0;height:38px;margin:0;padding:0 10px;font-size:13px}.vt-foot .vt-back{padding:0 10px}
 .vt-head{flex:none;display:flex;align-items:center;gap:8px;padding:10px 0 8px}.vt-head b{flex:1;min-width:0;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.vt-x{flex:none;width:34px;height:34px;border:0;background:none;color:var(--mute);font-size:22px;line-height:1;cursor:pointer}
 .vt-opts{flex:none;display:flex;gap:10px;overflow-x:auto;padding:3px 3px 6px}.vt-o{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;flex:1 0 100px;min-width:0;max-width:200px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.vt-pic{position:relative;display:block;width:100%;aspect-ratio:1;background:#000;overflow:hidden;outline:1px solid var(--line)}.vt-o[aria-pressed=true] .vt-pic{outline:3px solid var(--honey)}.vt-pic video{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain;object-position:center}.vt-pic .vt-live{position:absolute;overflow:hidden;isolation:isolate;pointer-events:none}.vt-pic .cb-loading{position:absolute;inset:0;min-height:0}
+.vt-pic{position:relative;display:block;width:100%;aspect-ratio:1;background:#000;overflow:hidden;outline:1px solid var(--line)}.vt-o[aria-pressed=true] .vt-pic{outline:3px solid var(--honey)}.vt-pic video{position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain;object-position:center}.vt-pic .vt-live{position:absolute;overflow:hidden;isolation:isolate;pointer-events:none}
 .vt-rec{font-style:normal;position:absolute;left:0;top:0;z-index:3;padding:2px 6px;background:var(--honey);color:#2b1f00;font-size:11px;font-weight:700}.vt-o span,.vt-o small{display:block;overflow:hidden;text-overflow:ellipsis}.vt-o span{margin-top:6px;font-size:13px;font-weight:600;white-space:nowrap}.vt-o small{color:var(--mute);font-size:12px;line-height:1.35}
 .vt-use{flex:none;height:42px;margin-top:8px;border:0;border-radius:99px;background:var(--honey);color:#2b1f00;font:inherit;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}.vt-use:disabled{opacity:.5;cursor:default}.vt-back{flex:none;height:38px;border:0;background:none;color:var(--mute);font:inherit;white-space:nowrap;cursor:pointer}
 .vt .say{padding:10px 0 0;border:0}.vt-list{flex:1;min-height:0;overflow-y:auto;position:relative}.vt-list svg{position:absolute;left:0;top:0;pointer-events:none}
@@ -77,7 +77,7 @@ window.cutTree = (() => {
       open('choice', a.text, row, use);
       row.append(...opts.map(n => {
         const b = btn('vt-o', null, () => choose(n), { 'data-node': n.id, 'aria-pressed': 'false' }), pic = el('span', 'vt-pic'), name = el('span', '', n.label, { translate: 'no' });
-        pic.append(el('span', 'cb-loading')); if (n.id === a.rec) pic.append(el('i', 'vt-rec', '推荐'));
+        pic.append(el('span', 'cb-loading cb-cover')); if (n.id === a.rec) pic.append(el('i', 'vt-rec', '推荐'));
         b.append(pic, name); if (n.note) b.append(el('small', '', n.note, { translate: 'no' }));
         cards.push(card(pic, n, a));
         return b;

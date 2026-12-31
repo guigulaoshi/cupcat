@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createEditCut } from '../edit/edit-cut.mjs';
 import { CHROME, browser } from './browser.mjs';
-import { until as untilTrue } from './until.mjs';
+import { until as untilTrue, until as waitFor } from './until.mjs';
 
 const cutDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cut');
 
@@ -38,7 +38,7 @@ test('录音页：上传卡住能取消，留着的这一段能重新上传', { 
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser();
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run('document.body.innerText')}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；页面上是 ${await ed.run('document.body.innerText')}`);
   const shown = i => `(e => !e.hidden && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().right <= innerWidth)(document.getElementById('${i}'))`;
   try {
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/recorder?id=${encodeURIComponent('p:x')}&lang=en`, 390, 700, `typeof window.sendFile === 'function' && document.readyState === 'complete'`);
@@ -65,7 +65,7 @@ test('录音页：上传卡住能取消，留着的这一段能重新上传', { 
     await until(shown('up-retry'), '重新上传按钮');
     assert.equal(await ed.run(`document.getElementById('toggle').disabled`), false);
     assert.doesNotMatch(await ed.run(`document.getElementById('deck').innerText + document.getElementById('status').innerText`), /[\u4e00-\u9fff]/);
-    assert.equal(drops, 1);
+    await waitFor(() => drops === 1, '告诉电脑别留');
     hang = false;
     // 取消过的不自己传；另一个窗口打开同一条视频，也不去传、不去删这个窗口手上的录音
     await ed.run(`dispatchEvent(new Event('online'))`);
@@ -79,7 +79,7 @@ test('录音页：上传卡住能取消，留着的这一段能重新上传', { 
     assert.equal(await ed.run(`document.getElementById('tab-takes')`), null, '不再有已录音频页签');
     assert.equal(saved, 1);
     assert.equal(await ed.run(`document.getElementById('up-retry').hidden`), true);
-    for (let i = 0; i < 40 && !addedAssets.length; i++) await new Promise(r => setTimeout(r, 50));
+    await waitFor(async () => addedAssets.length);
     assert.deepEqual(addedAssets, [{ id: 'p:x', names: ['take.m4a'] }], '录完上传后自动调用 /edit/cut/assets 登记进剪辑素材');
   } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });
@@ -105,7 +105,7 @@ test('录音页的稿子：没读到不能写、能重试；在别处改过不�
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser();
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run('document.body.innerText')}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；页面上是 ${await ed.run('document.body.innerText')}`);
   const write = text => ed.run(`(() => { const b = document.getElementById('script-body'); b.value = ${JSON.stringify(text)}; b.dispatchEvent(new Event('input')); })()`);
   try {
     await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/recorder?id=p%3Ax&lang=zh`, 390, 700, `document.readyState === 'complete'`);
@@ -138,6 +138,15 @@ test('录音页的稿子：没读到不能写、能重试；在别处改过不�
     // 问麦克风的工夫连点两下
     await ed.run(`(() => { window.opens = 0; navigator.mediaDevices.getUserMedia = () => { opens++; return new Promise(() => {}); }; const b = document.getElementById('toggle'); b.click(); b.click(); })()`);
     assert.equal(await ed.run('opens'), 1);
+    // 报错正亮着时切换语言：它和麦克风那一行也跟着换
+    await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/recorder?id=p%3Ax&lang=en`, 390, 700, `document.readyState === 'complete'`);
+    await ed.run(`navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; document.getElementById('toggle').click()`);
+    await until(`!document.getElementById('error').hidden`, '麦克风没许，报出来');
+    const shown = () => ed.run(`['error', 'mic-label', 'mic-ask', 'toggle'].map(k => document.getElementById(k).textContent)`), chinese = /[\u4e00-\u9fff]/, en = await shown();
+    for (const x of en) assert.doesNotMatch(x, chinese);
+    const to = lang => ed.run(`postMessage({ catbox: 'lang', lang: '${lang}' }, '*')`).then(() => until(`document.documentElement.lang === '${lang === 'en' ? 'en' : 'zh-CN'}'`, `换成 ${lang}`));
+    await to('zh'); for (const x of await shown()) assert.match(x, chinese);
+    await to('en'); assert.deepEqual(await shown(), en);
   } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -154,7 +163,7 @@ test('录音页存稿：长稿不带 keepalive；断网没存上的，回到页�
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser();
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run(`document.getElementById('script-note').textContent + JSON.stringify(window.posts?.slice(-3))`)}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；页面上是 ${await ed.run(`document.getElementById('script-note').textContent + JSON.stringify(window.posts?.slice(-3))`)}`);
   // 页面手头的事做完：真去服务器走一个来回
   const settled = async () => { await ed.run(`window.idle = false; fetch('/idle').then(r => r.json()).then(() => { window.idle = true; }); 0`); await until('idle', '走一个来回'); };
   const note = text => `document.getElementById('script-note').textContent === '${text}'`;
@@ -238,7 +247,7 @@ test('录音页在猫窝里：稿子先存进设备的待交箱，不自己存�
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser(), at = `http://127.0.0.1:${server.address().port}/shell`;
-  const until = async (cond, what) => { for (let i = 0; i < 120; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), what);
   try {
     await ed.open(at, 390, 700, `document.readyState === 'complete'`);
     await until(`d().getElementById('script-body')?.value === '原稿'`, '读到稿子');
@@ -305,7 +314,7 @@ test('录音没存进设备：录着、上传中、上传失败都提醒别关�
   } finally { await ed?.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('录音页选麦克风：没准过先问；选了只用那一个、重开还记得；拔掉了用默认的并说一声；录着不能换', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
+test('录音页选麦克风：没有「自动」，框里一直是正在用的那个；插着 USB 的总用它，没插的默认上次用的，新接上的换过去，拔掉了换到还接着的；录着不能换', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'audio-mic-'));
   const cut = createEditCut({ dirFor: async () => ({ dir }), vibecutFor: async () => null, sendFile: () => {} });
   const server = http.createServer(async (req, res) => {
@@ -316,7 +325,7 @@ test('录音页选麦克风：没准过先问；选了只用那一个、重开�
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser(), at = lang => `http://127.0.0.1:${server.address().port}/edit/cut/recorder?id=${encodeURIComponent('p:x')}&lang=${lang}`;
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run('document.getElementById("deck").innerText')}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；页面上是 ${await ed.run('document.getElementById("deck").innerText')}`);
   // 假设备：准过麦克风以后才有名字，和浏览器一样
   await ed.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
     window.plugged = { builtin: 'Phone microphone', wireless: 'Wireless receiver with a very long product name USB Audio' }; window.asked = [];
@@ -335,7 +344,9 @@ test('录音页选麦克风：没准过先问；选了只用那一个、重开�
     assert.deepEqual(await ed.run('asked'), [], '打开页面不主动问麦克风');
     await ed.run(`${$('mic-ask')}.click()`);
     await until(`!${$('mic')}.hidden && ${$('mic-ask')}.hidden`, '问过了，出下拉框');
-    assert.deepEqual(await options(), ['自动（优先蓝牙耳机）', '手机自带', 'Phone microphone', 'Wireless receiver with a very long product name USB Audio']);
+    assert.deepEqual(await options(), ['手机自带', 'Wireless receiver with a very long product name USB Audio']);
+    assert.equal(await ed.run(`${$('mic')}.value`), 'wireless', '头一回：接着外面的就用它');
+    await choose('phone'); await record(); assert.equal(await ed.run('asked.at(-1)'), 'builtin'); await finish(); assert.equal(await ed.run(`${$('mic')}.value`), 'phone', '自己挑了手机自带的，接着别的也不换');
     assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth && ${$('mic')}.getBoundingClientRect().right <= innerWidth`), true, '名字再长也不挤出屏幕');
     await choose('wireless');
     await record();
@@ -358,31 +369,42 @@ test('录音页选麦克风：没准过先问；选了只用那一个、重开�
     assert.doesNotMatch(await ed.run(`${$('deck')}.innerText`), /[\u4e00-\u9fff]/);
     await ed.run(`plugged = { builtin: plugged.builtin, moved: plugged.wireless }; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`);
     await until(`${$('mic')}.value === 'moved'`, '编号变了按名字认');
-    // 拔掉：看得出用不了，录的时候用默认的、说一声；插回来又是它
-    await ed.run(`window.was = plugged; plugged = { builtin: plugged.builtin }; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`);
-    await until(`${$('mic')}.value === 'gone'`, '标出没接上');
-    await record();
-    assert.equal(await ed.run('asked.at(-1)'), '');
-    assert.match(await ed.run(`${$('toast')}.textContent`), /isn’t connected/);
-    await finish();
-    await ed.run(`plugged = was; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`);
-    await until(`${$('mic')}.value === 'moved'`, '插回来');
-    // 列表上有、真打开时却打不开：也退回默认的
-    await ed.run(`(() => { const real = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async c => { if (c.audio.deviceId) throw new DOMException('', 'NotReadableError'); return real(c); }; })()`);
-    await record();
-    assert.equal(await ed.run('asked.at(-1)'), '');
-    await finish();
-    await choose('');
-    // 安卓 App 里（外壳有 catboxHeadset）：自动就连蓝牙耳机、说一声用的是哪个，录完放掉；选了「手机自带」不去连
+    // 拔掉：换到还接着的，框里跟着变；没录过就不算用过，插回来又是它
+    const plug = v => ed.run(`plugged = ${v}; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`), mic = () => ed.run(`${$('mic')}.value`), toast = () => ed.run(`${$('toast')}.hidden ? '' : ${$('toast')}.textContent`);
+    await ed.run(`window.was = plugged`); await plug('{ builtin: plugged.builtin }'); await until(`${$('mic')}.value === 'phone'`, '换到手机自带的');
+    assert.deepEqual(await options(), ['Phone microphone']);
+    await plug('was'); await until(`${$('mic')}.value === 'moved'`, '插回来换回它'); assert.match(await toast(), /^Switched to Wireless/);
+    // 开着的时候新接上一个：换成新的；录过就是上次用的
+    await plug(`{ builtin: plugged.builtin }`); await until(`${$('mic')}.value === 'phone'`, 'USB 拔了'); await plug(`{ ...plugged, lav: 'Lavalier' }`); await until(`${$('mic')}.value === 'lav'`, '新接上的'); await record(); assert.equal(await ed.run('asked.at(-1)'), 'lav'); await finish();
+    await ed.open(at('zh'), 360, 700, ready); await ed.run(`plugged = { builtin: plugged.builtin, moved: plugged.wireless, lav: 'Lavalier' }; navigator.mediaDevices.dispatchEvent(new Event('devicechange'))`); await until(`[...${$('mic')}.options].some(o => o.value === 'lav')`, '都列出来');
+    // 列表上有、真打开时却打不开：换别的、写明换成了哪个，录着的时候框里就是它
+    await choose('moved'); await ed.run(`(() => { const real = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async c => { if (c.audio.deviceId) throw new DOMException('', 'NotReadableError'); return real(c); }; })()`);
+    await record(); assert.deepEqual([await ed.run('asked.at(-1)'), await mic(), await toast()], ['', 'phone', '换成「手机自带」收音']); await finish();
+    // 安卓 App 里（外壳有 catboxHeadset）：老的外壳要开了才知道有没有耳机，开了以后框里换成它、记住；录完放掉
     await ed.send('Network.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 16; Phone) Chrome/140 Mobile' });
-    await ed.open(at('zh'), 360, 700, ready);
-    await ed.run(`window.held = []; window.catboxHeadset = async () => { held.push('on'); return { name: '示例耳机', release: () => held.push('off') }; }`);
-    await record();
-    assert.match(await ed.run(`${$('toast')}.textContent`), /用「示例耳机」收音/);
-    await finish(); assert.deepEqual(await ed.run('held.splice(0)'), ['on', 'off']);
-    await choose('phone'); assert.equal(await ed.run(`${$('mic')}.value`), 'phone');
-    await record(); await finish(); assert.deepEqual(await ed.run('held.splice(0)'), []);
-    await ed.open(at('zh'), 360, 700, ready); await until(`${$('mic')}.value === 'phone'`, '重开还记得手机自带'); await choose('');
-    assert.equal(await ed.run(`localStorage.getItem('mobile-audio-mic')`), null);
+    await ed.send('Page.addScriptToEvaluateOnNewDocument', { source: `plugged = { builtin: 'Phone microphone' }; window.held = []; window.blue = '示例耳机'; window.catboxHeadset = async () => { if (!blue) return null; held.push('on'); return { name: blue, release: () => held.push('off') }; };` });
+    await ed.run(`localStorage.removeItem('mobile-audio-mic')`); await ed.open(at('zh'), 360, 700, ready); await until(`${$('mic')}.options.length === 1`, '只有手机自带');
+    await record(); assert.deepEqual([await mic(), await options(), await toast()], ['headset', ['手机自带', '示例耳机'], '换成「示例耳机」收音']); await finish(); assert.deepEqual(await ed.run('held.splice(0)'), ['on', 'off']);
+    await ed.open(at('zh'), 360, 700, ready); await until(`${$('mic')}.value === 'headset'`, '重开还是上次的耳机');
+    await ed.run(`blue = ''`); await record(); assert.deepEqual([await mic(), await toast()], ['phone', '换成「手机自带」收音'], '耳机没连'); await finish();
+    await choose('phone'); await ed.run(`blue = '示例耳机'`); await record(); await finish(); assert.deepEqual(await ed.run('held.splice(0)'), [], '自己选了手机自带的不去连耳机');
+    // 新的外壳说得出连着哪个耳机：不用录就显示，连上、断开跟着变
+    await ed.run(`localStorage.removeItem('mobile-audio-mic')`); await ed.open(at('zh'), 360, 700, ready);
+    await ed.run(`blue = ''; window.catboxHeadsetName = async () => blue; document.dispatchEvent(new Event('visibilitychange'))`); await until(`${$('mic')}.value === 'phone'`, '没连');
+    await ed.run(`blue = '示例耳机'; document.dispatchEvent(new Event('visibilitychange'))`); await until(`${$('mic')}.value === 'headset'`, '连上就换'); assert.equal(await ed.run('held.length'), 0, '只是看，不切线路');
+    await ed.run(`blue = ''; document.dispatchEvent(new Event('visibilitychange'))`); await until(`${$('mic')}.value === 'phone' && ${$('mic')}.options.length === 1`, '断开换回来');
+    // 外壳说得出接着哪些：网页自己列不出的 USB 接收器也有，插上就换成它；录的时候不指定设备开，也不去连蓝牙耳机；没给过麦克风权限也列得出
+    const say = (list, now = null) => ed.run(`window.catboxMics = async () => ${JSON.stringify(list)}; window.catboxMicNow = async () => (${JSON.stringify(now)}); document.dispatchEvent(new Event('visibilitychange'))`), own = { kind: 'own', name: '' }, usb = { kind: 'wire', name: '示例无线麦' }, buds = { kind: 'blue', name: '示例耳机' };
+    await say([own]); await until(`${$('mic')}.options.length === 1`, '只有自带'); await say([own, usb], usb); await until(`${$('mic')}.value === 'wire:示例无线麦'`, '插上就换'); assert.deepEqual([await options(), await toast()], [['手机自带（拔掉外接的才能用）', '示例无线麦'], '换成「示例无线麦」收音']);
+    await ed.run(`blue = '示例耳机'; held.length = 0`); await record(); assert.deepEqual([await ed.run('asked.at(-1)'), await mic(), await ed.run('held.length')], ['', 'wire:示例无线麦', 0]); await finish();
+    // USB 总是最先：又连上耳机不换；上次选了别的也一样
+    await say([own, usb, buds], usb); await until(`${$('mic')}.options.length === 3`, '耳机也列着'); assert.deepEqual([await mic(), await ed.run(`${$('toast')}.textContent.includes('示例耳机')`)], ['wire:示例无线麦', false]);
+    // App 里插着时系统只用插着的：别的选不了，写明怎么才能用
+    const off = () => ed.run(`[...${$('mic')}.options].map(o => [o.textContent, o.disabled])`);
+    assert.deepEqual(await off(), [['手机自带（拔掉外接的才能用）', true], ['示例耳机（拔掉外接的才能用）', true], ['示例无线麦', false]]);
+    await ed.run(`localStorage.setItem('mobile-audio-mic', JSON.stringify({ id: 'headset', label: '示例耳机', by: 'user' }))`); await ed.open(at('zh'), 360, 700, ready); await say([own, usb, buds], usb); await until(`${$('mic')}.value === 'wire:示例无线麦'`, '上次选了耳机，插着 USB 还是用 USB');
+    await say([own, buds]); await until(`${$('mic')}.value === 'headset'`, '拔掉了换到还接着的'); assert.deepEqual(await options(), ['手机自带', '示例耳机']);
+    await say([own, usb], own); await until(`${$('mic')}.value === 'wire:示例无线麦'`, '又插上'); await record(); await until(`${$('mic')}.value === 'phone'`, '没用上的不说用了'); await finish();
+    await ed.run(`localStorage.removeItem('granted'); localStorage.removeItem('mobile-audio-mic')`); await ed.open(at('en'), 360, 700, ready); await say([own, { kind: 'wire', name: '' }]); await until(`!${$('mic')}.hidden && [...${$('mic')}.options].map(o => o.textContent).join() === 'Phone microphone (unplug the external mic to use),External microphone'`, '没名字的写外接麦克风');
   } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });

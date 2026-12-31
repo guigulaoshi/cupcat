@@ -14,6 +14,7 @@ import { cspOf, hostPage } from './core/graphic-host.mjs';
 import { FILE_URL, SCHEMA_V1 } from './core/graphics.mjs';
 import { writeDoc, lockState, revOf, StaleError, LockedError } from './store.mjs';
 import { finalPath, readFinal, whole } from './tools/deliver.mjs';
+import { HDR_VERSION, TO_JPEG, hdrOf, sdrOf } from './tools/hdr.mjs';
 import { fileOf, nativePath, renameRetry } from './tools/portable.mjs';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -85,15 +86,25 @@ const GRAPHIC = /^\/vibecut\/graphic\/([0-9a-f]{64})\/(.*)$/;
 const graphicKey = randomBytes(32), graphicDirs = new Map();
 const PACKAGE_TYPES = { ...TYPES, ...MEDIA_TYPES, '.avif': 'image/avif', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.json': 'application/json; charset=utf-8', '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8', '.glsl': 'text/plain; charset=utf-8', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.bin': 'application/octet-stream' };
 // 清单的本机路径 → 放它的那一页的地址
-export function graphicPath(manifestFile) {
-  const token = createHmac('sha256', graphicKey).update(manifestFile).digest('hex');
-  graphicDirs.delete(token); graphicDirs.set(token, manifestFile);   // 最近用的在后面
+// small：给手机的，包里的大图换成小文件送（tools/small-images.mjs），写工程文件所在的目录，小文件存在它的缓存里
+export function graphicPath(manifestFile, { small = '' } = {}) {
+  const token = createHmac('sha256', graphicKey).update(`${small ? `${small}\n` : ''}${manifestFile}`).digest('hex');
+  graphicDirs.delete(token); graphicDirs.set(token, { file: manifestFile, small });   // 最近用的在后面
   if (graphicDirs.size > 500) graphicDirs.delete(graphicDirs.keys().next().value);
   return `/vibecut/graphic/${token}/`;
 }
+// 小文件做好了就送它；还没做的边做边等一会儿，做不完、做不成的先送原图。回 [文件, 类型]
+const SMALL_WAIT_MS = 6000;
+async function lighter(file, type, home) {
+  const { BIG, canShrink, smallOf } = await import('./tools/small-images.mjs');   // 用到才载入
+  if (!canShrink(file) || (await stat(file)).size < BIG) return [file, type];
+  let timer; const got = await Promise.race([smallOf(file, home).catch(e => { console.error('动画的图没压成小的，先送原图：', e.message); return ''; }), new Promise(r => { timer = setTimeout(() => r(''), SMALL_WAIT_MS); })]);
+  clearTimeout(timer);
+  return got ? [got, 'image/webp'] : [file, type];
+}
 const plain = (res, code, why) => { if (!res.destroyed && !res.writableEnded) { res.writeHead(code, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(why); } return true; };
 async function serveGraphic(req, res, url) {
-  const m = GRAPHIC.exec(url.pathname), file = m && graphicDirs.get(m[1]);
+  const m = GRAPHIC.exec(url.pathname), hit = m && graphicDirs.get(m[1]), file = hit?.file;
   if (!file) return plain(res, 404, '没有这个文件');
   const dir = path.dirname(file);
   if (!m[2]) {
@@ -108,11 +119,12 @@ async function serveGraphic(req, res, url) {
   }
   let rel;
   try { rel = decodeURIComponent(m[2]); } catch { return plain(res, 404, '没有这个文件'); }
-  const at = path.resolve(dir, rel), type = PACKAGE_TYPES[path.extname(at).toLowerCase()] || 'application/octet-stream';
+  const at = path.resolve(dir, rel); let type = PACKAGE_TYPES[path.extname(at).toLowerCase()] || 'application/octet-stream', from = at;
   // 只送包里的普通文件：不跟符号链接，按真实位置核对
   try {
     if (/[\\\0]/.test(rel) || !at.startsWith(dir + path.sep) || !(await lstat(at)).isFile() || (await realpath(at)).normalize('NFC') !== at.normalize('NFC')) return plain(res, 404, '没有这个文件');
-    const body = await readFile(at);
+    if (hit.small) [from, type] = await lighter(at, type, hit.small);
+    const body = await readFile(from);
     if (res.destroyed || res.writableEnded) return true;
     // 来源是空的：脚本模块、字体、fetch 都要放行跨来源；网页直接打开也一样关着
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "sandbox; default-src 'none'" });
@@ -121,14 +133,15 @@ async function serveGraphic(req, res, url) {
   return true;
 }
 // 工程里写的地址送出去：doc 是工程的本机路径
-export async function sendGraphic(res, doc, at) {
+export async function sendGraphic(res, doc, at, { small = false } = {}) {
   const { resolveUrl } = await import('./tools/graphics.mjs');   // 用到才载入
-  const file = await resolveUrl(doc, at);
+  const file = await resolveUrl(doc, at), home = small ? path.dirname(path.resolve(doc)) : '';
   if (!file) return plain(res, 404, '没有这个文件');
-  if (file.endsWith('.ograf.json')) { if (!res.destroyed) { res.writeHead(302, { Location: graphicPath(file), 'Cache-Control': 'no-store' }); res.end(); } return true; }
-  const type = MEDIA_TYPES[path.extname(file).toLowerCase()];
+  if (file.endsWith('.ograf.json')) { if (!res.destroyed) { res.writeHead(302, { Location: graphicPath(file, { small: home }), 'Cache-Control': 'no-store' }); res.end(); } return true; }
+  let type = MEDIA_TYPES[path.extname(file).toLowerCase()], from = file;
   if (!FILE_URL.test(at) || !type?.startsWith('image/')) return plain(res, 404, '没有这个文件');
-  const body = await readFile(file);
+  if (home) [from, type] = await lighter(file, type, home);
+  const body = await readFile(from);
   if (res.destroyed) return true;
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
   res.end(body);
@@ -166,7 +179,7 @@ export async function handleThumbs(req, res, url, allowed) {
   if (!path.isAbsolute(file) || !(step > 0) || !(Number.isInteger(w) && w > 0 && w <= 512) || !(Number.isInteger(h) && h > 0 && h <= 512) || !(await allowed(file))) return bad();
   let info;
   try { info = await stat(file); } catch { return bad(); }
-  const dir = path.join(os.tmpdir(), 'vibecut-thumbs'), key = createHash('sha1').update(JSON.stringify([file, info.size, info.mtimeMs, step, w, h])).digest('hex');
+  const dir = path.join(os.tmpdir(), 'vibecut-thumbs'), key = createHash('sha1').update(JSON.stringify([file, info.size, info.mtimeMs, step, w, h, TO_JPEG, ...(await hdrOf(file) ? ['hdr', HDR_VERSION] : [])])).digest('hex');
   const out = path.join(dir, `${key}.jpg`);
   try {
     await stat(out);
@@ -185,9 +198,9 @@ async function handleFace(req, res, url, allowed) {
   const bad = () => { if (!res.destroyed && !res.writableEnded) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('没有这个文件'); } return true; };
   if (!path.isAbsolute(file) || !(at >= 0) || box.length !== 3 || !box.every(v => Number.isInteger(v) && v >= 0) || !box[2] || !(await allowed(file))) return bad();
   try {
-    const info = await stat(file), key = createHash('sha1').update(JSON.stringify(['face', file, info.size, info.mtimeMs, at, box])).digest('hex'), out = path.join(os.tmpdir(), 'vibecut-thumbs', `${key}.jpg`);
+    const info = await stat(file), key = createHash('sha1').update(JSON.stringify(['face', file, info.size, info.mtimeMs, at, box, TO_JPEG, ...(await hdrOf(file) ? ['hdr', HDR_VERSION] : [])])).digest('hex'), out = path.join(os.tmpdir(), 'vibecut-thumbs', `${key}.jpg`);
     if (!(await stat(out).catch(() => null))) {
-      if (!making.has(key)) making.set(key, (async () => { await mkdir(path.dirname(out), { recursive: true }); await run(process.env.VIBECUT_FFMPEG || 'ffmpeg', ['-y', '-v', 'error', ...(at ? ['-ss', String(at)] : []), '-i', file, '-frames:v', '1', '-vf', `crop=${box[2]}:${box[2]}:${box[0]}:${box[1]},scale=96:96`, `${out}.part.jpg`]); await renameRetry(`${out}.part.jpg`, out); })().finally(() => making.delete(key)));
+      if (!making.has(key)) making.set(key, (async () => { await mkdir(path.dirname(out), { recursive: true }); await run(process.env.VIBECUT_FFMPEG || 'ffmpeg', ['-y', '-v', 'error', ...(at ? ['-ss', String(at)] : []), '-i', file, '-frames:v', '1', '-vf', [`crop=${box[2]}:${box[2]}:${box[0]}:${box[1]}`, 'scale=96:96', ...await sdrOf(file), TO_JPEG].join(','), `${out}.part.jpg`]); await renameRetry(`${out}.part.jpg`, out); })().finally(() => making.delete(key)));
       await making.get(key);
     }
     const body = await readFile(out);
@@ -203,7 +216,7 @@ async function sprite(file, out, step, w, h) {
   const seconds = Number(await run('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])) || step;
   const n = Math.max(1, Math.ceil(seconds / step)), rows = Math.ceil(n / THUMB_COLS), part = `${out}.part.jpg`;
   if (n > THUMB_MOST) throw new Error('张数太多');
-  await run('ffmpeg', ['-y', '-v', 'error', ...(seconds > 300 ? ['-skip_frame', 'nokey'] : []), '-i', file, '-an', '-vf', `fps=1/${step}:round=down,scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},tile=${THUMB_COLS}x${rows}`, '-frames:v', '1', '-q:v', '5', part]);
+  await run('ffmpeg', ['-y', '-v', 'error', ...(seconds > 300 ? ['-skip_frame', 'nokey'] : []), '-i', file, '-an', '-vf', `fps=1/${step}:round=down,scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},${[...await sdrOf(file), `tile=${THUMB_COLS}x${rows}`, TO_JPEG].join(',')}`, '-frames:v', '1', '-q:v', '5', part]);
   await renameRetry(part, out);
 }
 
@@ -326,20 +339,28 @@ export async function handleDoc(req, res, url, allowed) {
 // 这支视频的封面和文案：读项目目录里的交付清单 project/deliverables.json（covers、copy、tags，格式见 templates/vibecut/SKILL.md「交付清单」），
 // 跟自媒体剪辑页「发布」那一页是同一份。项目目录从工程文件往上找（最多三层），第一个带 project/deliverables.json 或 final/ 的就是；
 // 没有清单时封面只认 final/ 里那三个固定名字的图。
-//   GET /vibecut/deliver?path=<工程>        { covers: [{ name, url }], copy: [{ name, text }], tags, plan: { at, platforms } }
+//   GET /vibecut/deliver?path=<工程>        { covers: [{ name, url }], copy: [{ name, text }], tags, plan: { at, platforms, times? } }
 //   GET /vibecut/cover?path=<工程>&i=<第几张>  那张封面图（只送项目目录里的图片）
 //   GET /vibecut/final?path=<工程>          这一版导出的成片（位置照 deliver 的 finalPath）：{ state, name, at, size, url }，state 是 none 没导出、current 跟工程现在的版本一致、
 //                                           stale 导出后工程又改过、partial 版本对但帧数不够、unknown 成片里没有版本标记或读不出
 //   GET /vibecut/final/file?path=<工程>      那个成片，支持 Range
 //   PUT /vibecut/deliver?path=<工程>        界面改了标题、英文标题、标签、排期：{ title?, titleEn?, tags?, plan? }，带了哪样换哪样（标题、英文标题只换清单里「标题」「英文标题」那一条），别的照留。
-//                                           页面开着的时候别处可能改过，只带动过的：plan 只写 at 或 platforms；tags 写 { add, drop } 是加哪几个、去哪几个（写成数组是整份换掉）
-// plan 是排好的发布：at 定在什么时刻（UTC ISO，空着是还没定），platforms 发到哪几个平台（编号同发布记录，没写过就是除 X、TikTok 以外的全部：X 不发，TikTok 只发英语观众关心的题材，要发的自己勾上）
+//                                           页面开着的时候别处可能改过，只带动过的：plan 只写 at、platforms 或 times（times 只写动过的那个平台，空的是去掉、跟回 at）；tags 写 { add, drop } 是加哪几个、去哪几个（写成数组是整份换掉）
+// plan 是排好的发布：at 定在什么时刻（UTC ISO，空着是还没定），platforms 发到哪几个平台（编号同发布记录，没写过就是除 X 以外的全部，X 要发的自己勾上），
+// times 是单独定了时刻的平台（{ 平台: UTC ISO }），没写的平台跟 at 走；一个都没单独定就没有这一项
 export const PLAN_PLATFORMS = ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok'];
-export const PLAN_DEFAULT = PLAN_PLATFORMS.filter(p => p !== 'tiktok' && p !== 'x');
+export const PLAN_DEFAULT = PLAN_PLATFORMS.filter(p => p !== 'x');
 export function cleanPlan(plan) {
   const at = typeof plan?.at === 'string' && Number.isFinite(Date.parse(plan.at)) ? new Date(Date.parse(plan.at)).toISOString() : '';
   const platforms = Array.isArray(plan?.platforms) ? PLAN_PLATFORMS.filter(p => plan.platforms.includes(p)) : [...PLAN_DEFAULT];
-  return { at, platforms };
+  const times = {};
+  for (const p of PLAN_PLATFORMS) { const t = plan?.times?.[p], ms = typeof t === 'string' ? Date.parse(t) : NaN; if (Number.isFinite(ms)) times[p] = new Date(ms).toISOString(); }
+  return { at, platforms, ...(Object.keys(times).length ? { times } : {}) };
+}
+// 要发的各平台实际定在什么时刻（毫秒）：单独定了的用自己的，别的跟 at；还没定的不列
+export function planTimes(plan) {
+  const { at, platforms, times = {} } = cleanPlan(plan);
+  return new Map(platforms.map(p => [p, Date.parse(times[p] || at)]).filter(([, ms]) => Number.isFinite(ms)));
 }
 export const FINAL_COVERS = [['封面', '封面.png'], ['竖版 3:4', '封面-3x4.png'], ['横版 4:3', '封面-4x3.png'], ['横版 16:9', '封面-16x9.png']];
 const IMAGE = /\.(png|jpe?g|webp)$/i;
@@ -428,7 +449,10 @@ export async function updateDeliverables(dir, want, base = null) {
       const change = want.tags && !Array.isArray(want.tags) && typeof want.tags === 'object' ? want.tags : null, drop = new Set(words(change?.drop));
       raw.tags = [...new Set(change ? [...cleanDeliverables(raw).tags.filter(t => !drop.has(t)), ...words(change.add)] : words(want.tags))];
     }
-    if ('plan' in want) raw.plan = cleanPlan({ ...cleanPlan(raw.plan), ...want.plan });
+    if ('plan' in want) {
+      const had = cleanPlan(raw.plan), times = want.plan?.times;
+      raw.plan = cleanPlan({ ...had, ...want.plan, times: { ...had.times, ...(times && typeof times === 'object' && !Array.isArray(times) ? times : {}) } });
+    }
     await mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(raw, null, 2) + '\n');

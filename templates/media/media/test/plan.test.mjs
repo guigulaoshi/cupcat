@@ -5,7 +5,7 @@ import http from 'node:http';
 import { mkdtemp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { handleDeliver } from '../../../vibecut/engine/serve.mjs';
+import { handleDeliver, planTimes } from '../../../vibecut/engine/serve.mjs';
 import { createEditProjects } from '../edit/edit-projects.mjs';
 import { createAccounts } from '../manage/accounts.mjs';
 import { ingest } from '../common/db.mjs';
@@ -29,7 +29,7 @@ async function repo() {
   return { root, repo, db, project, edit };
 }
 
-test('交付清单接口：带了哪样改哪样（只改排期时标题、标签照留）；排期的时刻存成 UTC，平台只认发布记录那几个，没写过就是除 X、TikTok 以外的全部；英文标题排在标题后面；同时来的改动排队不丢；清单坏了不改', async t => {
+test('交付清单接口：带了哪样改哪样（只改排期时标题、标签照留）；排期的时刻存成 UTC，平台只认发布记录那几个，没写过就是除 X 以外的全部；英文标题排在标题后面；同时来的改动排队不丢；清单坏了不改', async t => {
   const { project } = await repo();
   const doc = await project('某支视频', { copy: [{ name: '标题', text: '原来的标题' }], tags: ['甲'], revision: 2 });
   const server = http.createServer((req, res) => handleDeliver(req, res, new URL(req.url, 'http://127.0.0.1'), async () => true));
@@ -38,7 +38,7 @@ test('交付清单接口：带了哪样改哪样（只改排期时标题、标�
   const url = `http://127.0.0.1:${server.address().port}/vibecut/deliver?path=${encodeURIComponent(doc)}`;
   const list = () => readFile(path.join(path.dirname(doc), 'deliverables.json'), 'utf8').then(JSON.parse);
 
-  assert.deepEqual((await (await fetch(url)).json()).plan, { at: '', platforms: ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube'] }, '没写过平台：除 X、TikTok 都发');
+  assert.deepEqual((await (await fetch(url)).json()).plan, { at: '', platforms: ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube', 'tiktok'] }, '没写过平台：除 X 都发');
   const put = body => fetch(url, { method: 'PUT', body: JSON.stringify(body) });
   assert.equal((await put({ plan: { at: '2040-06-08T12:00:00+08:00', platforms: ['tiktok', 'douyin', '微博', 'wechat'] } })).status, 200);
   let now = await list();
@@ -106,7 +106,42 @@ test('剪辑部分列排好的发布：剪辑清单里的项目、定了时刻�
   const planned = got.find(x => x.project === '排好的');
   assert.deepEqual(planned, { id: 'p:排好的', project: '排好的', at: Date.parse(at), title: '计划示例', platforms: ['wechat', 'youtube'] }, '抖音定好了就只剩另外两个');
   assert.equal(got.find(x => x.project === '没标题').title, '没标题', '没写标题用项目名');
-  assert.deepEqual(got.find(x => x.project === '没标题').platforms, ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube'], '没选平台就是除 X、TikTok 以外的全部');
+  assert.deepEqual(got.find(x => x.project === '没标题').platforms, ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube', 'tiktok'], '没选平台就是除 X 以外的全部');
+});
+
+test('分平台定时：清单的 times 只记单独定了的平台，一次改一个、清空就跟回统一时刻，只改统一时刻或平台不动它；旧清单没有这一项照旧，写坏的不认', async t => {
+  const { project } = await repo();
+  const doc = await project('分开发', { plan: { at: '2040-06-08T04:00:00.000Z', platforms: ['douyin', 'bilibili', 'youtube'] } });
+  const server = http.createServer((req, res) => handleDeliver(req, res, new URL(req.url, 'http://127.0.0.1'), async () => true));
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/vibecut/deliver?path=${encodeURIComponent(doc)}`, base = { at: '2040-06-08T04:00:00.000Z', platforms: ['douyin', 'bilibili', 'youtube'] };
+  const put = plan => fetch(url, { method: 'PUT', body: JSON.stringify({ plan }) }).then(r => r.json()).then(x => x.plan);
+  assert.deepEqual((await (await fetch(url)).json()).plan, base, '旧清单读出来没有 times');
+  // 两个页面同时各改一个平台，都留下
+  await Promise.all([put({ times: { youtube: '2040-06-09T12:00:00+08:00' } }), put({ times: { bilibili: '2040-06-08T06:00:00Z' } })]);
+  const times = { bilibili: '2040-06-08T06:00:00.000Z', youtube: '2040-06-09T04:00:00.000Z' };
+  assert.deepEqual((await (await fetch(url)).json()).plan, { ...base, times });
+  assert.deepEqual(await put({ at: '2040-06-10T00:00:00Z' }), { ...base, at: '2040-06-10T00:00:00.000Z', times }, '只改统一时刻，单独定的不动');
+  assert.deepEqual(await put({ platforms: ['douyin', 'youtube'] }), { at: '2040-06-10T00:00:00.000Z', platforms: ['douyin', 'youtube'], times }, '去掉的平台再选回来还是原来的时刻');
+  assert.deepEqual(await put({ times: { bilibili: '', 微博: '2040-06-08T06:00:00Z', douyin: '乱写' } }), { at: '2040-06-10T00:00:00.000Z', platforms: ['douyin', 'youtube'], times: { youtube: times.youtube } });
+  assert.deepEqual(await put({ times: null }), { at: '2040-06-10T00:00:00.000Z', platforms: ['douyin', 'youtube'], times: { youtube: times.youtube } }, '写成别的类型不动已有的');
+  assert.deepEqual(await put({ times: { youtube: '' } }), { at: '2040-06-10T00:00:00.000Z', platforms: ['douyin', 'youtube'] }, '都去掉就回到旧样子');
+  assert.deepEqual([...planTimes({ at: '', platforms: ['douyin', 'x'], times: { x: '2040-06-08T06:00:00Z', bilibili: '2040-06-08T06:00:00Z' } })], [['x', Date.parse('2040-06-08T06:00:00Z')]], '没定统一时刻：只列单独定了的，没选的平台不列');
+});
+
+test('分平台定时的上日历：同一天的一条、不同天的各一条，每个平台带自己的时刻；过去的、已经定好的平台各去各的', async () => {
+  const { root, db, project, edit } = await repo();
+  const at = new Date(2040, 5, 9, 10).getTime(), late = new Date(2040, 5, 9, 18).getTime(), next = new Date(2040, 5, 12, 9).getTime(), iso = ms => new Date(ms).toISOString();
+  await project('分开发', { copy: [{ name: '标题', text: '计划示例' }], plan: { at: iso(at), platforms: ['douyin', 'wechat', 'bilibili', 'youtube', 'x'], times: { wechat: iso(late), youtube: iso(next), x: iso(NOW - 2 * HOUR), xiaohongshu: iso(next) } } });
+  await pub(db, '分开发', 'bilibili', 'scheduled');
+  await project('只单独定', { plan: { at: '', platforms: ['douyin', 'youtube'], times: { youtube: iso(next) } } });
+  const got = await edit.plans(), of = name => got.filter(x => x.project === name).map(({ at, platforms, times }) => ({ at, platforms, ...(times ? { times } : {}) }));
+  assert.deepEqual(of('分开发'), [{ at, platforms: ['douyin', 'wechat'], times: { douyin: at, wechat: late } }, { at: next, platforms: ['youtube'] }]);
+  assert.deepEqual(of('只单独定'), [{ at: next, platforms: ['youtube'] }]);
+  const accounts = createAccounts({ db, cacheDir: path.join(root, 'acc'), account: '测试账号', ask: async () => '{}', lives: { list: async () => [] }, plans: now => edit.plans(now) });
+  const shown = (await accounts.calendar(NOW)).videos.filter(v => v.planned && v.item === 'p:分开发').map(v => [v.at, v.platforms.map(p => [p.p, p.at])]);
+  assert.deepEqual(shown, [[at, [['douyin', at], ['weixin', late]]], [next, [['youtube', next]]]]);
 });
 
 test('日历带上排好的（标着 planned，视频号换成这边的编号）；给剪辑清单的已发布不带它们；剪辑部分问不到时日历照出', async () => {

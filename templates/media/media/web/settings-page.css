@@ -50,6 +50,7 @@ html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 268px; }
 .openrow .val { font-size: 12px; }
 @media (max-width: 640px) {
   .plat-top { flex-wrap: wrap; }
+  .plat-top .pname { flex: 1 0 auto; }
   .plathead .plive, .plive, html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 0; width: auto; }
   .plathead .ppub, .ppub { min-width: 0; width: auto; }
 }

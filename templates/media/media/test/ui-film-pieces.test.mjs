@@ -8,7 +8,6 @@ import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { CHROME, browser } from './browser.mjs';
 import { createEditCut } from '../edit/edit-cut.mjs';
 import { createEditStream, render } from '../edit/edit-stream.mjs';
@@ -16,9 +15,10 @@ import { createProject } from '../../../vibecut/engine/core/model.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { totalFrames } from '../../../vibecut/engine/core/render.mjs';
 import { readDoc, writeDoc } from '../../../vibecut/engine/store.mjs';
+import { until as waitFor } from './until.mjs';
+import { pageFile } from './film-page.mjs';
 
 const skip = !CHROME && '这台机器上没有 chrome-headless-shell', run = promisify(execFile);
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), KIT = path.join(root, '..', '..', 'vibecut', 'engine', 'web');
 
 async function open(t) {
   const dir = await mkdtemp(path.join(tmpdir(), 'ui-pieces-')), doc = path.join(dir, 'project', '剪辑.otio'), src = path.join(dir, 'v.mp4'); await mkdir(path.dirname(doc));
@@ -33,8 +33,7 @@ async function open(t) {
   const cut = createEditCut({ vibecutFor: async () => null, sendFile: async (_q, res, f, type) => { res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(f)); }, dirFor: async () => ({ dir }), versions: async () => [{ id: '', label: '', file: doc }], streams: { status: (...a) => streams.status(...a), stop: (...a) => streams.stop(...a), live: (...a) => streams.live(...a), text: (...a) => streams.text(...a), serve: (...a) => streams.serve(...a), piece: (...a) => streams.piece(...a) } });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), send = (c, b) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
-    const kit = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.exec(url.pathname);
-    if (kit) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(KIT, `${kit[1]}.js`))); }
+    if (await pageFile(res, url)) return;
     const data = /\/piece\/|preview\.mp4/.test(url.pathname);
     if (data) { asked.push(path.basename(url.pathname)); if (net.wait) await net.wait.promise; if (net.off) return req.socket.destroy(); if (net.few !== undefined && url.pathname.includes('/piece/') && net.few-- <= 0) return send(404, {}); if (net.busy && /-\d+$/.test(req.headers.range || '') && net.busy-- > 0) return send(502, {}); if (net.bad && url.pathname.includes('/piece/')) return send(404, {}); }
     if (!await cut.handle({ req, res, url, send, body: async () => ({}) })) send(404, {});
@@ -42,7 +41,7 @@ async function open(t) {
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   const ed = await browser();
   t.after(async () => { await ed.close(); server.closeAllConnections(); server.close(); await streams.close(); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
-  const until = async (cond, what) => { for (let i = 0; i < 400; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(ok => setTimeout(ok, 50)); } assert.fail(`等不到：${what}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), what);
   const go = () => ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}&lang=zh`, 390, 700, `typeof v !== 'undefined'`);
   // 服务重启：记在内存里的都没了，只剩盘上的
   const restart = async () => { await streams.close(); streams = createEditStream({ run: run1 }); };

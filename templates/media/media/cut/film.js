@@ -5,7 +5,6 @@
 const v = document.getElementById('v');
 const note = document.getElementById('note');
 const vtabs = document.getElementById('vtabs');
-const reload = document.getElementById('reload');
 const buf = document.getElementById('buf'), bufText = document.getElementById('buf-text');
 const stage = v.closest('.stage'), tlBuf = document.getElementById('tl-buf'), playBtn = document.getElementById('v-play'), fullBtn = document.getElementById('v-full');
 const dlBox = document.getElementById('dl-box'), dlText = document.getElementById('dl-text'), dlBar = document.getElementById('dl-bar'), dlFill = dlBar?.firstElementChild, dlCancel = document.getElementById('dl-cancel');
@@ -25,8 +24,9 @@ const toWhole = () => {
   if (under && !window.cupcatLive.on()) { under = false; key = ''; back = v.currentTime; v.removeAttribute('src'); v.load(); }   // 一直没叠上的，不拿缺动画的那条充数
   void tick(false);
 };
+document.addEventListener('live-wait', () => showBuf());
 document.addEventListener('live-bad', () => { if (!whole) toWhole(); });
-// 预览只在点「刷新」时换新的：Agent 改着、改完都不动正在看的这一版，批注的时间才对得上。shownKey、shownLive 是现在放的是哪一版；fresh 是有更新的、还没换；stale 是手上这版已经旧了（新的可能还在出），stuck 是新的那版没出来
+// 预览只在点「看新版」时换新的：Agent 改着、改完都不动正在看的这一版，批注的时间才对得上。shownKey、shownLive 是现在放的是哪一版；fresh 是有更新的、还没换；stale 是手上这版已经旧了（新的可能还在出），stuck 是新的那版没出来
 let refreshing = false, fresh = false, stale = false, stuck = false, shownKey = '', shownLive, shownRev = '', asked = false;
 // peek：正在看版本树上的哪个点（空的是现在这一版），span 是选版时来回放的那一段
 let peek = '', span = null, tree = null;
@@ -144,12 +144,13 @@ function paintBufBar() {
 let asking = true;
 function showBuf() {
   const none = !v.getAttribute('src'), wait = none && !!id && !document.body.classList.contains('empty') && (asking || !!making);
-  const on = wait || (slowSeek && !none) || want && (none || stalled || (v.seeking && !local()) || broken());
+  const drawing = !none && !!window.cupcatLive?.waiting();   // 视频好了，动画还没画出来
+  const on = wait || drawing || (slowSeek && !none) || want && (none || stalled || (v.seeking && !local()) || broken());
   buf.hidden = !on; document.getElementById('buf-stop').hidden = !(none && making);
   const pct = paintBufBar();
   if (on) {
     const head = !none && pct >= 0 && pct < 100 ? `正在缓冲 ${pct}%` : '正在缓冲…';
-    bufText.textContent = wait && !making ? '' : !making ? head : none ? making : pct >= 0 ? `正在缓冲 ${pct}% · ${making}` : `正在缓冲 · ${making}`;
+    bufText.textContent = drawing && !stalled && !v.seeking ? '正在载入动画…' : wait && !making ? '' : !making ? head : none ? making : pct >= 0 ? `正在缓冲 ${pct}% · ${making}` : `正在缓冲 · ${making}`;
   }
 }
 // 跳到一刻：视频信息还没读到的先记着，读到了就从那里开始，不被「从头放」「从断的地方接着」盖掉
@@ -194,9 +195,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) away(
 window.addEventListener('pagehide', away);
 window.addEventListener('blur', () => { if (document.hidden) away(); });
 if ('IntersectionObserver' in window) new IntersectionObserver(es => { if (!es.some(e => e.isIntersecting)) away(); }).observe(v);
-// 转圈：一整块在等用 spinner()，一行字旁边的小圈用 dot()；大小和样子都是 /loading.css 的
+// 转圈：一整块在等用 spinner()；大小和样子都是 /loading.css 的
 const ring = (tag, cls) => { const s = document.createElement(tag); s.className = cls; s.setAttribute('role', 'status'); s.setAttribute('aria-label', '正在读'); return s; };
-const spinner = () => ring('div', 'cb-loading'), dot = () => ring('span', 'cb-loading inline');
+const spinner = (kind = '') => ring('div', `cb-loading ${kind}`.trim());
 const withBase = u => (typeof u === 'string' && u.startsWith('/') && !u.startsWith('/svc/') ? BASE + u : u);
 const fmtDur = sec => {
   const n = Math.round(sec || 0);
@@ -235,7 +236,7 @@ async function loadVariants() {
       b.onclick = () => {
         if (x.id === variant || noting) return;
         turn++; saveAfter = false; exportState = null; exportBtn.hidden = true; streamDuration = 0;
-        whole = false; liveFails = 0; refreshing = asked = fresh = stale = stuck = stopping = exportBar = false; shownKey = shownRev = ''; shownLive = undefined; peek = ''; span = null; tree?.shut(); drawShots(); hideChanges(); lane.reset(); syncReload();
+        whole = false; liveFails = 0; refreshing = asked = fresh = stale = stuck = stopping = exportBar = false; shownKey = shownRev = ''; shownLive = undefined; peek = ''; span = null; tree?.shut(); drawShots(); hideChanges(); lane.reset(); syncNewer();
         variant = x.id; key = ''; fallbackLoaded = false; preferMp4 = false; back = 0; tries = 0; making = '';
         away(); cancelDownload(); v.removeAttribute('src'); stage.classList.remove('ready'); v.style.aspectRatio = '';
         if (id) v.poster = withBase(`/api/edit/thumb?id=${encodeURIComponent(id)}&size=big`); else v.removeAttribute('poster');
@@ -285,10 +286,10 @@ for (const b of stopBtns) b.onclick = async e => {
   if (!r) return showCueToast('没停下来，再试一次');
   refreshing = asked = false; void tick(false);
 };
-function syncReload() { document.getElementById('v-stop').hidden = !stale || fresh || stuck || working; reload.querySelector('.r-t').textContent = refreshing ? '刷新中…' : fresh ? '有新的预览，点此刷新' : '刷新'; reload.classList.toggle('on', refreshing); reload.disabled = refreshing; reload.toggleAttribute('data-new', fresh && !refreshing); newer.hidden = !stale; newer.disabled = !(fresh || stuck) || refreshing; newer.querySelector('b').textContent = refreshing && fresh ? '正在换…' : fresh ? '看新版' : halted && stuck ? '新版停下了，点此接着' : working ? 'Agent 正在改' : stuck ? '新版没出来，点此再试' : `新版正在生成${coming ? ` ${coming}%` : ''}`; }
+function syncNewer() { document.getElementById('v-stop').hidden = !stale || fresh || stuck || working; newer.hidden = !stale; newer.disabled = !(fresh || stuck) || refreshing; newer.querySelector('b').textContent = refreshing && fresh ? '正在换…' : fresh ? '看新版' : halted && stuck ? '新版停下了，点此接着' : working ? 'Agent 正在改' : stuck ? '新版没出来，点此再试' : `新版正在生成${coming ? ` ${coming}%` : ''}`; }
 // 手上这版旧了：画面上一直写着，免得对着旧的那版看、白提批注
-const newer = document.getElementById('v-new'); newer.onclick = () => reload.click();
-reload.onclick = () => { whole = false; liveFails = 0; tries = 0; refreshing = asked = true; syncReload(); void tick(true); };
+const newer = document.getElementById('v-new'); newer.onclick = renew;
+function renew() { whole = false; liveFails = 0; tries = 0; refreshing = asked = true; syncNewer(); void tick(true); }
 
 // 一直问下去：不管这一轮回什么、有没有出错，都排好下一轮，不然电脑出了新的一版手机永远不知道
 async function tick(retry) {
@@ -321,22 +322,22 @@ async function take(s, at, seen, old = '') {
   note.classList.remove('click'); note.onclick = null; stuck = false;
   if (!peek && s.ask !== undefined) void tree?.ask(s.ask);
   const has = !!v.getAttribute('src');
-  // Agent 还在剪：先不出预览。已经放着一版的照看；点了刷新的，按现在剪到的样子出一版
+  // Agent 还在剪：先不出预览。已经放着一版的照看；点过「看新版」的，按现在剪到的样子出一版
   working = s.status === 'working'; document.body.classList.toggle('working', working && !has);
   if (s.status === 'working') {
     making = ''; stale = has && !!shownKey && s.old?.key === shownKey;   // 工程已经改过了，放着的是以前出好的那版
     note.textContent = has ? '' : 'Agent 正在改，改完自动出预览';
     if (!has) document.body.classList.add('empty');
-    syncReload(); showBuf(); clearTimeout(timer); timer = setTimeout(() => tick(refreshing && has), refreshing && has ? 1500 : 4000);
+    syncNewer(); showBuf(); clearTimeout(timer); timer = setTimeout(() => tick(refreshing && has), refreshing && has ? 1500 : 4000);
     return;
   }
   if (s.status === 'none') {
     // 工程一时是空的、没找着：手上有这一版的预览就照看，不拿成片顶替
-    if (has && !fallbackLoaded && !broken()) { note.textContent = ''; making = ''; if (asked) showCueToast('现在没有新的预览'); refreshing = asked = false; syncReload(); showBuf(); schedule(6000); return; }
+    if (has && !fallbackLoaded && !broken()) { note.textContent = ''; making = ''; if (asked) showCueToast('现在没有新的预览'); refreshing = asked = false; syncNewer(); showBuf(); schedule(6000); return; }
     if (await tryDeliverFallback()) { schedule(10000); return; }
     if (at !== turn) return;
     note.textContent = '还没有视频，视频还没有生成';
-    refreshing = asked = false; syncReload();
+    refreshing = asked = false; syncNewer();
     document.body.classList.add('empty');
     schedule(6000);
     return;
@@ -344,31 +345,31 @@ async function take(s, at, seen, old = '') {
   if (s.status === 'failed') {
     if (s.key) stale = has && !!shownKey && s.key !== shownKey;
     // 改到一半的样子出不来是常事（挡脸还没补完这类）：Agent 还在改、手上又有一版能看，就不说，接着等它改完
-    if (s.busy && has) { note.textContent = ''; making = ''; if (refreshing && asked) showCueToast('Agent 还在改，改完再刷新'); refreshing = asked = false; syncReload(); schedule(4000); return; }
+    if (s.busy && has) { note.textContent = ''; making = ''; if (refreshing && asked) showCueToast('Agent 还在改，改完再看'); refreshing = asked = false; syncNewer(); schedule(4000); return; }
     stuck = true; fresh = false;
     halted = s.why === 'stopped'; making = '';
     note.textContent = halted ? (has ? '' : '预览停下了，点这里接着生成') : s.why === 'doc' ? '剪辑工程读不懂，预览出不来' : s.why === 'cover' ? '有几段还没找过脸，怕露出来先不出预览。让 Agent 找一遍脸就好' : '预览没出来，点这里再试一次';
     note.classList.add('click');
     note.onclick = () => tick(true);
-    refreshing = asked = false; syncReload(); showBuf();
+    refreshing = asked = false; syncNewer(); showBuf();
     return;
   }
   halted = false;
   v.hidden = false; document.body.classList.remove('empty');
   // 试了几次放不出来的：不再重接它，等用户点；出了新的一版就重新来过
   if (tries > TRIES) { if (s.key === shownKey && !refreshing) { note.textContent = '预览放不出来，点这里再试一次'; note.classList.add('click'); note.onclick = () => { tries = 0; want = true; void tick(false); }; schedule(6000); return; } tries = 0; }
-  // 有更新的一版：不换，等点「刷新」
+  // 有更新的一版：不换，等点「看新版」
   const same = s.key === shownKey && (s.live || '') === shownLive;
   if (same) fresh = false;
   stale = has && !!shownKey && shownLive !== undefined && !same;
   if (has && shownKey && shownLive !== undefined && !same && !refreshing && !broken()) {
     fresh = s.status === 'complete'; making = ''; coming = /(\d+)%/.exec(s.message || '')?.[1] || '';
     if (fresh && s.piecesUrl && window.cupcatPieces?.ok) void window.cupcatPieces.warm({ url: withBase(s.piecesUrl), base: withBase(s.pieceBase), clear: () => !pcs || pcs.full() }); note.textContent = '';
-    syncReload(); showBuf(); schedule(fresh ? 6000 : 3000);
+    syncNewer(); showBuf(); schedule(fresh ? 6000 : 3000);
     return;
   }
   if (same && refreshing && s.status === 'complete') { if (asked) showCueToast('已经是最新的'); refreshing = asked = false; }
-  syncReload();
+  syncNewer();
   if (s.duration > 0) { streamDuration = s.duration; syncTimeline?.(); renderTimelinePins?.(); }
   if (s.width && s.height && !noting) v.style.aspectRatio = `${s.width} / ${s.height}`;
   // 动画和字由手机现画；这台手机画不了的、画的时候出错的（live-bad），改要整条的视频流
@@ -388,7 +389,7 @@ async function take(s, at, seen, old = '') {
     const newer = has && !!shownKey && s.key !== shownKey;
     key = pick.tag; under = !!s.live; shownKey = s.key; fallbackLoaded = false;
     if (swap) window.cupcatLive?.off();
-    setSrc(pick.src, broken() || !has ? back : swap || newer ? v.currentTime : 0, pick.pieces);   // 刷新换的从看到的地方接着
+    setSrc(pick.src, broken() || !has ? back : swap || newer ? v.currentTime : 0, pick.pieces);   // 换新版的从看到的地方接着
     if (newer) { if (!peek) void loadCaptionsForCues(); fresh = false; }
     if (s.key === shownKey) stale = false;
   }
@@ -400,7 +401,7 @@ async function take(s, at, seen, old = '') {
       if (!ok && at === turn) toWhole();
     });
   }
-  if (s.key === shownKey && (s.live || '') === shownLive) { refreshing = asked = stale = fresh = false; syncReload(); }
+  if (s.key === shownKey && (s.live || '') === shownLive) { refreshing = asked = stale = fresh = false; syncNewer(); }
   if (s.key === shownKey) void pcs?.refresh();
   if (s.key === shownKey && !peek && s.rev) shownRev = s.rev;
   if (s.key === shownKey) { drawShots(s.shots, s.duration); void loadChanges(s.duration, s.rev, s.busy); }
@@ -427,20 +428,20 @@ function showCard(which) {
 }
 for (const b of cards.querySelectorAll('button')) b.onclick = () => showCard(b.dataset.card);
 
-// —— 素材：工程素材表里的，用上的在前；能从手机挑文件传进这条视频的 sources/，再加进素材表 ——
+// —— 素材：工程素材表里的，新传进来的在最上面；能从手机挑文件传进这条视频的 sources/，再加进素材表 ——
 const aList = document.getElementById('a-list'), aSum = document.getElementById('a-sum'), aUp = document.getElementById('a-up');
 const pickInput = document.getElementById('pick'), importBtn = document.getElementById('import');
 const KIND = { video: '视频', audio: '音频', image: '图片', other: '文件' };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-let currentAssets = [];
+let currentAssets = [], assetSent = 0, assetSeen = 0;   // assetSent、assetSeen：问的先后，后问的已经画上了，先问的晚到就不用
 function refreshAssetSum() {
   const used = currentAssets.filter(m => m.used).length;
   aSum.textContent = currentAssets.length ? `${currentAssets.length} 个素材 · 时间轴上用了 ${used} 个` : '素材';
   if (!currentAssets.length) aList.replaceChildren(el('div', 'a-empty', '还没有素材，点「导入素材」加进来'));
 }
-// 一条素材的「详情」：上面放原片，紧挨着一条能拖的进度条，绿的几秒适合剪进片子、红的不适合；再往下是 AI 看过写下的、对剪辑有用的话
+// 点一条素材弹出来的窗：上面放原片（录音只有播放键），紧挨着一条能拖的进度条，黄的几秒用进片子了；再往下是拍了什么、片子里用在哪
 const clockOf = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-// 每条素材的详情先同步到手机上：打开页面就取一份（存在本机，下回打开先用着），开着的时候隔一阵对一遍，没变的只回一句；点「详情」当场出
+// 每条素材的详情先同步到手机上：打开页面就取一份（存在本机，下回打开先用着），开着的时候隔一阵对一遍，没变的只回一句；点哪条当场出
 const details = { of: '', rev: '', map: new Map(), list: null }, detailsKey = () => `cupcat.details.${id}|${variant}`;
 function useDetails(got, save = false) {
   details.of = detailsKey(); details.rev = got?.rev || ''; details.list = Array.isArray(got?.media) ? got.media : null; details.map = new Map((details.list || []).map(d => [d.id, d]));
@@ -454,123 +455,86 @@ async function syncDetails() {
   readDetails();
   const of = detailsKey(), got = document.hidden ? null : await fetch(withBase(`/edit/cut/assets/detail?${new URLSearchParams({ id, variant, have: details.rev })}`)).then(r => (r.ok ? r.json() : null), () => null);
   if (of === detailsKey() && Array.isArray(got?.media)) useDetails(got, true);   // 等的时候换了版本的不算数，下一轮取新的
-  clearTimeout(detailsTimer); detailsTimer = setTimeout(() => void syncDetails(), details.list?.some(d => d.looking || d.reviewing) ? 5000 : 30000);
+  clearTimeout(detailsTimer); detailsTimer = setTimeout(() => void syncDetails(), 30000);
 }
 async function openDetail(m) {
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   document.getElementById('a-detail')?.close();
-  const box = el('dialog'), head = el('div', 'pv-head'), h3 = el('h3', '', m.name), shut = el('button', 'pv-close', '×'), body = el('div', 'ad-body'), inVariant = variant;
+  const box = el('dialog'), head = el('div', 'pv-head'), h3 = el('h3', '', window.cueKit.nameOf(m)), shut = el('button', 'pv-close', '×'), body = el('div', 'ad-body'), inVariant = variant;
   box.id = 'a-detail'; box.setAttribute('aria-label', '素材详情'); h3.setAttribute('translate', 'no'); shut.type = 'button'; shut.setAttribute('aria-label', '关掉');
   head.append(h3, shut); body.append(spinner()); box.append(head, body);
   shut.onclick = () => box.close(); box.onclick = e => { if (e.target === box) box.close(); };
-  let timer = 0, film = null, bar = null, asked = false, last = '';
-  box.addEventListener('close', () => { clearTimeout(timer); film?.pause?.(); film?.removeAttribute('src'); film?.load?.(); if (box.contains(toast)) document.body.append(toast); box.remove(); });
+  let film = null, bar = null, last = '';
+  box.addEventListener('close', () => { film?.pause?.(); film?.removeAttribute('src'); film?.load?.(); if (box.contains(toast)) document.body.append(toast); box.remove(); if (opener?.isConnected) opener.focus(); });
   // 弹窗盖在最上面：提示也搬进来，不然看不见
   const toast = document.getElementById('cue-toast');
   const top = el('div', 'ad-top'), words = el('div', 'ad-words');
   document.body.append(box); if (toast) box.append(toast); box.showModal(); shut.blur();
   const read = () => fetch(withBase(`/edit/cut/assets/detail?${new URLSearchParams({ id, variant: inVariant, media: m.id })}`)).then(r => (r.ok ? r.json() : null), () => null);
-  const seek = (t, play = false) => { if (!film || m.kind !== 'video') return; film.currentTime = t; if (play) film.play().catch(() => {}); };
   // 原片和它底下那条进度条：点画面放、停，进度条点哪看哪、能拖
   function player(d) {
-    if (m.kind !== 'video') { film = el('img'); film.alt = ''; film.src = withBase(d.url || m.url || ''); return [film]; }
-    const view = el('div', 'ad-view'), go = el('button', 'v-play'), time = el('span', 'ad-time'), row = el('div', 'ad-row'), head = el('span', 'ad-head'), total = () => film.duration || bar.total || 0;
-    film = el('video'); film.playsInline = true; film.preload = 'metadata'; film.poster = withBase(`${m.url}${m.url.includes('?') ? '&' : '?'}thumb=1`); if (d.url) film.src = withBase(d.url);
-    go.type = 'button'; go.setAttribute('aria-label', '播放视频'); go.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg>';
+    if (m.kind === 'image') { film = el('img'); film.alt = ''; film.src = withBase(d.url || m.url || ''); return [film]; }
+    const sound = m.kind === 'audio', view = el('div', `ad-view${sound ? ' sound' : ''}`), go = el('button', 'v-play'), time = el('span', 'ad-time'), row = el('div', 'ad-row'), head = el('span', 'ad-head'), total = () => (Number.isFinite(film.duration) && film.duration > 0 ? film.duration : bar.total || 0);
+    film = el(sound ? 'audio' : 'video'); film.preload = 'metadata'; if (!sound) { film.playsInline = true; film.poster = withBase(`${m.url}${m.url.includes('?') ? '&' : '?'}thumb=1`); } if (d.small || d.url) film.src = withBase(d.small || d.url);   // 有小版本放小的，不拉原片
+    go.type = 'button'; go.setAttribute('aria-label', sound ? '播放录音' : '播放视频');
+    // 放着时视频的播放键藏起来，录音没有画面，换成暂停
+    const face = on => { go.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${on ? 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z' : 'M8 5.2v13.6L19 12z'}"/></svg>`; if (sound) go.setAttribute('aria-label', on ? '暂停' : '播放录音'); }; face(false);
     bar = el('div', 'ad-bar'); bar.segs = el('div', 'ad-segs'); bar.append(bar.segs, head); bar.setAttribute('role', 'slider'); bar.setAttribute('aria-label', '播放位置'); bar.tabIndex = 0; time.setAttribute('translate', 'no');
     const tell = () => { const t = film.currentTime || 0; head.style.left = `${total() ? Math.min(100, t / total() * 100) : 0}%`; time.textContent = `${clockOf(t)} / ${clockOf(total())}`; bar.setAttribute('aria-valuenow', String(Math.round(t))); bar.setAttribute('aria-valuemax', String(Math.round(total()))); };
     bar.tell = tell;
     const toggle = () => { if (film.paused) film.play().catch(() => {}); else film.pause(); };
-    view.onclick = toggle; for (const t of ['play', 'pause', 'ended']) film.addEventListener(t, () => view.classList.toggle('playing', !film.paused && !film.ended));
+    view.onclick = toggle; for (const t of ['play', 'pause', 'ended']) film.addEventListener(t, () => { const on = !film.paused && !film.ended; view.classList.toggle('playing', on); if (sound) face(on); });
     for (const t of ['timeupdate', 'seeking', 'loadedmetadata']) film.addEventListener(t, tell);
     // 放着的时候每一帧都挪，不一顿一顿
     film.addEventListener('play', () => { const step = () => { if (film.paused || !box.isConnected) return; tell(); requestAnimationFrame(step); }; step(); });
-    film.addEventListener('error', () => { if (film.getAttribute('src')) showCueToast('这台手机放不了这条原片，分析照样能看'); });
+    film.addEventListener('error', () => {
+      if (d.small && d.url && film.getAttribute('src') === withBase(d.small)) {
+        const at = Number.isFinite(film.currentTime) ? film.currentTime : 0;
+        if (at > 0) film.addEventListener('loadedmetadata', () => { film.currentTime = at; }, { once: true });
+        film.src = withBase(d.url);
+        return;
+      }
+      if (film.getAttribute('src')) showCueToast(sound ? '这台手机放不了这条录音' : '这台手机放不了这条原片');
+    });
     let resume = false;
     const drag = e => { const b = bar.getBoundingClientRect(); film.currentTime = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * total(); tell(); };
     bar.onpointerdown = e => { bar.setPointerCapture?.(e.pointerId); resume = !film.paused; film.pause(); drag(e); };
     bar.onpointermove = e => { if (e.buttons) drag(e); };
     bar.onpointerup = bar.onpointercancel = () => { if (resume) film.play().catch(() => {}); resume = false; };
     bar.onkeydown = e => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (by) { e.preventDefault(); film.currentTime = Math.max(0, Math.min(total(), film.currentTime + by)); } };
-    view.append(film, go); row.append(time, el('span', 'ad-key ok', '适合用'), el('span', 'ad-key no', '不适合'), el('span', 'ad-key in', '用进片子了'));
+    view.append(film, go); row.append(time, el('span', 'ad-key', '用进片子了'));
     return [view, bar, row];
   }
   function paintBar(d) {
     if (!bar) return;
-    bar.total = d.seconds || d.duration || 0; bar.classList.toggle('none', !d.fit); bar.parentElement?.classList.toggle('nofit', !d.fit);
-    bar.segs.replaceChildren(...(d.fit || []).map(p => { const i = el('i', p.ok ? 'ok' : 'no'); i.style.left = `${p.from / bar.total * 100}%`; i.style.width = `${(p.to - p.from) / bar.total * 100}%`; return i; }), ...d.used.filter(u => u.to > u.from).map(u => { const i = el('i', 'in'); i.style.left = `${Math.max(0, u.from / bar.total * 100)}%`; i.style.width = `${(u.to - u.from) / bar.total * 100}%`; return i; })); bar.parentElement?.classList.toggle('noin', !bar.segs.querySelector('.in')); bar.tell();
+    bar.total = d.seconds || d.duration || 0;
+    bar.segs.replaceChildren(...d.used.filter(u => u.to > u.from).map(u => { const i = el('i'); i.style.left = `${Math.max(0, u.from / bar.total * 100)}%`; i.style.width = `${(u.to - u.from) / bar.total * 100}%`; return i; })); bar.parentElement?.classList.toggle('noin', !bar.segs.childElementCount); bar.tell();
   }
-  const part = (from, to, words, good, mine = false) => { const b = el('button', 'ad-part'), t = el('span', '', words); b.type = 'button'; if (mine) t.setAttribute('translate', 'no'); const time = el('b', '', `${clockOf(from)}–${clockOf(to)}`); time.setAttribute('translate', 'no'); b.append(time, t, ...(good == null ? [] : [el('i', good ? 'good' : 'bad')])); b.onclick = () => seek(from, true); return b; };
   function paint(d) {
-    if (asked && d.note && !d.note.old) asked = false;
-    const key = JSON.stringify([d.fit, d.used, d.note, d.looking, d.reviewing, d.unsent, asked]);
+    const key = JSON.stringify([d.used, d.note, d.title]);
     if (key === last) return;
     last = key;
     if (!film) { top.append(...player(d)); body.replaceChildren(top, words); }
     paintBar(d);
-    const rest = [], line = (name, text) => { const p = el('p', 'ad-say'), t = el('span', '', text); t.setAttribute('translate', 'no'); p.append(el('b', '', name), t); return p; };
-    // 换过文件的，以前写的话不一定对了：当还没看过，旧的照列
-    if (asked || d.reviewing) { const w = el('p', 'ad-say'); w.append(dot(), d.reviewing === 'wait' && !asked ? '排着，等会儿让 AI 看' : 'AI 正在看，看完自己出现在这里'); rest.push(w); }
-    else if (d.unsent) rest.push(el('p', 'ad-say', '没交给 Agent，点下面再试一次'));
-    if (d.note) {
-      const say = el('p', 'ad-say', d.note.summary); say.setAttribute('translate', 'no'); rest.push(say);
-      if (d.note.old) rest.push(el('p', 'ad-say', '这条素材后来换过，上面是以前看的'));
-      for (const [k, name] of [['use', '适合用在'], ['warn', '注意'], ['sound', '声音'], ['who', '有谁']]) if (d.note[k]) rest.push(line(name, d.note[k]));
-      if (d.note.parts.length) rest.push(el('h4', '', '每一段'), ...d.note.parts.map(p => part(p.from, p.to, p.text, p.good, true)));
-    }
-    if ((!d.note || d.note.old) && !asked && !d.reviewing) {
-      if (!d.note && !d.unsent) rest.push(el('p', 'ad-say', 'AI 还没看过这条拍了什么'));
-      const ask = el('button', 'ad-ask', '让 AI 看一遍'); ask.type = 'button'; ask.onclick = async () => {
-        ask.disabled = true; ask.textContent = '正在交给 Agent…';
-        const r = await fetch(withBase('/edit/cut/assets/detail'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, variant: inVariant, media: m.id }) }).then(async x => ({ ok: x.ok, j: await x.json().catch(() => ({})) }), () => null);
-        if (!r?.ok) { ask.disabled = false; ask.textContent = '让 AI 看一遍'; showCueToast(r?.j.error || '没连上，再试一次'); return; }
-        asked = true; paint(d); watch(d);
-      }; rest.push(ask);
-    }
-    if (d.used.length) rest.push(el('h4', '', '片子里用在哪'), ...d.used.map(u => { const b = part(u.at, u.at + u.long, '点这里去看', null); b.onclick = () => { box.close(); showCard('film'); jump(u.at); lane.follow(u.at, true); }; return b; }));
+    const rest = [], full = d.title ? d : m;
+    h3.textContent = window.cueKit.nameOf(full);
+    if (full.title) { const file = el('p', 'ad-say ad-file', m.name); file.setAttribute('translate', 'no'); rest.push(file); }
+    if (d.note?.summary) { const say = el('p', 'ad-say', d.note.summary); say.setAttribute('translate', 'no'); rest.push(say); if (d.note.old) rest.push(el('p', 'ad-say', '这条素材后来换过，上面是以前看的')); }
+    if (d.used.length) rest.push(el('h4', '', '片子里用在哪'), ...d.used.map(u => {
+      const b = el('button', 'ad-part'), time = el('b', '', `${clockOf(u.at)}–${clockOf(u.at + u.long)}`); b.type = 'button'; time.setAttribute('translate', 'no'); b.append(time, el('span', '', '点这里去看'));
+      b.onclick = () => { box.close(); showCard('film'); jump(u.at); lane.follow(u.at, true); }; return b;
+    }));
     words.replaceChildren(...rest);
   }
-  function watch(d) { clearTimeout(timer); if ((d.looking || d.reviewing || asked) && box.isConnected) timer = setTimeout(async () => { const next = await read(); if (!box.isConnected) return; if (next) paint(next); watch(next || d); }, 4000); }
   // 手机上有的先画出来，再悄悄对一遍有没有新的
   readDetails();
   const had = details.map.get(m.id);
   if (had) paint(had);
   const d = await read();
   if (!box.isConnected) return;
-  if (!d && had) return watch(had);
+  if (!d && had) return;
   if (!d) { body.replaceChildren(el('p', 'ad-say', '没连上，再试一次')); return; }
-  paint(d); watch(d);
-}
-// 素材列表里每条视频底下一条细线：绿的几秒适合用，红的不适合；AI 正在看的写着，看好了自己换上
-function steadyBox(m) {
-  if (!m.fit?.length && !m.looking && !m.reviewing && !m.unsent) return null;
-  const box = el('div', 'a-steady'); box.dataset.steady = m.id;
-  if (m.fit?.length) {
-    const total = m.fit.at(-1).to, bar = el('div', 'a-sbar'), good = m.fit.reduce((n, p) => n + (p.ok ? p.to - p.from : 0), 0);
-    for (const p of m.fit) { const i = el('i', p.ok ? 'ok' : 'no'); i.style.flexGrow = String((p.to - p.from) / total); bar.append(i); }
-    bar.setAttribute('role', 'img'); bar.setAttribute('aria-label', `适合用的有 ${Math.round(good)} 秒`); box.append(bar);
-  }
-  if (m.reviewing || (m.looking && !m.fit)) { const s = dot(); s.removeAttribute('aria-label'); s.removeAttribute('role'); box.append(s, el('span', '', m.reviewing === 'wait' ? '等 AI 看' : 'AI 正在看')); } else if (m.unsent) box.append(el('span', '', '没交给 AI 看'));
-  return box;
-}
-// 还有没量好的：隔几秒问一次，只换那一条的标注，列表不重画
-let steadyTimer = 0;
-function watchSteady() {
-  clearTimeout(steadyTimer);
-  if (!currentAssets.some(m => m.looking || m.reviewing) || !document.body.classList.contains('assets')) return;
-  const at = turn;
-  steadyTimer = setTimeout(async () => {
-    const r = await fetch(withBase(`/edit/cut/assets?${new URLSearchParams({ id, variant })}`)).then(x => (x.ok ? x.json() : null), () => null);
-    if (at !== turn) return;
-    for (const m of r?.media || []) {
-      const mine = currentAssets.find(x => x.id === m.id);
-      if (!mine || JSON.stringify([mine.fit, mine.looking, mine.reviewing, mine.unsent]) === JSON.stringify([m.fit, m.looking, m.reviewing, m.unsent])) continue;
-      Object.assign(mine, { fit: m.fit, looking: m.looking, reviewing: m.reviewing, unsent: m.unsent });
-      const old = [...aList.querySelectorAll('.a-steady')].find(x => x.dataset.steady === m.id), next = steadyBox(mine);
-      if (next && !old) [...aList.children].find(x => x.dataset.asset === m.id)?.querySelector('.a-text')?.append(next); else if (next) old.replaceWith(next); else old?.remove();
-    }
-    void syncDetails();
-    watchSteady();
-  }, 3000);
+  paint(d);
 }
 async function deleteAsset(m, row, delBtn, inVariant) {
   if (!id || delBtn.disabled) return;
@@ -588,6 +552,7 @@ async function deleteAsset(m, row, delBtn, inVariant) {
       delBtn.disabled = false; delBtn.textContent = '删除';
       return;
     }
+    assetSeen = ++assetSent;   // 删之前问的那几次还带着它，晚到了不算
     row.remove();
     currentAssets = currentAssets.filter(x => x.id !== m.id);
     refreshAssetSum();
@@ -597,18 +562,22 @@ async function deleteAsset(m, row, delBtn, inVariant) {
     delBtn.disabled = false; delBtn.textContent = '删除';
   }
 }
-async function loadAssets() {
+let namesTimer = 0;
+async function loadAssets(quiet = false) {   // quiet：隔几秒自己看一眼名字起好没有，没连上不动列表
+  clearTimeout(namesTimer);
   if (!id) return;
   readDetails();
   if (!aList.childElementCount && details.list?.length) drawAssets(details.list.map(d => ({ ...d, used: d.inUse ?? d.used?.length > 0 })), variant);   // 手机上有的先列出来
-  if (!aList.childElementCount) aList.replaceChildren(spinner());
-  const at = turn, inVariant = variant;
+  if (!aList.childElementCount) aList.replaceChildren(spinner('cb-page'));
+  const at = turn, inVariant = variant, n = ++assetSent;
   let list = null, gone = false;
   try { const r = await fetch(withBase(`/edit/cut/assets?${new URLSearchParams({ id, variant })}`)); gone = r.status === 404; if (r.ok) list = (await r.json()).media; } catch { /* 连不上 */ }
-  if (at !== turn) return;
+  if (at !== turn || n < assetSeen) return;
+  if (quiet && !list) { waitNames(); return; }
+  if (list || gone) assetSeen = n;
   if (!list && !gone) {
     const again = el('button', 'a-act', '重试'), box = el('div', 'a-empty', '没连上');
-    again.type = 'button'; again.onclick = () => { aList.replaceChildren(spinner()); void loadAssets(); };
+    again.type = 'button'; again.onclick = () => { aList.replaceChildren(spinner('cb-page')); void loadAssets(); };
     box.append(again); aList.replaceChildren(box); aSum.textContent = '素材';
     return;
   }
@@ -617,10 +586,23 @@ async function loadAssets() {
   drawAssets(list, inVariant);
 }
 let assetsDrawn = '';
+// 名字、正在认内容的转圈：列着的行原地换，不重画
+function paintNames() {
+  for (const m of currentAssets) {
+    const row = [...aList.children].find(x => x.dataset.asset === m.id), name = row?.querySelector('.a-name'), meta = row?.querySelector('.a-meta');
+    if (!name) continue;
+    const text = window.cueKit.nameOf(m); if (name.textContent !== text) name.textContent = text;
+    const had = meta.querySelector('.a-naming');
+    if (m.naming && !had) { const on = el('span', 'a-naming'); on.append(ring('i', 'cb-loading inline'), el('span', '', '正在认内容')); meta.append(on); } else if (!m.naming) had?.remove();
+  }
+}
+function waitNames() { clearTimeout(namesTimer); if (currentAssets.some(m => m.naming)) namesTimer = setTimeout(() => { if (document.body.classList.contains('assets') && !document.hidden) void loadAssets(true); else waitNames(); }, 4000); }
+addEventListener('cupcatlang', () => paintNames());
 function drawAssets(list, inVariant) {
-  const sign = JSON.stringify([inVariant, list.map(m => [m.id, m.name, m.kind, m.duration, m.used, m.missing, m.url, m.fit, m.looking, m.reviewing, m.unsent])]);
-  if (sign === assetsDrawn && aList.querySelector('.a-row')) return watchSteady();   // 跟列着的一样，不重画
+  const sign = JSON.stringify([inVariant, list.map(m => [m.id, m.name, m.kind, m.duration, m.used, m.missing, m.url, m.outside])]);
+  const same = sign === assetsDrawn && aList.querySelector('.a-row');   // 跟列着的一样，不重画
   assetsDrawn = sign; currentAssets = list;
+  if (same) { paintNames(); waitNames(); return; }
   refreshAssetSum();
   if (!list.length) return;
   aList.replaceChildren(...list.map(m => {
@@ -635,20 +617,21 @@ function drawAssets(list, inVariant) {
       img.src = withBase(m.kind === 'video' ? `${m.url}${m.url.includes('?') ? '&' : '?'}thumb=1` : m.url);
       ico.append(img);
     }
-    const text = el('div', 'a-text'), name = el('div', 'a-name', m.name);
+    const text = el('div', 'a-text'), name = el('div', 'a-name', m.name);   // 起好的名字由 paintNames 换上
     name.setAttribute('translate', 'no');
     text.append(name, el('div', 'a-meta', [KIND[m.kind] || '文件', m.duration ? fmtDur(m.duration) : ''].filter(Boolean).join(' · ')));
-    const steady = steadyBox(m); if (steady) text.append(steady);
-    // 片子里用没用上只画记号：用上的是实心勾，没用上的是空圈
-    const badge = el('span', `a-badge${m.used ? ' on' : ''}`, m.missing ? '文件不在了' : null);
-    if (!m.missing) { badge.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>${m.used ? '<path d="M8 12.4l2.8 2.8L16 9.6"/>' : ''}</svg>`; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', m.used ? '已用上' : '没用上'); }
-    const more = ['video', 'image'].includes(m.kind) && m.url && !m.missing ? el('button', 'a-act', '详情') : null;
-    if (more) { more.type = 'button'; more.onclick = () => void openDetail(m); }
-    row.append(ico, text, badge, ...(more ? [more] : []), delBtn);
+    if (m.outside) text.append(el('div', 'a-meta', '在项目外面，手机上放不了'));
+    row.append(ico, text, ...(m.missing ? [el('span', 'a-badge', '文件不在了')] : []), delBtn);
+    // 点这一行（删除按钮除外）就弹窗：能放，下面是详情
+    if (KIND[m.kind] && m.kind !== 'other' && m.url && !m.missing) {
+      row.classList.add('can-open'); text.tabIndex = 0; text.setAttribute('role', 'button'); text.setAttribute('aria-haspopup', 'dialog');
+      row.onclick = e => { if (!e.target.closest('button')) void openDetail(m); };
+      text.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void openDetail(m); } };
+    }
     window.swipeDelete(row, delBtn, '删除');
     return row;
   }));
-  watchSteady();
+  paintNames(); waitNames();
 }
 // 导入素材：一个文件一行（小图、大小、进度、剩余时间），排队一个一个传（App 里一次全交给它排队，页面关了一个不丢），传好一个就加进素材表。每行都能取消；没传上的说明原因、留着能重试。
 // 列表上面一行写总进度：传到第几个、一共传了多少、还要多久
@@ -739,6 +722,8 @@ async function runJob(job) {
     job.sending = null;
     if (got.why === 'cancel') return;
     if (!got.ok) return failJob(job, WHY[got.why] || got.error || '没传上');
+    if (got.same) dupes++;
+    if (got.at) return finish();   // 本来就在素材表里
     job.saved = got.name;
   }
   // 已经在电脑上了，只差加进素材表：这一步很快，不给取消；还没有剪辑工程的（404）文件先放在素材文件夹里
@@ -748,10 +733,16 @@ async function runJob(job) {
   adding = added;
   const r = await added;
   if (!r || (!r.ok && r.status !== 404)) return failJob(job, '传好了，没加进素材');
-  sent.n++; sent.bytes += Math.max(0, job.size);
-  job.gone();
-  await loadAssets();
+  await finish();
+  async function finish() {
+    sent.n++; sent.bytes += Math.max(0, job.size);
+    job.gone();
+    // 这一批都完了，一起说一句
+    if (dupes && ![...jobs].some(j => !j.failed)) { showCueToast(`${dupes} 个素材已经有了，没重复导入`); dupes = 0; }
+    await loadAssets();
+  }
 }
+let dupes = 0;   // 这一批里跟已有的一模一样、没重复导入的
 let adding = Promise.resolve();
 async function runQueue() {
   if (running) return;
@@ -810,6 +801,8 @@ function setDlProgress({ text = '', pct = -1, indet = false, cancelable = false,
 }
 function cancelDownload() {
   if (dlAbort) { dlAbort.abort(); dlAbort = null; }
+  clearTimeout(nativeTimer); nativeTimer = 0;
+  native = ''; nativeStopping = false;
   savingExport = false;
   dlUrl = '';
   setDlProgress({});
@@ -829,13 +822,15 @@ async function cancelExport() {
   if (got) paintExport(got); else { paintExportBar(exportState); showCueToast('没停下来，再试一次'); }
   if (exportState?.status === 'running' || exportState?.status === 'fixing') exportTimer = setTimeout(exportCheck, 1500);
 }
-if (dlCancel) dlCancel.onclick = () => { if (exportBar) return void cancelExport(); if (native) { window.top.postMessage({ catbox: 'save-cancel', url: native }, location.origin); setDlProgress({ text: '正在停下…', indet: true }); clearTimeout(nativeTimer); nativeTimer = setTimeout(() => onNativeDownload({ state: 'cancelled' }), 5000); return; } cancelDownload(); if (exportState) paintExport(exportState); };
+if (dlCancel) dlCancel.onclick = () => { if (exportBar) return void cancelExport(); if (native) { nativeStopping = true; window.top.postMessage({ catbox: 'save-cancel', url: native }, location.origin); setDlProgress({ text: '正在停下…', indet: true }); clearTimeout(nativeTimer); nativeTimer = setTimeout(() => onNativeDownload({ state: 'cancelled' }), 5000); return; } cancelDownload(); if (exportState) paintExport(exportState); };
 function onNativeDownload(d) {
   if (!d || !dlUrl) return;
   if (d.url && !d.url.includes(dlUrl)) return;
-  if (nativeTimer) { clearTimeout(nativeTimer); if (!['done', 'failed', 'cancelled'].includes(d.state) && exportState) waitNative(exportState); }
+  const terminal = ['done', 'failed', 'cancelled'].includes(d.state);
+  if (nativeStopping && !terminal) return;   // 正在取消：忽略在途进度包，不冲掉 5 秒取消兜底
+  if (nativeTimer) { clearTimeout(nativeTimer); nativeTimer = 0; if (!terminal && exportState) waitNative(exportState); }
   const loaded = Number(d.loaded) || 0, total = Number(d.total) || Number(exportState?.size) || 0;
-  if (['done', 'failed', 'cancelled'].includes(d.state)) native = '';
+  if (terminal) { native = ''; nativeStopping = false; }
   if (d.state === 'done') {
     savingExport = false; dlUrl = '';
     setDlProgress({ text: '已存到手机', pct: 100, autoHideMs: 3000 });
@@ -848,7 +843,7 @@ function onNativeDownload(d) {
     const pct = Math.min(100, Math.round((loaded / total) * 100));
     setDlProgress({ text: `正在下载 ${pct}% · ${fmtSize(loaded)} / ${fmtSize(total)}`, pct, cancelable: !!native });
   } else if (loaded > 0) {
-    setDlProgress({ text: `正在下载 · ${fmtSize(loaded)}`, indet: true });
+    setDlProgress({ text: `正在下载 · ${fmtSize(loaded)}`, indet: true, cancelable: !!native });
   }
 }
 window.addEventListener('catbox-download', e => onNativeDownload(e.detail));
@@ -864,10 +859,11 @@ function saveHere(rawUrl) {
   });
 }
 // 外壳答应了却一直没动静：不让按钮一直按不了
-let nativeTimer = 0, native = '';   // native：正由 App 存着、进度报回这一页的地址
+let nativeTimer = 0, native = '', nativeStopping = false;   // native：正由 App 存着、进度报回这一页的地址
 function waitNative(s) { clearTimeout(nativeTimer); nativeTimer = setTimeout(() => { if (dlUrl === s.url) onNativeDownload({ state: 'failed' }); }, 60000); }
 async function startDownload(s) {
   if (savingExport || !s?.url) return;
+  const at = turn;
   savingExport = true;
   exportBtn.disabled = true;
   const rawUrl = withBase(`${s.url}?download=1`), name = s.name || 'video.mp4', expectedSize = Number(s.size) || 0;
@@ -875,9 +871,11 @@ async function startDownload(s) {
   paintExport(s);
   // 安卓 App 内：WebView DownloadListener 只认 HTTP URL（Saver.save 存进相册），直链交给它。先跟外壳说进度由这一页显示（saveHere）：答应了的不在整个 App 上弹进度，一路报回来（onNativeDownload）；没答应的（旧的 App）它自己弹，这里只说交出去了
   if (isAndroidApp() || typeof ReadableStream === 'undefined' || typeof URL?.createObjectURL !== 'function') {
-    const here = isAndroidApp() && await saveHere(rawUrl), a = el('a'); a.href = rawUrl; a.download = name; document.body.append(a); a.click(); a.remove();
-    if (here) { native = new URL(rawUrl, location.href).href; setDlProgress({ text: '正在存到手机', indet: true, cancelable: true }); waitNative(s); return; }
-    setDlProgress({ text: '已交给手机下载，进度看手机上的提示', autoHideMs: 6000 });
+    const here = isAndroidApp() && await saveHere(rawUrl);
+    if (at !== turn || dlUrl !== s.url) return;   // 等待期间已切版本或取消
+    const a = el('a'); a.href = rawUrl; a.download = name; document.body.append(a); a.click(); a.remove();
+    if (here) { native = new URL(rawUrl, location.href).href; nativeStopping = false; setDlProgress({ text: '正在存到手机', indet: true, cancelable: true }); waitNative(s); return; }
+    setDlProgress({ text: '已交给手机下载。这个版本的 App 自己弹进度，更新 App 后就在这里显示', autoHideMs: 6000 });
     setTimeout(() => { savingExport = false; if (exportState) paintExport(exportState); }, 1500);   // 防连点
     return;
   }
@@ -1013,7 +1011,17 @@ const cueN = document.getElementById('cue-n');
 const inkCanvas = document.getElementById('ink');
 const cueToast = document.getElementById('cue-toast');
 
-let cues = [], cuesRev = '', cuesState = id ? 'loading' : 'error', cuesSaving = false, cuesSending = false;
+// cuesBox：发出去的先进列表、在后台存到电脑（cue-kit.js 的 outbox）；cues 是列表上该显示的
+let cues = [], cuesState = id ? 'loading' : 'error', cuesSending = false;
+const cuesBox = window.cueKit.outbox({
+  post: async b => {
+    const r = await fetch(withBase('/edit/cut/cues'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, ...b }), signal: AbortSignal.timeout(30000) }), j = await r.json().catch(() => ({}));
+    if (Array.isArray(j.cues)) cuesSeen = cuesSent;   // 存之前问的那几次是旧的
+    return { status: r.status, ok: r.ok, j };
+  },
+  changed: () => { cues = cuesBox.list; if (cuesState === 'ready') renderCuesList(); },
+});
+if (id) cuesBox.open(`cupcat.cues.${id}`);
 let captionSegs = [];
 const ofVariant = c => (c.variant || '') === variant;   // 批注记在打点的那一版上，只列现在看的这一版的
 let editingCue = null, cueToastTimer = 0, scrubbing = false;
@@ -1086,7 +1094,7 @@ function syncMarkBtn() {
   const n = cuesState === 'ready' ? cues.filter(ofVariant).length : 0;
   cueMarkBtn.disabled = !id || cuesState !== 'ready' || !v.getAttribute('src');
   cueSendBtn.hidden = !n;
-  cueSendBtn.disabled = cuesSending || cuesSaving;
+  cueSendBtn.disabled = cuesSending;
   setLabel(cueSendBtn, cuesSending ? '正在交给 Agent…' : '执行');
   cueN.textContent = String(n);
 }
@@ -1134,8 +1142,9 @@ function renderCuesList() {
     const main = el('button', 'cue-main');
     main.type = 'button';
     const media = cue.media || [], first = media[0];
-    if (first || cue.shot) {
-      const thumb = el('div', 'cue-thumb'), src = cue.shot ? withBase(`/edit/cut/file/${encodeURIComponent(id)}/${cue.shot.split('/').map(encodeURIComponent).join('/')}?r=${cuesRev}`) : cueThumbUrl(first);
+    const op = cuesBox.of(cue.id);
+    if (first || cue.shot || op?.shot) {
+      const thumb = el('div', 'cue-thumb'), src = op?.shot ? op.shot : cue.shot ? withBase(`/edit/cut/file/${encodeURIComponent(id)}/${cue.shot.split('/').map(encodeURIComponent).join('/')}?r=${cuesBox.rev}`) : cueThumbUrl(first);
       if (src) {
         const img = el('img'); img.src = src; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
         img.onerror = () => { thumb.textContent = KIND[first?.kind] || '图片'; };
@@ -1143,8 +1152,8 @@ function renderCuesList() {
       } else thumb.textContent = KIND[first?.kind] || '图片';
       main.append(thumb);
     }
-    const info = el('div', 'cue-info'), names = media.map(m => m.name).join('、');
-    const primary = el('div', 'cue-note', cue.note || names);
+    const info = el('div', 'cue-info'), names = media.map(window.cueKit.nameOf).join('、');
+    const primary = el('div', 'cue-note', cue.note || names || (op ? op.say?.text || '…' : ''));
     primary.setAttribute('translate', 'no');
     info.append(primary);
     const subText = (cue.note && names) || cue.after || '';
@@ -1155,22 +1164,26 @@ function renderCuesList() {
     }
     main.append(info);
     main.onclick = () => openNote(cue);
-    row.append(tBtn, main);
+    const state = window.cueKit.wait(op, { retry: () => cuesBox.retry(), open: () => openNote(cue) });
+    row.append(tBtn, main, ...(state ? [state] : []));
     return row;
   }));
   highlightActiveCue();
 }
 
+let cuesSent = 0, cuesSeen = 0;   // 问的先后：后问的已经画上了、或者又存过了，先问的晚到就不用
 async function loadCues({ silent = false } = {}) {
   if (!id) { cuesState = 'error'; renderCuesList(); return; }
   if (!silent) { cuesState = 'loading'; renderCuesList(); }
+  const n = ++cuesSent;
   try {
     const r = await fetch(withBase(`/edit/cut/cues?${new URLSearchParams({ id })}`));
     if (!r.ok) throw new Error();
     const j = await r.json();
     if (!Array.isArray(j.cues)) throw new Error();
-    cues = j.cues; cuesRev = typeof j.rev === 'string' ? j.rev : ''; cuesState = 'ready';
-  } catch { if (!silent) cuesState = 'error'; renderCuesList(); return false; }
+    if (n <= cuesSeen) { cuesState = 'ready'; renderCuesList(); return true; }
+    cuesSeen = n; cuesState = 'ready'; cuesBox.take(j.cues, j.rev); cues = cuesBox.list;
+  } catch { if (n <= cuesSeen) return true; if (!silent) cuesState = 'error'; renderCuesList(); return false; }
   renderCuesList();
   return true;
 }
@@ -1185,38 +1198,8 @@ async function loadCaptionsForCues() {
     if (at === variant && Array.isArray(j.segments)) captionSegs = j.segments;
   } catch { /* 可选上下文，读不到静默忽略 */ }
 }
-async function persistCues(next, okText, shots) {
-  if (!id || cuesState !== 'ready' || cuesSaving) return false;
-  cuesSaving = true; syncNote();
-  try {
-    const r = await fetch(withBase('/edit/cut/cues'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' },
-      body: JSON.stringify({ id, base: cuesRev, cues: next, ...(shots ? { shots } : {}) }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (r.status === 409 && j.conflict && Array.isArray(j.cues)) {
-      cues = j.cues; cuesRev = typeof j.rev === 'string' ? j.rev : '';
-      renderCuesList(); showCueToast('别处刚改过批注，已刷新，请再点发送');
-      return false;
-    }
-    if (!r.ok || !Array.isArray(j.cues)) throw new Error();
-    cues = j.cues; cuesRev = typeof j.rev === 'string' ? j.rev : '';
-    renderCuesList();
-    if (okText) showCueToast(okText);
-    return true;
-  } catch {
-    showCueToast('批注没存上，请重试');
-    return false;
-  } finally {
-    cuesSaving = false; syncNote(); syncMarkBtn();
-  }
-}
-function syncNote() {
-  if (say) say.lock = cuesSaving;
-}
 // 圈画盖在视频实际画面上：视频在它的框里按比例居中（竖着靠上），跟 live.js 摆动画那层一样
-const ink = window.cueKit.ink(inkCanvas, () => syncNote());
+const ink = window.cueKit.ink(inkCanvas, () => {});
 let say = null;
 function fitInk() {
   const s = stage.getBoundingClientRect(), r = v.getBoundingClientRect(), vw = v.videoWidth || r.width, vh = v.videoHeight || r.height, k = Math.min(r.width / vw, r.height / vh);
@@ -1226,15 +1209,18 @@ function fitInk() {
 }
 new ResizeObserver(fitInk).observe(v);
 v.addEventListener('loadedmetadata', fitInk);
-// 对话框跟对话页是同一个（cue-kit.js 的 say）：打字、说话、+ 里选已有素材或者添加新素材
-say = window.cueKit.say({ phone: true, id: () => id, variant: () => variant, base: BASE, tag: UP_TAG, toast: showCueToast, onSend: () => void sendNote(), onClose: closeNote, onDelete: () => void dropNote(),
+// 对话框跟对话页是同一个（cue-kit.js 的 say）：打字、说话、+ 里选已有素材或者添加新素材。
+// 发送时话还没转成字、素材还在传的，这个框收到一边接着弄，再开一个新的
+const newSay = () => window.cueKit.say({ phone: true, queue: true, id: () => id, variant: () => variant, base: BASE, tag: UP_TAG, toast: showCueToast, onSend: sendNote, onClose: closeNote, onDelete: dropNote,
   // 跟「素材」页的导入排一个队：同时改素材表会互相盖掉
   addAsset: name => (adding = adding.then(() => fetch(withBase('/edit/cut/assets'), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names: [name] }) }).catch(() => null))).then(r => !!r && (r.ok || r.status === 404)) });
-document.getElementById('cues-panel').append(say.el);
+const useSay = next => { say?.el.remove(); say = next; document.getElementById('cues-panel').append(say.el); };
+useSay(newSay());
 window.addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on === false) say.mic.halt(); });
 // 写批注：停在这一帧，底下出对话框，手指在画面上就是圈
 function openNote(existing = null) {
   if (noting || cuesState !== 'ready' || !v.getAttribute('src')) return;
+  const back = existing && cuesBox.back(existing.id);   // 还没弄完的那条：原来的框拿回来接着写
   if (!v.paused) v.pause();
   const time = existing && typeof existing.time === 'number' ? existing.time : Math.round((v.currentTime || 0) * 100) / 100;
   // 停在开头时看到的可能还是封面：跳一下，露出真的那一帧
@@ -1244,20 +1230,21 @@ function openNote(existing = null) {
     ? { ...existing, time, spoken }
     : { id: `cue-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, time, spoken, variant, rev: shownRev };
   noting = true; document.body.classList.add('noting');
-  say.open({ time: fmtMark(time), spoken, text: existing?.note || '', media: existing?.media || [], old: !!existing });
+  if (back) { say.dispose(); useSay(back); back.reopen(); } else say.open({ time: fmtMark(time), spoken, text: existing?.note || '', media: existing?.media || [], old: !!existing });
   fitInk(); ink.show(existing?.marks, true);
-  syncTimeline(); syncNote();
+  syncTimeline();
 }
 function closeNote() {
-  if (cuesSaving || !noting) return;
+  if (!noting) return;
   noting = false; document.body.classList.remove('noting');
   editingCue = null; say.close(); ink.show(null); settle();
   highlightActiveCue(); void tick(false);
 }
 // 这一刻的画面（圈过的连圈一起）压成一张图：工程后来改过，也对得上说的是哪里；画面还在跳的等它到
-async function frameShot() {
-  if (v.seeking) await new Promise(r => { const t = setTimeout(r, 3000); v.addEventListener('seeked', () => { clearTimeout(t); r(); }, { once: true }); });
-  return v.readyState >= 2 && v.videoWidth ? window.cueKit.shot([v], v.videoWidth, v.videoHeight, ink.marks) : '';
+const shotNow = marks => (v.readyState >= 2 && v.videoWidth ? window.cueKit.shot([v], v.videoWidth, v.videoHeight, marks) : '');
+async function shotSoon(marks, time) {
+  await new Promise(r => { const t = setTimeout(r, 3000); v.addEventListener('seeked', () => { clearTimeout(t); r(); }, { once: true }); });
+  return Math.abs(v.currentTime - time) < 0.06 ? shotNow(marks) : '';   // 已经跳到别处去了的不拿来充数
 }
 
 v.addEventListener('timeupdate', () => { syncMarkBtn(); syncTimeline(); highlightActiveCue(); });
@@ -1275,8 +1262,10 @@ if (tlTrack) {
 window.cueKit.press(cueMarkBtn, { tap: () => openNote(null), hold: () => { openNote(null); if (!noting) return false; say.mic.talk(); }, up: () => say.mic.hush() });
 cueSendBtn.onclick = async () => {
   if (!id || cuesSending || !cues.some(ofVariant)) return;
-  const mine = cues.filter(ofVariant).map(c => c.id), sent = () => showCueToast('已交给 Agent，改好了点「刷新」看');
+  const mine = cues.filter(ofVariant).map(c => c.id), sent = () => showCueToast('已交给 Agent，改好了点「看新版」');
   cuesSending = true; syncMarkBtn();
+  // 刚发的几条先存完再一起交
+  if (!await cuesBox.settle()) { cuesSending = false; syncMarkBtn(); return showCueToast('有批注还没存上，存好了再执行'); }
   try {
     const r = await fetch(withBase('/edit/cut/cues/apply'), {
       method: 'POST',
@@ -1286,7 +1275,7 @@ cueSendBtn.onclick = async () => {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error();
     // 交出去的从列表里撤掉，接着提新的
-    if (Array.isArray(j.cues)) { cues = j.cues; cuesRev = j.rev || ''; } else await loadCues({ silent: true });
+    if (Array.isArray(j.cues)) { cuesSeen = cuesSent; cuesBox.take(j.cues, j.rev); cues = cuesBox.list; } else await loadCues({ silent: true });
     sent(); renderCuesList();
   } catch {
     // 交出去了、回话断在路上的，电脑上已经撤掉：重读一遍再说
@@ -1297,16 +1286,16 @@ cueSendBtn.onclick = async () => {
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !editingCue) void loadCues({ silent: true }); });
 window.addEventListener('keydown', e => { if (e.key === 'Escape' && !e.isComposing && noting && !say.menuOpen() && say.empty && !ink.marks.length) closeNote(); });
-async function dropNote() {
-  if (!editingCue || cuesSaving) return;
-  if (await persistCues(cues.filter(c => c.id !== editingCue.id), '批注已删除')) closeNote();
+function dropNote() {
+  if (!editingCue) return;
+  cuesBox.drop(editingCue.id); closeNote(); showCueToast('批注已删除');
 }
-async function sendNote() {
-  if (!editingCue || cuesSaving) return;
+// 发送：对话框当场收起，这条马上进列表，转字、传素材、存到电脑都在列表里等
+function sendNote() {
+  if (!editingCue) return;
   const note = say.text, media = say.media, marks = ink.marks, mine = editingCue;
-  // 没重新圈的、原来就有画面的，不再存一遍
-  const same = !!mine.shot && JSON.stringify(marks) === JSON.stringify(mine.marks || []), shot = same ? '' : await frameShot();
-  if (editingCue !== mine || cuesSaving) return;
+  // 没重新圈的、原来就有画面的，不再存一遍；画面还在跳的等它到
+  const same = !!mine.shot && JSON.stringify(marks) === JSON.stringify(mine.marks || []), soon = !same && v.seeking ? shotSoon(marks, mine.time) : null, shot = same || soon ? '' : shotNow(marks);
   const cue = {
     id: mine.id,
     ...(mine.variant ? { variant: mine.variant } : {}),
@@ -1321,9 +1310,11 @@ async function sendNote() {
     ...(marks.length ? { marks } : {}),
     ...(same ? { shot: mine.shot } : {}),
   };
-  // 正改着的那条可能刚在别处交出去了：找不到就当新的一条加上，不丢写好的话
-  const next = cues.some(c => c.id === cue.id) ? cues.map(c => (c.id === cue.id ? cue : c)) : [...cues, cue];
-  if (await persistCues(next, '已加入待改批注', shot ? { [cue.id]: shot } : null)) closeNote();
+  const slow = say.pending ? say : null;
+  if (slow) useSay(newSay());
+  const later = slow || soon ? Promise.all([slow ? slow.finish() : { ok: true }, soon]).then(([got, pic]) => { if (slow && got.ok) { slow.close(); slow.dispose(); } return { ...got, ...(pic ? { shot: pic } : {}) }; }) : null;
+  closeNote();
+  cuesBox.put(cue, { shot, later, say: slow });
 }
 
 // —— 镜头：进度条上一段颜色是一个镜头，占多长就画多长，只看不能点 ——
@@ -1393,12 +1384,12 @@ function viewNode(node, opt = {}) {
   peek = node || ''; span = node && opt.to > opt.from ? { from: opt.from, to: opt.to, on: false } : null;
   document.body.classList.toggle('peek', !!peek); document.body.classList.toggle('peek-tree', !!peek && !!opt.tree); seenBox.hidden = !peek; seenName.textContent = opt.name || '';
   if (!peek) { v.pause(); want = false; jump(homeAt); }
-  whole = false; refreshing = true; asked = false; syncReload(); ink.show(null);
+  whole = false; refreshing = true; asked = false; syncNewer(); ink.show(null);
   void tick(true);
 }
 v.addEventListener('timeupdate', () => { if (span?.on && v.currentTime >= Math.min(span.to, totalDur() - 0.1)) v.currentTime = span.from; });
 tree = window.cutTree({ phone: true, base: BASE, tag: UP_TAG, id: () => id, variant: () => variant, toast: showCueToast, view: viewNode, busy: () => noting, asking: on => versionsBtn.toggleAttribute('data-new', on),
-  anchor: () => versionsBtn, went: () => { peek = ''; span = null; document.body.classList.remove('peek', 'peek-tree'); seenBox.hidden = true; refreshing = true; asked = false; syncReload(); void tick(true); } });
+  anchor: () => versionsBtn, went: () => { peek = ''; span = null; document.body.classList.remove('peek', 'peek-tree'); seenBox.hidden = true; refreshing = true; asked = false; syncNewer(); void tick(true); } });
 versionsBtn.onclick = () => void tree.open();
 
 void loadCues();
@@ -1417,7 +1408,7 @@ const foreignOn = platforms => platforms.includes('tiktok') || platforms.include
 let pubQueue = Promise.resolve(), pubTurn = 0, unsaved = {}, saveAgain = null;
 const mergeChange = (was, now) => {
   const out = { ...was, ...now };
-  if (was.plan && now.plan) out.plan = { ...was.plan, ...now.plan };
+  if (was.plan && now.plan) out.plan = { ...was.plan, ...now.plan, ...(was.plan.times && now.plan.times ? { times: { ...was.plan.times, ...now.plan.times } } : {}) };
   if (was.tags && now.tags) { const [a, b] = [was.tags, now.tags].map(x => ({ add: x.add || [], drop: x.drop || [] })); out.tags = { add: [...a.add.filter(t => !b.drop.includes(t)), ...b.add], drop: [...a.drop.filter(t => !b.add.includes(t)), ...b.drop] }; }
   return out;
 };
@@ -1481,14 +1472,16 @@ async function loadPublishStatus(box) {
     box.hidden = true;
     return;
   }
-  const cal = cr?.videos || [];
+  const cal = (cr?.videos || []).filter(v => !v.planned);   // 只是排好、还没去平台定的不算
   const sameTitle = v => !!(v.title && s.title && (v.title === s.title || v.title.includes(s.title) || s.title.includes(v.title)));
+  const byTitle = cal.filter(v => v.scheduled && sameTitle(v));
   const byTime = cal.filter(v => v.at === s.when);
-  const hit = byTime.filter(sameTitle);
-  const got = hit.length ? hit : byTime.length === 1 ? byTime : cal.filter(v => v.scheduled && sameTitle(v));
+  const got = byTitle.length ? byTitle : byTime.length === 1 ? byTime : [];
   const seen = new Map();
   for (const v of got) for (const p of v.platforms || []) if (!seen.has(p.p) || p.at > seen.get(p.p).at) seen.set(p.p, { p: p.p, at: p.at || 0, on: !!p.scheduled });
-  const at = Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
+  // 各平台时刻不一样时，上面一行写最近要发的那个
+  const ahead = [...seen.values()].filter(x => x.on && x.at > Date.now()).map(x => x.at);
+  const at = ahead.length ? Math.min(...ahead) : Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
   if (!at && !seen.size) { box.hidden = true; return; }
   const clock = d => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
   const ms = at - Date.now(), hours = Math.round(ms / 36e5);
@@ -1510,7 +1503,7 @@ async function loadPublishStatus(box) {
 async function loadPublish() {
   if (!id || !publishPane) return;
   const at = ++pubTurn;
-  saveAgain = null; publishPane.replaceChildren(el('div', 'cb-loading'));
+  saveAgain = null; publishPane.replaceChildren(spinner('cb-page'));
   await pubQueue;
   let m = null;
   try {
@@ -1546,7 +1539,8 @@ async function loadPublish() {
   const extraCopy = copy.filter(c => c.name !== '标题' && c.name !== '英文标题');
   const plan = {
     at: unsaved.plan?.at ?? (m.plan?.at || ''),
-    platforms: [...(unsaved.plan?.platforms || (Array.isArray(m.plan?.platforms) ? m.plan.platforms : PLAN_NAMES.map(([p]) => p).filter(p => p !== 'tiktok' && p !== 'x')))],
+    platforms: [...(unsaved.plan?.platforms || (Array.isArray(m.plan?.platforms) ? m.plan.platforms : PLAN_NAMES.map(([p]) => p).filter(p => p !== 'x')))],
+    times: Object.fromEntries(Object.entries({ ...m.plan?.times, ...unsaved.plan?.times }).filter(([, t]) => t)),
   };
 
   // 连着改几处：排队一个个存，全存好了才写「已保存」；没存上的留着，下回连它一起存
@@ -1696,11 +1690,11 @@ async function loadPublish() {
     const t = when.value ? new Date(when.value) : null;
     const nextAt = t && Number.isFinite(t.getTime()) ? t.toISOString() : '';
     clearAt.hidden = !nextAt;
-    if (nextAt !== plan.at) { plan.at = nextAt; void savePlan('at'); }
+    if (nextAt !== plan.at) { plan.at = nextAt; void savePlan('at'); syncEach(); }
   });
   clearAt.onclick = () => {
     when.value = ''; clearAt.hidden = true;
-    if (plan.at) { plan.at = ''; void savePlan('at'); }
+    if (plan.at) { plan.at = ''; void savePlan('at'); syncEach(); }
   };
   atRow.append(when, clearAt);
 
@@ -1716,12 +1710,49 @@ async function loadPublish() {
       b.setAttribute('aria-pressed', String(on));
       syncEnVisible();
       void savePlan('platforms');
+      syncEach();
     };
     picks.append(b);
   }
+  // 分开定时：要发的平台一行一个框，没单独定的显示上面的时刻、跟着它变
+  const eachOpen = el('button', 'p-each-open'), each = el('div', 'p-each'), eachRows = new Map();
+  eachOpen.type = 'button'; each.setAttribute('role', 'group'); each.setAttribute('aria-label', '各平台分开定时');
+  let spread = plan.platforms.some(p => plan.times[p]);
+  const syncEach = () => {
+    const own = plan.platforms.filter(p => plan.times[p]).length;
+    eachOpen.textContent = own ? `各平台分开定时（${own} 个）` : '各平台分开定时';
+    eachOpen.setAttribute('aria-expanded', String(spread));
+    each.hidden = !spread;
+    for (const [p, { row, box, back }] of eachRows) {
+      const mine = plan.times[p], stamp = localStamp(mine || plan.at);
+      row.hidden = !plan.platforms.includes(p);
+      row.classList.toggle('own', !!mine);
+      back.hidden = !mine;
+      if (box.value !== stamp) box.value = stamp;
+    }
+  };
+  const setOwn = (p, at) => {
+    if (at === (plan.times[p] || '')) return syncEach();
+    if (at) plan.times[p] = at; else delete plan.times[p];
+    syncEach();
+    void saveDeliver({ plan: { times: { [p]: at } } });
+  };
+  for (const [p, name] of PLAN_NAMES) {
+    const row = el('div', 'p-each-row'), label = el('label'), box = el('input', 'p-at'), back = el('button', 'p-cp', '跟随');
+    row.dataset.p = p; box.type = 'datetime-local'; back.type = 'button'; back.title = '跟上面的时间一致';
+    label.append(el('span', '', name), box);
+    // 改成跟上面一样、或清空，就是不单独定
+    box.addEventListener('change', () => { const t = box.value ? new Date(box.value) : null, at = t && Number.isFinite(t.getTime()) ? t.toISOString() : ''; setOwn(p, at === plan.at ? '' : at); });
+    back.onclick = () => setOwn(p, '');
+    row.append(label, back);
+    eachRows.set(p, { row, box, back });
+    each.append(row);
+  }
+  eachOpen.onclick = () => { spread = !spread; syncEach(); };
+  syncEach();
   const statusBox = el('div', 'p-status');
   statusBox.hidden = true;
-  secPlan.append(atRow, picks, statusBox);
+  secPlan.append(atRow, picks, eachOpen, each, statusBox);
 
   publishPane.replaceChildren(stateRow, secCovers, secCopy, secPlan);
   void loadPublishStatus(statusBox);

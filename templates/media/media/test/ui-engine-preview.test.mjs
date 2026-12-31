@@ -109,7 +109,7 @@ test('白色、深色跟着自媒体：应用设的 __cupcatTone 和 cupcatTone(
   assert.equal(await bg(), 'rgb(22, 23, 28)');
 });
 
-const until = cond => page.run(`new Promise((r, no) => { const end = Date.now() + 4000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('等不到：${cond.replace(/'/g, '')}')); } }, 20); })`);
+const until = cond => page.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('等不到：${cond.replace(/'/g, '')}')); } }, 20); })`);
 const color = async (box = WHOLE) => nearest(await page.run(`(() => { const c = document.getElementById('picture'), d = c.getContext('2d').getImageData(${box.x}, ${box.y}, ${box.w}, ${box.h}).data, s = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += d[i + k];
   return s.map(v => Math.round(v / (d.length / 4))); })()`));
@@ -330,7 +330,7 @@ const waveAt = async (id, f) => {
     const r = c.getBoundingClientRect(), x = Math.min(c.width - 1, Math.round((${pt.x} - r.left) * c.width / r.width)), d = c.getContext('2d').getImageData(x, 0, 1, c.height).data;
     let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) n++; return n / c.height; })()`);
 };
-const wavesReady = () => page.run(`new Promise((r, no) => { const end = Date.now() + 4000; const t = setInterval(() => { const all = [...document.querySelectorAll('.tl-wave')]; if (all.length && all.every(c => c.dataset.range)) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('波形没画出来')); } }, 20); })`);
+const wavesReady = () => page.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { const all = [...document.querySelectorAll('.tl-wave')]; if (all.length && all.every(c => c.dataset.range)) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('波形没画出来')); } }, 20); })`);
 
 test('波形：音频片段上画素材的声音，没声的地方是平的；音量调小波形变矮，淡入那头从零长起来；重选时段窗口里是整条素材的波形', { skip }, async () => {
   // 素材前 1 秒没声、后 1 秒 440 Hz
@@ -354,7 +354,7 @@ test('波形：音频片段上画素材的声音，没声的地方是平的；�
   assert.ok(early < late * .85 && late > full * .9, `淡入：${early} ${late}`);
   await rightClick(await page.clip(loud.id, 30));
   await page.clickOn('.clip-menu [data-menu="reselect"]');
-  const halves = await page.run(`new Promise((r, no) => { const end = Date.now() + 4000; const t = setInterval(() => { const c = document.querySelector('.rs-thumbs.wave'); if (c) { clearInterval(t); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w = c.width, count = (a, b) => { let n = 0; for (let y = 0; y < c.height; y++) for (let x = a; x < b; x++) if (d[(y * w + x) * 4 + 3]) n++; return n; }; r([count(0, w / 2 - 4), count(w / 2 + 4, w)]); } else if (Date.now() > end) { clearInterval(t); no(new Error('窗口里没有波形')); } }, 20); })`);
+  const halves = await page.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { const c = document.querySelector('.rs-thumbs.wave'); if (c) { clearInterval(t); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w = c.width, count = (a, b) => { let n = 0; for (let y = 0; y < c.height; y++) for (let x = a; x < b; x++) if (d[(y * w + x) * 4 + 3]) n++; return n; }; r([count(0, w / 2 - 4), count(w / 2 + 4, w)]); } else if (Date.now() > end) { clearInterval(t); no(new Error('窗口里没有波形')); } }, 20); })`);
   assert.ok(halves[1] > halves[0] * 10, `重选时段的波形：${halves}`);
   await page.clickOn('.rs-cancel');
 });

@@ -2,33 +2,19 @@
 // 用哪个 Agent 在设置里选（内置 Claude、Codex、Antigravity；命令行能改，开源后别人也能接自己的 Agent）：
 // 每个 Agent 就是一条命令模板。命令里写了 {prompt} 的，提示就放在那个位置当一个参数；没写的，提示从标准输入喂进去。命令的输出里取第一个 { 到最后一个 } 当 JSON。
 // 不经过 shell（按空格拆，支持引号），在运行目录里跑，PATH 补上 Homebrew 等常见位置。模板可以在设置里改，也可以自己加一个。
-import { spawn } from 'node:child_process';
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { which } from './portable.mjs';
-import { agentEnv } from './proc.mjs';
+import { IS_WIN, killTree, splitCommand, which } from './portable.mjs';
+import { agentEnv, spawnTool } from './proc.mjs';
 
 export const BUILTIN_AGENTS = [
   { id: 'claude', name: 'Claude', command: 'claude -p --model sonnet --output-format text --tools ""' },   // 提示从标准输入进；不给工具
   { id: 'codex', name: 'Codex', command: 'codex exec --skip-git-repo-check --sandbox read-only' },          // 提示从标准输入进；只读沙箱
   { id: 'antigravity', name: 'Antigravity', command: 'agy -p {prompt} --sandbox' },                        // agy 从标准输入读不到提示，要当参数（实测）
 ];
-export function splitCommand(text) {
-  const out = []; let cur = '', quote = '', had = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (quote) { if (c === quote) quote = ''; else if (c === '\\' && quote === '"' && i + 1 < text.length) cur += text[++i]; else cur += c; continue; }
-    if (c === '"' || c === "'") { quote = c; had = true; continue; }
-    if (c === '\\' && i + 1 < text.length) { cur += text[++i]; had = true; continue; }
-    if (/\s/.test(c)) { if (cur || had) out.push(cur); cur = ''; had = false; continue; }
-    cur += c; had = true;
-  }
-  if (quote) throw new Error('命令里的引号没配对');
-  if (cur || had) out.push(cur);
-  return out;
-}
+export { splitCommand };
 // 在剪辑页的终端里怎么开这个 Agent（交互模式，见 term/term-server.mjs）：start 是新开一段对话，resume 是接着这个目录里上一次的聊。
 // 自己加的 Agent 没写的话，就用它那条命令的第一个词。
 // 不替 Agent 问权限：终端里开的各家都带上它自己的「全自动」开关
@@ -63,8 +49,8 @@ export async function findModels({ codexCache = path.join((process.env.CODEX_HOM
   const text = await new Promise(resolve => {
     let got = '', done = false;
     const settle = v => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
-    const child = spawn(agy, ['models'], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, PATH: `${process.env.PATH || ''}:/opt/homebrew/bin:/usr/local/bin` } });
-    const timer = setTimeout(() => { child.kill(); settle(''); }, 8000);
+    const child = spawnTool(agy, ['models'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const timer = setTimeout(() => { killTree(child.pid); settle(''); }, 8000);
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', d => { got += d; });
     child.on('error', () => settle(''));
@@ -129,10 +115,19 @@ export function shellOf(agent, tune, base) {
   const flags = [tuneFlags(agent.id, tune, ...(base === undefined ? [] : [base])), built ? AUTO_FLAGS[agent.id] : ''].filter(Boolean).join(' '), add = cmd => (cmd && flags ? `${cmd} ${flags}` : cmd);
   return { id: agent.id, flags, tune: splitLevel(agent.id, tune || {}), ...(agent.shell ? { custom: true } : {}), start: add(String(agent.shell || built?.start || first).slice(0, 200)), resume: add(String(agent.shellResume || built?.resume || '').slice(0, 200)) };
 }
+// 看几张图回一句话的命令（图在工作目录里，按名字给）：都用轻的那一档。Claude 只放开读这个目录里的文件；Codex 把图附在后面；别的自己按提示词里的名字打开
+export function lookCommand(agent, images) {
+  if (agent.id === 'claude') return `${withTune(agent.command.replace(/\s--(?:allowed-?tools|tools)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)/gi, ''), 'claude', { model: 'haiku', context: '200k' })} --tools Read --allowedTools "Read(./**)" --strict-mcp-config`;
+  const command = withTune(agent.command, agent.id, { effort: 'low' });
+  return agent.id === 'codex' ? `${command} ${images.map(x => `-i ${x}`).join(' ')}` : command;
+}
 const MAX_OUTPUT = 2e6;   // Agent 的输出最多收这么多字，再多就不收了（防止失控的命令把内存占满）
 
 // 跑一次：回它的标准输出。超时就杀掉；找不到命令、退出码不是 0 都算失败（带上它标准错误的最后一段）。
-export function runAgentCommand(command, prompt, { timeoutMs = 360e3, cwd = tmpdir() } = {}) {
+// 自成一组，叫停、超时连它开的子进程一起收；不理会的过 graceMs 强停。真退干净了才回话（它的临时目录才删得掉）；服务自己退出时还在跑的也一起收
+const jobs = new Set();
+process.on('exit', () => { for (const pid of jobs) killTree(pid, 'SIGKILL'); });
+export function runAgentCommand(command, prompt, { timeoutMs = 360e3, cwd = tmpdir(), signal, graceMs = 3000 } = {}) {
   return new Promise((resolve, reject) => {
     let argv;
     try { argv = splitCommand(String(command || '').trim()); } catch (e) { return reject(e); }
@@ -143,15 +138,25 @@ export function runAgentCommand(command, prompt, { timeoutMs = 360e3, cwd = tmpd
     const env = agentEnv();
     let job;
     // 工作目录不在，spawn 会误报成找不到命令
-    try { mkdirSync(cwd, { recursive: true }); job = spawn(argv[0], argv.slice(1), { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return reject(e); }
-    let out = '', err = '', settled = false;
-    const finish = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); fn(value); };
-    const timer = setTimeout(() => { job.kill(); finish(reject, new Error(`${Math.round(timeoutMs / 60e3)} 分钟没答`)); }, timeoutMs);
+    try { mkdirSync(cwd, { recursive: true }); job = spawnTool(argv[0], argv.slice(1), { env, cwd, stdio: ['pipe', 'pipe', 'pipe'], group: true }); } catch (e) { return reject(e); }
+    if (job.pid) jobs.add(job.pid);
+    let out = '', err = '', settled = false, why = '', hard = 0, last = 0;
+    const finish = (fn, value) => { if (settled) return; settled = true; for (const t of [timer, hard, last]) clearTimeout(t); signal?.removeEventListener('abort', stop); jobs.delete(job.pid); fn(value); };
+    const end = reason => {
+      if (why || settled) return;
+      why = reason; killTree(job.pid);
+      hard = setTimeout(() => { killTree(job.pid, 'SIGKILL'); last = setTimeout(() => finish(reject, new Error(why)), graceMs); }, graceMs);   // 强停了管道还不关（被别的进程占着）：不再等
+    };
+    const stop = () => end('停下了');
+    const timer = setTimeout(() => end(`${Math.round(timeoutMs / 60e3)} 分钟没答`), timeoutMs);
+    if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
     job.stdout.setEncoding('utf8'); job.stderr.setEncoding('utf8');
     job.stdout.on('data', d => { if (out.length < MAX_OUTPUT) out += d; });
     job.stderr.on('data', d => { err = (err + d).slice(-2000); });
     job.on('error', e => finish(reject, new Error(e.code === 'ENOENT' ? `找不到命令 ${argv[0]}` : e.message)));
-    job.on('close', code => (code === 0 ? finish(resolve, out) : finish(reject, new Error(err.trim().slice(-200) || `退出码 ${code}`))));
+    // 它自己退了、留下的子进程还占着输出：一起收，不等到超时
+    if (!IS_WIN) job.on('exit', () => killTree(job.pid, 'SIGKILL'));
+    job.on('close', code => (why ? finish(reject, new Error(why)) : code === 0 ? finish(resolve, out) : finish(reject, new Error(err.trim().slice(-200) || `退出码 ${code}`))));
     job.stdin.on('error', () => {});   // 命令不读标准输入就退出了：不算错
     job.stdin.end(inline ? '' : prompt);
   });
@@ -210,6 +215,8 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
   const tuned = ({ agent, tune }) => ({ ...agent, command: withTune(agent.command, agent.id, tune) });
   const current = async dir => tuned(await pick(await read(), dir));
   const ask = async prompt => runner((await current()).command, prompt);
+  // 让 Agent 看 dir 里的几张图：用 home 那段对话的那一家
+  const look = async (prompt, { dir, images, home, signal }) => runner(lookCommand((await pick(await read(), home)).agent, images), prompt, { cwd: dir, signal, timeoutMs: 180e3 });
   const imageIds = cfg => [...IMAGE_AGENTS, ...(cfg.custom || []).map(a => a.id)];
   const ownImage = cfg => (imageIds(cfg).includes(cfg.image) ? cfg.image : '');
   const imageOf = (cfg, chat) => ownImage(cfg) || (imageIds(cfg).includes(chat) ? chat : 'codex');
@@ -307,5 +314,5 @@ export function createAgents({ store, workDir = tmpdir(), runner = (command, pro
   const choices = async id => { const t = (await tunes())[id]; return t ? { models: (t.models || []).map(m => (typeof m === 'string' ? { id: m, name: m, efforts: t.efforts } : m)), efforts: t.efforts } : { models: [], efforts: [] }; };
   // 有哪些 Agent（编号、名字），剪辑页每段对话的下拉框用
   const names = async () => listOf(await read()).map(a => ({ id: a.id, name: a.name || a.id }));
-  return { ask, current, image, handle, shell, names, choices, save };
+  return { ask, look, current, image, handle, shell, names, choices, save };
 }

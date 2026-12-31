@@ -634,7 +634,7 @@ addEventListener('resize', () => { if (layoutNow) { placeLayout(); fit(); fitPla
 // 图的长宽比固定 1.6（按画面像素），直播台拖框时也保持这个比例，所以图正好铺满框：预览上的框多大，画面上的图就多大。
 // 画法和直播台中栏那张一样（crowd.js），画布固定 480×300，跟着框整张缩放（字和线一起变大）。每两秒取一次最新的人数。
 const CROWD_HOME = { tall: { x: .05, y: .6, w: .5 }, wide: { x: .52, y: .6, w: .3 } }, CROWD_RATIO = 1.6;
-let crowdTimer = 0, crowdBoard = null;
+let crowdTimer = 0, crowdBoard = null, crowdSent = 0, crowdSeen = 0;   // crowdSent、crowdSeen：问的先后，后问的已经画上了，先问的晚到就不用
 function showCrowd(board) {
   crowdBoard = board;
   const box = document.getElementById('crowd'), on = !!board?.on && front;
@@ -646,7 +646,8 @@ function showCrowd(board) {
   if (!crowdTimer) { pullCrowd(); crowdTimer = setInterval(pullCrowd, 2000); }
 }
 async function pullCrowd() {
-  try { const res = await fetch('/api/crowd'); if (res.ok) self.cupcatCrowd.draw(document.getElementById('crowd-svg'), (await res.json()).crowd, 480, 300, { panel: true, font: '"PingFang SC", sans-serif' }); } catch { /* 服务在重启：下一轮再取 */ }
+  const n = ++crowdSent;
+  try { const res = await fetch('/api/crowd'), got = res.ok ? await res.json() : null; if (got && n > crowdSeen) crowdSeen = n; if (got && n === crowdSeen) self.cupcatCrowd.draw(document.getElementById('crowd-svg'), got.crowd, 480, 300, { panel: true, font: '"PingFang SC", sans-serif' }); } catch { /* 服务在重启：下一轮再取 */ }
 }
 
 // —— 前景名牌：字和话题一样可以改 ——

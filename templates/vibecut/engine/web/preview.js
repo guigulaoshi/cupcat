@@ -34,7 +34,7 @@ const failed = el => el.tagName === 'IMG' ? el.dataset.failed === '1' : !!el.err
 const decoded = el => el.tagName === 'IMG' ? el.complete && el.naturalWidth > 0 : el.readyState >= 2 && !el.seeking && el.videoWidth > 0;
 
 // onLoading(true / false)：要画的那一帧读了 LOADING_MS 还没读出来就叫 true（页面转圈），画出来了叫 false
-const LOADING_MS = 300, REBUILD_MS = 1000, SEEK_TIMEOUT_MS = 6000, IDLE_RESET_MS = 60000;
+const LOADING_MS = 300, REBUILD_MS = 1000, SEEK_TIMEOUT_MS = 6000, IDLE_RESET_MS = 60000, REST_MS = 400;
 // 放着的时候，下一段（画面和换过的声音）提前这么多秒静音起播，到点只取消静音
 const PREROLL_S = 0.3;
 // docOf()：工程文件的本机路径（动画在它旁边）
@@ -148,8 +148,11 @@ export function createPreview(canvas, getProject, onLoading = () => {}, docOf = 
   }
   // 有一层还没解码出来就先不画，留着上一帧（不闪黑）；出错的那层跳过
   function draw(p, f, layers) {
+    const late = over.pending(p, f);   // 正放着时动画还没载好
     if (layers.some(l => { if (!raster(p, l)) return false; const el = els.get(l.id); return !el || (!failed(el) && !decoded(el)); })) { wait(true); return; }
-    wait(false);
+    // 底下没有别的画面：留着上一帧转圈，不露黑；有画面的照画，转圈等动画
+    if (late && !layers.some(l => raster(p, l))) { wait(true); return; }
+    wait(late);
     if (canvas.width !== p.width || canvas.height !== p.height) { canvas.width = p.width; canvas.height = p.height; }
     ctx.globalAlpha = 1; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     over.place(p, f, paint, layers);
@@ -167,6 +170,12 @@ export function createPreview(canvas, getProject, onLoading = () => {}, docOf = 
   }
   // 不再用的收掉（留着正在用的）
   function prune(keep) { for (const [id, el] of els) if (!keep.has(id)) { drop(el); els.delete(id); } }
+  // 停着没事：把离得近的动画一段一段先载好，一动就停
+  let resting = 0;
+  function rest(f) {
+    clearTimeout(resting);
+    resting = setTimeout(async () => { const my = token, job = over.warm(getProject(), f); if (!job) return; await job.done; if (my === token) rest(f); }, REST_MS);
+  }
   function settle(f) { painted = f; const w = waiters; waiters = []; for (const r of w) r(); }
 
   // 停着：画第 f 帧
@@ -179,6 +188,7 @@ export function createPreview(canvas, getProject, onLoading = () => {}, docOf = 
     if (my !== token) return;
     draw(p, f, layers);
     settle(f);
+    rest(f);
   }
   // 放着：1 倍速正着放、浏览器放得了的变速，让它们自己放，差 0.15 秒以上拉回来；别的只跳到那一帧、不出声。每次调都重画
   function playing(f, rate) {
@@ -190,7 +200,7 @@ export function createPreview(canvas, getProject, onLoading = () => {}, docOf = 
       ...audioClips(p).filter(a => !keep.has(a.id) && !byId.has(a.id) && byId.has(a.clip) && ahead(Math.round(a.start * p.fps))).map(a => ({ ...byId.get(a.clip), id: a.id, media: a.media })),
     ] : [];
     prune(new Set([...keep, ...soon.map(c => c.id)]));
-    token++;
+    token++; clearTimeout(resting);
     for (const c of soon) {
       const el = element(c, p.media[c.media]);
       if (el.tagName !== 'VIDEO') continue;
@@ -233,7 +243,7 @@ export function createPreview(canvas, getProject, onLoading = () => {}, docOf = 
     show(f, rate = 0) { recoverIfIdle(); return rate ? playing(f, rate) : still(f); },
     stop() { for (const el of els.values()) if (el.tagName === 'VIDEO') el.pause(); },
     // 放掉所有素材（停播、断开读视频的连接）：切走这一页时用，下一次 show 再按需载入
-    release() { token++; wait(false); for (const el of els.values()) drop(el); els.clear(); rebuiltAt.clear(); over.clear(); painted = -1; },
+    release() { token++; clearTimeout(resting); wait(false); for (const el of els.values()) drop(el); els.clear(); rebuiltAt.clear(); over.clear(); painted = -1; },
     // 画好第 f 帧以后回（测试用）
     painted(f) { return painted === f ? Promise.resolve() : new Promise(r => waiters.push(r)).then(() => painted === f ? null : this.painted(f)); },
   };

@@ -177,13 +177,13 @@ test('出串流：同一个工程又改了，上一版没出完的就不出了�
   const streams = createEditStream({ run });
   try {
     const a = await streams.status(versions[0].file);
-    await until(() => streams.status(versions[0].file), s => s.status === 'rendering', 5000);
+    await until(() => streams.status(versions[0].file), s => s.status === 'rendering');
     const doc = JSON.parse(await readFile(versions[0].file, 'utf8'));
     doc.name = '第二版';
     await writeFile(versions[0].file, JSON.stringify(doc));
     const b = await streams.status(versions[0].file);
     assert.notEqual(b.key, a.key);
-    await until(() => streams.status(versions[0].file), s => s.status === 'rendering', 5000);
+    await until(() => streams.status(versions[0].file), s => s.status === 'rendering');
     assert.deepEqual(started, [a.key, b.key], '旧的那版叫停以后接着出新的');
     await writeFile(versions[0].file, '{"OTIO_SCHEMA":');
     assert.equal((await streams.status(versions[0].file)).status, 'queued');
@@ -198,8 +198,8 @@ test('出串流：挡脸没做完出不来的，把原因带给手机；别的�
   const { dir, versions } = await project(cuts), file = versions[0].file; let error = Object.assign(new Error('挡脸没做完，不能导出'), { cover: true });
   const streams = createEditStream({ run: async () => { throw error; } });
   try {
-    const got = await until(() => streams.status(file), s => s.status === 'failed', 5000); assert.deepEqual([got.why, got.message], ['cover', '没出来']);
-    error = new Error('/Users/x 坏了'); await streams.status(file, { retry: true }); assert.equal((await until(() => streams.status(file), s => s.status === 'failed' && !s.why, 5000)).message, '没出来');
+    const got = await until(() => streams.status(file), s => s.status === 'failed'); assert.deepEqual([got.why, got.message], ['cover', '没出来']);
+    error = new Error('/Users/x 坏了'); await streams.status(file, { retry: true }); assert.equal((await until(() => streams.status(file), s => s.status === 'failed' && !s.why)).message, '没出来');
   } finally { await streams.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -216,9 +216,9 @@ test('出串流：一台手机要整条、一台要底层（动画自己画）�
   try {
     const a = await ask(false), b = await ask(true); assert.notEqual(a.key, b.key);
     for (const [k, whole] of [[a.key, false], [b.key, true]]) {
-      await until(async () => { await ask(!whole); return ask(whole); }, s => s.status === 'rendering' && free.has(k), 10000);
+      await until(async () => { await ask(!whole); return ask(whole); }, s => s.status === 'rendering' && free.has(k));
       await free.get(k)?.();
-      assert.equal((await until(async () => { await ask(!whole); return ask(whole); }, s => s.status === 'complete', 10000)).status, 'complete');
+      assert.equal((await until(async () => { await ask(!whole); return ask(whole); }, s => s.status === 'complete')).status, 'complete');
     }
     assert.deepEqual(started, [a.key, b.key], '各出一次');
   } finally { await streams.close(); await rm(dir, { recursive: true, force: true }); }
@@ -233,13 +233,13 @@ test('Agent 还在剪：没出过的先不出，剪完才出一次；出好的�
     for (let i = 0; i < 2; i++) assert.equal((await streams.status(file, { hold })).status, 'working');
     assert.deepEqual(started, []);
     on = false;
-    await until(() => streams.status(file, { hold }), s => s.status === 'rendering', 5000);
+    await until(() => streams.status(file, { hold }), s => s.status === 'rendering');
     on = true;
     assert.equal((await streams.status(file, { hold })).status, 'rendering', '正在出的不停');
     const doc = JSON.parse(await readFile(file, 'utf8')); doc.name = '又改了'; await writeFile(file, JSON.stringify(doc));
     assert.equal((await streams.status(file, { hold })).status, 'working', '又改了一版：先不出');
     assert.equal(started.length, 1);
-    await until(() => streams.status(file, { hold, retry: true }), s => s.status === 'rendering', 5000);
+    await until(() => streams.status(file, { hold, retry: true }), s => s.status === 'rendering');
     assert.equal(started.length, 2);
   } finally { await streams.close(); await rm(dir, { recursive: true, force: true }); }
 });

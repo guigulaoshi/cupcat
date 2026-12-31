@@ -8,9 +8,11 @@ import './isolate.mjs';   // 先换掉真库
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { CHROME } from './headless.mjs';
+import { until } from './until.mjs';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../server.mjs';
@@ -21,28 +23,7 @@ export const TEST_PROFILE = { plate: '自媒体主播', rooms: { douyin: 'https:
 
 export const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 
-// 只用纯命令行版 chrome-headless-shell：后台静默运行，不激活图形程序、不抢前台焦点；找不到就跳过界面测试（不退回 Chrome）
-function cacheDir() {
-  if (process.env.PLAYWRIGHT_BROWSERS_PATH) return process.env.PLAYWRIGHT_BROWSERS_PATH;
-  if (process.platform === 'darwin') return path.join(homedir(), 'Library', 'Caches', 'ms-playwright');
-  if (process.platform === 'win32') return path.join(process.env.LOCALAPPDATA || path.join(homedir(), 'AppData', 'Local'), 'ms-playwright');
-  return path.join(homedir(), '.cache', 'ms-playwright');
-}
-function findHeadlessShell() {
-  const cache = cacheDir();
-  try {
-    const dirs = readdirSync(cache).filter(d => d.startsWith('chromium_headless_shell-')).sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()));
-    for (const d of dirs) {
-      for (const [arch, exe] of [['chrome-headless-shell-mac-arm64', 'chrome-headless-shell'], ['chrome-headless-shell-mac-x64', 'chrome-headless-shell'], ['chrome-headless-shell-linux64', 'chrome-headless-shell'], ['chrome-headless-shell-win64', 'chrome-headless-shell.exe']]) {
-        const bin = path.join(cache, d, arch, exe);
-        if (existsSync(bin)) return bin;
-      }
-    }
-  } catch { /* 没有缓存目录 */ }
-  return '';
-}
-
-export const CHROME = process.env.CUPCAT_CHROME || findHeadlessShell();
+export { CHROME };
 
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // 反复读到满足为止（读的时候页面出错当没读到），给的时间按机器忙时算宽；到点了也返回最后读到的，交给后面的断言报出具体哪不对
@@ -66,9 +47,10 @@ export async function serve({ connected = true, cameras, mics, warm, dj, mainRoo
 }
 
 // 往页面里塞假数据再量的时候，服务那边随时会送真的来（信息流一秒半取一次、状态有变就推），正好赶上就把假的冲掉，机器忙时更容易。
-// hold() 以后这两样先拦着（已经在路上的也算），release() 放开、补上最后一次状态
+// hold() 先等页面收到第一份真状态（没收到就拦，页面会一直当没连上），以后这两样先拦着（已经在路上的也算），release() 放开、补上最后一次状态
 const HOLD = `(() => {
-  let held = false, late = null;
+  let held = false, late = null, wired = false, got = false;
+  window.__told = () => !wired || got;
   const real = window.fetch;
   window.fetch = async (u, ...a) => {
     if (String(u) !== '/api/feed') return real(u, ...a);
@@ -77,7 +59,7 @@ const HOLD = `(() => {
     return { ok: r.ok, status: r.status, json: async () => { const j = await r.json(); return held ? new Promise(() => {}) : j; } };
   };
   const add = EventSource.prototype.addEventListener;
-  EventSource.prototype.addEventListener = function (type, fn, ...rest) { return add.call(this, type, type === 'state' ? e => { if (held) late = () => fn(e); else fn(e); } : fn, ...rest); };
+  EventSource.prototype.addEventListener = function (type, fn, ...rest) { if (type === 'state') wired = true; return add.call(this, type, type === 'state' ? e => { got = true; if (held) late = () => fn(e); else fn(e); } : fn, ...rest); };
   window.__hold = on => { held = on; if (!on && late) { const f = late; late = null; f(); } };
 })()`;
 // 无界面的 Chrome，经它的调试口发指令。端口让它自己挑，从它写的文件里读回来。
@@ -89,13 +71,15 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
   const child = spawn(CHROME, [...headless, '--mute-audio', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--window-size=1512,950', ...args, 'about:blank'], { stdio: 'ignore' });
   // 测试进程被打断时一起收掉，不留没人管的 Chrome
   process.once('exit', () => child.kill());
-  let port = 0; for (let i = 0; i < 80 && !port; i++) { await sleep(125); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
-  assert.ok(port, 'Chrome 没起来');
-  let target; for (let i = 0; i < 40 && !target; i++) { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); if (!target) await sleep(125); }
-  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise(r => ws.onopen = r);
+  const port = await until(async () => { if (child.exitCode !== null) return -1; return Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }, 'Chrome 起来', 60000);
+  assert.ok(port > 0, `Chrome 一起来就退了（退出码 ${child.exitCode}）`);
+  const target = await until(async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'), 'Chrome 的页签', 60000);
+  const ws = new WebSocket(target.webSocketDebuggerUrl); await new Promise((r, bad) => { ws.onopen = r; ws.onerror = () => bad(new Error('连不上 Chrome 的调试口')); });
   let n = 0; const waiting = new Map(), errors = [];
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); } else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text); };
-  const send = (method, params = {}) => new Promise(resolve => { const id = ++n; waiting.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id) { waiting.get(m.id)?.ok(m); waiting.delete(m.id); } else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails?.exception?.description || m.params.exceptionDetails?.text); };
+  // 浏览器没了、一条指令两分钟没回，都当场报出来是哪条，不让测试一直挂着
+  ws.onclose = () => { for (const w of waiting.values()) w.bad(new Error(`Chrome 断开了，${w.method} 没回`)); waiting.clear(); };
+  const send = (method, params = {}) => new Promise((ok, bad) => { if (ws.readyState !== WebSocket.OPEN) return bad(new Error(`Chrome 已经断开，发不了 ${method}`)); const id = ++n, end = setTimeout(() => { waiting.delete(id); bad(new Error(`${method} 两分钟没回：${String(params.expression || params.url || '').slice(0, 200)}`)); }, 120000), once = f => v => { clearTimeout(end); f(v); }; waiting.set(id, { method, ok: once(ok), bad: once(bad) }); ws.send(JSON.stringify({ id, method, params })); });
   const run = async expression => { const r = (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result; if (r?.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || '页面里出错'); return r?.result?.value; };
   await send('Runtime.enable'); await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: HOLD });
@@ -105,15 +89,16 @@ export async function browser({ args = [], lang = 'zh-CN' } = {}) {
     const userAgent = await run('navigator.userAgent');
     await send('Emulation.setUserAgentOverride', { userAgent, acceptLanguage: lang });
   }
-  const open = async (url, width = 1512, height = 950, ready = `!!document.querySelector('.zone') && !document.getElementById('zones').hidden`) => { await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await run('window.__navOld = 1').catch(() => {}); await send('Page.navigate', { url }); for (let i = 0; i < 60; i++) { await sleep(100); if (await run(`!window.__navOld && (${ready})`).catch(() => false)) return; } throw new Error('直播台页面没加载出来'); };
+  // 页面自己的脚本都跑过了（DOMContentLoaded 完）、ready 也成立，才算打开
+  const open = async (url, width = 1512, height = 950, ready = `!!document.querySelector('.zone') && !document.getElementById('zones').hidden`) => { await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false }); await run('window.__navOld = 1').catch(() => {}); const nav = await send('Page.navigate', { url }); try { await until(() => run(`!window.__navOld && performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd > 0 && (${ready})`), '页面画出来'); } catch (e) { const now = await run(`JSON.stringify({ 地址: location.href, 状态: document.readyState, 旧页面还在: !!window.__navOld, 标题: document.title, 正文: (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 200) })`).catch(x => `读不出来：${x.message}`); throw new Error(`页面没画出来：${url}${nav.result?.errorText ? `（${nav.result.errorText}）` : ''}\n等的是 ${ready}（${e.message}）\n页面现在是 ${now}${errors.length ? `\n页面报错：${errors.slice(-3).join('\n')}` : ''}`); } };
   // 真的按下、移动、松开鼠标（页面收到的是和人拖一样的指针事件）。
   const drag = async (x, y, dx) => { await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); for (let i = 1; i <= 6; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx * i / 6, y, button: 'left' }); await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y, button: 'left', clickCount: 1 }); };
   // 真的按一下 Esc。
   const escape = async () => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 }); };
   // 真的按一下回车（可以带 Shift 或 ⌘）。
   const enter = async (modifiers = 0) => { for (const type of ['rawKeyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers }); };
-  const hold = () => run('window.__hold(true)'), release = () => run('window.__hold(false)');
-  return { send, run, open, drag, enter, escape, hold, release, errors, close: async () => { try { ws.close(); } catch { /* 已经关了 */ } const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise(r => child.once('exit', r)); child.kill(); await gone; await rm(profile, { recursive: true, force: true }).catch(() => {}); } };
+  const hold = async () => { assert.ok(await settle(() => run('window.__told()'), Boolean), '等不到服务的第一份状态'); return run('window.__hold(true)'); }, release = () => run('window.__hold(false)');
+  return { send, run, open, drag, enter, escape, hold, release, errors, close: async () => { try { ws.onclose = null; ws.close(); } catch { /* 已经关了 */ } const gone = child.exitCode !== null || child.signalCode !== null ? null : new Promise(r => child.once('exit', r)); child.kill(); await gone; await rm(profile, { recursive: true, force: true }).catch(() => {}); } };
 }
 
 export const box = sel => `(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; })()`;

@@ -1,10 +1,9 @@
-// 量素材晃不晃：剪辑命令行的 look 和手机「素材」页共用。一次把没量过的几条交给 scripts/steady_video.py，量好一条存一条，
+// 量素材抖不抖：剪辑命令行的 look 用。一次把没量过的几条交给 scripts/steady_video.py，量好一条存一条，
 // 存在项目的 project/.cache/steady/<指纹>.json（指纹是真实路径、大小、修改时间），同一个文件不重复量；删了会重新量。
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { steadyParts } from '../core/steady.mjs';
@@ -28,8 +27,8 @@ async function keyOf(file) {
 export async function looked(file, dir) { const x = await raw(file, dir); return x && (x.half ? steadyParts(x.half, x.seconds) : []); }
 // 量出来的原样：{ half（每半秒晃多少）, sharp（每半秒多清楚，1 是这条最清楚的）, seconds } 或 { error }；没量过回 null
 export async function raw(file, dir) { try { return JSON.parse(await readFile(path.join(dir, `${await keyOf(file)}.json`), 'utf8')); } catch { return null; } }
-// 把没量过的量完。onDone(文件, 几段) 量好一条叫一次；signal 停下。slow 是给后台用的：让着别的活
-export async function lookAll(files, dir, { onDone = () => {}, signal, slow = false, log } = {}) {
+// 把没量过的量完。onDone(文件, 几段) 量好一条叫一次；signal 停下
+export async function lookAll(files, dir, { onDone = () => {}, signal, log } = {}) {
   const want = [];
   for (const f of new Set(files)) { const had = await looked(f, dir); if (had) onDone(f, had); else want.push(f); }
   if (!want.length) return;
@@ -38,7 +37,6 @@ export async function lookAll(files, dir, { onDone = () => {}, signal, slow = fa
   signal?.throwIfAborted();
   await mkdir(dir, { recursive: true });
   const [cmd, ...pre] = command(), child = spawn(cmd, [...pre, '--look', ...want], { stdio: ['ignore', 'pipe', 'pipe'], signal, killSignal: 'SIGKILL', windowsHide: true });
-  if (slow && child.pid) try { os.setPriority(child.pid, 10); } catch { /* 让不了就算了 */ }
   let rest = '', err = '', saving = Promise.resolve();
   const told = new Set();
   const line = text => {

@@ -9,11 +9,11 @@ import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createEditCut } from '../edit/edit-cut.mjs';
 import { CHROME, browser } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
+import { LEFT_CHINESE, pageFile, takeCues } from './film-page.mjs';
 
-const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), KIT = path.join(root, '..', '..', 'vibecut', 'engine', 'web');
 const skip = !CHROME && '这台机器上没有 chrome-headless-shell';
 
 // answers：路径 → (url, req) => 回什么；回 null 就断开
@@ -22,8 +22,7 @@ async function open(t, answers, query = '&lang=zh') {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
     if (url.pathname === '/edit/cut/film') return cut.handle({ req, res, url, send: (c, b) => json(b, c), body: async () => ({}) });
-    const file = /^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(url.pathname) ? path.join(KIT, path.basename(url.pathname)) : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname) ? path.join(root, 'cut', path.basename(url.pathname)) : /^\/lang(-en)?\.js$/.test(url.pathname) ? path.join(root, 'web', url.pathname.slice(1)) : '';
-    if (file) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(file)); }
+    if (await pageFile(res, url)) return;
     let rawBody = '';
     if (req.method === 'POST') { for await (const c of req) rawBody += c; }
     else req.resume();
@@ -33,9 +32,9 @@ async function open(t, answers, query = '&lang=zh') {
     json(got.code ? {} : got, got.code || 200);
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const ed = await browser();
+  const ed = await browser(); await ed.send('Emulation.setScrollbarsHidden', { hidden: true });   // 手机上滚动条浮着不占宽；Windows 的浏览器默认占一条
   t.after(async () => { await ed.close(); server.closeAllConnections(); server.close(); });
-  const until = async (cond, what) => { for (let i = 0; i < 160; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}；页面上是 ${await ed.run('document.body.innerText')}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；页面上是 ${await ed.run('document.body.innerText')}`);
   await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/film?id=${encodeURIComponent('p:样片')}${query}`, 390, 700, `typeof window.sendFile === 'function' && document.readyState === 'complete'`);
   return { ed, until, text: s => ed.run(`document.querySelector('${s}').textContent`) };
 }
@@ -91,7 +90,7 @@ test('英文界面：生成中、出好、失败、素材、上传、导出各�
     '/edit/cut/assets': () => ({ media: [{ id: 'm', name: '预览', kind: 'video', duration: 75, used: true }, { id: 'n', name: '素材', kind: 'image', missing: true }] }),
     '/api/edit/upload': () => ({ code: 400 }),
   }, '&lang=en');
-  const left = () => ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  const left = () => ed.run(LEFT_CHINESE);
   await until(`/Making the preview/.test(document.getElementById('buf-text').textContent)`, '生成中');
   await until(`/Exporting/.test(document.getElementById('export').textContent)`, '导出中');
   assert.deepEqual(await left(), []);
@@ -159,13 +158,14 @@ test('发布卡片：展示封面/空态、文案与标签编辑写回、外语�
           else if (body.titleEn) deliverData.copy.splice(1, 0, { name: '英文标题', text: body.titleEn });
         }
         if ('tags' in body) deliverData.tags = [...deliverData.tags.filter(x => !body.tags.drop?.includes(x)), ...(body.tags.add || [])];
-        if ('plan' in body) deliverData.plan = { ...deliverData.plan, ...body.plan };
+        if ('plan' in body) deliverData.plan = { ...deliverData.plan, ...body.plan, times: { ...deliverData.plan.times, ...body.plan.times } };
         return { title: deliverData.copy[0]?.text || '', titleEn: deliverData.copy.find(c => c.name === '英文标题')?.text || '', tags: deliverData.tags, plan: deliverData.plan };
       }
       return deliverData;
     },
     '/api/edit/sessions': () => ({ sessions: [{ id: 'p:样片', title: '样片', scheduled: true, when: whenMs }] }),
-    '/api/calendar': () => ({ videos: [{ title: '样片', at: whenMs, scheduled: true, platforms: [{ p: 'douyin', at: whenMs, scheduled: true }, { p: 'bilibili', at: Date.now() - 3600 * 1000, scheduled: false }] }] }),
+    '/api/calendar': () => ({ videos: [{ title: '样片', at: whenMs, scheduled: true, platforms: [{ p: 'douyin', at: whenMs, scheduled: true }, { p: 'bilibili', at: Date.now() - 3600 * 1000, scheduled: false }] },
+      { title: '样片', at: whenMs, scheduled: true, planned: true, platforms: [{ p: 'youtube', at: whenMs, scheduled: true }] }] }),   // 只是排好、还没去平台定的不写「已定时」
   }, '&lang=zh');
 
   await ed.run(`document.querySelector('#cards button[data-card="publish"]').click()`);
@@ -196,6 +196,16 @@ test('发布卡片：展示封面/空态、文案与标签编辑写回、外语�
   assert.deepEqual(Object.keys((await saved('点平台', `document.querySelector('#publish .p-plat[data-p="x"]').click()`)).plan), ['platforms']);
   assert.deepEqual((await saved('去标签', `document.querySelector('#publish .p-tag-x').click()`)).tags, { drop: ['日常'] });
   assert.deepEqual([deliverData.plan.at, deliverData.tags], [at, ['科技', '电脑加的']]);
+  // 分平台定时：改一个只送那个平台；没存上时连着改两个，下回一起送
+  await ed.run(`document.querySelector('#publish .p-each-open').click()`);
+  const isoOf = (...a) => new Date(...a).toISOString();
+  assert.deepEqual((await saved('抖音单独定', `(() => { const i = document.querySelector('#publish .p-each-row[data-p="douyin"] input'); i.value = '2040-06-09T10:00'; i.dispatchEvent(new Event('change')); })()`)).plan, { times: { douyin: isoOf(2040, 5, 9, 10) } });
+  const pick = (p, v) => ed.run(`(() => { const i = document.querySelector('#publish .p-each-row[data-p=${p}] input'); i.value = '${v}'; i.dispatchEvent(new Event('change')); })()`);
+  down = true; await pick('bilibili', '2040-06-10T11:00'); await until(`document.querySelector('#publish .p-state').dataset.kind === 'err'`, '没存上');
+  down = false; await pick('tiktok', '2040-06-11T12:00'); await until(`document.querySelector('#publish .p-state').dataset.kind === 'saved'`, '存上了');
+  assert.deepEqual(posts.at(-1).plan, { times: { bilibili: isoOf(2040, 5, 10, 11), tiktok: isoOf(2040, 5, 11, 12) } });
+  assert.deepEqual((await saved('抖音跟随', `document.querySelector('#publish .p-each-row[data-p="douyin"] .p-cp').click()`)).plan, { times: { douyin: '' } });
+  assert.equal(await ed.run(`document.querySelector('#publish .p-each-open').textContent`), '各平台分开定时（2 个）');
   // 没存上就切走：回来还在，自己补存；连上网也补存
   const card = c => ed.run(`document.querySelector('#cards button[data-card="${c}"]').click()`), failed = `document.querySelector('#publish .p-state')?.dataset.kind === 'err'`;
   down = true; await type('.p-input-title', '改三'); await until(failed, '没存上');
@@ -210,6 +220,7 @@ test('发布卡片：展示封面/空态、文案与标签编辑写回、外语�
   deliverData = {
     ...deliverData,
     covers: [{ name: '竖版 3:4', url: tinyPng }, { name: '横版 16:9', url: tinyPng }],
+    plan: { ...deliverData.plan, times: { bilibili: '2040-06-10T04:00:00.000Z' } },   // 有单独定的：一进来就展开
   };
   const en = await open(t, {
     '/edit/cut/stream': () => ready('k'),
@@ -220,11 +231,12 @@ test('发布卡片：展示封面/空态、文案与标签编辑写回、外语�
   }, '&lang=en');
   await en.ed.run(`document.querySelector('#cards button[data-card="publish"]').click()`);
   await en.until(`document.querySelectorAll('#publish .p-cover').length === 2 && document.querySelectorAll('#publish .p-st-row').length === 1`, '英文模式封面与状态渲染完成');
-  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  const left = await en.ed.run(LEFT_CHINESE);
   assert.deepEqual(left, [], `英文模式发布页不应有残留中文: ${left.join(', ')}`);
   assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
   const wrapped = await en.ed.run(`[...document.querySelectorAll('#cards button, #publish button')].filter(b => b.offsetParent && b.getClientRects().length > 1).map(b => b.textContent)`);
   assert.deepEqual(wrapped, [], `按钮不应折行: ${wrapped.join(', ')}`);
+  assert.equal(await en.ed.run(`document.querySelector('#publish .p-each-open').textContent + document.querySelectorAll('#publish .p-each-row.own:not([hidden])').length`), 'Set times per platform (1)1');
 });
 
 test('发布卡片：同名的另一条视频定了时，不当成这一条的；只有名字对得上又重名时不猜', { skip }, async t => {
@@ -317,7 +329,7 @@ test('预览缓冲与成片下载进度条：缓冲显示百分比与细条；�
   await en.ed.run(`savingExport = true; dlUrl = exportState.url`);
   await en.ed.run(`window.dispatchEvent(new CustomEvent('catbox-download', { detail: { state: 'downloading', loaded: 5 * 1024 * 1024, total: 10 * 1024 * 1024 } }))`);
   await en.until(`/Downloading 50%/.test(document.getElementById('dl-text').textContent)`, '安卓事件更新英文下载进度');
-  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  const left = await en.ed.run(LEFT_CHINESE);
   assert.deepEqual(left, [], `英文模式下载与缓冲进度不应有残留中文: ${left.join(', ')}`);
   assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
   await en.ed.run(`window.dispatchEvent(new CustomEvent('catbox-download', { detail: { state: 'done', loaded: 10 * 1024 * 1024, total: 10 * 1024 * 1024 } }))`);
@@ -326,11 +338,11 @@ test('预览缓冲与成片下载进度条：缓冲显示百分比与细条；�
 
 test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟对话页一样；能选已有素材、添加新素材、说话；发送进列表，执行后清空；读不出来不覆盖、没存上不丢；英文无残留中文', { skip }, async t => {
   const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==', 'base64');
-  let failGet = true, failPost = true, rev = '', savedCues = [], postCount = 0, applied = 0, heard = 0, key = 'k', added = [], words = '放大特写';
+  let failGet = true, failPost = true, rev = '', savedCues = [], postCount = 0, applied = 0, heard = 0, key = 'k', added = [], words = '放大特写', hush = null;
   const segs = [{ start: 0, end: 4.5, text: '开场介绍' }, { start: 12, end: 18, text: '这里展示核心对比画面' }];
   const { ed, until } = await open(t, {
     '/edit/cut/stream': () => ({ ...ready(key), rev: 'a1b2c3d4e5f60718', duration: 30, width: 720, height: 960 }),
-    '/edit/cut/voice': (_u, req, raw) => { if (req.headers['x-voice-partial']) return { skip: 'none' }; heard = raw.length; return { text: words }; },
+    '/edit/cut/voice': async (_u, req, raw) => { if (req.headers['x-voice-partial']) return { skip: 'none' }; heard = raw.length; if (hush) await hush; return { text: words }; },
     '/edit/cut/export': () => ({ status: 'idle' }),
     '/edit/cut/transcript': () => ({ segments: segs }),
     '/api/edit/upload': u => ({ ok: true, name: u.searchParams.get('name') }),
@@ -341,10 +353,7 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
       if (req.method === 'GET') return failGet ? { code: 500 } : { version: 1, cues: savedCues, rev };
       postCount++;
       if (failPost) return { code: 500 };
-      const body = JSON.parse(raw || '{}');
-      savedCues = body.cues || [];
-      rev = `rev-${postCount}`;
-      return { ok: true, version: 1, cues: savedCues, rev };
+      const at = { cues: savedCues, rev }, back = takeCues(at, raw); savedCues = at.cues; rev = at.rev; return back;
     },
   }, '&lang=zh');
   const shotTo = async name => { if (process.env.SHOT) await writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64')); };
@@ -363,7 +372,7 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   // 预览下面一排，写着字，都在屏幕里；只有一条进度条，骑在画面下沿
   const row = await ed.run(`(() => { const s = document.querySelector('.stage').getBoundingClientRect(), bs = [...document.querySelectorAll('.rail button')].filter(b => b.offsetParent), rs = bs.map(b => b.getBoundingClientRect()), t = document.querySelector('.tl-rail').getBoundingClientRect(); return { text: bs.map(b => b.textContent), line: new Set(rs.map(r => Math.round(r.y))).size, below: rs[0].top - s.bottom, right: Math.max(...rs.map(r => r.right)) <= innerWidth, off: Math.abs(t.top + t.height / 2 - s.bottom), n: document.querySelectorAll('[role=slider]').length }; })()`);
   assert.ok(row.line === 1 && row.below > 7 && row.below < 24 && row.right && row.off <= 1.5 && row.n === 1, JSON.stringify(row));
-  assert.deepEqual(row.text, ['刷新', '批注', '版本', '导出'], '刷新固定在最左边');
+  assert.deepEqual(row.text, ['批注', '版本', '导出'], '没有刷新');
   await shotTo('list0');
 
   // 停在 15 秒点「批注」：底下出对话框，画面冻住——点画面不放、拖进度条不动
@@ -371,7 +380,6 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   await until(`document.getElementById('tl-prog').style.width === '50%'`, '进度条同步');
   await ed.run(`document.getElementById('cue-mark').click()`);
   await until(`!say.el.hidden && document.querySelector('.cue-when').textContent.startsWith('00:15这里展示核心对比画面')`, '出对话框，带着这一秒的口播');
-  assert.equal(await see('#reload'), false, '写的时候不能刷新');
   assert.deepEqual([await see('#cue-mark'), await see('#export'), await see('#v-play'), await see('.rail'), await see('.tl-track'), await see('.say textarea'), Math.round((await box('.say')).bottom)], [false, false, false, false, false, true, 700], '对话框贴底，别的都收起来');
   // 没画过的人：画面上演示能圈，盖在画面正中、不挡手指
   const hint = () => ed.run(`(() => { const h = document.querySelector('.ink-hint'), r = h.getBoundingClientRect(), c = document.getElementById('ink').getBoundingClientRect(); return [h.hidden ? '' : h.textContent, !!h.querySelector('svg'), h.hidden || (Math.abs(r.top - c.top) < 2 && Math.abs(r.height - c.height) < 2 && getComputedStyle(h).pointerEvents === 'none')]; })()`);
@@ -415,7 +423,7 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   await until(`say.media.length === 2`, '新素材传好、加进素材表');
   assert.deepEqual([added, await ed.run(`say.media[1]`)], [['新图.png'], { name: '新图.png', kind: 'image', url: '/edit/cut/file/p%3A%E6%A0%B7%E7%89%87/sources/%E6%96%B0%E5%9B%BE.png' }]);
 
-  // 说话：录着直接点发送，停下、转成字、一起发；没存上的话写的、圈的、附的都留着
+  // 说话：录着直接点发送：对话框当场收起、这条马上进列表，在列表里转成字、存到电脑；没存上的写明、能重试，写的、圈的、附的都在
   await ed.run(`navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() { window.micOff = true; } }] });
     window.MediaRecorder = class { constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; } static isTypeSupported() { return true; } start() { this.state = 'recording'; } stop() { this.state = 'inactive'; this.ondataavailable({ data: new Blob([new Uint8Array(500)]) }); this.onstop(); } };
     (() => { const i = say.field; i.value = '这里'; i.setSelectionRange(2, 2); i.dispatchEvent(new Event('input')); })(); document.querySelector('.tbtn.mic').click()`);
@@ -426,11 +434,14 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   await until(`innerHeight === 400 && document.querySelector('.say').getBoundingClientRect().bottom <= 400 && (() => { const a = document.getElementById('ink').getBoundingClientRect(), b = document.querySelector('.stage').getBoundingClientRect(); return a.bottom <= b.bottom + 1 && b.height > 40; })()`, '键盘弹出来也写得了');
   await shotTo('keys');
   await ed.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 700, deviceScaleFactor: 1, mobile: false });
-  await ed.run(`document.querySelector('.sendbtn').click()`);
-  await until(`document.getElementById('cue-toast').textContent === '批注没存上，请重试'`, '转成字以后发出去，没存上说一声');
-  assert.deepEqual([heard, await ed.run(`[say.field.value, say.el.hidden, ink.marks.length, window.micOff, say.media.length, document.getElementById('recbusy').hidden]`)], [500, ['这里放大特写', false, 1, true, 2, true]]);
-  failPost = false;
-  await ed.run(`document.querySelector('.sendbtn').click()`);
+  let speak = Promise.withResolvers(); hush = speak.promise;
+  assert.deepEqual(await ed.run(`(() => { document.querySelector('.sendbtn').click(); const r = document.querySelector('#cues-list .cue-row'); return [say.el.hidden, noting, ink.marks.length, r?.querySelector('.cue-note').textContent, !!r?.querySelector('.cue-wait .cb-loading'), r?.querySelector('.cue-wait').textContent, document.querySelectorAll('#tl-pins .tl-pin').length, window.micOff]; })()`), [true, false, 1, '这里', true, '识别中', 1, true], '点下去那一刻就在列表里');
+  await shotTo('sending'); speak.resolve(); hush = null;
+  await until(`document.querySelector('.cue-wait .cue-again')?.textContent === '没存上，点这里再试' && document.querySelector('#cues-list .cue-note').textContent === '这里放大特写'`, '转成字了，没存上的写明');
+  await shotTo('unsaved'); assert.equal(heard, 500);
+  // 重开页面：没存上的还在，接着自己存
+  assert.equal(await ed.run(`JSON.parse(localStorage.getItem('cupcat.cues.p:样片')).length`), 1);
+  failPost = false; await ed.run(`document.querySelector('.cue-again').click()`); await until(`!document.querySelector('.cue-wait') && !localStorage.getItem('cupcat.cues.p:样片')`, '点一下再试就存上了');
   await until(`say.el.hidden && document.querySelectorAll('#cues-list .cue-row').length === 1 && document.querySelectorAll('#tl-pins .tl-pin').length === 1 && !document.getElementById('cue-send').hidden && !document.getElementById('cue-send').disabled && document.getElementById('cue-n').textContent === '1'`, '发送后存进列表');
   assert.equal(savedCues[0].rev, 'a1b2c3d4e5f60718', '记着对着哪个版本提的');
   assert.deepEqual([savedCues[0].time, savedCues[0].note, savedCues[0].media.map(m => m.name), savedCues[0].marks.length], [15, '这里放大特写', ['对比图.png', '新图.png'], 1]);
@@ -448,8 +459,9 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   await ed.run(`document.querySelectorAll('.cue-when button')[1].click(); document.getElementById('cue-mark').click(); document.querySelector('.tbtn.mic').click()`);
   await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`, '又在听');
   words = ''; await ed.run(`document.querySelector('.sendbtn').click()`);
-  await until(`document.getElementById('cue-toast').textContent === '没听到你说什么，再说一次或者写一句' && !say.el.hidden`, '没听到说一声');
-  await ed.run(`document.querySelectorAll('.cue-when button')[1].click(); document.getElementById('cue-mark').click(); document.querySelector('.tbtn.mic').click()`);
+  await until(`document.querySelector('.cue-again')?.textContent === '没听到你说什么，点开再试'`, '没听到，列表里写明'); assert.equal(savedCues.length, 1, '空的不存');
+  await ed.run(`document.querySelector('.cue-again').click(); document.querySelectorAll('.cue-when button')[1].click()`); assert.equal(await ed.run(`document.querySelectorAll('#cues-list .cue-row').length`), 1, '点开取消就拿掉');
+  await ed.run(` document.getElementById('cue-mark').click(); document.querySelector('.tbtn.mic').click()`);
   await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`, '又在听');
   await ed.run(`document.querySelectorAll('.cue-when button')[1].click()`);
   // 手指按住：对话框出来（按钮收起来了）就在听，松手停、字出来，对话框留着等发送
@@ -484,7 +496,7 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   assert.deepEqual([await see('#cues-list'), await see('.say'), postCount], [true, false, 2]);
   // 执行：一起交出去，列表当场清空，又能提新的
   await ed.run(`document.getElementById('cue-send').click()`);
-  await until(`document.getElementById('cue-toast').textContent === '已交给 Agent，改好了点「刷新」看' && !document.querySelector('.cue-row') && !document.querySelector('.tl-pin') && document.getElementById('cue-send').hidden && !document.getElementById('cue-mark').disabled`, '执行后清空');
+  await until(`document.getElementById('cue-toast').textContent === '已交给 Agent，改好了点「看新版」' && !document.querySelector('.cue-row') && !document.querySelector('.tl-pin') && document.getElementById('cue-send').hidden && !document.getElementById('cue-mark').disabled`, '执行后清空');
   assert.equal(applied, 1, '已调用 /edit/cut/cues/apply');
   savedCues = [{ id: 'c1', time: 3, note: '放大' }];
 
@@ -497,7 +509,7 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
     '/edit/cut/cues': () => ({ version: 1, cues: savedCues, rev }),
   }, '&lang=en');
   await en.until(`document.querySelectorAll('#cues-list .cue-row').length === 1 && document.querySelector('#cue-send span').textContent === 'Run'`, '英文模式时间轴与交给 AI 改渲染完成');
-  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); for (const e of document.querySelectorAll('[aria-label], [title]')) for (const a of ['aria-label', 'title']) if (/[\\u4e00-\\u9fff]/.test(e.getAttribute(a) || '')) out.push(e.getAttribute(a)); return out; })()`);
+  const left = await en.ed.run(LEFT_CHINESE);
   await en.ed.run(`document.getElementById('cue-mark').click()`);
   assert.equal(await en.ed.run(`[...document.querySelectorAll('#cues-panel button, .rail button')].filter(b => b.offsetParent).every(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth)`), true, '按钮里的字放得下');
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-en.png`, Buffer.from((await en.ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
@@ -548,15 +560,15 @@ test('导出能取消：在导、在调响度时底下有进度条和取消；�
     '/edit/cut/export/cancel': async () => { posts++; await new Promise(r => { release = r; }); if (fail) return { code: 500 }; exp = { status: 'idle' }; return exp; } }, '&lang=zh');
   const line = () => ed.run(`(() => { const b = document.getElementById('dl-box'), c = document.getElementById('dl-cancel'); return [b.hidden, document.getElementById('dl-text').textContent, c.hidden || c.offsetWidth === 0, document.getElementById('dl-bar').firstElementChild.style.width]; })()`);
   await until(`document.getElementById('dl-text').textContent === '正在导出'`, '在导'); assert.deepEqual(await line(), [false, '正在导出', false, '35%']);
-  // 就在那排按钮下面，跟着页面排，不浮、不盖别的；只在预览页
-  assert.deepEqual(await ed.run(`(() => { const b = document.getElementById('dl-box'), r = b.getBoundingClientRect(), bar = document.getElementById('export').getBoundingClientRect(), next = document.getElementById('cues-panel').getBoundingClientRect(); return [getComputedStyle(b).position, r.top >= bar.bottom - 1 && r.top - bar.bottom < 40, next.top >= r.bottom - 1, r.height > 30]; })()`), ['static', true, true, true]);
+  // 占着批注列表那一块，跟着页面排，不浮、不盖别的；只在预览页；写批注时让开，完了列表回来（下面取消以后）
+  assert.deepEqual(await ed.run(`(() => { const b = document.getElementById('dl-box'), r = b.getBoundingClientRect(), bar = document.getElementById('export').getBoundingClientRect(), c = document.getElementById('dl-cancel').getBoundingClientRect(); return [getComputedStyle(b).position, r.top >= bar.bottom - 1 && r.top - bar.bottom < 40, document.getElementById('cues-panel').offsetHeight, r.height > 150, c.height >= 40 && c.right <= innerWidth]; })()`), ['static', true, 0, true, true]);
   await ed.run(`showCard('assets')`); assert.equal(await ed.run(`document.getElementById('dl-box').offsetWidth`), 0); await ed.run(`showCard('film')`);
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-export.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
   await ed.run(`document.getElementById('dl-cancel').click()`); await until(`document.getElementById('dl-text').textContent === '正在停下…'`, '正在停'); assert.equal((await line())[2], true);
-  release(); await until(`document.getElementById('cue-toast').textContent === '没停下来，再试一次' && !document.getElementById('dl-cancel').hidden`, '没停成');
+  await waitFor(() => release, '电脑收到取消'); release(); release = null; await until(`document.getElementById('cue-toast').textContent === '没停下来，再试一次' && !document.getElementById('dl-cancel').hidden`, '没停成');
   exp = { status: 'fixing', why: 'loud', attempt: 1, maxAttempts: 2 }; await ed.run(`exportCheck()`); await until(`document.getElementById('dl-text').textContent === '正在调响度，调好接着导' && !document.getElementById('dl-cancel').hidden`, '在调响度');
-  fail = false; await ed.run(`document.getElementById('dl-cancel').click()`); await until(`document.getElementById('dl-text').textContent === '正在停下…'`, '又在停'); release();
-  await until(`document.getElementById('dl-box').hidden && document.getElementById('export').textContent === '导出' && !document.getElementById('export').disabled && document.getElementById('export-why').hidden`, '变回导出'); assert.equal(posts, 2); assert.equal(await ed.run('saveAfter'), false, '取消了就不自己存');
+  fail = false; await ed.run(`document.getElementById('dl-cancel').click()`); await until(`document.getElementById('dl-text').textContent === '正在停下…'`, '又在停'); await waitFor(() => release, '电脑又收到取消'); release();
+  await until(`document.getElementById('dl-box').hidden && document.getElementById('export').textContent === '导出' && !document.getElementById('export').disabled && document.getElementById('export-why').hidden`, '变回导出'); assert.ok(await ed.run(`document.getElementById('cues-panel').offsetHeight > 0`), '批注列表回来'); assert.equal(posts, 2); assert.equal(await ed.run('saveAfter'), false, '取消了就不自己存');
 });
 
 test('取消导出还没停下来就换版本：另一版的导出按钮照样出来，旧的那句回话不算数', { skip }, async t => {
@@ -583,7 +595,7 @@ test('工程一时是空的：手上的预览照看，不拿导出过的成片�
   stream = { ...ready('k'), rev: 'a'.repeat(16) }; await ed.run('tick(false)'); await until(src('k'), '出了预览就换过来');
   stream = { status: 'none' }; await ed.run('tick(false)');
   assert.deepEqual(await ed.run(`[${src('k')}, shownRev]`), [true, 'a'.repeat(16)], '空的时候照看手上这版');
-  await ed.run(`document.getElementById('reload').click()`); await until(`document.getElementById('cue-toast').textContent === '现在没有新的预览' && !document.getElementById('reload').disabled`, '点刷新说一声'); assert.equal(await ed.run(src('k')), true);
+  await ed.run(`renew()`); await until(`document.getElementById('cue-toast').textContent === '现在没有新的预览' && !refreshing`, '点了发现没有，说一声'); assert.equal(await ed.run(src('k')), true);
   stream = { ...ready('k'), rev: 'a'.repeat(16) }; await ed.run('tick(false)'); assert.deepEqual([await ed.run(src('k')), await bar()], [true, '']);
   // 新的一版在出，然后没出来
   stream = { ...ready('k2'), status: 'rendering', mp4: false, mp4Url: '' }; await ed.run('tick(false)'); assert.equal(await bar(), '新版正在生成,true');
@@ -623,8 +635,9 @@ test('时间轴：双指捏合放大、一起移动左右看，不带走播放�
   await ed.run(`window.__ct = 33; syncTimeline(); window.__ct = 33.3; syncTimeline()`); assert.equal((await state())[1], away[1]);
   await ed.run(`document.querySelector('.tl-pin').click()`); const [, left, now] = await state(); assert.ok(now === 110 && left <= 110 && left + 30 >= 110, `${left} ${now}`);
   // 双击：放大着的还原，全长的放大
-  const tap = async f => { await touch('touchStart', [f]); await touch('touchEnd'); }; await tap(0.5); await tap(0.5); assert.equal((await state())[0], 1); await ed.run(`new Promise(r => { const t = performance.now(), go = () => (performance.now() - t > 340 ? r(1) : requestAnimationFrame(go)); go(); })`);
-  await tap(0.5); await tap(0.5); assert.ok((await state())[0] >= 4);
+  // 双击认两下隔多久：页面的钟由测试拨，机器再慢两下也只隔 100 毫秒，隔开的那次正好过了双击的时限
+  const tap = async (f, gap = 100) => { await ed.run(`window.__now += ${gap}`); await touch('touchStart', [f]); await touch('touchEnd'); }; await ed.run(`window.__now = performance.now(); performance.now = () => window.__now; 1`);
+  await tap(0.5); await tap(0.5); assert.equal((await state())[0], 1); await tap(0.5, 340); assert.equal((await state())[0], 1, '隔久了不算双击'); await tap(0.5); assert.ok((await state())[0] >= 4); await ed.run(`delete performance.now`);
   // 两根手指不用同时：第一根先按住、挪过一点，过一阵第二根才来；抬起一根再放回去；第一根落在画面上、第二根才在时间轴上——都能缩放，播放位置不跑
   const wait = ms => ed.run(`new Promise(r => { const t = performance.now(), go = () => (performance.now() - t > ${ms} ? r(1) : requestAnimationFrame(go)); go(); })`), zoomed = async () => (await state())[0];
   await ed.run(`lane.reset(); window.__ct = 30; syncTimeline()`);
@@ -637,46 +650,92 @@ test('时间轴：双指捏合放大、一起移动左右看，不带走播放�
   await ed.run(`openNote(null)`); const held = await state(); await touch('touchStart', [0.4]); await touch('touchStart', [0.4], [0.6]); await touch('touchMove', [0.1], [0.9]); await touch('touchEnd'); assert.deepEqual(await state(), held);
 });
 
-test('素材详情：用没用上只画记号；弹窗里能放，底下一条能拖的进度条，绿的适合用、红的不适合，再往下是对剪辑有用的话，点哪一段放到哪；AI 没看过的能叫它看，看完自己出现；英文没有残留中文', { skip }, async t => {
-  const fit = [{ from: 0, to: 2, ok: false }, { from: 2, to: 8, ok: true }, { from: 8, to: 10, ok: false }], one = { id: 'm1', name: 'one', kind: 'video', duration: 10, used: true, missing: false, fit, url: '/edit/cut/file/p%3Ax/a.mp4' };
-  let note = null, posted = null, fail = true;
-  const { ed, until } = await open(t, { '/edit/cut/stream': () => ({ ...ready('k'), duration: 30 }), '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/transcript': () => ({ segments: [] }), '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }), '/edit/cut/assets': () => ({ media: [one, { ...one, id: 'm2', used: false, name: 'two' }, { ...one, id: 'm3', kind: 'image', name: 'pic', fit: undefined }] }),
-    '/edit/cut/assets/detail': (u, req, raw, res) => { if (req.method === 'POST') { posted = JSON.parse(raw); if (fail) { res.writeHead(502, { 'Content-Type': 'application/json' }); return void res.end('{"error":"没发给对话，请稍后再试"}'); } return { ok: true }; }
-      return { ...one, id: u.searchParams.get('media'), seconds: 10, used: [{ at: 12, long: 3, from: 3, to: 6, steady: true }], note }; } }, '&lang=en');
-  await ed.run(`showCard('assets')`); await until(`document.querySelectorAll('#a-list .a-row').length === 3`, '列出来');
-  const rows = await ed.run(`[...document.querySelectorAll('#a-list .a-row')].map(r => { const b = r.querySelector('.a-badge'); return [b.textContent, !!b.querySelector('svg path'), b.getAttribute('aria-label'), [...r.querySelectorAll('button')].some(x => x.textContent === 'Details')]; })`);
-  assert.deepEqual(rows, [['', true, 'Used', true], ['', false, 'Not used', true], ['', true, 'Used', true]]);
+test('素材详情：行里不标用没用上，也没有「详情」按钮，点一行就弹窗、点删除和滑开着时不弹，录音也能放；弹窗里能放，底下一条能拖的进度条、标着用进片子的几秒，再往下只有一句拍了什么和片子里用在哪；抖不抖、能不能用、逐段说明都不出现；英文没有残留中文', { skip }, async t => {
+  const fit = [{ from: 0, to: 2, ok: false }, { from: 2, to: 8, ok: true }, { from: 8, to: 10, ok: false }], one = { id: 'm1', name: 'one', kind: 'video', duration: 10, used: true, missing: false, fit, reviewing: 'wait', url: '/edit/cut/file/p%3Ax/a.mp4' };
+  // 旧版服务会给的那些（fit、reviewing、逐段的好坏）混在里面：页面一样都不画
+  let note = null, small = ''; const asked = [];
+  const { ed, until } = await open(t, { '/edit/cut/stream': () => ({ ...ready('k'), duration: 30 }), '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/transcript': () => ({ segments: [] }), '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }), '/edit/cut/assets': () => ({ media: [one, { ...one, id: 'm2', used: false, name: 'two' }, { ...one, id: 'm3', kind: 'image', name: 'pic', fit: undefined }, { ...one, id: 'm4', kind: 'audio', name: 'voice', fit: undefined, url: '/edit/cut/file/p%3Ax/a.wav' }, { ...one, id: 'm5', name: 'gone', missing: true }, { ...one, id: 'm6', name: 'far', used: false, fit: undefined, url: undefined, outside: true }] }),
+    '/edit/cut/assets/delete': () => new Promise(() => {}),
+    '/edit/cut/assets/detail': u => {
+      if (u.searchParams.get('media') === 'm4') return { ...one, id: 'm4', kind: 'audio', fit: undefined, seconds: 10, used: [{ at: 1, long: 4, from: 2, to: 6 }], note: null };
+      return { ...one, id: u.searchParams.get('media'), seconds: 10, used: [{ at: 12, long: 3, from: 3, to: 6, steady: true }], note, ...(small ? { small } : {}) }; },
+    '/edit/cut/small/p%3Ax/a.mp4': (u, _q, _r, res) => { asked.push(u.pathname); res.writeHead(404); return void res.end(); } }, '&lang=en');
+  await ed.run(`showCard('assets')`); await until(`document.querySelectorAll('#a-list .a-row').length === 6`, '列出来');
+  const rows = await ed.run(`[...document.querySelectorAll('#a-list .a-row')].map(r => { return [r.querySelector('.a-badge')?.textContent || '', r.querySelectorAll('svg').length, [...r.querySelectorAll('button')].map(x => x.textContent).join(), r.querySelector('.a-text').getAttribute('role')]; })`);
+  assert.deepEqual(rows, [['', 0, 'Delete', 'button'], ['', 0, 'Delete', 'button'], ['', 0, 'Delete', 'button'], ['', 0, 'Delete', 'button'], ['File missing', 0, 'Delete', null], ['', 0, 'Delete', null]]);
+  assert.match(await ed.run(`document.querySelectorAll('#a-list .a-row')[5].textContent`), /Outside this project/);
+  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-assets.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
+  // 汇总那行不折：放不下时按钮换到下一行
+  assert.deepEqual(await ed.run(`(() => { const s = document.getElementById('a-sum'), r = document.createRange(); r.selectNodeContents(s); const h = s.closest('.a-head').getBoundingClientRect(); return [new Set([...r.getClientRects()].map(x => Math.round(x.top))).size, s.scrollWidth <= s.clientWidth + 1, [...document.querySelectorAll('.a-head button')].every(b => b.getBoundingClientRect().right <= h.right)]; })()`), [1, true, true]);
   assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.a-row')].every(r => r.scrollWidth <= r.clientWidth + 1)`), true);
-  await ed.run(`[...document.querySelectorAll('.a-row button')].find(b => b.textContent === 'Details').click()`);
-  await until(`document.querySelectorAll('#a-detail .ad-segs i:not(.in)').length === 3 && document.querySelector('#a-detail .ad-ask')`, '详情');
-  const span = await ed.run(`(() => { const l = document.querySelector('.ad-bar').getBoundingClientRect(), v = document.querySelector('#a-detail video'); return { segs: [...document.querySelectorAll('.ad-segs i:not(.in)')].map(i => { const r = i.getBoundingClientRect(); return [i.className, Math.round((r.left - l.left) / l.width * 10), Math.round(r.width / l.width * 10), getComputedStyle(i).backgroundColor]; }), one: !v.controls && document.querySelectorAll('#a-detail .ad-bar').length === 1, below: l.top >= v.getBoundingClientRect().bottom - 1 }; })()`);
-  assert.deepEqual(span, { segs: [['no', 0, 2, 'rgb(217, 83, 79)'], ['ok', 2, 6, 'rgb(63, 157, 107)'], ['no', 8, 2, 'rgb(217, 83, 79)']], one: true, below: true }, '画面底下只有一条，绿的适合用、红的不适合');
-  assert.deepEqual(await ed.run(`(() => { const l = document.querySelector('.ad-bar').getBoundingClientRect(), r = document.querySelector('.ad-segs .in').getBoundingClientRect(); return [(r.left - l.left) / l.width * 10, r.width / l.width * 10, l.height / r.height > 3].map(x => (x === true ? x : Math.round(x))); })()`), [3, 3, true], '底边一道黄的是用进片子的几秒');
+  assert.equal(await ed.run(`/AI|\\ds good/.test(document.getElementById('a-list').textContent) || !!document.querySelector('#a-list .a-steady')`), false, '列表里不标在看、不画细线');
+  // 点删除、文件不在的那行、滑开着的那行都不弹；录音弹出来能放
+  const opened = () => ed.run(`!!document.getElementById('a-detail')`), tap = async (n, sel = '.a-text') => { const at = await ed.run(`(() => { const r = document.querySelectorAll('#a-list .a-row')[${n}].querySelector('${sel}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); for (const type of ['mousePressed', 'mouseReleased']) await ed.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }); };
+  await tap(1, '.a-del'); assert.equal(await opened(), false); await tap(4); assert.equal(await opened(), false); await tap(5); assert.equal(await opened(), false, '在外面的点了不弹黑框');
+  await ed.run(`(() => { const row = document.querySelectorAll('#a-list .a-row')[2], fire = (type, x) => { const t = new Touch({ identifier: 1, target: row, clientX: x, clientY: 120 }); row.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); }; fire('touchstart', 260); fire('touchmove', 220); fire('touchmove', 170); fire('touchend', 170); row.querySelector('.a-text').click(); })()`); assert.equal(await opened(), false, '滑完那一下不算点');
+  await tap(3); await until(`document.querySelector('#a-detail audio') && document.querySelector('#a-detail .ad-segs i')`, '录音弹出来');
+  const face = name => until(`document.querySelector('#a-detail .v-play').getAttribute('aria-label') === '${name}'`, name); await face('Play recording');
+  await ed.run(`(() => { const a = document.querySelector('#a-detail audio'); Object.defineProperty(a, 'paused', { configurable: true, get: () => false }); a.dispatchEvent(new Event('play')); })()`); await face('Pause');
+  assert.deepEqual(await ed.run(`[getComputedStyle(document.querySelector('#a-detail .v-play')).display !== 'none', !!document.querySelector('#a-detail video')]`), [true, false], '放着时还看得到暂停；录音没有画面');
+  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-sound.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
+  await ed.run(`document.querySelector('#a-detail .pv-close').click()`); await until(`!document.getElementById('a-detail')`, '关掉');
+  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-list.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
+  await tap(0);
+  await until(`document.querySelectorAll('#a-detail .ad-segs i').length === 1`, '详情');
+  const span = await ed.run(`(() => { const l = document.querySelector('.ad-bar').getBoundingClientRect(), v = document.querySelector('#a-detail video'), i = document.querySelector('.ad-segs i'), r = i.getBoundingClientRect(); return { used: [Math.round((r.left - l.left) / l.width * 10), Math.round(r.width / l.width * 10), l.height / r.height > 3, getComputedStyle(i).backgroundColor === getComputedStyle(document.querySelector('.ad-key'), '::before').backgroundColor], keys: [...document.querySelectorAll('.ad-key')].map(x => x.textContent), one: !v.controls && document.querySelectorAll('#a-detail .ad-bar').length === 1, below: l.top >= v.getBoundingClientRect().bottom - 1 }; })()`);
+  assert.deepEqual(span, { used: [3, 3, true, true], keys: ['In the film'], one: true, below: true }, '画面底下只有一条，底边一道黄的是用进片子的几秒，没有绿和红');
   await ed.run(`(() => { const f = document.querySelector('#a-detail video'); window.__at = []; f.play = () => { window.__played = (window.__played || 0) + 1; return Promise.resolve(); }; Object.defineProperty(f, 'currentTime', { configurable: true, get: () => window.__at.at(-1) || 0, set: x => window.__at.push(x) }); })()`);
   const lane = await ed.run(`(() => { const r = document.querySelector('#a-detail .ad-bar').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; })()`); for (const type of ['mousePressed', 'mouseReleased']) await ed.send('Input.dispatchMouseEvent', { type, x: lane.x + lane.w / 2, y: lane.y + lane.h / 2, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
   assert.ok(Math.abs(await ed.run(`window.__at.at(-1)`) - 5) < 0.2, '点进度条放到那里'); await ed.run(`document.querySelector('.ad-view').click()`); assert.equal(await ed.run('window.__played'), 1, '点画面就放');
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-detail0.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
-  await ed.run(`document.querySelector('.ad-ask').click()`); await until(`!document.getElementById('cue-toast').hidden && document.getElementById('a-detail').contains(document.getElementById('cue-toast')) && !document.querySelector('.ad-ask').disabled`, '没发出去：说一声，能再点');
-  fail = false; await ed.run(`document.querySelector('.ad-ask').click()`); await until(`!document.querySelector('.ad-ask')`, '交出去了'); assert.deepEqual([posted.media, posted.id], ['m1', 'p:样片']);
-  const text = await ed.run(`(() => { const c = document.getElementById('a-detail').cloneNode(true); c.querySelectorAll('[translate=no]').forEach(x => x.remove()); return c.textContent; })()`); assert.doesNotMatch(text.replace(/one/, ''), /[\u4e00-\u9fff]/, text);
-  note = { summary: '海边散步', use: '开头', warn: '有路人露脸', parts: [{ from: 0, to: 2, text: '开拍晃', good: false }, { from: 2, to: 8, text: '走路，光线好', good: true }] };
-  await until(`document.querySelectorAll('#a-detail .ad-part i.bad').length === 1 && document.getElementById('a-detail').textContent.includes('海边散步')`, '看完自己出现'); assert.deepEqual(await ed.run(`[...document.querySelectorAll('.ad-say b')].map(b => [b.textContent, b.nextSibling.textContent])`), [['Use it for', '开头'], ['Watch out', '有路人露脸']]);
-  if (process.env.SHOT) { await ed.run(`document.querySelector('.ad-body').scrollTop = 9999`); await writeFile(`${process.env.SHOT}-detail1.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64')); }
-  await ed.run(`[...document.querySelectorAll('#a-detail .ad-part')].find(b => b.textContent.includes('光线好')).click()`); assert.equal(await ed.run(`window.__at.at(-1)`), 2);
+  const words = () => ed.run(`[...document.querySelectorAll('#a-detail .ad-words > *')].map(x => x.textContent)`), text = await ed.run(`(() => { const c = document.getElementById('a-detail').cloneNode(true); c.querySelectorAll('[translate=no]').forEach(x => x.remove()); return c.textContent; })()`); assert.doesNotMatch(text, /[\u4e00-\u9fff]/, text);
+  assert.deepEqual(await words(), ['Where it’s used in the film', '0:12–0:15Tap to watch'], '没看过的不写什么，也不叫人去点');
+  await ed.run(`document.querySelector('#a-detail .pv-close').click()`); await until(`!document.getElementById('a-detail')`, '关掉');
+  note = { summary: '海边散步', use: '开头', warn: '有路人露脸', sound: '不用原声', who: '路人', parts: [{ from: 0, to: 2, text: '开拍晃', good: false }, { from: 2, to: 8, text: '走路，光线好', good: true }] };
+  await tap(0); await until(`document.getElementById('a-detail')?.textContent.includes('海边散步')`, '写着拍了什么'); assert.deepEqual(await words(), ['海边散步', 'Where it’s used in the film', '0:12–0:15Tap to watch']);
+  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-detail1.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
   await ed.run(`document.querySelector('#a-detail .pv-close').click()`); await until(`!document.getElementById('a-detail') && !!document.getElementById('cue-toast')`, '关掉，提示还在页面上');
+  // 有小版本先放小的，放不了换原片，不报错
+  small = '/edit/cut/small/p%3Ax/a.mp4'; await tap(1); await until(`document.querySelector('#a-detail video')?.getAttribute('src')`, '有画面');
+  await waitFor(() => asked.includes(small), '先要的是小版本'); await until(`document.querySelector('#a-detail video').getAttribute('src') === '${one.url}'`, '小的放不了，换原片');
 });
 
-test('素材列表每条视频底下一条细线：绿的适合用、红的不适合，不写字；AI 正在看的写着，看好了只换那一条；没看过的不写；英文没有残留中文', { skip }, async t => {
-  const base = { kind: 'video', used: false, missing: false }, fit = [{ from: 0, to: 2, ok: false }, { from: 2, to: 10, ok: true }];
-  let media = [{ ...base, id: 'm1', name: 'one', duration: 10, fit }, { ...base, id: 'm2', name: 'two', duration: 4, reviewing: true }, { ...base, id: 'm3', name: 'pic', kind: 'image', duration: 0, reviewing: true }, { ...base, id: 'm4', name: 'bad', duration: 4 }, { ...base, id: 'm5', name: 'q', duration: 4, reviewing: 'wait' }, { ...base, id: 'm6', name: 'u', duration: 4, unsent: true }];
-  const { ed, until } = await open(t, { '/edit/cut/stream': () => ({ ...ready('k'), duration: 30 }), '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/transcript': () => ({ segments: [] }), '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }), '/edit/cut/assets': () => ({ media }) }, '&lang=en');
-  await ed.run(`showCard('assets')`); await until(`document.querySelectorAll('#a-list .a-row').length === 6 && document.querySelector('.a-steady').parentElement && document.querySelectorAll('.a-steady')[1].textContent === 'AI is looking'`, '列出来');
-  const row = n => ed.run(`(() => { const b = document.querySelectorAll('#a-list .a-row')[${n}].querySelector('.a-steady'); return b && { bar: [...b.querySelectorAll('.a-sbar i')].map(i => [i.className, Math.round(i.getBoundingClientRect().width / b.querySelector('.a-sbar').getBoundingClientRect().width * 10)]), text: b.textContent }; })()`);
-  assert.deepEqual([await row(0), await row(1), await row(2), await row(3)], [{ bar: [['no', 2], ['ok', 8]], text: '' }, { bar: [], text: 'AI is looking' }, { bar: [], text: 'AI is looking' }, null]); assert.deepEqual([(await row(4)).text, (await row(5)).text], ['Waiting for AI', 'Not sent to AI']);
-  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-steady.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
-  await ed.run(`document.querySelectorAll('#a-list .a-row')[0].dataset.keep = '1'`);
-  media = media.map(m => (m.id === 'm2' ? { ...m, reviewing: undefined, fit: [{ from: 0, to: 4, ok: true }] } : m)); await until(`document.querySelectorAll('.a-sbar').length === 2`, '看好了换上');
-  assert.deepEqual([(await row(1)).text, await ed.run(`document.querySelectorAll('#a-list .a-row')[0].dataset.keep`), await ed.run(`document.documentElement.scrollWidth <= innerWidth`)], ['', '1', true]);
+test('素材用看过画面起的名字代替文件名：没起好先写文件名、转着圈，起好了原地换上；切英文跟着换；详情里还看得到文件名', { skip }, async t => {
+  const title = { zh: '黄昏窗边男子自拍，镜头慢慢移向窗外夜景和街道', en: 'Riding an elevator up' }, media = [{ id: 'm1', name: 'IMG_1', kind: 'image', url: '/edit/cut/file/x/1.png', duration: 0, used: false, naming: true }, { id: 'm2', name: '录音', kind: 'audio', duration: 3, used: true }];
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ready('k'), '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }),
+    '/edit/cut/assets': () => ({ media }), '/edit/cut/assets/detail': u => (u.searchParams.get('media') ? { ...media[0], seconds: 0, inUse: false, used: [], note: null } : { rev: 'r', same: true }),
+  }, '&lang=zh');
+  const names = `[...document.querySelectorAll('#a-list .a-name')].map(e => e.textContent)`;
+  await ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
+  await until(`document.querySelectorAll('.a-naming .cb-loading').length === 1`);
+  assert.deepEqual(await ed.run(names), ['IMG_1', '录音']);
+  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-naming.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
+  await ed.run(`window.row1 = document.querySelector('#a-list .a-row')`);
+  media[0] = { ...media[0], naming: undefined, title };
+  await until(`document.querySelector('#a-list .a-name').textContent === '${title.zh}' && !document.querySelector('.a-naming')`);
+  assert.equal(await ed.run(`window.row1.isConnected`), true, '原地换，不重画');
+  await ed.run(`document.querySelector('#a-list .a-text').click()`);
+  await until(`document.querySelector('#a-detail h3')?.textContent === '${title.zh}' && document.querySelector('.ad-file')?.textContent === 'IMG_1'`);
+  if (process.env.SHOT) await writeFile(`${process.env.SHOT}-named.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
+  await ed.run(`document.getElementById('a-detail').close(); window.postMessage({ catbox: 'lang', lang: 'en' }, '*')`);
+  await until(`document.querySelector('#a-list .a-name').textContent === 'Riding an elevator up'`);
+});
+
+test('等数据的圈：素材、发布整页在等的落在整页那一点；画面上缓冲的在画面正中，字和取消在圈下面、不出画面', { skip }, async t => {
+  const never = () => new Promise(() => {});
+  const { ed, until } = await open(t, { '/edit/cut/stream': () => ({ key: 'k', status: 'rendering', message: '正在出 40%' }), '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/cues': () => ({ version: 1, cues: [], rev: '' }), '/edit/cut/transcript': () => ({ segments: [] }), '/edit/cut/assets': never, '/edit/cut/deliver': never });
+  const shot = async n => { if (process.env.SHOT) await writeFile(`${process.env.SHOT}-ring-${n}.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64')); };
+  await until(`!document.getElementById('buf').hidden && !document.getElementById('buf-stop').hidden`, '画面上转圈');
+  const at = await ed.run(`(() => { const r = s => document.querySelector(s).getBoundingClientRect(), g = r('.stage'), c = r('#buf .cb-cover'), t = r('#buf-text'), b = r('#buf-stop'); return { mid: c.top + c.height / 2 - g.top - g.height / 2, wide: c.width - g.width, gap: t.top - g.top - g.height / 2, order: b.top >= t.bottom, h: g.height, over: b.bottom - g.bottom, inside: b.bottom <= g.bottom && t.left >= g.left && t.right <= g.right }; })()`);
+  await shot('buf');
+  assert.ok(Math.abs(at.mid) <= 1 && Math.abs(at.wide) <= 1 && at.gap >= 11 && at.order && at.inside, JSON.stringify(at));
+  for (const [card, box] of [['assets', '#a-list'], ['publish', '#publish']]) {
+    await ed.run(`document.querySelector('#cards button[data-card="${card}"]').click()`);
+    await until(`!!document.querySelector('${box} .cb-page')?.checkVisibility()`, `${card} 在等`);
+    const [y, x] = await ed.run(`(() => { const e = document.querySelector('${box} .cb-page'), s = getComputedStyle(e, '::before'), r = e.getBoundingClientRect(); return [r.top + parseFloat(s.top) - 0.3 * (innerHeight - 26) - 2, r.left + parseFloat(s.left) + 11 - innerWidth / 2]; })()`);
+    assert.ok(Math.abs(y) <= 1 && Math.abs(x) <= 1, `${card} ${y} ${x}`); await shot(card);
+  }
 });
 
 test('素材删除：行上有删除按钮，左滑也露出同一个；能删未用素材；时间轴在用素材 409 拒删并提示；英文模式无残留中文且无横向溢出', { skip }, async t => {
@@ -742,17 +801,17 @@ test('素材删除：行上有删除按钮，左滑也露出同一个；能删�
   }, '&lang=en');
   await en.ed.run(`document.querySelector('#cards button[data-card="assets"]').click()`);
   await en.until(`document.querySelector('#a-list .a-del')?.textContent === 'Delete'`, '英文模式删除键翻译正确');
-  const left = await en.ed.run(`(() => { const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); for (let n; (n = w.nextNode());) if (/[\\u4e00-\\u9fff]/.test(n.data) && !n.parentElement.closest('[translate="no"], script, style')) out.push(n.data); return out; })()`);
+  const left = await en.ed.run(LEFT_CHINESE);
   assert.deepEqual(left, [], `英文模式素材删除不应有残留中文: ${left.join(', ')}`);
   assert.equal(await en.ed.run(`document.documentElement.scrollWidth <= innerWidth`), true, '移动端无横向溢出');
 });
 
-test('Agent 正在改：没有预览就只说一句；有的照看、照样能提批注；有新的一版不自己换，点「刷新」才换，从看到的地方接着', { skip }, async t => {
+test('Agent 正在改：没有预览就只说一句；有的照看、照样能提批注；有新的一版不自己换，点「看新版」才换，从看到的地方接着', { skip }, async t => {
   let stream = { status: 'working', busy: true }, cues = [], posts = 0;
   const asked = [];
   const { ed, until } = await open(t, {
     '/edit/cut/stream': u => { asked.push(u.searchParams.get('retry')); return stream; }, '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/transcript': () => ({ segments: [] }), '/edit/cut/assets': () => ({ media: [] }),
-    '/edit/cut/cues': (_u, req, raw) => { if (req.method === 'POST') { posts++; cues = JSON.parse(raw).cues; } return { ok: true, version: 1, cues, rev: String(cues.length) }; },
+    '/edit/cut/cues': (_u, req, raw) => { if (req.method === 'POST') { posts++; const at = { cues }, back = takeCues(at, raw); cues = at.cues; return back; } return { ok: true, version: 1, cues, rev: String(cues.length) }; },
   }, '&lang=zh');
   const say = i => `document.getElementById('${i}').textContent`, src = k => `document.getElementById('v').src.endsWith('/${k}.mp4')`;
   await until(`${say('note')} === 'Agent 正在改，改完自动出预览'`, '说 Agent 正在改');
@@ -762,20 +821,20 @@ test('Agent 正在改：没有预览就只说一句；有的照看、照样能�
   await ed.run('tick(false)');
   await until(`!document.body.classList.contains('empty') && ${src('k')} && !document.getElementById('cue-mark').disabled`, 'Agent 在改也能提');
   await ed.run(`Object.defineProperty(document.getElementById('v'), 'error', { configurable: true, get: () => null }); document.getElementById('cue-mark').click(); (() => { const i = window.eval('say').field; i.value = '边改边提'; i.dispatchEvent(new Event('input')); document.querySelector('.sendbtn').click(); })()`);
-  await until(`document.querySelectorAll('.cue-row').length === 1`, '存上了');
+  await until(`document.querySelectorAll('.cue-row').length === 1 && !document.querySelector('.cue-wait')`, '存上了');
   assert.equal(posts, 1);
   // 又在改：照看，不说什么
   stream = { status: 'working', busy: true };
   await ed.run('tick(false)');
-  assert.deepEqual(await ed.run(`[${say('note')}, ${src('k')}, document.getElementById('reload').hasAttribute('data-new'), getComputedStyle(document.getElementById('reload')).backgroundColor]`), ['', true, false, 'rgba(0, 0, 0, 0)'], '没新的是淡的线条');
-  // 改完出好了新的：不换，「刷新」上亮个点；点了才换
+  assert.deepEqual(await ed.run(`[${say('note')}, ${src('k')}, document.getElementById('v-new').hidden, !!document.getElementById('reload')]`), ['', true, true, false], '没新的什么都不写，也没有刷新按钮');
+  // 改完出好了新的：不换，画面上写「看新版」；点了才换
   stream = { ...ready('k2'), duration: 30, busy: false };
   await ed.run('tick(false)');
-  assert.deepEqual(await ed.run(`[${src('k')}, document.getElementById('reload').hasAttribute('data-new'), ${say('reload')}, getComputedStyle(document.getElementById('reload')).backgroundColor]`), [true, true, '有新的预览，点此刷新', 'rgb(245, 185, 46)'], '有新的整颗实心');
+  assert.deepEqual(await ed.run(`[${src('k')}, document.querySelector('#v-new b').textContent, document.getElementById('v-new').disabled]`), [true, '看新版', false]);
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-new.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
-  await ed.run(`document.getElementById('reload').click()`);
-  await until(`${src('k2')} && !document.getElementById('reload').hasAttribute('data-new') && !document.getElementById('reload').disabled`, '点了刷新才换');
-  assert.equal(asked.at(-1), '1', '点刷新时 Agent 还在改也照现在的样子出一版');
+  await ed.run(`document.getElementById('v-new').click()`);
+  await until(`${src('k2')} && document.getElementById('v-new').hidden && !refreshing`, '点了才换');
+  assert.equal(asked.at(-1), '1', '点的时候 Agent 还在改也照现在的样子出一版');
   // 改到一半出不来（挡脸还没补完这类）、这一轮没问成：照看旧的，一直问下去；出好了画面上写着有新的一版，点它就换
   const waits = async (what, change) => { const n = asked.length; change(); await ed.run('tick(false)'); for (const end = Date.now() + 20000; asked.length < n + 2 && Date.now() < end;) await ed.run(`1`); assert.ok(asked.length >= n + 2, `${what}：还在问`); };
   await waits('出不来', () => { stream = { status: 'failed', busy: true, message: '没出来' }; }); assert.deepEqual(await ed.run(`[${say('note')}, ${src('k2')}]`), ['', true], 'Agent 还在改：不说出不来');
@@ -795,8 +854,8 @@ test('Agent 正在改：没有预览就只说一句；有的照看、照样能�
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-fresh.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
   await ed.run(`document.getElementById('v-new').click()`); await until(`${src('k3')} && document.getElementById('v-new').hidden`, '点它就换');
   // 没有更新的：说一声
-  await ed.run(`Object.defineProperty(document.getElementById('v'), 'error', { configurable: true, get: () => null }); document.getElementById('reload').click()`);
-  await until(`document.getElementById('cue-toast').textContent === '已经是最新的' && ${say('reload')} === '刷新'`, '已经是最新的');
+  await ed.run(`Object.defineProperty(document.getElementById('v'), 'error', { configurable: true, get: () => null }); renew()`);
+  await until(`document.getElementById('cue-toast').textContent === '已经是最新的' && !refreshing`, '已经是最新的');
 });
 
 test('选已有素材：几十个也是一格一格的方块，不挤扁、不叠在一起，能往下滚，点哪个选哪个', { skip }, async t => {
@@ -834,8 +893,11 @@ test('选素材时点画面原地看：视频直接放，左右划换一条，�
     ...Object.fromEntries(media.map((_, i) => [at(i), (u, _r, _b, res) => { const small = u.searchParams.has('thumb'); if (i === 13 && !small) return { code: 404 }; res.writeHead(200, { 'Content-Type': small ? 'image/png' : 'video/mp4' }); res.end(small ? png : mp4); }])) }, '&lang=zh');
   await ed.send('Emulation.setDeviceMetricsOverride', { width: 360, height: 632, deviceScaleFactor: 1, mobile: true }); await ed.send('Emulation.setTouchEmulationEnabled', { enabled: true });
   const shotTo = async n => { if (process.env.SHOT) await writeFile(`${process.env.SHOT}-${n}.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64')); };
-  const tap = async s => { const p = await ed.run(`(() => { const r = document.querySelector(${JSON.stringify(s)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); await ed.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await ed.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
-  const swipe = async dx => { const p = await ed.run(`(() => { const r = document.querySelector('.pk-stage').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 3 }; })()`); await ed.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); for (const k of [0.3, 0.7, 1]) await ed.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x + dx * k, y: p.y }] }); await ed.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); };
+  // 手指抬起以后，点按（click）是浏览器稍后才补发的：等页面收到了再往下看；按之前先等刚换的样子画出来，人也是看见了才点
+  const tap = async s => { await ed.run(`new Promise(ok => requestAnimationFrame(() => requestAnimationFrame(() => ok(1))))`); const p = await ed.run(`(() => { window.__clicked = false; addEventListener('click', () => { window.__clicked = true; }, { capture: true, once: true }); const r = document.querySelector(${JSON.stringify(s)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`); await ed.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); await ed.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await until('window.__clicked', `点到 ${s}`); };
+  const swipe = async dx => { const p = await ed.run(`(() => { const r = document.querySelector('.pk-stage').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 3 }; })()`); await ed.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [p] }); for (const k of [0.3, 0.7, 1]) await ed.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x + dx * k, y: p.y }] });
+    // 划到位停一下再松手：带着惯性松手，紧接着的那一按会被浏览器当成「按住停下」、不算点击
+    const at = Date.now() / 1000 + 0.3; await ed.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: p.x + dx, y: p.y }], timestamp: at }); await ed.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [], timestamp: at + 0.05 }); };
   const seeing = n => `document.querySelector('.pk-vtop span')?.textContent === '片段${n}'`;
   await until(`!document.getElementById('cue-mark').disabled`, '能提');
   await ed.run(`document.getElementById('cue-mark').click(); document.querySelector('.tbtn.add').click()`); await until(`document.querySelectorAll('.pk').length === 24`, '都列出来');
@@ -859,14 +921,14 @@ test('素材详情先同步到手机：点开当场出，不等电脑；重开�
     '/edit/cut/assets/detail': u => { if (dead || u.searchParams.has('media')) return never; bulk.push(u.searchParams.get('have')); return u.searchParams.get('have') === rev ? { rev, same: true } : { rev, media: [now] }; } }, '&lang=zh');
   await until(`details.map.size === 1`, '没点素材页就同步过来了');
   // 单条的接口一直不回：照样当场出
-  const see = () => ed.run(`(() => { showCard('assets'); [...document.querySelectorAll('#a-list .a-row button')].find(b => b.textContent === '详情').click(); const b = document.getElementById('a-detail'); const got = [b.textContent.includes('海边走路'), !!b.querySelector('.cb-loading'), b.querySelectorAll('.ad-segs i:not(.in)').length]; b.close(); return got; })()`);
-  await ed.run(`showCard('assets')`); await until(`document.querySelectorAll('#a-list .a-row').length === 1`, '列出来'); assert.deepEqual(await see(), [true, false, 2], '点下去那一刻就有');
+  const see = () => ed.run(`(() => { showCard('assets'); document.querySelector('#a-list .a-row .a-text').click(); const b = document.getElementById('a-detail'); const got = [b.textContent.includes('海边走路'), !!b.querySelector('.cb-loading'), b.querySelectorAll('.ad-segs i').length]; b.close(); return got; })()`);
+  await ed.run(`showCard('assets')`); await until(`document.querySelectorAll('#a-list .a-row').length === 1`, '列出来'); assert.deepEqual(await see(), [true, false, 1], '点下去那一刻就有');
   await ed.run('syncDetails().then(() => 1)'); assert.equal(bulk.at(-1), 'r1', '带着手上那份的版本去问');
   now = one('在厨房做饭'); rev = 'r2'; await ed.run('syncDetails().then(() => 1)'); assert.equal(await ed.run(`details.map.get('m1').note.summary`), '在厨房做饭', '电脑上有新的跟上');
   now = one('海边走路'); rev = 'r3'; await ed.run('syncDetails().then(() => 1)');
   // 没用进片子的，照存着的那份列出来也还是没用上
   now = { ...one('海边走路'), used: [], inUse: false }; rev = 'r4'; await ed.run('syncDetails().then(() => 1)');
-  dead = true; await ed.run('window.before = 1; location.reload()').catch(() => {}); await until(`!window.before && typeof openDetail === 'function' && document.readyState === 'complete'`, '重开'); assert.deepEqual(await see(), [true, false, 2], '电脑不回话，清单和详情也有'); assert.equal(await ed.run(`document.querySelector('#a-list .a-badge').getAttribute('aria-label')`), '没用上');
+  dead = true; await ed.run('window.before = 1; location.reload()').catch(() => {}); await until(`!window.before && typeof openDetail === 'function' && document.readyState === 'complete'`, '重开'); assert.deepEqual(await see(), [true, false, 0], '电脑不回话，清单和详情也有'); assert.match(await ed.run(`document.getElementById('a-sum').textContent`), /0/);
 });
 
 test('进度条上一段颜色是一个镜头：占多长画多长、挨着的颜色不一样，点它就是拖到那里，不能单独选；放过的深、没放到的淡；没画面的地方空着；换上新的一版跟着换，上一批改过的几段在上面用线标着', { skip }, async t => {
@@ -884,29 +946,64 @@ test('进度条上一段颜色是一个镜头：占多长画多长、挨着的�
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-shots.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
   stream = { ...ready('k2'), rev: 'b', busy: true, duration: 20, shots: [[0, 20]] }; changed = [{ from: 5, to: 10, kind: 'picture', text: 'x', notes: ['换海边', '亮一点'] }, { from: 15, to: 15, kind: 'picture', text: '', notes: ['声音大点'] }];
   await ed.run(`tick(false)`);
-  assert.equal((await lanes()).length, 4, '没点刷新不换');
-  await ed.run(`document.getElementById('reload').click()`);
+  assert.equal((await lanes()).length, 4, '没点不换');
+  await ed.run(`renew()`);
   await until(`document.querySelectorAll('#tl-shots i').length === 1`, '跟着新的一版换');
   await until(`document.querySelectorAll('#tl-chg i').length === 2 && document.getElementById('cue-toast').textContent === '你说的 3 条，时间轴上蓝的就是'`, '改过的几段');
   const line = await ed.run(`(() => { const bar = document.querySelector('.tl-rail').getBoundingClientRect(), t = document.getElementById('tl-track').getBoundingClientRect(), [a, b] = [...document.querySelectorAll('#tl-chg i')].map(i => i.getBoundingClientRect()); return { at: Math.round((a.left - bar.left) / bar.width * 100), wide: Math.round(a.width / bar.width * 100), above: a.bottom <= bar.top && a.top >= t.top, seen: b.width >= 5, plain: getComputedStyle(document.querySelector('#tl-chg i')).backgroundImage }; })()`);
   assert.deepEqual([line, asked], [{ at: 25, wide: 25, above: true, seen: true, plain: 'none' }, ['last:', 'last:a']]);
   assert.deepEqual(await ed.run(`[...document.querySelectorAll('#tl-chg u')].map(u => u.textContent)`), ['换海边；亮一点', '声音大点'], '写着你说的那句');
   // Agent 还在改时看的是半成品，不算一版；改完又变了，还是跟 a 比；关了页面再开还在
-  stream = { ...ready('k3'), rev: 'c', duration: 20, shots: [[0, 20]] }; changed = [{ from: 2, to: 4, kind: 'picture', text: '换了一段' }]; await ed.run(`document.getElementById('reload').click()`);
+  stream = { ...ready('k3'), rev: 'c', duration: 20, shots: [[0, 20]] }; changed = [{ from: 2, to: 4, kind: 'picture', text: '换了一段' }]; await ed.run(`renew()`);
   await until(`document.getElementById('cue-toast').textContent === '改了 1 处，时间轴上蓝的就是' && document.querySelector('#tl-chg u').textContent === '换了一段'`, '在对话里说的写改了什么'); assert.equal(asked.at(-1), 'last:a');
   await ed.run(`window.__old = true; location.reload()`); await until(`!window.__old && document.querySelectorAll('#tl-chg i').length === 1`, '重开还在'); assert.equal(asked.at(-1), 'last:a');
   // 又存了一次、画面没变：跟刚看过的那版比是空的，接着跟再上一版比，蓝条不丢；关了页面再开也还在
   // 比到一半就关了页面也接得上
-  let over; const half = new Promise(r => { over = () => r([]); }); bySeen = () => half; stream = { ...ready('k4'), rev: 'd', duration: 20, shots: [[0, 20]] }; await ed.run(`document.getElementById('reload').click()`); for (const end = Date.now() + 8000; !asked.includes('last:c') && Date.now() < end;) await ed.run(`1`);
+  let over; const half = new Promise(r => { over = () => r([]); }); bySeen = () => half; stream = { ...ready('k4'), rev: 'd', duration: 20, shots: [[0, 20]] }; await ed.run(`renew()`); for (const end = Date.now() + 8000; !asked.includes('last:c') && Date.now() < end;) await ed.run(`1`);
   asked.length = 0; bySeen = seen => (seen === 'a' ? changed : []); await ed.run(`window.__old = true; location.reload()`); await until(`!window.__old && typeof shownKey !== 'undefined' && shownKey === 'k4' && document.querySelectorAll('#tl-chg i').length === 1`, '蓝条还在'); over(); assert.deepEqual([...new Set(asked)], ['last:c', 'last:a']);
   await ed.run(`window.__old = true; location.reload()`); await until(`!window.__old && document.querySelectorAll('#tl-chg i').length === 1`, '重开还在'); assert.equal(asked.at(-1), 'last:a');
-  bySeen = null; changed = null; stream = { ...ready('k6'), rev: 'e', duration: 20, shots: [[0, 20]] }; await ed.run(`document.getElementById('reload').click()`); await until(`shownKey === 'k6' && !document.querySelector('#tl-chg i')`, '比不出来的不标');
+  bySeen = null; changed = null; stream = { ...ready('k6'), rev: 'e', duration: 20, shots: [[0, 20]] }; await ed.run(`renew()`); await until(`shownKey === 'k6' && !document.querySelector('#tl-chg i')`, '比不出来的不标');
   if (process.env.SHOT) await writeFile(`${process.env.SHOT}-chg.png`, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
-  stream = { ...ready('k5'), duration: 20 }; await ed.run(`document.getElementById('reload').click()`);
+  stream = { ...ready('k5'), duration: 20 }; await ed.run(`renew()`);
   await until(`!document.querySelector('#tl-shots i') && !document.getElementById('tl-track').classList.contains('shots')`, '没有镜头的照旧一条线');
 });
 
-test('待改批注跟着版本走：只列、只发现在看的这一版的；改着的那条被 AI 处理掉了，再点发送不丢写好的话', { skip }, async t => {
+test('批注发送当场完成：连发几条不等电脑，断着网也进列表；重开页面还在、通了自己存；没听到的能点开接着写；执行先等存完', { skip }, async t => {
+  let cues = [], rev = '', down = true, words = '', applied = null, speak = null; const posts = [];
+  const { ed, until } = await open(t, {
+    '/edit/cut/stream': () => ({ ...ready('k'), duration: 30 }), '/edit/cut/export': () => ({ status: 'idle' }), '/edit/cut/assets': () => ({ media: [] }), '/edit/cut/transcript': () => ({ segments: [] }),
+    '/edit/cut/voice': async (_u, req) => { if (req.headers['x-voice-partial']) return { skip: 'none' }; const said = words; await speak?.promise; return { text: said }; },
+    '/edit/cut/cues/apply': () => { applied = cues.map(c => c.note); cues = []; rev = 'z'; return { ok: true, cues, rev }; },
+    '/edit/cut/cues': (_u, req, raw) => { if (req.method === 'GET') return { version: 1, cues, rev }; if (down) return null; posts.push(JSON.parse(raw).ops.length); const at = { cues, rev }, back = takeCues(at, raw); ({ cues, rev } = at); return back; },
+  });
+  const notes = () => ed.run(`[...document.querySelectorAll('#cues-list .cue-note')].map(x => x.textContent)`), clean = `!document.querySelector('.cue-wait')`;
+  const setup = () => until(`!document.getElementById('cue-mark').disabled`, '能提').then(() => ed.run(`(() => { const v = document.getElementById('v'); window.__ct = 3; Object.defineProperty(v, 'currentTime', { configurable: true, get: () => window.__ct, set: x => { window.__ct = x; } }); window.write = (at, text) => { v.currentTime = at; document.getElementById('cue-mark').click(); say.field.value = text; say.field.dispatchEvent(new Event('input')); document.querySelector('.sendbtn').click(); return [noting, document.querySelectorAll('#cues-list .cue-row').length]; }; })()`));
+  await setup();
+  assert.deepEqual(await ed.run(`[write(3, '第一条'), write(5, '第二条'), write(8, '第三条')]`), [[false, 1], [false, 2], [false, 3]], '一条接一条，不等');
+  await until(`document.querySelectorAll('.cue-again').length === 3`, '断着：写明没存上'); assert.deepEqual(await notes(), ['第一条', '第二条', '第三条']);
+  // 没存上就执行：说一声，不交半截的
+  await ed.run(`document.getElementById('cue-send').click()`); await until(`document.getElementById('cue-toast').textContent === '有批注还没存上，存好了再执行' && !document.getElementById('cue-send').disabled`, '先存完'); assert.equal(applied, null);
+  // 重开：还在，通了自己存，一次存齐
+  await ed.run('window.before = 1; location.reload()').catch(() => {}); await until(`!window.before && document.querySelectorAll('#cues-list .cue-row').length === 3`, '重开还在');
+  down = false; await until(clean, '通了自己存'); assert.deepEqual([cues.map(c => c.note), posts.at(-1), await ed.run(`localStorage.getItem('cupcat.cues.p:样片')`)], [['第一条', '第二条', '第三条'], 3, null]);
+  // 删掉也当场没
+  await setup(); assert.equal(await ed.run(`(() => { document.querySelector('#cues-list .cue-main').click(); [...document.querySelectorAll('.cue-when button')].find(b => b.textContent === '删除').click(); return document.querySelectorAll('#cues-list .cue-row').length; })()`), 2); await until(clean, '删的也存上'); await waitFor(() => cues.length === 2, '电脑上也没了');
+  // 说了没听出来：那条写明，点开原来的框接着写
+  await ed.run(`navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] }); window.MediaRecorder = class { constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; } static isTypeSupported() { return true; } start() { this.state = 'recording'; } stop() { this.state = 'inactive'; setTimeout(() => { this.ondataavailable({ data: new Blob([new Uint8Array(500)]) }); this.onstop(); }, 50); } }; document.getElementById('v').currentTime = 12; document.getElementById('cue-mark').click(); document.querySelector('.tbtn.mic').click()`);
+  await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`, '录着'); await ed.run(`document.querySelector('.sendbtn').click()`); await until(`document.querySelector('.cue-again')?.textContent === '没听到你说什么，点开再试'`, '没听到'); assert.equal(cues.length, 2, '空的不存');
+  await ed.run(`document.querySelector('.cue-again').click()`); assert.deepEqual(await ed.run(`[noting, say.el.hidden, document.querySelectorAll('.say').length]`), [true, false, 1]);
+  words = '补一句'; await ed.run(`document.querySelector('.tbtn.mic').click()`); await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`, '又录');
+  // 话还在转就关了页面：重开还在，写好的字和圈都在，写明没转成；点开接着写，这次存上
+  speak = Promise.withResolvers(); await ed.run(`(() => { const i = say.field; i.value = '半句'; i.dispatchEvent(new Event('input')); document.querySelector('.sendbtn').click(); })()`);
+  await until(`document.querySelectorAll('#cues-list .cue-row').length === 3 && !!document.querySelector('.cue-wait .cb-loading')`, '在转'); await ed.run('window.before = 1; location.reload()').catch(() => {});
+  await until(`!window.before && document.querySelector('.cue-again')?.textContent === '没转成字，点开再试'`, '重开写明没转成'); assert.deepEqual(await notes(), ['第二条', '第三条', '半句']); assert.equal(cues.length, 2, '没弄完的不自己交'); speak.resolve(); speak = null;
+  await setup(); await ed.run(`document.querySelector('.cue-again').click()`); assert.equal(await ed.run('say.field.value'), '半句');
+  await ed.run(`navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] }); window.MediaRecorder = class { constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; } static isTypeSupported() { return true; } start() { this.state = 'recording'; } stop() { this.state = 'inactive'; setTimeout(() => { this.ondataavailable({ data: new Blob([new Uint8Array(500)]) }); this.onstop(); }, 30); } }; (() => { const i = say.field; i.value = ''; i.dispatchEvent(new Event('input')); document.querySelector('.tbtn.mic').click(); })()`); await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`, '又录');
+  // 话还在转就点执行：等它存完一起交
+  await ed.run(`document.querySelector('.sendbtn').click(); document.getElementById('cue-send').click()`); await waitFor(() => applied, '交出去'); assert.deepEqual(applied, ['第二条', '第三条', '补一句']); await until(`document.querySelectorAll('#cues-list .cue-row').length === 0`, '列表清空');
+});
+
+test('待改批注跟着版本走：只列、只发现在看的这一版的；改着的那条被 AI 处理掉了，发送不丢写好的话、别处改的也还在', { skip }, async t => {
   let cues = [{ id: 'zh1', offset: 0, time: 1, note: '默认版的' }, { id: 'tall1', variant: 'tall', offset: 0, time: 2, note: '竖屏的' }], rev = 'r1', lost = '';
   const sent = [], asked = [];
   const { ed, until } = await open(t, {
@@ -918,10 +1015,7 @@ test('待改批注跟着版本走：只列、只发现在看的这一版的；�
     '/edit/cut/cues/apply': (_u, _req, raw) => { if (lost) { if (lost === 'sent') { cues = cues.filter(c => c.variant !== 'tall'); rev = 'r1a'; } return null; } sent.push(JSON.parse(raw)); return { ok: true, count: 1, cues, rev }; },
     '/edit/cut/cues': (_u, req, raw, res) => {
       if (req.method === 'GET') return { version: 1, cues, rev };
-      const b = JSON.parse(raw);
-      if (b.base !== rev) { res.writeHead(409, { 'Content-Type': 'application/json' }); return void res.end(JSON.stringify({ conflict: true, cues, rev })); }
-      cues = b.cues; rev += 'x';
-      return { ok: true, version: 1, cues, rev };
+      const at = { cues, rev }, back = takeCues(at, raw); ({ cues, rev } = at); return back;
     },
   });
   const notes = `[...document.querySelectorAll('#cues-list .cue-note')].map(x => x.textContent).join()`;
@@ -930,19 +1024,17 @@ test('待改批注跟着版本走：只列、只发现在看的这一版的；�
   await until(`${notes} === '竖屏的' && !document.getElementById('cue-mark').disabled && captionSegs[0]?.text === '竖屏的口播'`, '换了版本只列那一版的，字幕也换');
   assert.deepEqual([asked.at(0), asked.at(-1)], ['', 'tall']);
   await ed.run(`document.getElementById('cue-send').click()`);
-  await until(`!cuesSending && document.getElementById('cue-toast').textContent === '已交给 Agent，改好了点「刷新」看'`, '发出去');
+  await until(`!cuesSending && document.getElementById('cue-toast').textContent === '已交给 Agent，改好了点「看新版」'`, '发出去');
   assert.deepEqual(sent, [{ id: 'p:样片', variant: 'tall' }]);
   // 交出去了、回话断在路上：重读一遍，电脑上已经撤掉就当交出去了，不叫人再点；真没交出去的才说没交
   const all = cues; lost = 'sent'; await ed.run(`document.getElementById('cue-toast').textContent = ''; document.getElementById('cue-send').click()`);
-  await until(`!cuesSending && document.getElementById('cue-toast').textContent === '已交给 Agent，改好了点「刷新」看' && ${notes} === ''`, '回话断了也看得出交出去了');
+  await until(`!cuesSending && document.getElementById('cue-toast').textContent === '已交给 Agent，改好了点「看新版」' && ${notes} === ''`, '回话断了也看得出交出去了');
   cues = all; rev = 'r1b'; await ed.run('loadCues()'); lost = 'none'; await ed.run(`document.getElementById('cue-send').click()`);
   await until(`!cuesSending && /^没交出去/.test(document.getElementById('cue-toast').textContent) && ${notes} === '竖屏的'`, '真没交出去'); lost = '';
   // 打开竖屏那条改字，这时 AI 把它处理完清掉了
   await ed.run(`document.querySelector('#cues-list .cue-main').click()`);
   cues = cues.filter(c => c.id !== 'tall1'); rev = 'r2';
   await ed.run(`(() => { const i = say.field; i.value = '再放大一点'; i.dispatchEvent(new Event('input')); document.querySelector('.sendbtn').click(); })()`);
-  await until(`document.getElementById('cue-toast').textContent === '别处刚改过批注，已刷新，请再点发送' && !document.querySelector('.sendbtn').disabled`, '说有人改过');
-  await ed.run(`document.querySelector('.sendbtn').click()`);
-  await until(`say.el.hidden && ${notes} === '再放大一点'`, '再点就存上了');
+  await until(`say.el.hidden && ${notes} === '再放大一点' && !document.querySelector('.cue-wait')`, '别处改过：自己并上再存，不用再点');
   assert.deepEqual(cues.map(c => [c.id, c.variant, c.note, c.after]), [['zh1', undefined, '默认版的', undefined], ['tall1', 'tall', '再放大一点', '竖屏的口播']]);
 });

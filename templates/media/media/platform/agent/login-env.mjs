@@ -1,3 +1,4 @@
+// 由 platform/lib/login-env.mjs 同步来的拷贝，别在这里改：改源头后跑 node platform/bin/portable-sync.mjs
 // 起 Agent 时环境变量怎么带（Claude 的登录配置）：没有订阅登录的人靠这些变量登录（API key、网关、Bedrock、Vertex……），照样带给它；
 // 有订阅登录时一律去掉，免得悄悄改走按量计费。别的 CLAUDE_* / ANTHROPIC_* 是起服务的那段会话的变量，始终去掉。
 // 独立运行的模板带一份一字不差的拷贝（templates/media/media/platform/agent/login-env.mjs），两边要一起改。

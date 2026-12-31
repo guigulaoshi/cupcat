@@ -13,7 +13,8 @@ import { createEditCut } from './edit-cut.mjs';
 import { createPhoneShoot } from './phone-shoot.mjs';
 import { createEditEngine } from './edit-engine.mjs';
 import { createCutTools } from './cut-tools.mjs';
-import * as look from '../../../vibecut/engine/tools/look.mjs';
+import { createSmalls } from './small.mjs';
+import { createTitles } from './titles.mjs';
 import { createEditStream } from './edit-stream.mjs';
 import { createPhone } from './phone.mjs';
 import { createTermProxy } from '../platform/term-proxy.mjs';
@@ -26,7 +27,8 @@ export const registry = {
   label: '剪辑',
   api: ['/api/edit/', '/api/phone/links', '/api/phone/term'],
   pages: ['/edit', '/edit.js', '/edit.css', '/subapps.js', '/files', '/files.js', '/materials', '/materials.js', '/md.js', '/pane.css', '/m/edit', '/m-edit.js', '/m-edit.css', '/m-edit.webmanifest', '/edit/', '/vibecut/'],
-  settings: ['edit-sessions'],
+  settings: ['edit-sessions', 'edit'],
+  prefs: [{ key: 'canvas', label: '新视频的画幅', options: [['auto', '跟第一段素材'], ['3:4', '竖屏 3:4'], ['9:16', '竖屏 9:16'], ['16:9', '横屏 16:9'], ['1:1', '方形 1:1']], default: 'auto' }],
   state: ['edit'],
   tables: [],
   timers: ['开机时把剪辑清单的小图和会话先备好', '剪辑：每 20 秒看插着的手机有没有新录好的视频，按开拍前最后看的是哪条视频的「录像」页，拷进那条视频'],
@@ -50,8 +52,8 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   const materials = createEditMaterials({ dirFor: edit.dirFor, idForDir: edit.idForDir });
   const platformChats = createPlatformChats();
   const videoChat = dir => platformChats.chatOf(dir);
-  // force：那边正忙也收下，排在后面。unsure：没等到回音（那边可能已经收下了）回 'unsure'，不当没发出去；不要它的一律回 false
-  const sendToVideoChat = async ({ dir, text, force = false, ms = 5000, unsure = false }) => {
+  // force：那边正忙也收下，排在后面
+  const sendToVideoChat = async ({ dir, text, force = false, ms = 5000 }) => {
     const hit = await videoChat(dir);
     if (!hit) return false;
     const s = await fetch(`${platformChats.base}/api/chat/send`, {
@@ -59,10 +61,10 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
       headers: { 'Content-Type': 'application/json', 'X-Catbox': '1' },
       body: JSON.stringify({ from: 'media', to: hit.id, text, callback: false, ...(force ? { force: true } : {}) }),
       signal: AbortSignal.timeout(ms),
-    }).catch(e => (unsure && e?.cause?.code !== 'ECONNREFUSED' ? 'unsure' : null));
-    return s === 'unsure' ? s : !!s?.ok;
+    }).catch(() => null);
+    return !!s?.ok;
   };
-  const cutTools = createCutTools({ look, dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendToChat: sendToVideoChat, chatBusy: async ({ dir }) => ['run', 'ask'].includes((await videoChat(dir))?.phase), log: text => console.log(text) });
+  const cutTools = createCutTools({ smalls: createSmalls({ log: text => console.log(text) }), titles: agents.look && process.env.CUPCAT_TITLES !== 'off' ? createTitles({ look: agents.look, log: text => console.log(text) }) : null, dirFor: edit.dirFor, versions: (id, opts) => bee.versions(id, opts), sendToChat: sendToVideoChat, chatBusy: async ({ dir }) => ['run', 'ask'].includes((await videoChat(dir))?.phase), log: text => console.log(text) });
   bus.provide('edit.exporting', () => cutTools.exporting());
   // 写批注时的语音：交给平台的对话服务转成字（跟对话页的语音输入是同一个）
   const voice = async ({ bytes, type, signal, partial = false }) => {
@@ -74,7 +76,8 @@ export function createEditPart({ db, localDir, agents, sendFile, bus, phoneKey =
   // 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（phone-shoot.mjs）
   const shoot = createPhoneShoot({ dirFor: edit.dirFor, videosDir: path.join(edit.mainRoot, 'videos'), inboxDir: path.join(localDir, 'phone-inbox') });
   // 剪辑页右栏的时间轴（edit-engine.mjs）：每个项目的 project/剪辑.otio，没有就从剪辑后台转或建空的
-  const bee = createEditEngine({ mainRoot: edit.mainRoot, dirFor: edit.dirFor, create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
+  const editPrefs = db ? setting('edit', { db }) : memorySetting({});
+  const bee = createEditEngine({ canvas: async () => (await editPrefs.read({}))?.canvas || 'auto', mainRoot: edit.mainRoot, dirFor: edit.dirFor, create: process.env.CUPCAT_EDIT_WRITE !== 'off', log: text => console.log(text) });
   // 手机 App 的对话（edit-chat.mjs）：读对话记录、把话和按键送进终端服务里那个会话
   const chat = createEditChat({ edit, imageDir: path.join(localDir, 'edit-chat-images') });
   const handoff = createAgentHandoff({ agents, chat, edit, dir: path.join(localDir, 'agent-handoff') });

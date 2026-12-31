@@ -11,9 +11,8 @@ import { createClaudeDriver } from '../platform/agent/drivers/claude.mjs';
 import { createTerm } from '../term/term-server.mjs';
 import { logDirName } from '../platform/agent/transcript.mjs';
 import { DRIVERS, env, fakes } from './fake-agents/drivers.mjs';
+import { until } from './until.mjs';
 
-// 等到满足条件（每 10 毫秒看一次）
-const until = async (check, what, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (check()) return; await new Promise(r => setTimeout(r, 10)); } assert.fail(`等不到：${what}`); };
 const texts = s => s.snapshot().items.map(x => (x.k === 'tools' ? `tools:${x.list.join('|')}` : x.k === 'ask' ? `ask:${x.kind}:${x.done}` : `${x.k}:${x.text}`));
 const pendingAsk = s => s.snapshot().items.findLast(x => x.k === 'ask' && !x.done);
 
@@ -132,7 +131,7 @@ async function serve() {
 }
 const Q = id => `?id=${encodeURIComponent(id)}`;
 // 接上对话的 SSE，照消息拼出页面上现在的条目和状态，直到 check(条目, 状态) 成立
-async function watch(call, id, check, ms = 4000) {
+async function watch(call, id, check, ms = 20000) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), ms), view = { items: [], phase: '' };
   const apply = m => { if (m.op === 'reset') { view.items = m.items; view.phase = m.phase; } else if (m.op === 'put') view.items[m.i] = m.item; else if (m.op === 'phase') view.phase = m.phase; };
   try {

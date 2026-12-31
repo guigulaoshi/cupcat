@@ -84,6 +84,8 @@
   const waiting = () => { if (loaded) return '没连上'; const d = el('span', 'cb-loading inline'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
   let backup = null, backupBusy = '', plats = null, connections = null, biliOpen = null, biliBusy = false;
   // 平台开关：点了当场照改后的样子画，下一次点接着这份改；存的排队一个个发，发完照服务里的画；没存上的写在表头上面
+  let asked = 0, seen = 0;   // 问平台设置的先后：后问的已经画上了、或者又存过了，先问的晚到就不用
+  const askPlats = () => { const n = ++asked; return api('/api/platforms').then(d => { if (sure || n <= seen) return false; seen = n; plats = d; return true; }); };
   let sending = Promise.resolve(), sends = 0, platsFailed = false, sure = null;   // sure：服务里确实存着的样子
   const store = patch => {
     sure ||= plats;
@@ -93,24 +95,24 @@
     return (sending = sending.then(async () => {
       try { sure = await api('/api/platforms', patch); try { localStorage.setItem('cupcat-platforms', String(Date.now())); } catch { /* 忽略 */ } }
       catch { platsFailed = true; sure = await api('/api/platforms').catch(() => sure); }
-      if (mine === sends) { plats = sure; sure = null; draw(); }
+      if (mine === sends) { seen = asked; plats = sure; sure = null; draw(); }
     }));
   };
 
   async function loadAll() {
-    const [b, p, c, bo] = await Promise.all([
+    const [b, , c, bo] = await Promise.all([
       LIVE ? null : api('/api/backup').catch(() => null),
-      api('/api/platforms').catch(() => null),
+      askPlats().catch(() => null),
       api('/api/connections').catch(() => null),
       LIVE ? api('/api/bili-open').catch(() => null) : null,
     ]);
-    backup = b; plats = p; connections = c; biliOpen = bo; loaded = true;
+    backup = b; connections = c; biliOpen = bo; loaded = true;
     draw();
   }
   // 另一段对话的设置页改了平台：这一页跟着重取
-  addEventListener('storage', e => { if (e.key === 'cupcat-platforms') void api('/api/platforms').then(d => { plats = d; draw(); }).catch(() => {}); });
+  addEventListener('storage', e => { if (e.key === 'cupcat-platforms') void askPlats().then(ok => { if (ok) draw(); }).catch(() => {}); });
   // 去别的窗口贴完钥匙回来：连没连上重新问
-  addEventListener('focus', () => { if (!LIVE && loaded && !sure) void api('/api/platforms').then(d => { if (!sure) { plats = d; draw(); } }).catch(() => {}); });
+  addEventListener('focus', () => { if (!LIVE && loaded && !sure) void askPlats().then(ok => { if (ok) draw(); }).catch(() => {}); });
   addEventListener('focus', () => { if (backupBusy === 'connect') { backupBusy = ''; void api('/api/backup').then(d => { backup = d; draw(); }).catch(() => {}); } });
 
   function backupSection() {

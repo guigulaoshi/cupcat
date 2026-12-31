@@ -5,6 +5,7 @@
 .lsplit::after { content: ""; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: var(--line); transition: background .15s ease, width .15s ease, left .15s ease; }
 .lsplit:hover::after, .lsplit.dragging::after, .lsplit:focus-visible::after { background: var(--honey); width: 3px; left: 3px; }
 .lsplit:focus-visible { outline: none; }
+.livemain > :has(> .cb-pane) { position: relative; }
 .livelist { min-height: 0; overflow-y: auto; padding: 16px 10px 32px 20px; }
 .livelist h2, .livedetail h2 { margin: 0 0 12px; font: 900 19px/1.2 var(--song); letter-spacing: .06em; }
 .liveitem { display: grid; gap: 3px; width: 100%; text-align: left; margin: 0 0 4px; padding: 10px 12px; border: 0; border-radius: 12px; background: transparent; color: var(--ink); cursor: pointer; font-size: 13px; }
@@ -87,3 +88,9 @@
 .clipwhen:hover, .lfiles button:hover, .clipcut:hover:not(:disabled) { border-color: var(--edge); color: var(--ink); }
 .clipcut { margin-top: 2px; font-weight: 700; }
 .clipcut:disabled { color: var(--mute); cursor: default; }
+/* 窄屏叠成一栏：清单还没到时只留它那一个圈，落在整页那一点；只剩这一场在等的，给它留出高 */
+@media (max-width: 900px) {
+  .livemain > .livelist:has(> .cb-pane) { position: static; }
+  .livemain:has(> .livelist > .cb-pane) > :not(.livelist) { display: none; }
+  .livemain > .livedetail:has(> .cb-pane) { min-height: 50vh; }
+}

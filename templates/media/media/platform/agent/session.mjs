@@ -57,12 +57,12 @@ export function createSession({ id, agent, options = {}, drivers = DRIVERS, onNa
   };
 
   const setStuck = v => { stuck = v; broadcast({ op: 'stuck', stuck: v }); if (v) say(`${Math.round(stillMs / 60000)} 分钟没动静`); };
-  // 在干活时数没动静的时间；两次之间隔得太久是电脑睡着了，那一段不算
+  // 在干活时数没动静的时间；两次之间隔得太久是电脑睡着了，那一段不算（几秒以内只是机器忙）
   const tick = Math.max(20, Math.min(15000, stillMs / 4));
   function watch() {
     const now = Date.now(), dt = now - tickAt;
     tickAt = now;
-    if (phase === 'run' && !stuck && dt <= tick * 3) { quiet += dt; if (quiet >= stillMs) setStuck(true); }
+    if (phase === 'run' && !stuck && dt <= Math.max(5000, tick * 3)) { quiet += dt; if (quiet >= stillMs) setStuck(true); }
     onTick();
   }
   // 收掉这一段（停不下来、你点了重开）：留话给下次开的那一段，页面重新接上原来那段

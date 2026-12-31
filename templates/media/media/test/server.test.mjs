@@ -156,6 +156,7 @@ test('主播说的话存到本机文件，重启后还在，但不会自己开�
   const again = await createApp({ dataFile: file, transcriber: { warm: async () => {}, close() {} }, statusImpl: STATUS });
   const snap = again.snapshot();
   assert.deepEqual(snap.turns.map(x => x.text), ['大家好']); assert.equal(snap.cupcat.running, false);
+  assert.equal(snap.pin, null, '旧版自动接话说过的话不会再上画面'); assert.equal('opening' in snap, false);
   for (const k of ['agent', 'model', 'pace']) assert.equal(snap.settings[k], undefined, k);
   await new Promise(r => again.server.listen(0, '127.0.0.1', r)); await again.close(); await rm(t.dir, { recursive: true, force: true });
 });

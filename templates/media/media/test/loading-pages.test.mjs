@@ -21,7 +21,7 @@ test('手机预览、手机录音：等电脑回话、读录音列表时转圈�
   assert.match(film.headers['Content-Security-Policy'], /img-src 'self' data:/);
   for (const lang of ['zh', 'en']) {
     const rec = await page(`/edit/cut/recorder?id=p1&lang=${lang}`, phone);
-    assert.match(rec.html, /<div id="script-loading"><div class="cb-loading"/);
+    assert.match(rec.html, /<div id="script-loading"><div class="cb-loading cb-pane"/);
     assert.doesNotMatch(rec.html, /正在读取|Loading…/);
     assert.match(rec.headers['Content-Security-Policy'], /img-src 'self' data:/);
   }
@@ -31,7 +31,7 @@ test('手机预览、手机录音：等电脑回话、读录音列表时转圈�
 test('对话页、终端的遮罩：正在打开、正在恢复时只转圈（终端服务给 loading.svg），不再是一闪一闪的字', async () => {
   for (const f of ['../platform/agent/chat.css', '../platform/term/term.css']) {
     const css = await readFile(new URL(f, import.meta.url), 'utf8');
-    assert.match(css, /\.cover\.wait p::after \{[^}]*url\(loading\.svg\)/, f);
+    assert.match(css, /\.cover\.wait \{[^}]*url\(loading\.svg\) center 30% \/ 26px no-repeat/, f);
     assert.doesNotMatch(css, /breathe/, f);
   }
   const svc = await readFile(new URL('../platform/term/service.mjs', import.meta.url), 'utf8');

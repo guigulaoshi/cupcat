@@ -26,6 +26,7 @@ button.edsec:hover { color: var(--ink); }
 .editem .on, .editem .hold { width: 8px; height: 8px; border-radius: 50%; box-sizing: border-box; }
 .editem .on { background: var(--honey); }
 .editem .hold { border: 2px solid var(--honey); }
+.editlist:has(> .cb-pane) { position: relative; }
 .editpane { min-width: 0; min-height: 0; display: flex; }
 .editpane { position: relative; }
 .editpane iframe { flex: 1; width: 100%; height: 100%; border: 0; background: var(--paper); }
@@ -71,7 +72,7 @@ button.edsec:hover { color: var(--ink); }
 /* 「工具」：一格一格的应用 */
 .vstage { flex: 1; min-height: 0; position: relative; }
 /* 右栏露出来的框还没加载完时转圈（框透明，转圈在它底下透出来）；没有框的（已归档）不转 */
-.vstage[data-loading]:not([data-blank])::before { content: ''; position: absolute; left: 50%; top: 40%; width: 26px; height: 26px; margin: -13px 0 0 -13px; background: url(/loading.svg) center / contain no-repeat; }
+.vstage[data-loading]:not([data-blank]) { background: url(/loading.svg) center 30% / 26px no-repeat; }
 
 /* 中栏顶上一条：选中的这条视频叫什么；终端框在它下面 */
 #editterm .midbar { position: absolute; top: 0; left: 0; right: 0; height: 40px; display: flex; align-items: center; padding: 0 18px; box-shadow: inset 0 -1px 0 var(--line); background: var(--paper); }
@@ -92,3 +93,5 @@ button.edsec:hover { color: var(--ink); }
 #editterm .midinfo dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 #editterm .midinfo dd.sel { user-select: all; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) { #editterm .midbtn .chev { transition: none; } }
+/* 窄屏叠成一栏：清单还没到时，圈落在整页那一点 */
+@media (max-width: 900px) { .editlist:has(> .cb-pane) { position: static; } }

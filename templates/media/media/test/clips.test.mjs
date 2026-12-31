@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createClips, parseCandidates, cutPlan } from '../live/clips.mjs';
+import { until as waitFor } from './until.mjs';
 
 const T = Date.UTC(2026, 11, 5, 4, 0, 0);
 // 候选清单按开播那天的本地日期命名：期望值也按本机时区算，不写死某个时区的日期
@@ -39,7 +40,7 @@ test('一键提取：后台跑准备、问 Agent、存候选和本机清单；�
   });
   assert.deepEqual(await clips.status('L1'), { state: 'idle' });
   clips.start('L1');
-  for (let i = 0; i < 50 && (await clips.status('L1')).state !== 'done'; i++) await new Promise(r => setTimeout(r, 20));
+  await waitFor(async () => (await clips.status('L1')).state === 'done');
   const s = await clips.status('L1');
   assert.equal(s.state, 'done', s.error);
   assert.equal(s.candidates[0].title, '如何做好时间管理');

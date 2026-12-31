@@ -3,11 +3,11 @@
 import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { createReadStream, existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { handle } from '../serve.mjs';
-import { children, sweep, works } from './plugins.mjs';
+import { children, dropWork, sweep, workDir } from './plugins.mjs';
 import { IS_MAC, IS_WIN } from './portable.mjs';
 
 // 本机能用的 Chrome 内核浏览器；找不到给 ''
@@ -22,7 +22,7 @@ export function findChrome(env = process.env) {
   return list.find(f => f && existsSync(f)) || '';
 }
 const CHROME = findChrome();
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const sleep = ms => new Promise(r => setTimeout(r, ms)), EXIT_MS = 5000;
 
 // files：Map(地址 → 本机文件)，页面里 fetch、<img> 用得到；go(地址) 打开这个小服务上的一页；offline 时除了本机一概连不上。send 直接发 DevTools 命令
 export async function openPage({ files = new Map(), offline = false } = {}) {
@@ -36,8 +36,7 @@ export async function openPage({ files = new Map(), offline = false } = {}) {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   await sweep(tmpdir(), 'vibecut-chrome-');
-  const profile = await mkdtemp(path.join(tmpdir(), 'vibecut-chrome-'));
-  works.add(profile);
+  const profile = workDir(path.join(tmpdir(), 'vibecut-chrome-'));
   const child = spawn(CHROME, ['--headless=new', '--mute-audio', '--use-mock-keychain', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--hide-scrollbars', ...(offline ? ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] : []), 'about:blank'], { stdio: 'ignore', windowsHide: true });
   // 地址指到不存在或不能跑的文件：spawn 异步报 error，不接整个导出进程就崩了；记下来，下面等端口时马上报
   let spawnErr = null;
@@ -45,16 +44,18 @@ export async function openPage({ files = new Map(), offline = false } = {}) {
   // 命令被打断时先等它退、再删它的目录（process.mjs）
   if (child.pid) children.add(child);
   let left = false;
-  child.once('exit', () => { left = true; children.delete(child); });
+  const over = new Promise(r => { child.once('exit', () => { left = true; children.delete(child); r(); }); if (!child.pid) child.once('error', r); });
   const kill = () => child.kill();
   process.once('exit', kill);
   let ws;
   const close = async () => {
     try { ws?.close(); } catch { /* 已经关了 */ }
     child.kill(); process.removeListener('exit', kill);
+    server.closeAllConnections();
     await new Promise(r => server.close(r));
-    await sleep(100);
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).then(() => works.delete(profile), () => {});
+    // 等它真退了再删：还在退的时候会把文件写回去。迟迟不退就强停
+    let late; const hard = setTimeout(() => child.kill('SIGKILL'), EXIT_MS); await Promise.race([over, new Promise(r => { late = setTimeout(r, EXIT_MS * 2); })]); clearTimeout(hard); clearTimeout(late);   // 定时器不清，命令做完了还要多等它
+    await dropWork(profile);
   };
   try {
     let port = 0;

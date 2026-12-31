@@ -6,7 +6,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHROME, browser, web } from './browser.mjs';
-import { until } from './until.mjs';
+import { until, until as waitFor } from './until.mjs';
 
 test('资料文档：文稿与 PDF 页内打开；一处只替换一次；粗体里的链接照样认；大图用 dialog', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
   const md = '![看 https://a.example/x" onerror="window.hacked=1](p.png)\n\n**[名字](https://b.example/)** 和 https://c.example/d 与 `https://e.example`\n';
@@ -25,16 +25,16 @@ test('资料文档：文稿与 PDF 页内打开；一处只替换一次；粗体
     await ed.open(`http://127.0.0.1:${server.address().port}/materials.html?id=p%3Ax&lang=zh`, 900, 700, `!!document.querySelector('.mat-docrow')`);
     assert.equal(await ed.run(`document.querySelector('.mat-sec h2').firstChild.textContent`), '文稿');
     await ed.run(`document.querySelector('.mat-docrow').click()`);
-    for (let i = 0; i < 100 && !(await ed.run(`document.querySelector('#doc')?.textContent?.includes('大纲')`)); i++) await new Promise(r => setTimeout(r, 30));
+    await waitFor(async () => await ed.run(`document.querySelector('#doc')?.textContent?.includes('大纲')`));
     assert.match(await ed.run(`document.querySelector('#doc').textContent`), /大纲/);
     await ed.run(`document.getElementById('back').click()`);
     await ed.run(`[...document.querySelectorAll('.mat-docrow')].find(b => b.textContent.includes('brief.pdf')).click()`);
-    for (let i = 0; i < 100 && !(await ed.run(`!!document.querySelector('#doc iframe')`)); i++) await new Promise(r => setTimeout(r, 30));
+    await waitFor(async () => await ed.run(`!!document.querySelector('#doc iframe')`));
     assert.match(await ed.run(`document.querySelector('#doc iframe.mat-pdf')?.getAttribute('src') || ''`), /\/edit\/materials\/file\?.*brief\.pdf/);
     assert.equal(await ed.run(`document.getElementById('doc-open').hidden`), false);
     await ed.run(`document.getElementById('back').click()`);
     await ed.run(`document.querySelector('.mat-link').click()`);
-    for (let i = 0; i < 100 && !(await ed.run(`!!document.querySelector('#doc img')`)); i++) await new Promise(r => setTimeout(r, 30));
+    await waitFor(async () => await ed.run(`!!document.querySelector('#doc img')`));
     const got = await ed.run(`({ attrs: document.querySelector('#doc img').getAttributeNames().sort(), alt: document.querySelector('#doc img').alt, links: [...document.querySelectorAll('#doc a')].map(a => a.getAttribute('href')), bold: document.querySelector('#doc b a')?.textContent, code: document.querySelector('#doc code').innerHTML, hacked: window.hacked || 0 })`);
     assert.deepEqual(got, { attrs: ['alt', 'class', 'data-path', 'loading', 'src'], alt: '看 https://a.example/x" onerror="window.hacked=1', links: ['https://b.example/', 'https://c.example/d'], bold: '名字', code: 'https://e.example', hacked: 0 });
     await ed.run(`document.querySelector('#doc img').click()`);
@@ -53,7 +53,7 @@ test('资料页：网址后面紧跟链接也拼不出别的属性；文件没�
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   let ed;
-  const until = async cond => { for (let i = 0; i < 100; i++) { if (await ed.run(cond)) return; await new Promise(r => setTimeout(r, 30)); } assert.fail(`等不到 ${cond}`); };
+  const until = (cond) => waitFor(() => ed.run(cond), `等不到 ${cond}`);
   const open = async name => { await ed.run(`[...document.querySelectorAll('.mat-docrow')].find(b => b.textContent.includes('${name}')).click()`); };
   try {
     ed = await browser();

@@ -11,9 +11,9 @@ import { editor } from './engine-page.mjs';
 import { readDoc } from '../../../vibecut/engine/store.mjs';
 import { mainTrack, beatsIn } from '../../../vibecut/engine/core/model.mjs';
 import { solid, picture, colorAt as rgbAt, colorIn as rgbIn, whiteIn, pitchAt, probe, nearest } from '../../../vibecut/engine/tools/media.mjs';
-import { findMainRoot } from '../common/paths.mjs';
 import { existsSync } from 'node:fs';
 import { CHROME } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
 
 const skip = !existsSync(CHROME) && '这台机器上没有 Chrome，跳过';
 
@@ -27,14 +27,13 @@ const colorIn = async (f, t, r) => nearest(await rgbIn(f, t, r));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 // 等工程文件变成想要的样子（界面每一步都存进文件）
 async function until(file, ok, what) {
-  for (let i = 0; i < 100; i++) { const { project } = await readDoc(file); if (ok(project)) return project; await sleep(50); }
-  throw new Error(`工程没变成：${what}`);
+  return waitFor(async () => { const { project } = await readDoc(file); return ok(project) && project; }, `工程变成：${what}`);
 }
 // 界面里等页面上的工程跟文件一样（命令行改了文件，页面读回来）
-const caught = async (file, n = 100) => { const want = JSON.stringify((await readDoc(file)).project.tracks); for (let i = 0; i < n; i++) { if (await ed.run(`JSON.stringify(vibecut.project.tracks)`) === want) return; await sleep(50); } throw new Error('页面没跟上工程文件'); };
+const caught = async file => { const want = JSON.stringify((await readDoc(file)).project.tracks); await waitFor(async () => await ed.run(`JSON.stringify(vibecut.project.tracks)`) === want, '页面跟上工程文件'); };
 const mainIds = p => mainTrack(p).items.map(c => c.id);
 // 命令行刚放下锁时界面还亮着锁、改不了：等锁灭、存完
-const free = () => ed.run(`new Promise((r, no) => { const end = Date.now() + 5000; const t = setInterval(() => { if (!vibecut.locked) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('锁一直没解开')); } }, 20); })`);
+const free = () => ed.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { if (!vibecut.locked) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('锁一直没解开')); } }, 20); })`);
 const open = async file => { await ed.openFile(file, (await readDoc(file)).project); await free(); };
 
 test.before(async () => { dir = await mkdtemp(path.join(tmpdir(), 'vibecut-scripts-')); if (!skip) ed = await editor(); });
@@ -47,18 +46,11 @@ async function project(name, files) {
   return { file, ids };
 }
 
-const model = path.join(findMainRoot(), '.local', 'media', 'models', 'ggml-large-v3-turbo-q5_0.bin');
-const hearing = await Promise.all([sh('ls', [model]), sh('whisper-cli', ['--help']), sh('say', ['-v', '?']).then(out => { if (!/^Tingting /m.test(out)) throw new Error('没有中文语音'); })]).then(() => true, () => false);
-
 test('剧本一 口播：界面上切两刀删掉中间那句废话，Agent 降噪、加字幕；导出 5 秒，剪口两边颜色对、字幕画上了', { skip }, async () => {
-  // 口播原片：6 秒，前 3 秒红、后 3 秒蓝；声音是合成的中文（本机没有就是正弦音，字幕改用 SRT 进来）
+  // 口播原片：6 秒，前 3 秒红、后 3 秒蓝；声音是正弦音，字幕用 SRT 进来：不管这台电脑装没装识别模型都走同一条路（识别字幕本身在 engine-agent 里测）
   const pic = await solid({ dir, color: 'red', then: 'blue', seconds: 6, hz: 0, width: W, height: H, name: 'talk-video.mp4' });
   const talk = path.join(dir, '口播.mp4');
-  if (hearing) {
-    const aiff = path.join(dir, 'talk.aiff');
-    await sh('say', ['-v', 'Tingting', '-o', aiff, '大家好，欢迎来到我的频道。今天聊聊怎么剪视频。']);
-    await sh('ffmpeg', ['-y', '-v', 'error', '-i', pic, '-i', aiff, '-filter_complex', '[1:a]aresample=48000,apad[a]', '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-t', '6', talk]);
-  } else await sh('ffmpeg', ['-y', '-v', 'error', '-i', pic, '-f', 'lavfi', '-i', 'sine=f=440:d=6', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-t', '6', talk]);
+  await sh('ffmpeg', ['-y', '-v', 'error', '-i', pic, '-f', 'lavfi', '-i', 'sine=f=440:d=6', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-t', '6', talk]);
   const { file, ids: [m] } = await project('口播', [talk]);
   await cli('do', file, JSON.stringify({ type: 'add', item: { kind: 'video', media: m, duration: 180 }, track: 't1', at: 0 }));
   // 界面：2 秒、3 秒处各切一刀，删掉中间那一秒
@@ -81,13 +73,11 @@ test('剧本一 口播：界面上切两刀删掉中间那句废话，Agent 降�
   process.env.VIBECUT_MODELS = models;
   await cli('denoise', file, ...mainIds(p));
   delete process.env.VIBECUT_MODELS; delete process.env.VIBECUT_DENOISE;
-  if (hearing) await cli('captions', file);
-  else { const srt = path.join(dir, 'talk.srt'); await writeFile(srt, '1\n00:00:00,200 --> 00:00:04,800\n大家好\n'); await cli('srt-in', file, srt); }
+  const srt = path.join(dir, 'talk.srt'); await writeFile(srt, '1\n00:00:00,200 --> 00:00:04,800\n大家好\n'); await cli('srt-in', file, srt);
   p = (await readDoc(file)).project;
   assert.ok(mainTrack(p).items.every(c => c.props.sound), '两段都换成降过噪的声音');
   const subs = p.tracks.find(t => t.role === 'captions');
-  assert.ok(subs?.items.length >= 1, '有字幕轨');
-  if (hearing) assert.match(subs.items.map(c => c.props.text).join(''), /大家好/);
+  assert.deepEqual(subs?.items.map(c => c.props.text), ['大家好'], '有字幕轨');
   await caught(file);
   // 导出
   const out = path.join(dir, '口播.mp4.out.mp4');

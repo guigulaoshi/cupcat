@@ -43,7 +43,7 @@ const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) 
 // 闸门是死掉的进程留下的才清，而且清之前先拿到清理权（<工程>.writing.break，同一时刻只有一个进程拿得到），拿到以后再确认一遍才删：
 // 活着的进程不会删别人的闸门，死掉的闸门在被清之前不会变，所以不会删错
 export async function exclusive(file, fn, io = {}) {
-  const gate = `${file}.writing`, breaker = `${gate}.break`, end = Date.now() + WRITE_WAIT_MS;
+  const gate = `${file}.writing`, breaker = `${gate}.break`, end = Date.now() + (io.wait ?? WRITE_WAIT_MS);
   for (;;) {
     const got = await claim(gate, io);
     if (got === true) break;

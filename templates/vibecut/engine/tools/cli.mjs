@@ -23,6 +23,7 @@ import { exportProject, mediaFile } from './export.mjs';
 import { deliver, preflightAudio, verifyExport } from './deliver.mjs';
 import { sidecarDir, processFile } from './process.mjs';
 import { lookAll, lookDir } from './look.mjs';
+import { still } from './hdr.mjs';
 import { readNote, writeNote } from './notes.mjs';
 import { NAMES } from '../core/steady.mjs';
 import { scanPlugins, findPlugin } from './plugins.mjs';
@@ -67,10 +68,11 @@ const USAGE = `用法：node engine/tools/cli.mjs <命令> <工程.otio> [参数
   separate <工程> <片段>… [--keep vocals|music]                       人声分离，片段的声音换成人声（vocals，默认）或伴奏（music）
   beats <工程> <片段>… [--every 1]                                    踩点：片段上标出节拍（跟着素材走；every 2 是隔一拍一个）
   pauses <工程> <片段>… [--min 0.5] [--pad 0.15] [--db -38]            去停顿：片段里比 min 秒长的安静处去掉（两头各留 pad 秒），后面的往前合上
-  look <工程> [素材…] [--json]                                       量素材晃不晃：每条哪几秒稳、哪几秒抖、哪几秒大幅晃动
-  describe <工程> <素材> ['{"summary":…,"parts":[…]}' | -]              记下看过的素材拍了什么、哪段好；不给 JSON 就读出来
+  look <工程> [素材…] [--json]                                       量素材抖不抖：每条哪几秒抖、哪几秒不抖
+  describe <工程> <素材> ['{"summary":…,"parts":[…]}' | -]              记下看过的素材拍了什么；不给 JSON 就读出来
   tidy <工程>                                                        收拾：没用到的插件版本从素材表去掉，旁路文件夹里没人用的文件移到废纸篓
   export <工程> <成片.mp4>                                           导出成片（审片、草稿用；成片里记着工程版本）
+  still <视频> <第几秒> <存成.png>                                     从原片取一张原尺寸的图，HDR 素材的颜色换好
   deliver <工程> [--force]                                           交付成片：导到 final/<项目名>[-<版本名>].mp4，逐项检查全过才换上；已经是当前版本的跳过（--force 照样重导）
   check-audio <工程> [--json]                                        极速纯音频混音预检响度与真峰值（不渲染画面）
   versions <工程> [--json]                                           版本树：执行批注、选版、退回各是一个点，● 是现在在的
@@ -502,6 +504,11 @@ async function main(argv) {
   if (cmd === 'plugins') { const found = await scanPlugins(); console.log(opts.json ? JSON.stringify(found, null, 2) : listPlugins(found)); return 0; }
   if (!cmd || !doc) { console.error(USAGE); return 2; }
   const file = path.resolve(doc);
+  if (cmd === 'still') {
+    const at = Number(args[0]);
+    if (args[0] === '' || !Number.isFinite(at) || at < 0 || !args[1]) { console.error('用法：still <视频> <第几秒> <存成.png>'); return 2; }
+    console.log(await still(file, at, path.resolve(args[1]))); return 0;
+  }
   if (cmd === 'new') {
     const p = createProject({ name: opts.name || path.basename(file, '.otio'), fps: Number(opts.fps) || 30, width: Number(opts.width) || 1080, height: Number(opts.height) || 1440, autoSize: !opts.width && !opts.height });
     const { rev } = await writeDoc(file, p, { rev: null });

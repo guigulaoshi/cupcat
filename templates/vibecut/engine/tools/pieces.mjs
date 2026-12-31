@@ -2,7 +2,8 @@
 // 画面和声音切在同样的地方。声音两头各多编 PAD 个采样点，放的时候只取中间（media 的 cut/pieces.js），接缝处听不出来。
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { claim, namesIn, sweepOld } from './cached.mjs';
 import { renameRetry } from './portable.mjs';
 import { RATE } from './mix.mjs';
 
@@ -25,7 +26,7 @@ export async function piecesFor({ dir, plan, fps, chunkOf, sound, list, run }) {
   // 有就用存着的（记一下刚用过），没有就做；同样的两段只做一次
   const once = (file, make) => {
     if (!making.has(file)) making.set(file, (async () => {
-      if (await size(file)) { const t = new Date(); await utimes(file, t, t).catch(() => {}); return size(file); }
+      if (await claim(file)) return size(file);
       const tmp = path.join(dir, `.${randomUUID().slice(0, 8)}`);
       try { await make(tmp); await renameRetry(tmp, file); } finally { await rm(tmp, { force: true }).catch(() => {}); }
       return size(file);
@@ -67,10 +68,6 @@ export async function piecesWhole(list, dir) {
 
 // 还留着的片单都不用、又放了三天的小段删掉
 export async function sweepPieces(dir, lists) {
-  const keep = new Set((await Promise.all(lists.map(f => readFile(f, 'utf8').then(s => JSON.parse(s).list.flatMap(x => [`${x.v}.mp4`, `${x.a}.m4a`]), () => [])))).flat());
-  for (const n of await readdir(dir).catch(() => [])) {
-    if (keep.has(n)) continue;
-    const f = path.join(dir, n), s = await stat(f).catch(() => null);
-    if (s && Date.now() - s.mtimeMs > 3 * 864e5) await rm(f, { force: true }).catch(() => {});
-  }
+  const keep = await namesIn(lists, x => x.list.flatMap(i => [`${i.v}.mp4`, `${i.a}.m4a`]));
+  if (keep) await sweepOld(dir, 3 * 864e5, keep);
 }

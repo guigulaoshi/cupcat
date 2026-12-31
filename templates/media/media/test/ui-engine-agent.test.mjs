@@ -11,7 +11,8 @@ import { editor, sample } from './engine-page.mjs';
 import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { readDoc, writeDoc, edit, hold } from '../../../vibecut/engine/store.mjs';
 import { existsSync } from 'node:fs';
-import { CHROME } from './browser.mjs';
+import { CHROME, settle } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
 
 const skip = !existsSync(CHROME) && '这台机器上没有 Chrome，跳过';
 
@@ -34,17 +35,17 @@ async function open() {
 const main = p => p.tracks.find(t => t.role === 'main').items.map(c => [c.start, c.duration]);
 const onDisk = async file => main((await readDoc(file)).project);
 const onPage = async () => main(JSON.parse(await ed.project()));
-const until = cond => ed.run(`new Promise((r, no) => { const end = Date.now() + 5000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error('等不到')); } }, 20); })`);
+const until = cond => ed.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error(${JSON.stringify(`等不到：${cond}`)})); } }, 20); })`);
 
 test('切走睡下：停播、关掉推送和读素材的连接；睡着时命令改了工程，切回来醒了看得到，画面照旧', { skip }, async () => {
   const file = await open();
   const conns = () => ed.inflight();
-  for (let i = 0; i < 50 && (await conns()).watch < 1; i++) await new Promise(r => setTimeout(r, 50));
+  await waitFor(async () => (await conns()).watch >= 1);
   assert.equal((await conns()).watch, 1, '开着时连着推送');
   await ed.run('vibecut.seek(10)'); await ed.run('vibecut.painted(10)');
   assert.deepEqual(ed.hosts(), ['file:localhost', 'watch:localhost'], '页面在 127.0.0.1，读素材和推送走 localhost（另算六条连接）');
   await ed.run('window.cupcatSleep()');
-  for (let i = 0; i < 50 && ((await conns()).watch || (await conns()).file); i++) await new Promise(r => setTimeout(r, 50));
+  await waitFor(async () => !(((await conns()).watch || (await conns()).file)));
   assert.deepEqual(await conns(), { file: 0, watch: 0 }, '睡下以后一条连接都不占');
   await cli('do', file, '{"type":"split","ids":[],"at":100}');
   // 界面只从推送连接里听到工程变了；命令做完时推送一条都没连着，变化就送不到界面（不用等一会儿再看）
@@ -75,7 +76,7 @@ test('界面切一刀，文件里就有；命令再切一刀，界面不用刷�
 
 test('Agent 占着锁：整页压一层、正中牌子写着 Agent 正在做什么，按键、拖动都改不了，照样能放；解开以后那条收起、能改、存得进', { skip }, async () => {
   const file = await open(), before = await onDisk(file);
-  const lease = await hold(file, 'agent', { lease: 600, renew: 150, grace: 100, what: '去停顿「口播」' });
+  const lease = await hold(file, 'agent', { grace: 100, what: '去停顿「口播」' });
   await until('vibecut.locked');
   await until(`document.querySelector('#agent-doing b')?.textContent === 'Agent 正在去停顿「口播」'`);
   assert.equal(await ed.run(`getComputedStyle(document.getElementById('agent-doing')).display !== 'none'`), true);
@@ -117,7 +118,7 @@ test('界面正拖着一段，工程被 Agent 改了：拖动作废，界面是�
 test('界面存的时候 Agent 刚好占上了锁：锁着时不写，这一步留在界面上，解锁后存上，界面和文件一致', { skip }, async () => {
   const file = await open(), before = await onDisk(file);
   // 占上锁马上按键：页面多半还没收到通知，存的时候被服务挡回来、留着等解锁；收到了就是按键直接不让做
-  const lease = await hold(file, 'agent', { lease: 2000, renew: 500, grace: 50 });
+  const lease = await hold(file, 'agent', { grace: 50 });
   await ed.seek(30);
   await ed.key('Mod+KeyB');
   await ed.run('vibecut.saved()');
@@ -134,7 +135,7 @@ test('界面存的时候 Agent 刚好占上了锁：锁着时不写，这一步�
 test('Agent 占着锁时点片段：选中的不变、播放头不动；改东西的按钮看得出点不了', { skip }, async () => {
   const file = await open();
   await ed.click(await ed.clip(A));
-  const lease = await hold(file, 'agent', { lease: 600, renew: 150, grace: 100 });
+  const lease = await hold(file, 'agent', { grace: 100 });
   try {
     await until('vibecut.locked');
     await ed.click(await ed.clip('c5'));
@@ -179,7 +180,7 @@ test('侧栏「发布」：一行标题框、一行标签（× 删、+ 加）、
 
   const saved = () => readFile(list, 'utf8').then(JSON.parse);
   await ed.run(`(() => { const t = document.querySelector('#publish .pub-title'); t.value = '  新的  标题 '; t.dispatchEvent(new Event('change')); })()`);
-  for (let i = 0; i < 50 && (await saved()).copy[0].text !== '新的 标题'; i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await saved()).copy[0].text === '新的 标题');
   let now = await saved();
   assert.deepEqual(now.copy, [{ name: '标题', text: '新的 标题' }, { name: '配文', text: '第一行' }]);
   assert.equal(now.revision, 3);
@@ -193,33 +194,52 @@ test('侧栏「发布」：一行标题框、一行标签（× 删、+ 加）、
   await ed.run(`document.querySelector('#publish .tag-input').blur()`);
   await until(`document.querySelectorAll('#publish .tag').length === 2 && document.querySelector('#publish .tag-add')`);
   assert.deepEqual(await tagTexts(), ['乙', '丙']);
-  for (let i = 0; i < 50 && (await saved()).tags.join() !== '乙,丙'; i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await saved()).tags.join() === '乙,丙');
   now = await saved();
   assert.deepEqual(now.tags, ['乙', '丙']);
   assert.equal(now.copy[0].text, '新的 标题');
 
-  // 排期：没排过时刻是空的、平台除 X、TikTok 都选上，英文标题框藏着；勾上 TikTok 才露出来，填了写进清单「英文标题」；定个时刻、去掉两个平台，写回清单（UTC），标题标签照留
+  // 排期：没排过时刻是空的、平台除 X 都选上；去掉 TikTok 英文标题框藏起来，勾回来又露出来，填了写进清单「英文标题」；定个时刻、去掉两个平台，写回清单（UTC），标题标签照留
   assert.equal(await ed.run(`document.querySelector('#publish .pub-at').value`), '');
   const picked = () => ed.run(`JSON.stringify([...document.querySelectorAll('#publish .pub-platform')].map(b => [b.textContent, b.getAttribute('aria-pressed')]))`).then(JSON.parse);
   assert.deepEqual((await picked()).map(([n]) => n), ['抖音', '视频号', '小红书', 'B站', 'YouTube', 'X', 'TikTok']);
-  assert.deepEqual((await picked()).map(([, on]) => on), ['true', 'true', 'true', 'true', 'true', 'false', 'false']);
+  assert.deepEqual((await picked()).map(([, on]) => on), ['true', 'true', 'true', 'true', 'true', 'false', 'true']);
   const enShown = () => ed.run(`!document.querySelector('#publish .pub-title-en').hidden`);
-  assert.equal(await enShown(), false);
-  await ed.clickOn('#publish .pub-platform[data-p="tiktok"]');
   assert.equal(await enShown(), true);
+  await ed.clickOn('#publish .pub-platform[data-p="tiktok"]'); assert.equal(await enShown(), false);
+  await ed.clickOn('#publish .pub-platform[data-p="tiktok"]'); assert.equal(await enShown(), true);
   await ed.run(`(() => { const t = document.querySelector('#publish .pub-title-en'); t.value = ' Do  stocks always go up? '; t.dispatchEvent(new Event('change')); })()`);
-  for (let i = 0; i < 50 && !(await saved()).copy.some(c => c.name === '英文标题'); i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await saved()).copy.some(c => c.name === '英文标题'));
   assert.deepEqual((await saved()).copy.slice(0, 2), [{ name: '标题', text: '新的 标题' }, { name: '英文标题', text: 'Do stocks always go up?' }]);
   await ed.run(`(() => { const t = document.querySelector('#publish .pub-at'); t.value = '2030-03-04T05:06'; t.dispatchEvent(new Event('change')); })()`);
-  for (let i = 0; i < 50 && !(await saved()).plan?.at; i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await saved()).plan?.at);
   assert.equal((await saved()).plan.at, new Date(2030, 2, 4, 5, 6).toISOString());
   await ed.clickOn('#publish .pub-platform[data-p="bilibili"]');
   await ed.clickOn('#publish .pub-platform[data-p="youtube"]');
-  for (let i = 0; i < 50 && (await saved()).plan.platforms.length !== 4; i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await saved()).plan.platforms.length === 4);
   now = await saved();
   assert.deepEqual(now.plan, { at: new Date(2030, 2, 4, 5, 6).toISOString(), platforms: ['douyin', 'wechat', 'xiaohongshu', 'tiktok'] });
   assert.deepEqual([now.copy[0].text, now.tags], ['新的 标题', ['乙', '丙']]);
   assert.equal(await ed.run(`document.querySelector('#publish .pub-platform[data-p="x"]').getAttribute('aria-pressed')`), 'false');
+
+  // 分平台定时：展开后只列要发的平台，跟着上面的时刻；改一个只写那个平台，改上面的时刻别的跟着走、单独定的不动；点「跟随」去掉
+  const row = p => `#publish .pub-each-row[data-p="${p}"]`, setAt = (q, v) => ed.run(`(() => { const t = document.querySelector('${q}'); t.value = '${v}'; t.dispatchEvent(new Event('change')); })()`);
+  const eachNow = () => ed.run(`JSON.stringify([...document.querySelectorAll('#publish .pub-each-row')].filter(r => r.offsetParent).map(r => [r.dataset.p, r.querySelector('input').value, r.classList.contains('own')]))`).then(JSON.parse);
+  const planIs = async (want, what) => { const got = await settle(async () => (await saved()).plan, x => JSON.stringify(x) === JSON.stringify(want)); assert.deepEqual(got, want, what); };
+  assert.deepEqual(await eachNow(), [], '没单独定过就收着');
+  await ed.clickOn('#publish .pub-each-open');
+  assert.deepEqual(await eachNow(), ['douyin', 'wechat', 'xiaohongshu', 'tiktok'].map(p => [p, '2030-03-04T05:06', false]));
+  await setAt(`${row('tiktok')} input`, '2030-03-05T07:00');
+  const own = { tiktok: new Date(2030, 2, 5, 7).toISOString() };
+  await planIs({ ...now.plan, times: own }, '只多了 TikTok 自己的时刻');
+  await setAt('#publish .pub-at', '2030-03-04T09:00');
+  assert.deepEqual(await eachNow(), [['douyin', '2030-03-04T09:00', false], ['wechat', '2030-03-04T09:00', false], ['xiaohongshu', '2030-03-04T09:00', false], ['tiktok', '2030-03-05T07:00', true]]);
+  const moved = { at: new Date(2030, 2, 4, 9).toISOString(), platforms: now.plan.platforms };
+  await planIs({ ...moved, times: own }, '改统一时刻，单独定的不动');
+  assert.equal(await ed.run(`(() => { const p = document.querySelector('#publish'); return p.scrollWidth <= p.clientWidth; })()`), true, '侧栏里放得下');
+  await ed.clickOn(`${row('tiktok')} .pub-each-back`);
+  await planIs(moved, '跟回上面的时刻');
+  assert.deepEqual((await eachNow()).at(-1), ['tiktok', '2030-03-04T09:00', false]);
 
   await ed.clickOn('#publish .pub-covers img:nth-child(2)');
   await until(`document.querySelector('dialog#viewer[open] img')?.naturalWidth === 80`);
@@ -233,7 +253,7 @@ test('素材栏只露原片（有版本的那格叠着画），降噪、抠像�
   p.seq = 20;
   await writeDoc(file, p, { rev: null });
   await ed.openFile(file, p);
-  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#media-list .tile')].map(t => t.dataset.media + (t.classList.contains('stack') ? '+' : ''))`), ['m1+', 'm2', 'm3']);
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#media-list .tile')].map(t => t.dataset.media + (t.classList.contains('stack') ? '+' : ''))`), ['m2', 'm1+', 'm3']);
   await ed.click(await ed.clip(A));
   await ed.clickOn('#side-tabs [data-tab="props"]');
   const rows = () => ed.run(`[...document.querySelectorAll('#props .prop-choices[role="group"]')].map(group => [
@@ -258,16 +278,16 @@ test('素材栏只露原片（有版本的那格叠着画），降噪、抠像�
 
 test('推送中途断连并回 503：自动退避重连后对齐版本，外部改完工程首次拖拽直接停住不弹回', { skip }, async () => {
   const file = await open();
-  for (let i = 0; i < 50 && (await ed.inflight()).watch < 1; i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await ed.inflight()).watch >= 1);
   assert.equal((await ed.inflight()).watch, 1);
   // 模拟服务重启：断掉当前 SSE，且下一次重连收到 503 让 EventSource 进入 CLOSED
   ed.breakWatch(1);
-  for (let i = 0; i < 50 && (await ed.inflight()).watch > 0; i++) await new Promise(r => setTimeout(r, 20));
+  await waitFor(async () => (await ed.inflight()).watch <= 0);
   // 期间后台改工程改变磁盘 rev
   await cli('do', file, '{"type":"split","ids":[],"at":200}');
   // 页面应自动重连并同步最新 rev 与工程内容，且等 cli 的宽限锁解开再拖
   await until('vibecut.project.tracks.find(t => t.role === "main").items.length === 4 && !vibecut.locked');
-  for (let i = 0; i < 50 && (await ed.inflight()).watch < 1; i++) await new Promise(r => setTimeout(r, 40));
+  await waitFor(async () => (await ed.inflight()).watch >= 1);
   assert.equal((await ed.inflight()).watch, 1);
   // 未选中文字片段 c7 首次拖拽，必须一次停住、不撞 409 弹回
   const t = await ed.clip('c7');

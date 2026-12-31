@@ -165,8 +165,11 @@ test('并发向同一个库连发多次写：按调用顺序串行落盘，先�
   const first = ingest([stateRecord('settings', 'order', { v: 'old' })], { db, script: slow });
   await until(() => existsSync(began), '第一次写库脚本已启动并阻塞');
   const second = ingest([stateRecord('settings', 'order', { v: 'new' })], { db, script: fast });
-  // 确认第二次写库在第一次未放行前没有抢跑启动
-  await new Promise(r => setImmediate(r));
+  // 等同样的一次写库（写到别的库，不用排队）从头跑完：第二次要是没排队，这么久早就启动了
+  const pace = path.join(dir, 'pace.py'), paced = path.join(dir, 'paced');
+  await writeFile(pace, (await readFile(fast, 'utf8')).replace(JSON.stringify(secondRan), JSON.stringify(paced)));
+  await ingest([stateRecord('settings', 'order', { v: 'x' })], { db: path.join(dir, 'b.sqlite3'), script: pace });
+  assert.ok(existsSync(paced));
   assert.equal(existsSync(secondRan), false, '第一次未写完前第二次应排队等待');
   await writeFile(go, '1');
   await Promise.all([first, second]);

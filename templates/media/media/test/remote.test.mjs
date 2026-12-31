@@ -13,9 +13,9 @@ import { remoteRules, REMOTE } from '../common/remote.mjs';
 import { newAddress, oldAddress } from '../platform/registry.mjs';
 
 const ask = (mod, url, { method = 'GET', headers = {} } = {}) => new Promise((resolve, reject) => {
-  const req = mod.request(url, { method, headers: { ...headers, ...(method === 'POST' ? { 'Content-Type': 'application/json', 'X-Cupcat': '1' } : {}) }, rejectUnauthorized: false }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
-  // 挂住不回（进到了推送这类长连接）也算拿得到
-  req.setTimeout(3000, () => { req.destroy(); resolve(0); });
+  const req = mod.request(url, { method, headers: { ...headers, ...(method === 'POST' ? { 'Content-Type': 'application/json', 'X-Cupcat': '1' } : {}) }, rejectUnauthorized: false }, res => { res.resume(); resolve(res.statusCode); res.on('error', () => {}); if (/event-stream/.test(res.headers['content-type'] || '')) req.destroy(); });
+  // 状态一到就算数（推送这类长连接也先来状态）；挡住的当场就回，一分钟都没回的才是进去了挂在那里，算拿得到
+  req.setTimeout(60000, () => { req.destroy(); resolve(0); });
   req.on('error', e => (req.destroyed ? resolve(0) : reject(e))); req.end(method === 'POST' ? '{}' : undefined);
 });
 const TABLET = 'k3y4tablet', PHONE = 'c'.repeat(40);

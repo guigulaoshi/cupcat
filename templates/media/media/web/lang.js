@@ -44,6 +44,8 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
     }
     return out == null ? null : text.replace(core, () => out);   // 换成函数：译文里带 $& 之类（评论、礼物名）不被当成替换符
   }
+  // 分几行、一行里用全角空格隔成几截的提示：一截截换。第一行是标题这类用户内容的，元素上写 data-first-raw，那一行不动
+  const trLines = (v, raw) => { if (!/[\n　]/.test(v)) return null; let hit = false; const out = v.split('\n').map((l, i) => (raw && !i ? l : l.split('　').map(x => { const t = tr(x); if (t != null) hit = true; return t ?? x; }).join('　'))).join('\n'); return hit ? out : null; };
   const ATTRS = ['title', 'placeholder', 'aria-label', 'alt', 'data-hold'];
   // 换过的字记下原来的中文：字节点 → [中文, 英文]；元素 → { 属性: [中文, 英文] }
   const textWas = new WeakMap(), attrWas = new WeakMap();
@@ -53,7 +55,7 @@ try { for (const k of Object.keys(localStorage)) if (/^hive[-._]/.test(k)) { con
   // 提示（title、placeholder 这些）就算在输入框、可编辑区域上也换
   function fixAttrs(elm) {
     if (elm.closest('[data-notr], [translate="no"]:not(textarea, input)')) return;
-    for (const a of ATTRS) { const v = elm.getAttribute(a); const t = v && tr(v); if (t != null && t !== v) { const was = attrWas.get(elm) || {}; was[a] = [v, t]; attrWas.set(elm, was); elm.setAttribute(a, t); } }
+    for (const a of ATTRS) { const v = elm.getAttribute(a); const t = v && ((elm.dataset.firstRaw == null ? tr(v) : null) ?? trLines(v, elm.dataset.firstRaw != null)); if (t != null && t !== v) { const was = attrWas.get(elm) || {}; was[a] = [v, t]; attrWas.set(elm, was); elm.setAttribute(a, t); } }
   }
   function walk(root) {
     if (root.nodeType === 3) { if (!skip(root)) setText(root); return; }

@@ -23,7 +23,7 @@ test('文件清单：剪辑工具、其他工具、缓存、视频数据（每�
   await writeFile(path.join(obs, '2026-12-04 06-31-42.mov'), Buffer.alloc(7000));
   await writeFile(path.join(obs, '别的电影.mov'), Buffer.alloc(9000));
   // 不在 CatBox 里（catbox: ''）：剪辑的工具和模型照旧目录 repo/.local/audio-tools 找
-  const opts = { repo, skill: path.join(root, 'skill'), runtime: run, recordDir: path.join(repo, 'videos/直播录像'), liveModel: path.join(run, 'models/ggml-large.bin'), obsDir: obs, catbox: '' };
+  const opts = { repo, skill: path.join(root, 'skill'), runtime: run, recordDir: path.join(repo, 'videos/直播录像'), liveModel: path.join(run, 'models/ggml-large.bin'), obsDir: obs, home: path.join(root, 'home'), brewRoot: path.join(root, 'brew'), secrets: path.join(root, 'secrets'), catbox: '' };
   const find = (groups, side, kind) => groups.find(g => g.side === side && g.name === kind)?.items || [];
   // 没有视频项目：视频数据里只有 OBS 录的直播
   let groups = await scanTools(opts);

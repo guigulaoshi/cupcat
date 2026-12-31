@@ -229,6 +229,6 @@ test('Instagram：用哪个接口是问出来的：一个不认就换另一个�
   const asked = [];
   const inside = createInstagramApi({ dir, now: () => NOW, fetch: async url => { const u = new URL(url); if (u.port === '4500') return reply({ access_token: KEY, api: 'https://graph.facebook.com', user_id: '1784' }); asked.push(u.hostname + u.pathname); return reply({ followers_count: 8, data: [] }); } });
   assert.equal((await inside.collect()).fans, 8);
-  assert.equal(asked[0], 'graph.facebook.com/v27.0/1784');
+  assert.match(asked[0], /^graph\.facebook\.com\/v\d+\.\d+\/1784$/);
   assert.ok(!asked.some(a => /assigned_instagram_accounts/.test(a)), '平台给了账号编号就不再问');
 });

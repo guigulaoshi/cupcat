@@ -234,15 +234,19 @@ test('图片链接防护：域名解析到内网、跳转到内网、跳转打�
   } finally { dj.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
-test('图片链接防护：只连校验过的 IP，不自己再解析一次', async () => {
+test('图片链接防护：只连校验过的 IP，不自己再解析一次', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-dj-pin-'));
   const http = await import('node:http');
   const server = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(Buffer.alloc(16, 1)); });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  // 校验时报公网地址（文档专用网段，连不上）；真去连的要是另外解析的 localhost，就会取到本机这张图
+  // 校验时报公网地址（文档专用网段，连不上）；系统的解析换成指回本机的：真去连时要是自己再解析一次，就会取到本机这张图。不靠外网域名，断着网也测得到
+  const again = []; t.mock.method((await import('node:dns')).default, 'lookup', (host, opts, cb = opts) => { again.push(host); if (opts?.all) cb(null, [{ address: '127.0.0.1', family: 4 }]); else cb(null, '127.0.0.1', 4); });
   const dj = createDj({ dir, lookupImpl: async () => [{ address: '192.0.2.1', family: 4 }], timeoutMs: 300 });
   try {
-    await assert.rejects(dj.link(`http://localtest.me:${server.address().port}/a.png`), /这张图取不到/);
+    await assert.rejects(dj.link(`http://img.example:${server.address().port}/a.png`), /这张图取不到/);
+    assert.deepEqual(again, [], '没有另外解析');
+    // 这套布置本身有用：不带校验过的地址去连，确实会连到本机
+    assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/`)).status, 200); await new Promise((ok, bad) => http.get(`http://img.example:${server.address().port}/`, r => { r.resume(); ok(); }).on('error', bad)); assert.deepEqual(again, ['img.example']);
   } finally { dj.close(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });
 

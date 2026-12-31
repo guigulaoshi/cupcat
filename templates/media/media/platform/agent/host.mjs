@@ -7,7 +7,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { readJson, writeJson } from './jsonfile.mjs';
-import { strayNetPath } from './portable.mjs';
+import { command, strayNetPath } from './portable.mjs';
 import { createSession, DRIVERS } from './session.mjs';
 import { agentEnv } from './proc.mjs';
 
@@ -19,7 +19,8 @@ const older = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').m
 // 装的版本（读 <命令> --version 里第一个 x.y.z），读不出回空
 export const cliVersion = agent => new Promise(resolve => {
   if (!BINS[agent]) return resolve('');
-  execFile(BINS[agent], ['--version'], { env: agentEnv(), timeout: 8000 }, (e, out) => resolve(String(out || '').match(/\d+\.\d+\.\d+/)?.[0] || ''));
+  const env = agentEnv(), [file, args] = command(BINS[agent], ['--version'], env);
+  execFile(file, args, { env, timeout: 8000, windowsHide: true }, (e, out) => resolve(String(out || '').match(/\d+\.\d+\.\d+/)?.[0] || ''));
 });
 export function versionNote(agent, have) {
   const want = TESTED[agent];

@@ -45,19 +45,19 @@ test('播放器：下一段换过的声音到点前已静音起播，到点取�
       const canvas = create('canvas');
       const preview = createPreview(canvas, () => p);
       const sounds = () => made.filter(el => el.getAttribute('src')?.includes(encodeURIComponent('声音.wav')));
-      // 等到条件成立（最多 5 秒）
-      const until = async cond => { for (const end = Date.now() + 5000; Date.now() < end && !cond();) await new Promise(r => setTimeout(r, 20)); };
+      // 等到条件成立；等不到当场报是哪一步，不接着往下走
+      const until = async (cond, what) => { for (const end = Date.now() + 20000; !cond(); await new Promise(r => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`等不到：${what}；${JSON.stringify(sounds().map(el => ({ muted: el.muted, paused: el.paused, ready: el.readyState, time: el.currentTime })))}`); };
       // 停在第 30 帧，再从这里放：第二段的声音这时还没到提前起播的时候
       await preview.show(30);
       preview.show(30, 1);
-      await until(() => sounds().some(el => el.muted && el.readyState >= 1));
+      await until(() => sounds().some(el => el.muted && el.readyState >= 1), '第二段的声音先载入');
       const early = sounds().filter(el => el.muted).map(el => ({ paused: el.paused, time: el.currentTime }));
       // 离第二段还有 6 帧（0.2 秒）：第二段的声音该静音着放起来了，位置在它入点前 0.2 秒左右
       preview.show(39, 1);
-      await until(() => sounds().some(el => el.muted && !el.paused));
+      await until(() => sounds().some(el => el.muted && !el.paused), '快到点时静音着放起来');
       const before = sounds().filter(el => el.muted).map(el => ({ paused: el.paused, time: el.currentTime }));
       preview.show(45, 1);
-      await until(() => sounds().some(el => !el.paused && !el.muted));
+      await until(() => sounds().some(el => !el.paused && !el.muted), '到点取消静音');
       const after = sounds().filter(el => !el.paused && !el.muted).map(el => ({ time: el.currentTime }));
       preview.release();
       return { early, before, after };

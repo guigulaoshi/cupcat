@@ -1,18 +1,22 @@
-// 电脑剪辑页的批注：播放器右下「批注」，侧栏「批注」页底下出对话框，画面冻在这一帧，能直接在上面圈；发送后进上面的列表，「执行」一起交给这条视频的 Agent、列表清空。
+// 电脑剪辑页的批注：播放器右下「批注」，侧栏「批注」页底下出对话框，画面冻在这一帧，能直接在上面圈；发送后马上进上面的列表、在后台存（cue-kit.js 的 outbox），「执行」一起交给这条视频的 Agent、列表清空。
 // 跟手机预览页（media/cut/film.js）是同一份 project/cues.json、同一组接口（/edit/cut/cues…），圈画和对话框也是同一个 cue-kit.js（对话框就是对话页那一个，样式在 say.css）。没有这组接口的（单独跑的剪辑服务）整个不出现。
 const el = (tag, cls = '', text = null, attrs = {}) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
 const btn = (cls, text, onClick) => { const b = el('button', cls, text, { type: 'button' }); b.onclick = onClick; return b; };
 
 // host：file 工程文件；fps()、at()（播放头第几帧）、seek(帧)、pause()、playing()、spoken(秒)（那一秒的字幕）、stamp(秒)、toast、shown()（批注页露着没有）、show()（翻到批注页）、
-// asleep()（页面睡着没有）、marked()（时间轴上的标记要重画）
+// asleep()（页面睡着没有）、named(表)（素材编号 → 起好名字的素材）、marked()（时间轴上的标记要重画）
 export function mountCues(host) {
   const pane = document.getElementById('cues'), screen = document.getElementById('screen'), tab = document.querySelector('#side-tabs [data-tab="cues"]'), quick = document.getElementById('cue-add');
-  const state = { ready: false, id: '', variant: '', cues: [], rev: '', broken: false, saving: false, sending: false };
+  const state = { ready: false, id: '', variant: '', cues: [], get rev() { return outbox.rev; }, broken: false, sending: false };   // cues 是列表上该显示的，含还没存好的
   let draft = null, writes = 0, first = false;   // draft：正在写的这条
   const api = async (path, body) => {
     const r = await fetch(`/edit/cut/${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify(body) } : { cache: 'no-store' });
     return { status: r.status, ok: r.ok, j: await r.json().catch(() => ({})) };
   };
+  const outbox = window.cueKit.outbox({
+    post: async b => { const r = await api('cues', { id: state.id, ...b }); if (Array.isArray(r.j.cues)) writes++; return r; },
+    changed: () => { state.cues = outbox.list; draw(); },
+  });
   const mine = () => state.cues.filter(c => (c.variant || '') === state.variant).sort((a, b) => (a.time ?? 1e9) - (b.time ?? 1e9));
   const thumbOf = m => (m?.url && ['image', 'video'].includes(m.kind) ? (m.kind === 'video' ? `${m.url}${m.url.includes('?') ? '&' : '?'}thumb=1` : m.url) : '');
   const pic = src => { const i = el('i', 'cue-pic'); if (src) { const img = el('img', '', null, { alt: '', loading: 'lazy' }); img.onerror = () => i.remove(); img.src = src; i.append(img); } return i; };
@@ -24,7 +28,9 @@ export function mountCues(host) {
   all.append(el('b', 'cue-n', '', { translate: 'no' }));
   let say = null;
   const ink = window.cueKit.ink(canvas, () => sync());
-  say = window.cueKit.say({ id: () => state.id, variant: () => state.variant, toast: host.toast, onSend: () => void commit(), onClose: () => stop(), onDelete: () => void remove() });
+  // 发送时话还没转成字、素材还在传的，这个框收到一边接着弄，再开一个新的
+  const newSay = () => window.cueKit.say({ queue: true, id: () => state.id, variant: () => state.variant, toast: host.toast, onSend: commit, onClose: () => stop(), onDelete: remove }), useSay = next => { say?.el.remove(); say = next; pane.append(say.el); };
+  say = newSay();
   // 选版和版本树（cut-tree.js）
   const ver = btn('cue-btn', '版本', () => void tree.open());
   const tree = window.cutTree({ phone: false, base: '', id: () => state.id, variant: () => state.variant, toast: host.toast, graphic: at => `/vibecut/graphic?doc=${encodeURIComponent(host.file)}&at=${encodeURIComponent(at)}`, anchor: () => ver, view: host.view, went: host.went, busy: () => !!draft, asking: on => ver.toggleAttribute('data-new', on) });
@@ -33,9 +39,18 @@ export function mountCues(host) {
   function touched() { clearTimeout(timer); timer = setTimeout(() => void look(), 700); }
   async function look() {
     if (!state.ready) return;
+    void callMedia();
     void tree.load().then(() => tree.ask(tree.tree?.ask?.id));
     const r = await api(`changes?${new URLSearchParams({ id: state.id, variant: state.variant, from: 'last', to: 'now' })}`).catch(() => null);
     if (r?.ok) { chgs = r.j.changes || []; host.marked(); }
+  }
+  // 素材叫什么：后台看过画面起的名字（素材清单里带着）；还有正在起的，隔几秒再看
+  let calling = 0;
+  async function callMedia() {
+    clearTimeout(calling);
+    const r = host.asleep() || document.visibilityState !== 'visible' ? null : await api(`assets?${new URLSearchParams({ id: state.id, variant: state.variant })}`).catch(() => null), all = r?.ok ? r.j.media || [] : null;
+    if (all) host.named(new Map(all.filter(m => m.title).map(m => [m.id, m])));
+    clearTimeout(calling); if (!all || all.some(m => m.naming)) calling = setTimeout(() => void callMedia(), 5000);
   }
   bar.append(add, all, ver); pane.append(bar, list, say.el);
   // 添加新素材要用的上传脚本：有批注接口的服务才有
@@ -45,13 +60,12 @@ export function mountCues(host) {
 
   function sync() {
     if (!say) return;
-    say.lock = state.saving;
     const n = mine().length;
     add.hidden = ver.hidden = !!draft; bar.hidden = !!draft;
     add.textContent = state.broken ? '重试批注' : '批注';
     add.disabled = !state.broken && !state.ready;
     quick.disabled = state.broken || !!draft;
-    all.hidden = !n || !!draft; all.disabled = state.sending || state.saving;
+    all.hidden = !n || !!draft; all.disabled = state.sending;
     all.firstChild.data = state.sending ? '正在交给 Agent…' : '执行';
     all.lastChild.textContent = String(n);
   }
@@ -63,11 +77,11 @@ export function mountCues(host) {
     else list.replaceChildren(...rows.map(c => {
       const row = el('div', 'cue-row', null, { 'data-cue-id': c.id }), jump = btn('cue-at', typeof c.time === 'number' ? host.stamp(c.time) : '--:--', () => go(c)), main = btn('cue-open', null, () => start(c)), info = el('span', 'cue-info');
       jump.setAttribute('aria-label', '跳到这个时间点');
-      const media = c.media || [], names = media.map(m => m.name).join('、'), sub = (c.note && names) || c.after;
-      info.append(el('span', 'cue-note', c.note || names, { translate: 'no' }));
+      const media = c.media || [], names = media.map(window.cueKit.nameOf).join('、'), sub = (c.note && names) || c.after, op = outbox.of(c.id);
+      info.append(el('span', 'cue-note', c.note || names || (op ? op.say?.text || '…' : ''), { translate: 'no' }));
       if (sub) info.append(el('span', 'cue-sub', sub, { translate: 'no' }));
-      if (c.shot || media.length) main.append(pic(c.shot ? `/edit/cut/file/${encodeURIComponent(state.id)}/${c.shot.split('/').map(encodeURIComponent).join('/')}?r=${state.rev}` : thumbOf(media[0])));
-      main.append(info); row.append(jump, main);
+      if (op?.shot || c.shot || media.length) main.append(pic(op?.shot ? op.shot : c.shot ? `/edit/cut/file/${encodeURIComponent(state.id)}/${c.shot.split('/').map(encodeURIComponent).join('/')}?r=${state.rev}` : thumbOf(media[0])));
+      main.append(info); row.append(jump, main); const wait = window.cueKit.wait(op, { retry: () => outbox.retry(), open: () => start(c) }); if (wait) row.append(wait);
       return row;
     }));
     host.marked(); now();
@@ -87,6 +101,7 @@ export function mountCues(host) {
   // —— 写一条：停在这一帧，时间轴、播放都按不动 ——
   function start(old = null) {
     if (draft || !state.ready || state.broken) return;
+    const back = old && outbox.back(old.id);   // 还没弄完的那条：原来的框拿回来接着写
     host.pause();
     if (old && typeof old.time === 'number') host.seek(frameOf(old));
     const time = old?.time ?? Math.round(host.at() / host.fps() * 100) / 100, spoken = old?.after || host.spoken(time);
@@ -95,59 +110,53 @@ export function mountCues(host) {
     document.body.classList.add('noting');
     shownMarks = ''; ink.show(old?.marks, true);
     host.show(); draw();
-    say.open({ time: host.stamp(time), spoken, text: old?.note || '', media: old?.media || [], old: !!old });
+    if (back) { say.dispose(); useSay(back); back.reopen(); } else say.open({ time: host.stamp(time), spoken, text: old?.note || '', media: old?.media || [], old: !!old });
   }
   function stop() {
-    if (!draft || state.saving) return;
+    if (!draft) return;
     draft = null; document.body.classList.remove('noting');
     say.close(); ink.show(null); shownMarks = '';
     draw();
   }
   // 画面上现在叠着的几张画布（动画的框压不进图里，位置照样记着）
   const layers = () => [...screen.querySelectorAll('canvas')].filter(c => c !== canvas && c.width && c.style.display !== 'none').sort((a, b) => (Number(a.style.zIndex) || 0) - (Number(b.style.zIndex) || 0));
-  async function commit() {
-    if (!draft || state.saving) return;
+  // 发送：对话框当场收起、画面解冻，这条马上进列表，转字、传素材、存到电脑都在列表里等
+  function commit() {
+    if (!draft) return;
     const note = say.text, media = say.media, marks = ink.marks, d = draft, base = document.getElementById('picture');
     // 每条都带上这一刻的画面：工程后来改过，也对得上说的是哪里；没重新圈的、原来就有的不再存一遍
     const same = !!d.old?.shot && JSON.stringify(marks) === JSON.stringify(d.old.marks || []), shot = same ? '' : window.cueKit.shot(layers(), base.width, base.height, marks);
     const cue = { id: d.id, ...(d.old ? (d.old.variant ? { variant: d.old.variant } : {}) : state.variant ? { variant: state.variant } : {}), ...(d.rev ? { rev: d.rev } : {}), offset: d.old?.offset || 0, time: d.time, source: 'timeline', before: '', after: String(d.spoken || '').slice(0, 24),
       ...(media.length ? { media } : {}), ...(note ? { note } : {}), ...(marks.length ? { marks } : {}), ...(same ? { shot: d.old.shot } : {}) };
-    // 正改着的那条可能刚在手机上交出去了：找不到就当新的一条加上
-    const next = state.cues.some(c => c.id === cue.id) ? state.cues.map(c => (c.id === cue.id ? cue : c)) : [...state.cues, cue];
-    if (await save(next, '已加入待改批注', shot ? { [cue.id]: shot } : null)) stop();
+    const slow = say.pending ? say : null;
+    if (slow) useSay(newSay());
+    const later = slow ? slow.finish().then(got => { if (got.ok) { slow.close(); slow.dispose(); } return got; }) : null;
+    stop();
+    outbox.put(cue, { shot, later, say: slow });
   }
-  async function remove() { if (draft?.old && !state.saving && await save(state.cues.filter(c => c.id !== draft.old.id), '批注已删除')) stop(); }
-  async function save(cues, said, shots) {
-    state.saving = true; writes++; sync();
-    try {
-      const r = await api('cues', { id: state.id, base: state.rev, cues, ...(shots ? { shots } : {}) });
-      if (r.status === 409 && Array.isArray(r.j.cues)) { state.cues = r.j.cues; state.rev = r.j.rev || ''; host.toast('别处刚改过批注，已刷新，请再点发送'); draw(); return false; }
-      if (!r.ok || !Array.isArray(r.j.cues)) throw new Error(String(r.status));
-      state.cues = r.j.cues; state.rev = r.j.rev || ''; host.toast(said);
-      return true;
-    } catch { host.toast('批注没存上，请重试'); return false; } finally { state.saving = false; draw(); }
-  }
+  function remove() { if (draft?.old) { const { id } = draft.old; stop(); outbox.drop(id); host.toast('批注已删除'); } }
   async function runAll() {
     if (state.sending || !mine().length) return;
     state.sending = true; sync();
+    // 刚发的几条先存完再一起交
+    if (!await outbox.settle()) { state.sending = false; sync(); return host.toast('有批注还没存上，存好了再执行'); }
     try {
       const r = await api('cues/apply', { id: state.id, variant: state.variant });
       if (!r.ok) throw new Error(String(r.status));
       writes++;
-      if (Array.isArray(r.j.cues)) { state.cues = r.j.cues; state.rev = r.j.rev || ''; }   // 交出去的从列表里撤掉
+      if (Array.isArray(r.j.cues)) { outbox.take(r.j.cues, r.j.rev); state.cues = outbox.list; }   // 交出去的从列表里撤掉
       touched(); host.toast('已交给 Agent，改好了这里跟着变');
     } catch { host.toast('没交出去，对话可能在等你回答，看一眼再试'); } finally { state.sending = false; draw(); }
   }
-  // 读一遍：手机上加的、交出去的都跟过来。正在存的时候不读，免得把旧的盖回来
+  // 读一遍：手机上加的、交出去的都跟过来。问的工夫里又存过的，回来的是旧的，不要
   async function load() {
-    if (state.saving) return;
     const n = writes;
     const r = await api(`cues?file=${encodeURIComponent(host.file)}`).catch(() => null);
-    if (n !== writes || state.saving) return;
+    if (n !== writes) return;
     if (r?.status === 404 && !state.id) { state.none = true; return; }   // 没有这组接口
     if (!r && !state.ready) return;   // 服务没连上：下一轮再读
     const was = JSON.stringify([state.ready, state.broken, state.rev]);
-    if (r?.ok && Array.isArray(r.j.cues)) Object.assign(state, { ready: true, broken: false, id: r.j.id, variant: r.j.variant || '', cues: r.j.cues, rev: r.j.rev || '' });
+    if (r?.ok && Array.isArray(r.j.cues)) { state.ready = true; state.broken = false; state.id = r.j.id; state.variant = r.j.variant || ''; outbox.open(`cupcat.cues.${r.j.id}`); outbox.take(r.j.cues, r.j.rev); state.cues = outbox.list; }
     else if (!state.ready) state.broken = true;
     else return;
     tab.hidden = quick.hidden = false;
@@ -158,5 +167,5 @@ export function mountCues(host) {
   setInterval(() => { if (!host.asleep() && document.visibilityState === 'visible' && (mine().length || (!state.ready && !state.broken && !state.none))) void load(); }, 5000);
   window.addEventListener('focus', () => { if (!host.asleep()) void load(); });
   void load();
-  return { get on() { return !!draft; }, get list() { return state.ready ? mine() : []; }, get state() { return state; }, ink, start, stop, load, touched, tree, get changes() { return chgs; }, escape: () => { if (!say.menuOpen() && say.empty && !ink.marks.length) stop(); }, say, now, sleep: () => say.mic.halt() };
+  return { get on() { return !!draft; }, get list() { return state.ready ? mine() : []; }, get state() { return state; }, ink, start, stop, load, touched, tree, outbox, get changes() { return chgs; }, escape: () => { if (!say.menuOpen() && say.empty && !ink.marks.length) stop(); }, get say() { return say; }, now, sleep: () => say.mic.halt() };
 }

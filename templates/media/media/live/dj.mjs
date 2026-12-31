@@ -188,12 +188,12 @@ export function createDj({ dir, onChange = () => {}, fetchImpl = globalThis.fetc
 }
 
 // 本机文件按请求的范围给（视频要能拖进度、浏览器要先读文件尾）。
-export async function sendFile(req, res, file, kind, { noStore = false } = {}) {
+export async function sendFile(req, res, file, kind, { noStore = false, keep = false } = {}) {
   let info; try { info = await stat(file); } catch { res.writeHead(404); return res.end(); }
   const type = kind || TYPES[path.extname(file).slice(1)] || 'application/octet-stream', range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   // 每次都问一下变没变（no-cache + Last-Modified）：换了背景图、视频，OBS 里的网页马上拿到新的；没变就回 304，不重传
-  // （不然换了背景图，OBS 还拿着缓存里的旧图，版面却照新图摆，整个就乱了）；noStore 时彻底禁缓存（避免同名封面覆盖后读到旧图）
-  const modified = info.mtime.toUTCString(), head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': noStore ? 'no-store' : 'no-cache', ...(noStore ? {} : { 'Last-Modified': modified }), 'X-Content-Type-Options': 'nosniff' };
+  // （不然换了背景图，OBS 还拿着缓存里的旧图，版面却照新图摆，整个就乱了）；noStore 时彻底禁缓存（避免同名封面覆盖后读到旧图）；keep 是名字跟着内容走的，存下来一直用，不再问
+  const modified = info.mtime.toUTCString(), head = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': noStore ? 'no-store' : keep ? 'private, max-age=31536000, immutable' : 'no-cache', ...(noStore ? {} : { 'Last-Modified': modified }), 'X-Content-Type-Options': 'nosniff' };
   if (!noStore && req.headers['if-modified-since'] && !req.headers.range && Math.floor(info.mtimeMs / 1000) <= Math.floor(Date.parse(req.headers['if-modified-since']) / 1000)) { res.writeHead(304, head); return res.end(); }
   const pipe = opts => { if (res.destroyed) return; const s = createReadStream(file, opts); s.on('error', () => { if (!res.headersSent) res.writeHead(404); res.end(); }); res.on('close', () => s.destroy()); s.pipe(res); };
   if (range && (range[1] || range[2])) {

@@ -224,8 +224,7 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
     const { videos } = await posted(now);
     const zero = Object.fromEntries(METRIC_FIELDS.map(f => [f, 0]));
     for (const x of plans ? await Promise.resolve(plans(now)).catch(() => []) : []) {
-      const ps = x.platforms.map(p => (p === 'wechat' ? 'weixin' : p));
-      videos.push({ at: x.at, scheduled: true, planned: true, item: x.id, title: x.title, cover: '', platforms: ps.map(p => ({ p, at: x.at, scheduled: true, ...zero })) });
+      videos.push({ at: x.at, scheduled: true, planned: true, item: x.id, title: x.title, cover: '', platforms: x.platforms.map(p => ({ p: p === 'wechat' ? 'weixin' : p, at: x.times?.[p] || x.at, scheduled: true, ...zero })) });
     }
     return { videos, lives: lives ? await lives.list() : [] };
   }

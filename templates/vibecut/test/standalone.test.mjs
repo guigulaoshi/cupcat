@@ -1,7 +1,7 @@
 // VibeCut 独立运行测试：验证零 CatBox/cupcat 依赖，可直接通过 --dir 与 --port 启动时间轴、预览页与录音室。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createStandaloneServer } from '../server.mjs';
@@ -84,17 +84,21 @@ test('standalone server: health, desktop vibecut, doc GET/PUT, mobile film & rec
   }
 });
 
-test('templates/vibecut 零 bases/ 或 platform/ 强依赖检查', async () => {
-  const files = [
-    new URL('../server.mjs', import.meta.url),
-    new URL('../engine/core/root.mjs', import.meta.url),
-    new URL('../engine/tools/cli.mjs', import.meta.url),
-    new URL('../engine/plugins/lib.mjs', import.meta.url),
-  ];
-  for (const f of files) {
-    const text = await readFile(f, 'utf8');
-    assert.doesNotMatch(text, /from\s+['"][^'"]*(?:bases\/|platform\/|media\/)/);
+test('剪辑模板单独拿出去也能跑：程序里静态、动态引用的都在模板自己目录里，不伸到平台和别的模板', async () => {
+  const root = path.resolve(import.meta.dirname, '..'), bad = [];
+  let files = 0;
+  for (const e of await readdir(root, { withFileTypes: true, recursive: true })) {
+    const f = path.join(e.parentPath, e.name), rel = path.relative(root, f);
+    if (!e.isFile() || !/\.m?js$/.test(e.name) || /(^|[\\/])(node_modules|test|vendor|\.[^\\/]+)[\\/]/.test(rel)) continue;
+    files++;
+    for (const [, , spec] of (await readFile(f, 'utf8')).matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\bnew URL\(\s*)(['"`])(\.[^'"`\n]*)\1/g)) {
+      if (/\/$/.test(spec)) continue;   // 目录：找工作区用的，不是引用程序
+      const to = path.resolve(path.dirname(f), spec.split('${')[0]);
+      if (to !== root && !to.startsWith(root + path.sep)) bad.push(`${rel} → ${spec}`);
+    }
   }
+  assert.ok(files > 40, `只扫到 ${files} 个文件`);
+  assert.deepEqual(bad, []);
 });
 
 test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个，只认 CatBox 项目目录，开过的都能读', async () => {

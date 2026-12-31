@@ -16,13 +16,14 @@ import { pipeline } from 'node:stream/promises';
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { sized } from './same.mjs';
 import { IS_WIN, strayNetPath } from '../lib/portable.mjs';
-import { makeThumb } from './edit-files.mjs';
+import { lookKey, makeThumb } from './edit-files.mjs';
 import { readJson, writeJson } from '../platform/agent/jsonfile.mjs';
 import { setting, memorySetting } from '../common/settings.mjs';
 import { sizeOf } from '../common/disk.mjs';
 import { findMainRoot, idOk, nameOk, nestedVideoDirs, projectKeyFromDir, projectKeyOk, shortName } from '../common/paths.mjs';
-import { cleanPlan } from '../../../vibecut/engine/serve.mjs';
+import { planTimes } from '../../../vibecut/engine/serve.mjs';
 import { publicationIndex, publicationManifest, publicationState } from '../common/video-publication.mjs';
 import { LOADING_CSS, loading } from '../common/loading.mjs';
 import { handoffPrompt } from '../platform/agent/handoff.mjs';
@@ -163,11 +164,16 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     const { rows } = publicationIndex(projects, records());
     const out = [];
     for (const x of projects) {
-      const plan = cleanPlan(x.manifest.plan), when = Date.parse(plan.at);
-      if (!Number.isFinite(when) || when < at - 3600e3) continue;
+      const due = [...planTimes(x.manifest.plan)].filter(([, when]) => when >= at - 3600e3);
+      if (!due.length) continue;
       const state = publicationState(rows.get(x.key), x.manifest, at);
-      const platforms = plan.platforms.filter(p => !state.settled.has(p));
-      if (platforms.length) out.push({ id: x.id, project: x.key, at: when, title: state.titles[0] || x.project, platforms });
+      // 各平台分开定了的，一天一条：哪天有平台要发，哪天就看得到
+      const days = new Map();
+      for (const [p, when] of due) if (!state.settled.has(p)) { const day = new Date(when).toDateString(); days.set(day, [...(days.get(day) || []), [p, when]]); }
+      for (const list of days.values()) {
+        const first = Math.min(...list.map(([, when]) => when));
+        out.push({ id: x.id, project: x.key, at: first, title: state.titles[0] || x.project, platforms: list.map(([p]) => p), ...(list.some(([, when]) => when !== first) ? { times: Object.fromEntries(list) } : {}) });
+      }
     }
     return out;
   }
@@ -605,7 +611,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (!cacheDir) return null;
     if (!source) return await hasKept(item) ? kept(item) : null;
     const px = big ? 720 : 160;
-    const out = path.join(cacheDir, `${createHash('sha1').update(`${source}\n${await mtime(source)}${big ? '\nbig' : ''}`).digest('hex')}.jpg`);
+    const out = path.join(cacheDir, `${createHash('sha1').update(`${source}\n${await mtime(source)}${big ? '\nbig' : ''}${await lookKey(source)}`).digest('hex')}.jpg`);
     let made = true;
     try { await access(out); } catch { made = false; }
     if (!made) {
@@ -727,6 +733,11 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
       catch (e) { forget(); await unlink(tmp).catch(() => {}); send(400, { error: e.message === '太大了' ? '文件太大了' : '没传完' }); return true; }
       finally { clearTimeout(idle); }
       one.stop = null;
+      // 内容跟已有的素材一模一样：不留第二份，回已有的那个（手机传之前问过一遍，这里兜底：老页面、两台手机同时传）。one.file 不记，取消时不会删到原来那份
+      if (url.searchParams.get('audio') !== '1' && size) {
+        const like = await sized(dir, size), { hashFile } = like.length ? await import('../../../vibecut/engine/tools/cli.mjs') : {}, mine = like.length ? await hashFile(tmp).catch(() => '') : '';
+        for (const f of like) if (mine && await hashFile(f).catch(() => '') === mine) { forget(); await unlink(tmp).catch(() => {}); send(200, { name: path.basename(f), size, same: true }); return true; }
+      }
       let out = await moveFree(tmp, dir, name);
       if (url.searchParams.get('audio') === '1' && /\.(webm|ogg|oga)$/i.test(out)) {
         const tmpM4a = `${tmp}.m4a`;
@@ -797,7 +808,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (to) { res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(); return true; }
     res.writeHead(retry ? 503 : 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     // 终端服务还没起来：等待页转圈，两秒后自己再来一次
-    res.end(`<!doctype html><meta charset="utf-8">${retry ? `<meta http-equiv="refresh" content="2"><style>${LOADING_CSS}</style>` : ''}<body style="margin:0;background:${tone === 'dark' ? '#16171c' : '#fff'}">${retry ? loading().replace('class="cb-loading"', 'class="cb-loading" style="height:100vh"') : ''}</body>`);
+    res.end(`<!doctype html><meta charset="utf-8">${retry ? `<meta http-equiv="refresh" content="2"><style>${LOADING_CSS}</style>` : ''}<body style="margin:0;background:${tone === 'dark' ? '#16171c' : '#fff'}">${retry ? loading('正在读', 'cb-page') : ''}</body>`);
     return true;
   }
 

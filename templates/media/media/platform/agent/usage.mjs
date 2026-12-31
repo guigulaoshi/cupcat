@@ -1,8 +1,7 @@
 // 各家还剩多少额度（5 小时、每周）：Claude 跑 claude -p /usage，Codex 问 codex app-server 的 account/rateLimits/read，
 // Antigravity 跑 agy -p /usage。只起用户登录好的命令行，不碰令牌；几分钟内问过的用上次的，同时来问的等同一次。
-import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { agentEnv, createRpc } from './proc.mjs';
+import { agentEnv, createRpc, spawnTool } from './proc.mjs';
 
 const TTL = 3 * 60000, RUN_MS = 45000;
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
@@ -63,7 +62,7 @@ export function parseCodex(limits) {
 // 跑一个命令拿输出（超时就收掉）
 function runCmd(bin, args) {
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { cwd: tmpdir(), env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawnTool(bin, args, { cwd: tmpdir(), stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '', err = '';
     const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error(`${bin} 没有回`)); }, RUN_MS);
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');

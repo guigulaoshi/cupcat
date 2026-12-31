@@ -1,6 +1,6 @@
 // 手机往电脑传一个文件（剪辑页「导入素材」cut/film.js、手机剪辑网页 web/m-edit.js、纯录音页 cut/mobile-audio.js 共用）：
 // sendFile({ id, file, name, audio, base, tag, onProgress }) → { done, cancel }。
-// done 一定会有结果：{ ok: true, name } 或 { ok: false, why, error }，why 是 cancel（用户取消）、stall（没动静，自己停下）、offline（断了）、status（电脑没收，原因在 error）。
+// done 一定会有结果：{ ok: true, name }（项目里本来就有一模一样的带 same: true，没有重复导入；它不在 sources/ 里的，at 是它的路径）或 { ok: false, why, error }，why 是 cancel（用户取消）、stall（没动静，自己停下）、offline（断了）、status（电脑没收，原因在 error）。
 // 每次传带一个一次性的编号：取消、没动静、断了都拿它告诉电脑别留（半截的删掉，刚好传完、手机没收到回话的也删掉），重传就不会多出一份。
 // 在 CatBox 安卓 App 里、文件是刚从选择器挑的：交给 App 的原生后台上传（切后台、锁屏照样传完，见 platform/android/UPLOAD_BRIDGE.md），
 // 页面关了再开也能用 sendFile.pending(tag) 认回还在传的和传完的；别的情况（浏览器、电脑、录好的音频）照旧用 XHR。
@@ -15,7 +15,7 @@
   // 原生任务 → sendFile 的结果
   const NATIVE_WHY = { network: 'offline', stalled: 'stall', file: 'offline', expired: 'stall' };
   const resultOf = t => {
-    if (t.state === 'done') { try { const got = JSON.parse(t.response || ''); if (got?.name) return { ok: true, name: got.name }; } catch { /* 下面当没收 */ } return { ok: false, why: 'status', status: t.status, error: '' }; }
+    if (t.state === 'done') { try { const got = JSON.parse(t.response || ''); if (got?.name) return { ok: true, name: got.name, ...(got.same ? { same: true } : {}) }; } catch { /* 下面当没收 */ } return { ok: false, why: 'status', status: t.status, error: '' }; }
     if (t.state === 'cancelled') return { ok: false, why: 'cancel' };
     if (t.state === 'failed') {
       if (t.error === 'http' || t.error === 'auth') { let error = ''; try { error = JSON.parse(t.response || '').error || ''; } catch { /* 没写原因 */ } return { ok: false, why: 'status', status: t.status, error }; }
@@ -113,7 +113,7 @@
     x.onload = () => {
       let got = null;
       try { got = JSON.parse(x.responseText); } catch { /* 不是电脑回的话 */ }
-      if (x.status === 200 && got?.name) end({ ok: true, name: got.name });
+      if (x.status === 200 && got?.name) end({ ok: true, name: got.name, ...(got.same ? { same: true } : {}) });
       else end({ ok: false, why: 'status', status: x.status, error: got?.error || '' });
     };
     x.onerror = () => end({ ok: false, why: 'offline' });
@@ -121,7 +121,55 @@
     return { done, cancel: () => end({ ok: false, why: 'cancel' }) };
   }
 
+  // —— 传之前先看有没有重复的 ——
+  // 大小加开头、正中、末尾各 1 MB 的摘要（小文件是整个），电脑那边 edit/same.mjs 是同一个算法
+  const PART = 1 << 20, SLICE = 8 << 20, hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''), sha = b => crypto.subtle.digest('SHA-256', b);
+  async function signOf(file) {
+    const n = file.size, cuts = n <= PART * 3 ? [file] : [0, Math.floor((n - PART) / 2), n - PART].map(at => file.slice(at, at + PART));
+    return hex(await sha(await new Blob(cuts).arrayBuffer()));
+  }
+  // 大文件的摘要只看三处，对上了只算「像」：把整个文件算一遍再比，一次只读 8 MB。算过的留着
+  const wholes = new WeakMap();
+  const wholeOf = (file, stop = () => false) => {
+    if (!wholes.has(file)) {
+      const job = (async () => { const all = []; for (let at = 0; at < file.size; at += SLICE) { if (stop()) throw new Error('不要了'); all.push(await sha(await file.slice(at, at + SLICE).arrayBuffer())); } return hex(await sha(await new Blob(all).arrayBuffer())); })();
+      wholes.set(file, job); job.catch(() => wholes.delete(file));
+    }
+    return wholes.get(file);
+  };
+  const lines = new Map();   // 还没了结的：项目 + 大小 → 按选的先后排着的 { file, sign, done }。真一样的，后选的等先选的，跟谁先算完摘要无关
+  // 录音、算不出摘要的（不是 https）、问不到电脑的照常传：电脑收下时还会再比一次
   function sendFile(opts) {
+    if (opts.audio || !opts.file?.size || !crypto.subtle) return sendNow(opts);
+    let inner = null, off = false, stop;
+    const stopped = new Promise(r => { stop = () => r({ ok: false, why: 'cancel' }); });
+    const run = async sign => {
+      const ask = (more, ms) => fetch(`${opts.base || ''}/edit/cut/assets/same`, { method: 'POST', headers: { 'X-Cupcat': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ id: opts.id, size: opts.file.size, sign, ...more }), signal: AbortSignal.timeout(ms) }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+      let got = !sign || off ? null : await ask({}, 8000);
+      if (got?.check && !off) { const whole = await wholeOf(opts.file, () => off).catch(() => ''); got = whole && !off ? await ask({ whole }, 60000) : null; }
+      if (got?.same?.name) return { ok: true, same: true, name: got.same.name, ...(got.same.at === `sources/${got.same.name}` ? {} : { at: got.same.at }) };
+      if (off) return { ok: false, why: 'cancel' };
+      inner = sendNow(opts);
+      return inner.done;
+    };
+    const key = `${opts.id}\n${opts.file.size}`, line = lines.get(key) || [], before = [...line], big = opts.file.size > PART * 3;
+    const sign = Promise.race([signOf(opts.file).catch(() => ''), stopped.then(() => '')]);
+    const work = (async () => {
+      const mine = await sign;
+      if (mine) for (const x of before) {
+        if (await x.sign !== mine) continue;
+        // 摘要一样、中间不同的是两个文件：各传各的
+        if (big && x.file !== opts.file && !await Promise.all([wholeOf(opts.file, () => off), wholeOf(x.file)]).then(([a, b]) => a === b, () => false)) continue;
+        const got = await x.done; if (got.ok) return { ...got, same: true };
+      }
+      return off ? { ok: false, why: 'cancel' } : run(mine);
+    })().catch(() => ({ ok: false, why: 'offline' }));
+    const done = Promise.race([work, stopped]), me = { file: opts.file, sign, done };
+    line.push(me); lines.set(key, line);
+    void done.then(() => { line.splice(line.indexOf(me), 1); if (!line.length && lines.get(key) === line) lines.delete(key); });
+    return { done, cancel: () => { off = true; if (inner) inner.cancel(); else stop(); } };
+  }
+  function sendNow(opts) {
     const nat = opts.tag && opts.file instanceof File ? native() : null;
     return nat ? sendNative(nat, { base: '', audio: false, onProgress: () => {}, ...opts }) : sendXhr(opts);
   }

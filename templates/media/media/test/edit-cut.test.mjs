@@ -19,6 +19,15 @@ async function sheetOf(dir) {
   return (got?.covers || []).map(c => c.name);
 }
 
+test('素材小版本的地址：下级视频也认，名字不对、想出目录的不给；手机存下来一直用', async () => {
+  const sent = [], cut = createEditCut({ vibecutFor: async () => null, dirFor: async id => (id === 'p:甲/乙' ? { dir: '/v/乙' } : null), sendFile: (...a) => { sent.push(a.slice(2)); } });
+  const get = async tail => { let code = 200; await cut.handle({ req: { method: 'GET', headers: {} }, res: {}, url: new URL(`http://x/edit/cut/small/${tail}`), send: c => { code = c; }, body: async () => ({}) }); return code; };
+  const name = `${'a'.repeat(16)}-${'b'.repeat(16)}.mp4`, id = encodeURIComponent('p:甲/乙');
+  assert.equal(await get(`${id}/${name}`), 200); assert.deepEqual(sent, [[path.join('/v/乙', 'project', '.cache', 'small', name), 'video/mp4', { keep: true }]]);
+  for (const bad of [`${id}/x.mp4`, `${id}/${encodeURIComponent('../')}${name}`, `${id}/${name}/more`, `${id}`, `p1/${name}`]) assert.equal(await get(bad), 404, bad);
+  assert.equal(sent.length, 1);
+});
+
 test('录音室标签：桌面端跳录音室 64979，手机端只给纯录音页（不调摄像头、不跳 64979）；没有目录的、录音室不让切的，给一页说明', async () => {
   const asked = [];
   const go = async (dirFor, recorder, { headers = {}, query = 'id=p1' } = {}) => {
@@ -256,7 +265,7 @@ test('素材转发：浏览器半路掐掉（拖进度条），这边不卡在�
   const http = await import('node:http');
   let cancelled = false;
   const fetchImpl = async () => new Response(new ReadableStream({
-    pull: c => new Promise(r => setTimeout(() => { c.enqueue(new Uint8Array(1 << 20)); r(); }, 2)),
+    pull: c => new Promise(r => setImmediate(() => { c.enqueue(new Uint8Array(1 << 20)); r(); })),
     cancel: () => { cancelled = true; },
   }), { status: 200, headers: { 'content-type': 'video/mp4' } });
   const cut = createEditCut({ vibecutFor: async () => ({ origin: 'http://v', token: 't', project: 'vp' }), sendFile: () => {}, fetchImpl });
@@ -479,6 +488,14 @@ test('执行批注：Agent 正在改也能提、能交（排在后面），交�
     const n = said.length; let go; const hold = new Promise(r => { go = r; }); meanwhile = () => hold;
     const first = apply(), second = apply(); go();
     assert.deepEqual([(await first).code, (await second).code, said.length - n, await ids()], [200, 400, 1, []]);
+    // 页面一条条交改动：回话没收到、交给 Agent 以后又交来的同一次改动不加回去；还开着的老页面整份带回来的也不收
+    const give = (...ops) => ask('POST', '/edit/cut/cues', { id: 'p:x', ops }), op = { op: 'pg-1', id: 'd', cue: { id: 'd', time: 4, note: '去掉这句' } };
+    assert.deepEqual([(await give(op)).done, await ids()], [['pg-1'], ['d']]); meanwhile = null; const sent = said.length; assert.equal((await apply()).code, 200);
+    assert.deepEqual([(await give(op)).done, await ids()], [['pg-1'], []]);
+    assert.deepEqual([(await give({ ...op, op: 'old.x-0' })).done, await ids()], [['old.x-0'], []], '没编号的老备份按内容认');
+    assert.deepEqual([(await save((await ask('GET', '/edit/cut/cues?id=p:x')).rev, [op.cue, { id: 'e', time: 5, note: '新的' }])).code, await ids()], [200, ['e']]);
+    assert.equal((await apply()).code, 200); assert.equal(said.length - sent, 2); assert.doesNotMatch(said.at(-1).text, /去掉这句/);
+    await writeFile(file, '坏了'); assert.equal((await give(op)).code, 500, '读不懂的不覆盖');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 

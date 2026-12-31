@@ -49,6 +49,23 @@ test('VIBECUT_CHROME 指到不能跑的文件：openPage 报一句起不来，�
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
 
+test('后台 Chrome 退得慢、退的时候还往自己的目录里写：等它真退了再删，不留临时目录', { skip: process.platform === 'win32' && '假 Chrome 是脚本，要能直接执行' }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-slow-exit-'));
+  try {
+    // 收到结束信号过半秒才退，退之前把目录又写出来；调试口是假的，openPage 起不来就走收尾
+    const fake = path.join(dir, 'chrome.mjs'), tmp = path.join(dir, 'tmp'); await mkdir(tmp);
+    await writeFile(fake, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from 'node:fs';
+const at = process.argv.find(x => x.startsWith('--user-data-dir=')).slice(16);
+process.on('SIGTERM', () => setTimeout(() => { mkdirSync(at + '/Default', { recursive: true }); writeFileSync(at + '/Default/Preferences', '{}'); process.exit(0); }, 500));
+writeFileSync(at + '/DevToolsActivePort', '1'); setInterval(() => {}, 1000);
+`, { mode: 0o755 });
+    const code = `import(${JSON.stringify(pathToFileURL(path.join(engine, 'tools', 'chrome.mjs')).href)}).then(m => m.openPage()).then(() => console.log('OPENED'), () => console.log('REJECTED'));`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 30000, env: { ...process.env, VIBECUT_CHROME: fake, TMPDIR: tmp } });
+    assert.match(r.stdout, /^REJECTED/, r.stderr); assert.deepEqual(await readdir(tmp), []);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
 test('cli do - 从标准输入读一批操作：照做并存进工程', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-cli-'));
   try {
@@ -80,6 +97,20 @@ test('跑 ffmpeg 的共用函数：卡住了停掉重来，不超过几遍；一
     await assert.rejects(go(`console.error('坏了'); process.exitCode = 1`), /没做成：坏了/); assert.equal(await times(), 1);
     const stop = new AbortController(), run = go('setInterval(() => {}, 1000)', { signal: stop.signal }); run.catch(() => {}); for (let i = 0; i < 400 && !existsSync(log); i++) await new Promise(r => setTimeout(r, 25)); stop.abort(); await assert.rejects(run, { name: 'AbortError' }); assert.equal(await times(), 1);
   } finally { if (had === undefined) delete process.env.VIBECUT_FFMPEG; else process.env.VIBECUT_FFMPEG = had; await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('临时目录刚建好、还没轮到下一步时命令就没了：照样收掉；engine 里要用临时目录的都走 workDir', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'vibecut-gap-')), url = f => JSON.stringify(pathToFileURL(path.join(engine, 'tools', f)).href);
+  try {
+    // 不管用哪种办法建的，一建好就退出，不等调用的人接着往下走
+    const code = `import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; const go = d => { if (String(d).includes('vibecut-chrome-')) { console.log('MADE'); process.exit(3); } return d; };
+      const later = fs.promises.mkdtemp, now = fs.mkdtempSync; fs.promises.mkdtemp = async (...a) => go(await later(...a)); fs.mkdtempSync = (...a) => { const d = now(...a); queueMicrotask(() => go(d)); return d; }; syncBuiltinESMExports();
+      await import(${url('process.mjs')}); const { openPage } = await import(${url('chrome.mjs')}); await openPage();`;
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: 90000, env: { ...process.env, VIBECUT_CHROME: process.execPath, CATBOX_TEST_TMP: dir, TMPDIR: dir, TEMP: dir, TMP: dir } });
+    assert.deepEqual([r.status, r.stdout.trim()], [3, 'MADE'], r.stderr); assert.deepEqual((await readdir(dir)).filter(n => n.startsWith('vibecut-chrome-')), []);
+  } finally { await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+  const own = []; for (const n of await readdir(engine, { recursive: true })) if (n.endsWith('.mjs') && !n.includes('node_modules') && path.basename(n) !== 'plugins.mjs' && /\bmkdtemp(Sync)?\(/.test(await readFile(path.join(engine, n), 'utf8'))) own.push(n);
+  assert.deepEqual(own, [], '自己建临时目录的改用 tools/plugins.mjs 的 workDir');
 });
 
 test('后台 Chrome 开着时命令没了：它的用户目录一起收掉；以前留下的放了一天的也清', async () => {

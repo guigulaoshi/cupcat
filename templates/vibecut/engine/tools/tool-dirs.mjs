@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { findMainRoot } from '../core/root.mjs';
+import { findMainRoot, mediaChat } from '../core/root.mjs';
 import { IS_WIN } from './portable.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -33,12 +33,12 @@ export function legacyPath(rel) {
 // 清单里虚拟环境的命令都写 venv/bin/<名>；Windows 上在 venv/Scripts/<名>.exe
 export const venvRel = (rel, win = IS_WIN) => (win ? rel.replace(/(^|\/)venv\/bin\/([^/.]+)$/, '$1venv/Scripts/$2.exe') : rel);
 
-// rel 是「工具名/工具里的路径」（正斜杠）；root 是 CatBox 总目录（'' 表示不在 CatBox），workspaces 是旧布局要看的工作区
+// rel 是「工具名/工具里的路径」（正斜杠）；root 是 CatBox 总目录（'' 表示不在 CatBox），workspaces 是旧布局要看的工作区：默认是当前的工作区，加上 CatBox 里自媒体那段对话（在总目录外面跑命令也找得到）
 export function toolPath(rel, { root = catboxRoot(), workspaces } = {}) {
   rel = venvRel(rel);
   const fresh = root ? path.join(root, 'tools', ...rel.split('/').filter(Boolean)) : '';
   if (fresh && existsSync(fresh)) return fresh;
-  const olds = [...new Set(workspaces || [findMainRoot()])].filter(Boolean).map(w => path.join(w, legacyPath(rel)));
+  const olds = [...new Set(workspaces || [findMainRoot(), root && mediaChat(path.join(root, 'chats'))])].filter(Boolean).map(w => path.join(w, legacyPath(rel)));
   return olds.find(p => existsSync(p)) || fresh || olds[0];
 }
 

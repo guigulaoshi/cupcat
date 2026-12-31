@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readPersona, PERSONA_DOC } from '../manage/part.mjs';
 import { CHROME, browser } from './browser.mjs';
+import { until as waitFor } from './until.mjs';
 
 const web = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const skip = !CHROME && '这台机器上没有 chrome-headless-shell';
@@ -39,7 +40,7 @@ test('人设画像页：有画像排好版显示（表格、列表），没有�
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const ed = await browser();
   t.after(async () => { await ed.close(); server.closeAllConnections(); server.close(); });
-  const until = async (cond, what) => { for (let i = 0; i < 100; i++) { if (await ed.run(cond).catch(() => false)) return; await new Promise(r => setTimeout(r, 50)); } assert.fail(`等不到：${what}`); };
+  const until = (cond, what) => waitFor(() => ed.run(cond), what);
   const base = `http://127.0.0.1:${server.address().port}/persona`;
   await ed.open(`${base}?lang=zh`, 390, 700, `document.readyState === 'complete'`);
   await until(`!!document.querySelector('#doc table')`, '排好版的表格');

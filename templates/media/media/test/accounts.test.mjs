@@ -26,7 +26,7 @@ async function setup({ ask, ...more } = {}) {
     log: () => {},
     ...more,
   });
-  const settle = async () => { for (let i = 0; i < 750; i++) { await new Promise(r => setTimeout(r, 20)); if (!(await accounts.readStats()).match.running) return; } };
+  const settle = () => until(async () => !(await accounts.readStats()).match.running, '配对跑完');
   return { root, accounts, asked, settle };
 }
 
@@ -63,7 +63,7 @@ test('发布记录：认视频时又读到了新视频，认完接着认，不�
   await accounts.saveStats({ douyin: { fans: 1, videos: [video('douyin', 2)] } }, T0 + 1000);
   release();
   let s;
-  for (let i = 0; i < 750; i++) { await new Promise(r => setTimeout(r, 20)); s = await accounts.readStats(); if (!s.match.running && s.judged.length === 2) break; }
+  await until(async () => { s = await accounts.readStats(); return !s.match.running && s.judged.length === 2; }, '两条都配完');
   assert.deepEqual(s.judged.sort(), ['douyin:1', 'douyin:2'], '后来的那条也认了');
   assert.equal(s.match.running, false);
 });

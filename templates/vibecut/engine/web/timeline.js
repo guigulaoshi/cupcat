@@ -108,7 +108,7 @@ export function mountTimeline(root, ui) {
     const el = h('div', `tl-clip ${c.kind}${ui.sel.has(c.id) ? ' selected' : ''}${c.enabled ? '' : ' off'}${c.freeze ? ' freeze' : ''}`, { 'data-id': c.id });
     el.style.left = `${c.start * ui.state.ppf}px`; el.style.width = `${Math.max(1, c.duration * ui.state.ppf)}px`;
     const label = h('span', 'tl-name', c.freeze ? {} : { translate: 'no' });
-    label.textContent = c.freeze ? '定格' : c.kind === 'text' ? c.props.text ?? c.name ?? '' : c.name;
+    label.textContent = c.freeze ? '定格' : c.kind === 'text' ? c.props.text ?? c.name ?? '' : c.media ? ui.nameOf?.(c.media, c.name) ?? c.name : c.name;
     el.append(label);
     if (c.speed !== 1) { const s = h('span', 'tl-speed'); s.textContent = `${c.speed}x`; el.append(s); }
     // 插件做出来的素材（比如抠像）在片段上带个角标

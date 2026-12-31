@@ -3,8 +3,8 @@
 import { loginEnv, sessionVar } from './login-env.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
+import { command as commandFor, IS_WIN, killTree, pathKey, withPath } from './portable.mjs';
 
 // 子进程的环境：别把起这个服务的那个 Agent 的会话变量带进去；PATH 补上常见位置（从图形程序里起来时没有 Homebrew）
 export function agentEnv(base = process.env, extra = {}) {
@@ -13,8 +13,17 @@ export function agentEnv(base = process.env, extra = {}) {
     if (sessionVar(k) || ['CLAUDECODE', 'AI_AGENT', 'BAGGAGE', 'CLAUDE_PID'].includes(k)) continue;
     env[k] = v;
   }
-  const parts = new Set([path.join(homedir(), '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', ...(env.PATH || '').split(':').filter(Boolean), '/usr/bin', '/bin', '/usr/sbin', '/sbin']);
-  return { ...loginEnv({ ...env, PATH: [...parts].join(':') }), LANG: env.LANG || 'zh_CN.UTF-8', ...extra };
+  const all = withPath(env), key = pathKey(all);
+  // 没装 Node 的电脑：命令里写着 node 的用正在跑这个服务的这份，排在最后
+  if (/^node(\.exe)?$/i.test(path.basename(process.execPath))) all[key] = [...new Set([...all[key].split(path.delimiter), path.dirname(process.execPath)])].join(path.delimiter);
+  return { ...loginEnv(all), LANG: env.LANG || 'zh_CN.UTF-8', ...extra };
+}
+
+// 起一个命令行工具：按 env 的 PATH 找，Windows 上 npm 装的 .cmd 直接起它背后的程序（portable.mjs 的 command），不弹黑窗。
+// group：自成一组，killTree 才收得到它开的子进程；Windows 上按父子关系整棵收，不用（那样起的进程没有控制台，它再起的会各弹一个窗口）
+export function spawnTool(bin, args = [], { env = agentEnv(), group = false, ...opts } = {}) {
+  const [file, argv] = commandFor(bin, args, env);
+  return spawn(file, argv, { ...opts, env, windowsHide: true, detached: group && !IS_WIN });
 }
 
 const MAX_LINE = 32 << 20;
@@ -24,7 +33,7 @@ const MAX_LINE = 32 << 20;
 const live = new Map();
 let book = '';
 const saveBook = () => { if (book) try { writeFileSync(book, JSON.stringify(Object.fromEntries(live))); } catch { /* 写不进去下次再写 */ } };
-const killGroup = (pid, sig) => { try { process.kill(-pid, sig); return true; } catch { try { process.kill(pid, sig); return true; } catch { return false; } } };
+const killGroup = (pid, sig) => killTree(pid, sig);
 export function usePidBook(file) { book = file; saveBook(); }
 // 上次留下、还活着、命令也对得上的进程组收掉；回收了几个
 export function reapStale(file) {
@@ -50,7 +59,7 @@ export function exitLine(info = {}) {
 
 // 起进程，一行一个 JSON 交给 onMessage；不是 JSON 的行交给 onText。write(对象) 写一行。
 export function spawnLines(command, args, { cwd, env = agentEnv(), onMessage, onText = () => {}, onExit = () => {}, onError = () => {} }) {
-  const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  const child = spawnTool(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], group: true });
   if (child.pid) { live.set(String(child.pid), { cmd: command, at: Date.now() }); saveBook(); }
   const forget = () => { if (live.delete(String(child.pid))) saveBook(); };
   let buf = '', err = '', gone = false;

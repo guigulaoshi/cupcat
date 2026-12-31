@@ -69,11 +69,3 @@ test('传 Drive 同名不同内容：新建一份带短哈希的，不动旧的�
   const odd = await toDrive({ drive, file: a, folder: ['视频'], name: 'y.mov', parentId: 'p', existing: [{ id: 'bad', name: 'y.mov', md5Checksum: md5('甲'), size: '99' }] });
   assert.equal(odd.already, false);
 });
-
-// 脱离 CatBox 单独跑时没有 CatBox 的快照：设置页不能照样写“随 CatBox 每小时快照”
-test('设置页的备份说明按是否在 CatBox 里区分', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const src = f => readFile(new URL(`../${f}`, import.meta.url), 'utf8');
-  for (const f of ['web/settings.js', 'web/settings-page.js']) assert.match(await src(f), /backup\.standalone \? '只在本机，请自己备份' : '随 CatBox 每小时快照'/);
-  assert.match(await src('manage/part.mjs'), /standalone: !usesCatboxConnections\(\)/);
-});

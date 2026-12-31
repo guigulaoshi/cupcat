@@ -1,6 +1,6 @@
 // 字幕和声音对时间：realign 照现在的声音把字幕重新对一遍（字不动），checkCaptions 在交付前看字幕有没有跟上。
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { alignCaptions, snapAll, toFrames } from '../core/caption-align.mjs';
@@ -10,7 +10,7 @@ import { audioClips, totalFrames } from '../core/render.mjs';
 import { groupWords } from '../core/srt.mjs';
 import { edit, readDoc } from '../store.mjs';
 import { exportSound } from './export.mjs';
-import { findPlugin, sweep, works } from './plugins.mjs';
+import { dropWork, findPlugin, sweep, workDir } from './plugins.mjs';
 import { processFile, sidecarDir } from './process.mjs';
 
 const PLUGIN = 'captions-whisper';
@@ -22,9 +22,8 @@ export function captionsFrom({ words, sounds = [] }, fps, maxLen) {
 // 成片的声音混成一个 wav 交给 fn，用完就删（命令被打断也收掉）
 export async function withMix(project, fn) {
   await sweep(tmpdir(), 'vibecut-mix-');
-  const tmp = await mkdtemp(path.join(tmpdir(), 'vibecut-mix-'));
-  works.add(tmp);
-  try { const wav = path.join(tmp, 'mix.wav'); await exportSound(project, wav); return await fn(wav); } finally { await rm(tmp, { recursive: true, force: true }); works.delete(tmp); }
+  const tmp = workDir(path.join(tmpdir(), 'vibecut-mix-'));
+  try { const wav = path.join(tmp, 'mix.wav'); await exportSound(project, wav); return await fn(wav); } finally { await dropWork(tmp); }
 }
 // 听一遍成片的声音
 const hear = (file, project, { lang = 'zh', log = () => {} } = {}) => withMix(project, async wav => (await processFile(await findPlugin(PLUGIN), { src: wav, dir: sidecarDir(file), params: { lang }, fps: project.fps, keep: false, log })).data);

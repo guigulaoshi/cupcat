@@ -29,7 +29,7 @@ const cardTools = document.createElement('div'); cardTools.className = 'tools ca
 const cardButton = document.createElement('button'); cardButton.type = 'button'; cardButton.textContent = '编辑卡片'; cardTools.append(cardButton);
 $('acctabs').replaceChildren(...TABS.map(([key, name]) => {
   const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'tab'); b.dataset.tab = key;
-  if (LOGOS.has(key)) { const img = document.createElement('img'); img.src = `/logo/${key}.png`; img.alt = ''; b.append(img); }
+  if (LOGOS.has(key)) { const img = document.createElement('img'); img.src = svcUrl(`/logo/${key}.png`); img.alt = ''; b.append(img); }
   b.append(name); b.onclick = () => pick(key); return b;
 }), tools, cardTools);
 $('slotnote').hidden = !!deck;
@@ -117,17 +117,21 @@ function cluster(items) {
 const sum = (list, f) => list.reduce((n, v) => n + (Number(v[f]) || 0), 0);
 
 
-const spinner = () => { const d = el('div', 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+const spinner = () => { const d = el('div', 'cb-loading cb-page'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
 const failBox = retry => { const d = el('div', 'cb-fail'), b = el('button', '', '重试'); b.type = 'button'; b.onclick = retry; d.append(el('span', '', '没连上'), b); return d; };
 var lastSig = '';   // var：页面一开始 pick() 就会用到它（let 在这之前用会报错）
+var sumSent, sumSeen;   // 问的先后：后问的已经画上了，先问的晚到就不用（页面一开始就问，也用 var）
 async function loadSummary(force = false) {
+  const n = sumSent = (sumSent || 0) + 1;
   let data = { latest: {} }, ok = false;
   try { const r = await fetch('/api/accounts/stats'); if (r.ok) { data = await r.json(); ok = true; } } catch { /* 服务在重启 */ }
   // 往期直播（直播记录里的每一场）也进下面的列表，和视频按日期排在一起
   let lives = [];
   try { const r = await fetch('/api/lives'); if (r.ok) lives = ((await r.json()).lives || []).filter(l => Number.isFinite(l.start)); else ok = false; } catch { ok = false; }
+  if (n < (sumSeen || 0)) return;
   // 读失败：画过的照旧留着；还没画过就说一声没连上（不画成「—」和空列表），点「重试」再读
   if (!ok) { if (!lastSig) $('sumright').replaceChildren(failBox(() => { $('sumright').replaceChildren(spinner()); loadSummary(true); })); return; }
+  sumSeen = n;
   // 只有数据真的变了才重画，页面不会一直跳、截不了屏；重画时右栏保持原来的滚动位置
   const sig = JSON.stringify([data.groups, (data.judged || []).length, Object.values(data.latest || {}).map(x => [x.at, (x.videos || []).length]), VIEW, ONLY, lives.map(l => [l.id, l.live, l.minutes, l.comments])]);
   if (sig === lastSig && !force) return;
@@ -161,7 +165,7 @@ async function loadSummary(force = false) {
   for (const { g, l } of rows) {
     if (l) { s3.append(liveCard(l)); continue; }
     const card = el('article', 'vcard'), thumb = el('div', 'thumb'); card.dataset.at = g.at;
-    const covers = PLATS.map(p => g.by[p]?.cover).filter(Boolean).map(u => `/api/accounts/cover?u=${encodeURIComponent(u)}`);   // 经本机服务代取（平台的图有防盗链）
+    const covers = PLATS.map(p => g.by[p]?.cover).filter(Boolean).map(u => svcUrl(`/api/accounts/cover?u=${encodeURIComponent(u)}`));   // 经本机服务代取（平台的图有防盗链）
     if (covers.length) {
       const img = el('img'); img.alt = ''; img.loading = 'lazy'; img.referrerPolicy = 'no-referrer';
       let k = 0; img.onerror = () => { k++; if (k < covers.length) img.src = covers[k]; else img.remove(); };   // 这个平台的封面打不开（过期、防盗链）就换下一个平台的
@@ -228,11 +232,13 @@ function usual(L) {
   }
   return out;
 }
+// 手机上一个平台一行、各项各占一列：最上面写一次是哪几项（宽的屏幕上每根条自己写）
+const heads = labels => { const row = el('div', 'vlabels'); row.append(...labels.map(x => el('span', '', x))); return row; };
 function byPlatform(g) {
-  const charts = el('div', 'vcharts platform');
+  const charts = el('div', 'vcharts platform'); charts.append(heads(METRICS.map(m => m[1])));
   for (const p of ONLY ? [ONLY] : PLATS) {
     if (!g.by[p]) { charts.append(el('div', 'vchart gap')); continue; }   // 没发到这个平台：这一格空着
-    const box = el('div', 'vchart'); box.title = NAMES[p];   // 图上面不写平台名，靠颜色认
+    const box = el('div', 'vchart'); box.title = NAMES[p]; box.style.setProperty('--dot', COLOR[p]);   // 图上面不写平台名，靠颜色认
     // 平台审核没通过：这一栏右上角一个惊叹号
     if (g.by[p].rejected) { const w = el('i', 'vwarn', '!'); w.title = '审核没通过'; box.classList.add('rejected'); box.append(w); }
     for (const [f, label] of METRICS) {
@@ -266,10 +272,10 @@ function liveCard(l) {
   const peak = el('span', 'vtotal', `最高在线 ${big(l.peakAll || 0)}`);
   peak.title = `${l.comments || 0} 条评论，${l.people || 0} 人说过话，${l.gifts || 0} 个礼物`;
   head.append(el('b', '', l.live ? '直播中' : '直播'), peak, el('small', 'vdate', day(l.start)));
-  const charts = el('div', 'vcharts platform');
+  const charts = el('div', 'vcharts platform'); charts.append(heads(LIVE_METRICS.map(m => m[1])));
   for (const p of ONLY ? [ONLY] : PLATS) {
     if (!liveHas(l, p)) { charts.append(el('div', 'vchart gap')); continue; }
-    const box = el('div', 'vchart'), x = l.platforms[p]; box.title = NAMES[p];
+    const box = el('div', 'vchart'), x = l.platforms[p]; box.title = NAMES[p]; box.style.setProperty('--dot', COLOR[p]);
     for (const [f, label] of LIVE_METRICS) {
       const n = Number(x[f]) || 0, base = LIVE_USUAL[p]?.[f] || 0, r = n / Math.max(base, 1);
       box.append(barRow(n ? Math.max(2, Math.min(r, CAP) / CAP * 100) : 0, n, p, `${NAMES[p]} ${label === '在线' ? '最高同时在线' : label} ${n.toLocaleString('zh-CN')}，平常一场 ${Math.round(base).toLocaleString('zh-CN')}`, label));
@@ -282,6 +288,7 @@ function liveCard(l) {
 
 // 条里写不下数字（平台多了每格变窄）：挪到条后面；后面也放不下就贴着条的右边写在底色上
 function fitNums(root) {
+  if (matchMedia('(max-width: 820px)').matches) return;   // 手机上数字写在条上面，不用挪
   for (const b of root.querySelectorAll('.vcharts .cbar b.in')) {
     const fill = b.parentElement, bar = fill.parentElement;
     if (b.offsetWidth + 8 <= fill.offsetWidth) continue;

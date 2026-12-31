@@ -123,7 +123,7 @@ wireSwitch('pageswitch', 'aria-pressed');
   btn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 2.6 19.8h18.8z"/><path d="M12 10v4.6"/><path d="M12 17.3v.2"/></svg><b></b>';
   const panel = el('div', 'warnpanel'); panel.id = 'warnpanel'; panel.hidden = true; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', '警告');
   gear.after(btn); document.body.append(panel);
-  let list = [], sig = '';
+  let list = [], sig = '', sent = 0, seen = 0;   // 问的先后：后问的已经画上了，先问的晚到就不用
 
   function place() {
     const r = btn.getBoundingClientRect(), w = panel.offsetWidth;
@@ -161,6 +161,7 @@ wireSwitch('pageswitch', 'aria-pressed');
       done.onclick = async () => {
         done.disabled = true;
         try { const r = await fetch('/api/problems/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id: x.id, at: x.at || 0 }) }); if (!r.ok) throw new Error(); } catch { done.disabled = false; return; }
+        seen = sent;   // 点之前问的那几次还带着这一条，晚到了不算
         list = list.filter(y => y.id !== x.id); sig = JSON.stringify(list); paint();
       };
       if (x.action === 'copy' && x.url) {
@@ -174,15 +175,16 @@ wireSwitch('pageswitch', 'aria-pressed');
     if (!panel.hidden) place();
   }
   async function load() {
-    let got = null;
+    const n = ++sent; let got = null;
     try { const r = await fetch('/api/problems'); if (r.ok) got = await r.json(); } catch { /* 服务在重启：照旧显示上一次的 */ }
-    if (!got) return;
+    if (!got || n <= seen) return;
+    seen = n;
     const next = Array.isArray(got.problems) ? got.problems : [], s = JSON.stringify(next);
     // 网站后台需要登录/重新授权属于项目设置问题，交给 CatBox 统一记入「设置」日志类型。
     if (window.inCupcat && window.parent !== window) {
-      let seen = [];
-      try { seen = JSON.parse(localStorage.getItem('catbox.reportedLoginProblems') || '[]'); } catch { /* 损坏时重新建立 */ }
-      const keys = new Set(Array.isArray(seen) ? seen : []);
+      let told = [];
+      try { told = JSON.parse(localStorage.getItem('catbox.reportedLoginProblems') || '[]'); } catch { /* 损坏时重新建立 */ }
+      const keys = new Set(Array.isArray(told) ? told : []);
       for (const x of next) {
         if (!['login', 'auth'].includes(x?.kind)) continue;
         const key = `${x.id}:${x.at || 0}`;
@@ -207,3 +209,5 @@ wireSwitch('pageswitch', 'aria-pressed');
   setInterval(load, 60e3);
   load();
 })();
+// 经平台转发打开时（地址是 /svc/<端口>/…）图片地址也要带上这一段
+window.svcUrl = u => (u.startsWith('/svc/') ? '' : (/^\/svc\/\d+/.exec(location.pathname) || [''])[0]) + u;

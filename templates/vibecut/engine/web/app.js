@@ -530,20 +530,20 @@ const PLAN_NAMES = [['douyin', '抖音'], ['wechat', '视频号'], ['xiaohongshu
 const localStamp = iso => { const d = new Date(iso), p = n => String(n).padStart(2, '0'); return iso && Number.isFinite(d.getTime()) ? `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}` : ''; };
 
 // 发布：这支视频的标题、标签、排期和封面（交付清单，跟自媒体「发布」那一页同一份）。上面一行标题框（选了 TikTok 时下面再一行英文标题框），下面标签（× 删、+ 加），
-// 再下面排期：定在什么时候（日期时间框，清空是还没定）、发到哪几个平台（点一下选上、再点取消）；然后一行「预览成片」（drawFinal）；最下面三版封面：
+// 再下面排期：定在什么时候（日期时间框，清空是还没定）、发到哪几个平台（点一下选上、再点取消）、要不要给哪个平台单独定时刻（「各平台分开定时」展开，没单独定的跟上面走）；然后一行「预览成片」（drawFinal）；最下面三版封面：
 // 竖的在左，两张横的在右边上下叠着；点封面放大看。改了就写回清单（排好的在管理的日历上看得到）。每次翻到这一页重新读
 // 一次存完再存下一次，按点的先后到服务那边；重画这一页也等存完再读，不把刚改的读成旧的
 let delivering = Promise.resolve();
 async function drawDeliver() {
   const url = `/vibecut/deliver?path=${encodeURIComponent(docFile)}`;
-  if (docFile) $('publish').replaceChildren(h('div', 'cb-loading'));
+  if (docFile) $('publish').replaceChildren(h('div', 'cb-loading cb-pane'));
   await delivering;
   const m = docFile ? await fetch(url, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null) : null;
   // 读失败不画成空的清单（照着空的改会把清单里的标题、标签盖掉）
   if (docFile && !m) return $('publish').replaceChildren(Object.assign(h('p', 'side-none'), { textContent: '没连接' }));
   const covers = m?.covers || [], tags = [...(m?.tags || [])];
   let title = m?.copy?.find(c => c.name === '标题')?.text || '', titleEn = m?.copy?.find(c => c.name === '英文标题')?.text || '';
-  const plan = { at: m?.plan?.at || '', platforms: [...(m?.plan?.platforms || PLAN_NAMES.map(([p]) => p).filter(p => p !== 'tiktok' && p !== 'x'))] };
+  const plan = { at: m?.plan?.at || '', platforms: [...(m?.plan?.platforms || PLAN_NAMES.map(([p]) => p).filter(p => p !== 'x'))], times: { ...m?.plan?.times } };
   const put = what => (delivering = delivering.then(() => fetch(url, { method: 'PUT', body: JSON.stringify(what) }).then(r => { if (!r.ok) throw new Error(); }).catch(() => toast('没存上'))));
   // 只送动过的：页面开着的时候手机、Agent 可能改过别的
   const saveTag = (how, t) => put({ tags: { [how]: [t] } });
@@ -552,7 +552,7 @@ async function drawDeliver() {
   titleBox.value = title;
   titleBox.addEventListener('change', () => { const v = titleBox.value.replace(/\s+/g, ' ').trim(); titleBox.value = v; if (v !== title) { title = v; put({ title }); } });
   titleBox.addEventListener('keydown', e => { if (e.key === 'Enter' && !(e.isComposing || e.keyCode === 229)) { e.preventDefault(); titleBox.blur(); } });
-  // TikTok 用的英文标题：只在选了 TikTok 时露出来
+  // TikTok 用的英文标题（不填就用中文标题）：只在选了 TikTok 时露出来
   const enBox = h('input', 'pub-title pub-title-en', { type: 'text', placeholder: 'English title', 'aria-label': '英文标题', lang: 'en' });
   enBox.value = titleEn;
   enBox.hidden = !plan.platforms.includes('tiktok');
@@ -592,10 +592,45 @@ async function drawDeliver() {
   drawTags();
   const planRow = h('div', 'pub-plan'), when = h('input', 'pub-at', { type: 'datetime-local', 'aria-label': '定时' }), picks = h('div', 'pub-platforms', { role: 'group', 'aria-label': '发到哪些平台' });
   when.value = localStamp(plan.at);
+  // 分开定时：要发的平台一行一个框，没单独定的显示上面的时刻、跟着它变
+  const each = h('div', 'pub-each', { role: 'group', 'aria-label': '各平台分开定时' }), eachOpen = h('button', 'pub-each-open', { type: 'button' }), eachRows = new Map();
+  let spread = plan.platforms.some(p => plan.times[p]);
+  const syncEach = () => {
+    const own = plan.platforms.filter(p => plan.times[p]).length;
+    eachOpen.textContent = own ? `各平台分开定时（${own} 个）` : '各平台分开定时';
+    eachOpen.setAttribute('aria-expanded', String(spread));
+    each.hidden = !spread;
+    for (const [p, { row, box, back }] of eachRows) {
+      const mine = plan.times[p], stamp = localStamp(mine || plan.at);
+      row.hidden = !plan.platforms.includes(p);
+      row.classList.toggle('own', !!mine);
+      back.hidden = !mine;
+      if (box.value !== stamp) box.value = stamp;
+    }
+  };
+  const setOwn = (p, at) => {
+    if (at === (plan.times[p] || '')) return syncEach();
+    if (at) plan.times[p] = at; else delete plan.times[p];
+    syncEach();
+    put({ plan: { times: { [p]: at } } });
+  };
+  for (const [p, name] of PLAN_NAMES) {
+    const row = h('div', 'pub-each-row', { 'data-p': p }), label = h('label'), box = h('input', 'pub-at', { type: 'datetime-local' }), back = h('button', 'pub-each-back', { type: 'button', title: '跟上面的时间一致' });
+    label.append(Object.assign(h('span'), { textContent: name }), box);
+    back.textContent = '跟随';
+    // 改成跟上面一样、或清空，就是不单独定
+    box.addEventListener('change', () => { const t = box.value ? new Date(box.value) : null, at = t && Number.isFinite(t.getTime()) ? t.toISOString() : ''; setOwn(p, at === plan.at ? '' : at); });
+    back.addEventListener('click', () => setOwn(p, ''));
+    row.append(label, back);
+    eachRows.set(p, { row, box, back });
+    each.append(row);
+  }
+  eachOpen.addEventListener('click', () => { spread = !spread; syncEach(); });
+  syncEach();
   when.addEventListener('change', () => {
     const t = when.value ? new Date(when.value) : null;
     const at = t && Number.isFinite(t.getTime()) ? t.toISOString() : '';
-    if (at !== plan.at) { plan.at = at; savePlan('at'); }
+    if (at !== plan.at) { plan.at = at; savePlan('at'); syncEach(); }
   });
   picks.append(...PLAN_NAMES.map(([p, name]) => {
     const b = h('button', 'pub-platform', { type: 'button', 'data-p': p, 'aria-pressed': String(plan.platforms.includes(p)) });
@@ -606,10 +641,11 @@ async function drawDeliver() {
       b.setAttribute('aria-pressed', String(on));
       enBox.hidden = !plan.platforms.includes('tiktok');
       savePlan('platforms');
+      syncEach();
     });
     return b;
   }));
-  planRow.append(when, picks);
+  planRow.append(when, picks, eachOpen, each);
   const status = h('div', 'pub-status', { hidden: '' });
   void drawPlanStatus(status);
   const final = h('div', 'pub-final');
@@ -662,14 +698,16 @@ async function drawPlanStatus(box) {
   const [sr, cr] = await Promise.all([get('/api/edit/sessions?offset=0&limit=200'), get('/api/calendar')]);
   const s = (sr?.sessions || []).find(x => x.scheduled && (x.id === `p:${name}` || x.title === name));
   if (!s) return;
-  const cal = cr?.videos || [];
+  const cal = (cr?.videos || []).filter(v => !v.planned);   // 只是排好、还没去平台定的不算
   const sameTitle = v => !!(v.title && s.title && (v.title === s.title || v.title.includes(s.title) || s.title.includes(v.title)));
+  const byTitle = cal.filter(v => v.scheduled && sameTitle(v));
   const byTime = cal.filter(v => v.at === s.when);
-  const hit = byTime.filter(sameTitle);
-  const got = hit.length ? hit : byTime.length === 1 ? byTime : cal.filter(v => v.scheduled && sameTitle(v));
+  const got = byTitle.length ? byTitle : byTime.length === 1 ? byTime : [];
   const seen = new Map();
   for (const v of got) for (const p of v.platforms || []) if (!seen.has(p.p) || p.at > seen.get(p.p).at) seen.set(p.p, { p: p.p, at: p.at || 0, on: !!p.scheduled });
-  const at = Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
+  // 各平台时刻不一样时，上面一行写最近要发的那个
+  const ahead = [...seen.values()].filter(x => x.on && x.at > Date.now()).map(x => x.at);
+  const at = ahead.length ? Math.min(...ahead) : Number(s.when) || Math.max(0, ...[...seen.values()].map(x => x.at));
   if (!at && !seen.size) return;
   const clock = d => `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
   const ms = at - Date.now(), hours = Math.round(ms / 36e5);
@@ -697,7 +735,7 @@ function showViewer({ kind, src, name, note = '', begin = false }) {
   const body = h('div', 'viewer-body');
   body.append(el);
   if (kind === 'video') {
-    const wait = h('div', 'cb-loading');
+    const wait = h('div', 'cb-loading cb-cover');
     body.classList.add('waiting');
     body.append(wait);
     el.addEventListener('loadeddata', () => { wait.remove(); body.classList.remove('waiting'); });
@@ -979,7 +1017,7 @@ const mediaKind = m => m.graphic ? 'graphic' : !m.video ? 'audio' : m.duration >
 const KIND_NAMES = [['video', '视频'], ['image', '图像'], ['graphic', '动画'], ['audio', '音频']];
 // 素材栏只露原片：从它做出来的版本（降噪、抠像……）收在它这一格里（格子叠着画），片段在「属性」里换版本
 function drawMedia() {
-  const p = ui.project, list = $('media-list'), all = Object.entries(p.media).filter(([id]) => rootOf(p, id) === id);
+  const p = ui.project, list = $('media-list'), all = Object.entries(p.media).filter(([id]) => rootOf(p, id) === id).reverse();   // 后加进来的在前，刚传的不用翻
   list.replaceChildren(...KIND_NAMES.filter(([kind]) => all.some(([, m]) => mediaKind(m) === kind)).map(([kind, title]) => {
     const group = h('section', 'media-group', { 'data-kind': kind }), head = h('h3'), tiles = h('div', 'tiles');
     head.textContent = title;
@@ -988,12 +1026,15 @@ function drawMedia() {
     return group;
   }));
 }
+// 素材、片段上写的名字：后台看过画面起的那个，没有的写文件名（片段改过名的照改的写）
+ui.nameOf = (id, name) => { const p = ui.project, root = p?.media[id] && rootOf(p, id), hit = root && ui.named?.get(root); return hit && (!name || name === p.media[id].name || name === p.media[root].name) ? window.cueKit.nameOf(hit) : name || p?.media[id]?.name || id || ''; };
+addEventListener('cupcatlang', () => { if (!ui.named?.size) return; if (paneVisible('media')) drawMedia(); tl.render(); });
 function tilesOf(entries) {
   const p = ui.project;
   return entries.map(([id, m]) => {
     const kind = mediaKind(m), what = { kind: kind === 'graphic' ? 'video' : kind, media: id, name: m.name || '', duration: kind === 'image' ? IMAGE_SECONDS * p.fps : m.graphic ? m.fresh?.frames || 5 * p.fps : m.duration };
-    const tile = h('div', `tile ${kind}${versionsOf(p, id).length > 1 ? ' stack' : ''}`, { 'data-media': id, title: m.name || id }), name = h('span', 'tile-name', { translate: 'no' }), add = h('button', 'tile-add', { type: 'button', title: '添加到轨道', 'aria-label': '添加到轨道' });
-    name.textContent = m.name || id;
+    const tile = h('div', `tile ${kind}${versionsOf(p, id).length > 1 ? ' stack' : ''}`, { 'data-media': id, title: ui.nameOf(id) }), name = h('span', 'tile-name', { translate: 'no' }), add = h('button', 'tile-add', { type: 'button', title: '添加到轨道', 'aria-label': '添加到轨道' });
+    name.textContent = ui.nameOf(id);
     add.textContent = '+';
     add.addEventListener('click', () => addAtPlayhead(what));
     const shot = thumbs(p, m);
@@ -1045,7 +1086,7 @@ function dragMedia(e, tile, what) {
   const up = ev => {
     root.removeEventListener('pointermove', move); root.removeEventListener('pointerup', up); root.removeEventListener('pointercancel', up); root.removeEventListener('lostpointercapture', up);
     holding--;
-    if (!ghost) { const m = ui.project.media[what.media]; if (ev.type === 'pointerup' && m) showViewer({ kind: what.kind, src: mediaSrc(m), name: m.name || what.media }); return; }
+    if (!ghost) { const m = ui.project.media[what.media]; if (ev.type === 'pointerup' && m) showViewer({ kind: what.kind, src: mediaSrc(m), name: ui.nameOf(what.media) }); return; }
     ghost.remove();
     if (ev.type === 'pointerup') drop.drop(ev); else drop.cancel();
   };
@@ -1194,6 +1235,7 @@ function mountNotes() {
     stamp: s => stamp(Math.round(s * ui.project.fps)),
     show: () => { if (layoutMode === 'three') rightTab = 'cues'; else sideTab = 'cues'; drawSide(); },
     marked: () => tl.render(),
+    named: map => { const now = JSON.stringify([...map].map(([id, m]) => [id, m.title])); if (now === ui.namedAs) return; ui.namedAs = now; ui.named = map; if (paneVisible('media')) drawMedia(); tl.render(); },
   });
 }
 

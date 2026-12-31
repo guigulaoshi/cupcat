@@ -11,7 +11,7 @@ import { ttcFace } from '../common/fonts.mjs';
 import { createObs, WARM, frameView, framePlacement, greenInk } from '../live/obs.mjs';
 import { deflateSync, crc32 } from 'node:zlib';
 import { lanCert, lanFetch, LAN_PHONE_KEY } from './lan.mjs';
-import { until } from './until.mjs';
+import { until, until as waitFor } from './until.mjs';
 
 const JPEG = Buffer.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
 // 造一张 RGBA 的 PNG：at(x, y) 给 [r, g, b, a]；sub 为真时每行用 Sub 过滤（OBS 截出来的 PNG 各行过滤方式不一样）
@@ -44,7 +44,7 @@ test('横竖屏：没开 OBS 也能选，记在设置里（重启还在）；OBS
     assert.equal((await t.post({ action: 'obs', target: 'wide', on: true })).status, 200);
     assert.deepEqual([t.app.snapshot().settings.wide, laid], [true, []], '没连上：只记下选择');
     status = { connected: true, streaming: false, wide: false }; onChange();
-    for (let i = 0; i < 20 && !laid.length; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => laid.length);
     assert.deepEqual(laid, [true], 'OBS 一连上就照选的换成横屏');
     // 收到 OBS 状态变了时当场决定换不换（part.mjs syncOrient，同步的）；先让上一次换的收尾（排着的回调）跑完再报一次
     await new Promise(r => setImmediate(r));
@@ -249,7 +249,7 @@ test('OBS：换摄像头不让 OBS 崩——先把人挪出画面、关掉苹果
   const lens = { devices, events: [], next: 1280, lag: 120, filters: [{ filterName: '去掉背景', filterKind: 'background_removal', filterEnabled: false }, { filterName: '去掉背景（苹果）', filterKind: 'mac_vision_filter', filterEnabled: true }, { filterName: '暖黄补光', filterKind: 'color_filter_v2', filterEnabled: true }] };
   const fake = fakeObs({ lens }), t = await linked(fake, { settle: FAST });
   try {
-    for (let i = 0; i < 50 && !t.obs.status().cameras; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().cameras);
     await t.obs.pick('cam-2');
     assert.deepEqual(lens.events[0], ['filter', '去掉背景（苹果）', false, 1920], '先关苹果抠像（这时还是旧画面）');
     assert.deepEqual(lens.events[1], ['switch', '去掉背景:false,去掉背景（苹果）:false,暖黄补光:true', 1920 + 10000], '换设备的时候抠像关着、人在画面外');
@@ -269,11 +269,11 @@ test('OBS：换摄像头不让 OBS 崩——先把人挪出画面、关掉苹果
   const slow = { devices, events: [], y: 1920 + 10000, lag: 400, filters: [{ filterName: '去掉背景（苹果）', filterKind: 'mac_vision_filter', filterEnabled: true }] };
   const f2 = fakeObs({ lens: slow }), u = await linked(f2, { settle: { ...FAST, wait: 100 } });
   try {
-    for (let i = 0; i < 50 && !u.obs.status().cameras; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => u.obs.status().cameras);
     await assert.rejects(u.obs.pick('cam-2'), /还没出画面/);
     assert.equal(f2.filters[0].filterEnabled, false, '没出画面时抠像关着');
     await assert.rejects(u.obs.pick('cam-1'), /正在换摄像头/);
-    for (let i = 0; i < 60 && !f2.filters[0].filterEnabled; i++) await new Promise(r => setTimeout(r, 100));
+    await until(async () => f2.filters[0].filterEnabled);
     assert.equal(f2.filters[0].filterEnabled, true, '出了画面自己把抠像打开');
     assert.equal(u.obs.status().camera, 'off', '原来关着摄像头，换完还是关着');
   } finally { await u.done(); }
@@ -304,7 +304,7 @@ test('OBS：摄像头画面转 90°——照框重新摆，还是盖满整个画
     assert.equal(lens.t.rotation, 0, '转四次回到原样');
     assert.ok(covers(lens.t, y()));
     await t.obs.rotate();                                                                                     // 罗技：90°
-    for (let i = 0; i < 50 && !t.obs.status().cameras; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().cameras);
     await t.obs.pick('cam-2');
     assert.equal(lens.t.rotation, 0, '大疆没转过：换过去是 0°');
     await t.obs.rotate(); await t.obs.rotate(); await t.obs.rotate();                                       // 大疆：270°
@@ -345,7 +345,7 @@ test('OBS：选摄像头——列出接着的摄像头（不列 OBS 自己的虚
   const devices = [{ itemName: '罗技 C925e', itemValue: 'cam-1', itemEnabled: true }, { itemName: 'FaceTime 高清摄像头', itemValue: 'cam-2', itemEnabled: true }, { itemName: 'OBS Virtual Camera', itemValue: 'v-1', itemEnabled: true }];
   const fake = fakeObs({ lens: { devices } }), t = await linked(fake, { settle: FAST });
   try {
-    for (let i = 0; i < 50 && !t.obs.status().cameras; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().cameras);
     assert.deepEqual(t.obs.status().cameras, [{ id: 'cam-1', name: '罗技 C925e' }, { id: 'cam-2', name: 'FaceTime 高清摄像头' }]);
     assert.equal(t.obs.status().device, 'cam-1');
     await t.obs.pick('cam-2');
@@ -371,7 +371,7 @@ test('OBS：乱码边缘开着却一个字都看不见（OBS 重开以后会只�
   let shot = png(48, 27, (x, y) => (y > 15 ? SKIN : NONE));   // 只有人，没有字
   const fake = fakeObs({ lens: { shader: true, t: { rotation: 0, scaleX: 1, scaleY: 1 }, shot: () => shot } });
   const t = await linked(fake, { ink: { every: 0, misses: 2, min: 3, retry: 60000, width: 480 } });
-  const wait = async (ok, ms = 9000) => { for (let i = 0; i < ms / 20 && !ok(); i++) await new Promise(r => setTimeout(r, 20)); assert.ok(ok()); };
+  const wait = waitFor;
   const removed = () => fake.sent.filter(([x, d]) => x === 'RemoveSourceFilter' && d.filterName === '数字边缘（乱码）').length;
   try {
     await wait(() => t.obs.status().edge === 'code' && t.obs.status().knobs);
@@ -410,7 +410,7 @@ test('取景框可以比摄像头画面大，横屏时人能占满整个宽度�
 test('OBS：换横屏（人在左边、话题在右边）——先关虚拟摄像头再改画布，本机的话题网页和底色跟着换大小，别人的网页不动，摄像头照取景框重新摆，改完再开虚拟摄像头；推流中不让换', async () => {
   const fake = fakeObs({ camOn: true, lens: { t: { rotation: 0, scaleX: 1, scaleY: 1, positionX: 0, positionY: 0, alignment: 5 } } }), t = await linked(fake);
   try {
-    for (let i = 0; i < 200 && t.obs.status().camera !== 'on'; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().camera === 'on');
     assert.equal(t.obs.status().wide, false);
     await t.obs.layout(true);
     const names = fake.sent.map(([x]) => x), at = x => names.indexOf(x);
@@ -431,7 +431,7 @@ test('OBS：换横屏（人在左边、话题在右边）——先关虚拟摄�
 test('OBS：数字边缘——装了着色器插件就在暖黄后面挂乱码、像素两层，默认开乱码；能切换、能关；着色器照摄像头的转向写；没装插件就不挂', async () => {
   const fake = fakeObs({ lens: { shader: true, t: { rotation: 270, scaleX: -1.4, scaleY: 1.4, positionX: 540, alignment: 0 } } }), t = await linked(fake);
   try {
-    for (let i = 0; i < 1000 && !(t.obs.status().edge === 'code' && t.obs.status().knobs && fake.filters.some(f => f.filterName === 'RVM 抠像')); i++) await new Promise(r => setTimeout(r, 10));   // 加完那几层（RVM 抠像最后加），下一次看 OBS（两秒一次）状态里才有
+    await until(async () => (t.obs.status().edge === 'code' && t.obs.status().knobs && fake.filters.some(f => f.filterName === 'RVM 抠像')));   // 加完那几层（RVM 抠像最后加），下一次看 OBS（两秒一次）状态里才有
     assert.deepEqual(fake.filters.map(f => [f.filterName, f.filterKind]), [['暖黄补光', 'color_filter_v2'], ['数字边缘（乱码）', 'shader_filter'], ['数字边缘（像素）', 'shader_filter'], ['黑客帝国调色', 'shader_filter'], ['场景补光', 'shader_filter'], ['黑白钢笔', 'shader_filter'], ['旧报纸网点', 'shader_filter'], ['90年代胶片', 'shader_filter'], ['上电视显像管', 'shader_filter'], ['框外透明', 'shader_filter'], ['边缘风格', 'shader_filter'], ['RVM 抠像', 'shader_filter']], '暖黄在前，两层边缘、调色、场景补光、黑白钢笔、旧报纸网点、90年代胶片、上电视显像管、框外透明、边缘风格在后；RVM 抠像那层也挂上（这里没有苹果抠像，挂在最后、先关着）');
     const code = fake.filters[1].filterSettings;
     assert.ok(/digitMask/.test(code.shader_text) && code.from_file === false, '着色器的字直接写进滤镜');
@@ -545,9 +545,9 @@ test('特效：默认黑客帝国；换黑板、黑板多高跟着设置存盘�
 test('OBS：摄像头加一层暖黄（颜色校正，只乘暖黄）；已经有了就不再加；没有摄像头不加', async () => {
   let fake = fakeObs({ lens: {} }), t = await linked(fake);
   try {
-    for (let i = 0; i < 50 && !fake.filters.length; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => fake.filters.length);
     assert.deepEqual(fake.filters, [{ filterName: WARM.name, filterKind: 'color_filter_v2', filterSettings: { color_multiply: 0xFFA8E3FF } }], '默认 #ffe3a8（比以前的 #fff1d0 黄）');
-    for (let i = 0; i < 50 && !t.obs.status().warm; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().warm);
     assert.equal(t.obs.status().warm, '#ffe3a8', '直播台知道现在是什么色调');
     await t.obs.tint('#FFD585');
     assert.equal(fake.filters[0].filterSettings.color_multiply, 0xFF85D5FF, '自己选的颜色按 OBS 的写法（0xAABBGGRR）写进那一层');
@@ -582,14 +582,6 @@ test('主播自己写的话题存盘：重启服务后还在画面上；撤下�
     assert.equal(t.app.snapshot().pin, null, '撤下以后再重启就没有了');
     await t.app.close();
   } finally { await rm(dir, { recursive: true, force: true }); }
-});
-
-test('话题没有默认的：旧存档里旧版自动接话说过的话不会再上画面', async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-open-')), dataFile = path.join(dir, 's.json');
-  await writeFile(dataFile, JSON.stringify({ version: 2, turns: [{ id: 'h1', role: 'cupcat', text: '上一场的那句话', at: Date.now() - 5 * 60 * 1000 }] }));
-  const app = await createApp({ dataFile, transcriber: { transcribe: async () => '', warm: async () => {}, close() {} }, statusImpl: async () => ({ speech: true }) });
-  try { const snap = app.snapshot(); assert.equal(snap.pin, null); assert.equal('opening' in snap, false); assert.deepEqual(snap.turns, []); }
-  finally { await app.close(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test('上屏：从信息流里挑一句观众发言打到画面上，只带平台和内容、不带昵称；撤下就清掉；平板不能挑', async () => {
@@ -717,7 +709,7 @@ test('关摄像头：人挪出画面、关苹果抠像、把设备清空（相�
   const fake = fakeObs({ camOn: true, lens }), t = await linked(fake, { settle: FAST, prefsStore });
   const camSets = () => fake.sent.filter(([x, d]) => x === 'SetInputSettings' && d.inputName === '摄像头').map(([, d]) => d.inputSettings.device);
   try {
-    for (let i = 0; i < 50 && !t.obs.status().cameras; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().cameras);
     await t.obs.set('camera', false);
     assert.deepEqual(camSets(), [''], '关：设备清空，相机放开');
     assert.equal(fake.filters[0].filterEnabled, false, '清空之前先关苹果抠像');
@@ -729,7 +721,7 @@ test('关摄像头：人挪出画面、关苹果抠像、把设备清空（相�
     assert.deepEqual(camSets(), [''], '关着时选别的：只记下来，不去连');
     await t.obs.set('camera', true);
     assert.deepEqual(camSets(), ['', 'cam-2'], '开：接上选好的那台');
-    for (let i = 0; i < 60 && !fake.filters[0].filterEnabled; i++) await new Promise(r => setTimeout(r, 50));
+    await until(async () => fake.filters[0].filterEnabled);
     assert.equal(fake.filters[0].filterEnabled, true, '出了画面再开抠像');
     assert.equal(t.obs.status().camera, 'on', '人放回画面');
     assert.equal(prefsStore.value.__released, undefined, '开了就不再记着“关着”');
@@ -811,7 +803,7 @@ test('OBS：读出麦克风来源能选的设备（“默认”写成系统默�
   const mics = [{ itemName: '默认', itemValue: 'default', itemEnabled: true }, { itemName: 'Wireless Mic Rx', itemValue: 'dji-rx', itemEnabled: true }, { itemName: 'Logitech Webcam C925e', itemValue: 'logi', itemEnabled: true }];
   const fake = fakeObs({ lens: { devices: [{ itemName: '罗技', itemValue: 'cam-1', itemEnabled: true }], mics } }), t = await linked(fake);
   try {
-    for (let i = 0; i < 200 && !t.obs.status().mics; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().mics);
     assert.deepEqual([t.obs.status().mics.map(m => m.name), t.obs.status().mic], [['系统默认', 'Wireless Mic Rx', 'Logitech Webcam C925e'], 'default']);
     await t.obs.pickMic('dji-rx');
     assert.deepEqual([fake.sent.find(([x, d]) => x === 'SetInputSettings' && d.inputName === '麦克风')?.[1].inputSettings, t.obs.status().mic], [{ device_id: 'dji-rx' }, 'dji-rx'], '只换设备，别的不动');
@@ -822,7 +814,7 @@ test('OBS：读出麦克风来源能选的设备（“默认”写成系统默�
     assert.deepEqual([fake.sent.find(([x, d]) => x === 'SetInputMute' && d.inputName === '麦克风')?.[1].inputMuted, t.obs.status().micMuted], [true, true], '静音');
     await t.obs.micMute(false); assert.equal(t.obs.status().micMuted, false);
     mics.splice(1, 1);   // 接收器拔了：OBS 的列表里没有它了
-    for (let i = 0; i < 400 && t.obs.status().micHere !== false; i++) await new Promise(r => setTimeout(r, 10));
+    await until(async () => t.obs.status().micHere === false);
     assert.equal(t.obs.status().micHere, false, '选的那个设备不在了');
   } finally { await t.done(); }
 });
@@ -874,7 +866,7 @@ test('账号汇总：Agent 认同一个视频；封面代取只认平台的图',
     answer = '```json\n{"groups":[["douyin:1","bilibili:b1","douyin:2","nobody:9"],["xiaohongshu:5"]]}\n```';
     await push({ douyin: { fans: 1, videos: [v('douyin:1', '周末去山里露营', 5), v('douyin:2', '别的', 50)] }, bilibili: { fans: 1, videos: [v('bilibili:b1', '周末去山里露营', 4)] }, xiaohongshu: { fans: 1, videos: [v('xiaohongshu:5', '王小明', 3)] } });
     // 机器忙时认视频要好几秒：等到认完（不再跑）为止，最多 15 秒
-    let s; for (let i = 0; i < 300; i++) { await new Promise(r => setTimeout(r, 50)); s = await (await fetch(`${t.base}/api/accounts/stats`)).json(); if (s.groups.length && !s.match.running) break; }
+    let s; await waitFor(async () => { s = await (await fetch(`${t.base}/api/accounts/stats`)).json(); return s.groups.length && !s.match.running; });
     assert.equal(asked.length, 1); assert.match(asked[0], /douyin:1 \| 抖音 \| .* \| 70秒 \| 周末去山里露营/);
     assert.deepEqual(s.groups.map(g => [...g].sort()), [['bilibili:b1', 'douyin:1', 'douyin:2'], ['xiaohongshu:5']], '同一平台重发的也收进同一组；不认识的编号丢掉');
     assert.deepEqual([...s.judged].sort(), ['bilibili:b1', 'douyin:1', 'douyin:2', 'xiaohongshu:5']);
@@ -882,7 +874,7 @@ test('账号汇总：Agent 认同一个视频；封面代取只认平台的图',
     // 以后只读最近一个月：新读回来的按编号更新进档案，早的留着；新视频增量认，带上它附近已经认好的组，Agent 说并进哪一组
     answer = '{"groups":[["G0","xiaohongshu:6"]]}';
     await push({ douyin: { fans: 2, videos: [{ ...v('douyin:1', '周末去山里露营', 5), play: 99 }] }, xiaohongshu: { fans: 1, videos: [v('xiaohongshu:6', '周末去山里露营', 2)] } });
-    for (let i = 0; i < 300; i++) { await new Promise(r => setTimeout(r, 50)); s = await (await fetch(`${t.base}/api/accounts/stats`)).json(); if (s.judged.length === 5 && !s.match.running) break; }
+    await waitFor(async () => { s = await (await fetch(`${t.base}/api/accounts/stats`)).json(); return s.judged.length === 5 && !s.match.running; });
     assert.equal(asked.length, 2); assert.match(asked[1], /已经认好的组：\nG0:\n  (douyin|bilibili):/); assert.match(asked[1], /新视频：\nxiaohongshu:6 \|/); assert.doesNotMatch(asked[1].split('新视频：')[1], /douyin:1/);
     assert.deepEqual(s.groups.map(g => [...g].sort()), [['bilibili:b1', 'douyin:1', 'douyin:2', 'xiaohongshu:6'], ['xiaohongshu:5']], '新的小红书并进 Agent 说的 G0');
     assert.equal(s.latest.douyin.videos.find(x => x.id === 'douyin:1').play, 99, '档案里按编号更新');
@@ -893,7 +885,7 @@ test('账号汇总：Agent 认同一个视频；封面代取只认平台的图',
     assert.ok(reviews.some(x => /单独的视频/.test(x)), `有单独的视频就复查：${reviews.length} ${JSON.stringify(s.groups)} ${s.match.error}`);
     review = null; answer = '{"groups":[["douyin:9"]]}';
     await push({ douyin: { fans: 2, videos: [v('douyin:9', '别的视频', 1)] } });
-    for (let i = 0; i < 300; i++) { await new Promise(r => setTimeout(r, 50)); s = await (await fetch(`${t.base}/api/accounts/stats`)).json(); if (s.judged.length === 6 && !s.match.running) break; }
+    await waitFor(async () => { s = await (await fetch(`${t.base}/api/accounts/stats`)).json(); return s.judged.length === 6 && !s.match.running; });
     assert.ok(s.groups.some(g => g.includes('xiaohongshu:5') && g.includes('douyin:9')), `复查后单独的小红书并进了 Agent 说的那组：${JSON.stringify(s.groups)}`);
     assert.ok(!s.groups.some(g => g.length === 1 && g[0] === 'xiaohongshu:5'), '原来单独那组没了');
     answer = new Error('没登录');

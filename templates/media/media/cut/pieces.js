@@ -183,7 +183,7 @@ window.cupcatPieces = (() => {
     });
   }
 
-  // —— 还没换上的那一版：改了的几段先存好，点「刷新」马上能看。正在看的那版没存齐以前不抢 ——
+  // —— 还没换上的那一版：改了的几段先存好，点「看新版」马上能看。正在看的那版没存齐以前不抢 ——
   let warming = null;
   const halt = () => { warming?.ctl.abort(); warming = null; };
   async function warm({ url, base, clear }) {

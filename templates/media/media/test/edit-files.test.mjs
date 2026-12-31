@@ -71,6 +71,19 @@ test('只有声音的 webm（录像机的配音）算音频：清单、详情都
   } finally { await rm(top, { recursive: true, force: true }); }
 });
 
+test('视频小图的颜色跟画面一样：bt709 的存成 JPEG 要换算，不然红的发粉、绿的发亮', { skip: !HAS_FFMPEG && '没有 ffmpeg' }, async () => {
+  const top = await mkdtemp(path.join(tmpdir(), 'cupcat-files-')), dir = path.join(top, '樱花');
+  try {
+    await mkdir(dir);
+    const files = createEditFiles({ dirFor: async () => ({ dir }), cacheDir: path.join(top, 'cache') });
+    const rgb = f => [...execFileSync('ffmpeg', ['-v', 'error', '-i', f, '-frames:v', '1', '-vf', 'scale=1:1:flags=area', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'])];
+    for (const [name, want] of [['红', [204, 33, 34]], ['绿', [33, 153, 66]]]) {
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${want.map(v => v.toString(16).padStart(2, '0')).join('')}:s=320x240:d=1,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv`, '-c:v', 'libx264', path.join(dir, `${name}.mp4`)]);
+      const got = rgb(await files.thumb('p1', `${name}.mp4`)); got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) <= 6, `${name}：${got}`));
+    }
+  } finally { await rm(top, { recursive: true, force: true }); }
+});
+
 test('普通图片跨平台统一走 ffmpeg 出缩略图、ffprobe 探测宽高', { skip: !HAS_FFMPEG && '没有 ffmpeg' }, async () => {
   const top = await mkdtemp(path.join(tmpdir(), 'cupcat-files-img-')), dir = path.join(top, '图集');
   try {

@@ -164,7 +164,7 @@
         "任何口播的默认降噪"
       ],
       "notWhen": [
-        "麦克风风声或换气明显 → 用 audio.wind-breath-repair",
+        "没戴麦、户外风声大的现场声 → 用 audio.wind-breath-repair",
         "音乐演唱或需保留现场声",
         "输入已被 Demucs/afftdn/高通处理过"
       ],
@@ -234,11 +234,12 @@
       "status": "stable",
       "purpose": "ClearerVoice MossFormer2_SE_48K 降噪 → 100Hz 4阶高通去风噪 → 15ms 预读柔和下压换气/停顿（sidechaingate −37dB、4:1、最多 −18dB）。输出修复后人声母版。",
       "when": [
-        "户外口播有明显风声",
-        "换气声明显"
+        "没戴麦、户外有明显风声的现场声"
       ],
       "notWhen": [
-        "普通室内口播 → audio.speech-denoise-df3"
+        "普通室内口播 → audio.speech-denoise-df3",
+        "麦克风录的口播和配音",
+        "只是换气明显 → 在时间轴上剪掉"
       ],
       "entry": {
         "kind": "cli",

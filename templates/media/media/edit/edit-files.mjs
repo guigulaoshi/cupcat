@@ -7,6 +7,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { access, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { IS_MAC, renameRetry } from '../lib/portable.mjs';
+import { HDR_VERSION, TO_JPEG, hdrOf, sdrOf } from '../../../vibecut/engine/tools/hdr.mjs';
 
 export const IMAGE = /\.(jpe?g|png|webp|gif|heic|heif|tiff?|bmp)$/i;
 const HEIC = /\.(heic|heif)$/i;
@@ -22,8 +23,9 @@ const byName = (a, b) => a.localeCompare(b, 'zh-Hans-CN', { numeric: true });
 const run = (bin, args) => new Promise((ok, fail) => execFile(bin, args, { timeout: 30000 }, e => (e ? fail(e) : ok())));
 const draw = async (src, out, px, ffmpeg) => {
   if (VIDEO.test(src)) {
-    try { await run(ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); if (!(await stat(out)).size) throw new Error('空的'); }
-    catch { await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', `scale=${px}:-2`, out]); }
+    const look = [`scale=${px}:-2`, ...await sdrOf(src), TO_JPEG].join(',');
+    try { await run(ffmpeg, ['-y', '-loglevel', 'error', '-ss', '1', '-i', src, '-frames:v', '1', '-vf', look, out]); if (!(await stat(out)).size) throw new Error('空的'); }
+    catch { await run(ffmpeg, ['-y', '-loglevel', 'error', '-i', src, '-frames:v', '1', '-vf', look, out]); }
     return;
   }
   if (IS_MAC && HEIC.test(src)) {
@@ -38,11 +40,34 @@ const draw = async (src, out, px, ffmpeg) => {
     await run('/usr/bin/sips', ['-Z', String(px), '-s', 'format', 'jpeg', src, '--out', out]);
   }
 };
+// 视频小图的颜色怎么换的：存着的小图名字带上它，做法变了就重做
+export const lookKey = async src => (VIDEO.test(src) ? `\n${TO_JPEG}${await hdrOf(src) ? `\nhdr${HDR_VERSION}` : ''}` : '');
 // 做一张小图存到 out：先做到临时文件、做完再改名，做到一半的、超时被杀的不会被当成做好的小图。make：测试换掉真的做法
 export async function makeThumb(src, out, px, { ffmpeg = 'ffmpeg', make = draw } = {}) {
   const tmp = `${out.slice(0, -4)}.${randomBytes(4).toString('hex')}.tmp.jpg`;
   try { await make(src, tmp, px, ffmpeg); await renameRetry(tmp, out); } finally { await rm(tmp, { force: true }); }
 }
+
+const ask = (bin, args) => new Promise((ok, fail) => execFile(bin, args, { timeout: 15000, maxBuffer: 4 << 20, windowsHide: true }, (e, out) => (e ? fail(e) : ok(String(out)))));
+// 问过的按路径、大小、修改时间记住；没问成的不记
+const known = new Map();
+async function remember(what, file, s, get) {
+  const key = `${what}\n${file}\n${s.size}\n${s.mtimeMs}`;
+  if (!known.has(key)) { const p = get(); known.set(key, p); p.catch(() => known.delete(key)); }
+  return known.get(key);
+}
+// webm、mkv 可能只有声音（录像机的配音就是只有声音的 webm）：问一下 ffprobe 有没有画面
+export async function kindInside(file, name, s, ffprobe = 'ffprobe') {
+  const kind = kindOf(name);
+  if (kind !== 'video' || !/\.(webm|mkv)$/i.test(name)) return kind;
+  return await remember('kind', file, s, () => ask(ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file])).then(o => (o.trim() ? kind : 'audio'), () => kind);
+}
+// 音视频多长（秒）；边录边写的 webm 头上没写时长，就看最后一包放到第几秒。问不出回 0
+export const secondsInside = (file, s, ffprobe = 'ffprobe') => remember('seconds', file, s, async () => {
+  const told = Number((await ask(ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', file])).trim());
+  if (told > 0) return told;
+  return (await ask(ffprobe, ['-v', 'error', '-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file])).split('\n').map(parseFloat).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), 0);
+}).catch(() => 0);
 
 export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe = 'ffprobe', make = null, probe = null, sendFile }) {
   // 项目里的这个路径（相对项目目录，空是项目目录本身）：解开软链后还在项目目录里才给
@@ -54,15 +79,7 @@ export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe =
       return full === root || full.startsWith(root + path.sep) ? { root, full } : null;
     } catch { return null; }
   }
-  // webm、mkv 可能只有声音（录像机的配音就是只有声音的 webm）：问一下 ffprobe 有没有画面，按路径、大小、修改时间记住
-  const soundOnly = new Map();
-  async function kindAt(file, name, s) {
-    const kind = kindOf(name);
-    if (kind !== 'video' || !/\.(webm|mkv)$/i.test(name)) return kind;
-    const key = `${file}\n${s.size}\n${s.mtimeMs}`;
-    if (!soundOnly.has(key)) soundOnly.set(key, await read(ffprobe, ['-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', file]).then(o => !o.trim(), () => false));
-    return soundOnly.get(key) ? 'audio' : kind;
-  }
+  const kindAt = (file, name, s) => kindInside(file, name, s, ffprobe);
   async function list(id, rel) {
     const at = await inside(id, rel);
     if (!at) return null;
@@ -125,7 +142,7 @@ export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe =
     if (!at || !(IMAGE.test(at.full) || VIDEO.test(at.full))) return null;
     const s = await stat(at.full).catch(() => null);
     if (!s?.isFile() || await kindAt(at.full, at.full, s) === 'audio') return null;
-    const out = path.join(cacheDir, `${createHash('sha1').update(`${at.full}\n${s.size}\n${s.mtimeMs}${px === 320 ? '' : `\n${px}`}`).digest('hex')}.jpg`);
+    const out = path.join(cacheDir, `${createHash('sha1').update(`${at.full}\n${s.size}\n${s.mtimeMs}${px === 320 ? '' : `\n${px}`}${await lookKey(at.full)}`).digest('hex')}.jpg`);
     if (await access(out).then(() => true, () => false)) return out;
     await slot();
     try {

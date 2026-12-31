@@ -11,5 +11,5 @@
   "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs"],
   "models": ["mossformer2-se-48k"],
   "license": "Apache-2.0",
-  "about": "户外口播风声大、换气声明显时用（ClearerVoice MossFormer2 降噪、去低频风噪、压换气）；要用没处理过的原声"
+  "about": "没戴麦、户外风声大的现场声才用，麦克风录的不用（ClearerVoice MossFormer2 降噪、去低频风噪、压换气）；要用没处理过的原声"
 }

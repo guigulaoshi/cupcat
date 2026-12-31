@@ -1,7 +1,7 @@
 // HTML 动画进工程文件（engine/GRAPHICS.md）：格式、时间、参数、画幅、存放、检查、导出、更新、交给别的软件
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,7 @@ import { exportProject } from '../engine/tools/export.mjs';
 import { addGraphic, bake, fillIndex, flatten, readPackage, scaffold, setGraphic, storeFile, resolveUrl, store } from '../engine/tools/graphics.mjs';
 import { works } from '../engine/tools/plugins.mjs';
 import { findChrome } from '../engine/tools/chrome.mjs';
-import { graphicPath, handle, handleDoc, handleGraphic } from '../engine/serve.mjs';
+import { graphicPath, handle, handleDoc, handleGraphic, sendGraphic } from '../engine/serve.mjs';
 import { readDoc, writeDoc } from '../engine/store.mjs';
 import { GREEN, RED, badPage, native, page } from './_graphics.mjs';
 
@@ -311,4 +311,25 @@ test('打开工程：素材表和引用都没记画幅帧率要求的，照清�
   const server = http.createServer(async (q, r) => { if (!(await handleDoc(q, r, new URL(q.url, 'http://x'), async () => true))) r.end(); }); await new Promise(r => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
   const got = await fetch(`http://127.0.0.1:${server.address().port}/vibecut/doc?path=${encodeURIComponent(doc)}`), q = fromOtio(await got.json());
   assert.deepEqual([q.media[clip(q, id).media].requirements, got.headers.get('etag'), await readFile(doc, 'utf8')], [pkg.manifest.renderRequirements, rev, was]);
+});
+
+test('动画包里的图太大：加的时候提醒；给手机送压小的，像素大小和透明都不变，电脑和导出照旧用原图；压好的留着，不重做', { skip: NO_CHROME }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'big-pics-')); t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const src = path.join(dir, '大图'), doc = path.join(dir, 'project', '剪辑.otio'), ff = args => execFileSync('ffmpeg', ['-y', '-v', 'error', ...args]); await mkdir(path.join(src, 'img'), { recursive: true }); await mkdir(path.dirname(doc));
+  ff(['-f', 'lavfi', '-i', 'testsrc2=s=1600x1200,noise=alls=40:allf=u,format=rgba,geq=r=\'r(X,Y)\':g=\'g(X,Y)\':b=\'b(X,Y)\':a=\'if(lt(X,800),255,0)\'', '-frames:v', '1', path.join(src, 'img', 'a.png')]); ff(['-f', 'lavfi', '-i', 'color=red:s=20x20', '-frames:v', '1', path.join(src, 'img', 'b.png')]);
+  // 太长的 WebP 装不下；包里自己也有叫 graphics 的目录
+  await mkdir(path.join(src, 'img', 'graphics')); ff(['-f', 'lavfi', '-i', 'color=gray:s=60x17000,noise=alls=40:allf=u', '-frames:v', '1', path.join(src, 'img', 'tall.png')]); ff(['-f', 'lavfi', '-i', 'color=gray:s=700x700,noise=alls=40:allf=u', '-frames:v', '1', path.join(src, 'img', 'graphics', 'c.png')]);
+  await writeFile(path.join(src, 'index.html'), '<!doctype html><body style="margin:0"><img id="i" src="img/a.png" width="400"><script>function seek(){}</script></body>');
+  await writeDoc(doc, createProject({ width: 400, height: 300, fps: 30 }), { rev: null });
+  const { notes, media } = await addGraphic(doc, src, { seconds: 1 }); assert.match(notes.join(), /包里的图一共 [\d.]+ MB（最大的 img\/a\.png/);
+  const url = (await readDoc(doc)).project.media[media].url, server = http.createServer(async (req, res) => { const u = new URL(req.url, 'http://x'); if (u.pathname === '/at') return sendGraphic(res, doc, url, { small: u.searchParams.has('small') }); if (!(await handle(req, res, u))) { res.writeHead(404); res.end(); } });
+  await new Promise(r => server.listen(0, '127.0.0.1', r)); t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`, get = async (q, f) => { const home = (await fetch(`${base}/at${q}`, { redirect: 'manual' })).headers.get('location'), r = await fetch(`${base}${home}${f}`); return { type: r.headers.get('content-type'), body: Buffer.from(await r.arrayBuffer()) }; };
+  const big = await readFile(path.join(src, 'img', 'a.png')), full = await get('', 'img/a.png'), light = await get('?small=1', 'img/a.png'); assert.ok(big.length > 4 * 1048576, `${big.length}`);
+  assert.deepEqual([full.type, full.body.equals(big), light.type], ['image/png', true, 'image/webp']); assert.ok(light.body.length < big.length / 3, `${light.body.length} / ${big.length}`);
+  const out = path.join(dir, 'x.webp'), raw = path.join(dir, 'x.png'); await writeFile(out, light.body); ff(['-i', out, raw]); const px = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', out], { encoding: 'utf8' }).trim(); assert.equal(px, '1600,1200');
+  assert.equal(light.body.subarray(12, 16).toString(), 'VP8X', '带透明'); assert.equal((await get('?small=1', 'img/b.png')).type, 'image/png', '小图照送');
+  const kept = path.join(path.dirname(doc), '.cache', 'graphic-small'), had = await readdir(kept); assert.deepEqual(had.map(x => path.extname(x)).sort(), ['.raw', '.webp', '.webp']);
+  const tall = await get('?small=1', 'img/tall.png'); assert.ok(tall.body.length > 300 * 1024); assert.deepEqual([tall.type, tall.body.equals(await readFile(path.join(src, 'img', 'tall.png')))], ['image/png', true], '太长的送原图，不少一截');
+  assert.equal((await get('?small=1', 'img/graphics/c.png')).type, 'image/webp'); assert.deepEqual((await readdir(path.dirname(doc), { recursive: true })).filter(x => path.basename(x) === 'graphic-small'), [path.join('.cache', 'graphic-small')], '小文件不写进动画包'); await get('?small=1', 'img/a.png'); assert.deepEqual(await readdir(kept), had);
 });

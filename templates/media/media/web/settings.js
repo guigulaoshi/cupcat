@@ -15,7 +15,8 @@ function cupcatPanel() {
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const api = (path, body) => fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify(body) }).then(r => r.json());
   // 各 Tab 自己的设置（服务的设置清单）；Tab 的名字照应用给的清单（window.__cupcatTabs），浏览器里用默认的
-  let prefList = [];
+  // 清单页面一加载就先取，打开设置时多半已经有了；prefsKnown：清单到了（或等不到了），左栏后半截可以画了；prefsTurn：只认最后一次取的或存的
+  let prefList = [], prefsKnown = false, prefsTurn = 0;
   const TAB_NAMES = { live: '直播', edit: '剪辑', manage: '管理' };
   const tabName = id => window.__cupcatTabs?.tabs?.find(t => t.id === id)?.label || TAB_NAMES[id] || id;
   const hereTab = window.__cupcatTabs?.tabs?.find(t => t.pages.some(p => p.id === window.__cupcatTabs.page))?.id || '';
@@ -52,6 +53,7 @@ function cupcatPanel() {
     shell?.postMessage({ op: 'settings', open: true });
     draw();
     loadPrefs(!section && !restore);
+    if (!prefsKnown) setTimeout(() => { if (!prefsKnown) { prefsKnown = true; drawNav(); } }, 3000);   // 清单一直不来也不耽误看日志、服务这几类
     const was = pending, got = await api(Object.keys(was).length ? '/api/agents/preview' : '/api/agents', ...(Object.keys(was).length ? [was] : [])).catch(() => data);
     if (pending === was) data = got;   // 等的工夫里改了选的（或存过了）：这份是改之前的，不拿它盖掉
     asked = true;
@@ -64,10 +66,12 @@ function cupcatPanel() {
     if (platformsChanged) location.reload();
   }
   // 设置的清单：画「各 Tab 自己的」那几段；land：刚打开、没点名哪一段时，拿到清单再落到这个 Tab 那一段
-  async function loadPrefs(land) {
-    const d = await api('/api/prefs').catch(() => null);
-    if (!d) return;
-    prefList = d.list || [];
+  // ahead：设置还没打开，先取着；没取到不算数，打开时再取
+  async function loadPrefs(land, ahead) {
+    const turn = ++prefsTurn, d = await api('/api/prefs').catch(() => null);
+    if (turn !== prefsTurn) return;
+    if (!d?.list) { if (!ahead && !prefsKnown) { prefsKnown = true; drawNav(); } return; }
+    prefList = d.list; prefsKnown = true;
     if (land && prefList.some(p => p.part === hereTab) && tab !== `tab:${hereTab}` && !pageBox.hidden && !touched) { tab = `tab:${hereTab}`; try { localStorage.setItem(TAB_KEY, tab); } catch { /* 记不住就算了 */ } }
     if (!sections().some(s => s[0] === tab)) tab = 'general';
     if (!pageBox.hidden) draw();
@@ -86,7 +90,7 @@ function cupcatPanel() {
     // 页面刚加载（比如改了平台重新加载）：告诉应用设置是关着的，别让它一直把这页压在最上面
     const wasOpen = !window.inCupcat && (() => { try { return sessionStorage.getItem(OPEN_KEY) === '1'; } catch { return false; } })();
     // 等这个脚本全部跑完再开（下面的 agent()、toolList() 用到的变量要先有）
-    if (location.hash === '#settings' || wasOpen) setTimeout(() => open(undefined, wasOpen)); else shell?.postMessage({ op: 'settings', open: false });
+    if (location.hash === '#settings' || wasOpen) setTimeout(() => open(undefined, wasOpen)); else { shell?.postMessage({ op: 'settings', open: false }); loadPrefs(false, true); }
   }
   // 顶栏最右边一个刷新按钮（不是人人都知道 ⌘R）：只重新加载这一页，设置、选的标签都留着
   const refresh = el('button', 'gear refresh'); refresh.type = 'button'; refresh.title = '刷新'; refresh.setAttribute('aria-label', '刷新');
@@ -120,17 +124,24 @@ function cupcatPanel() {
   const failNote = (text = '没存上') => { const p = el('p', 'tryerr', text); p.setAttribute('role', 'alert'); return p; };
   const row = (label, ...right) => { const r = el('div', 'setrow'); r.append(el('span', 'setlabel', label), ...right); return r; };
   // 这一页的东西还在读：转一个蜂蜜色的圈（/loading.css）；inline 是一行值的位置上的小圈。读失败写「没连上」，不画成「没有」
-  const loading = inline => { const d = el(inline ? 'span' : 'div', inline ? 'cb-loading inline' : 'cb-loading'); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+  // 参数 true 是一行里的小圈，'cb-pane' 是右边这一栏都在等
+  const loading = kind => { const d = el(kind === true ? 'span' : 'div', kind === true ? 'cb-loading inline' : `cb-loading ${kind || ''}`.trim()); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
 
-  function draw() {
-    // 设置左栏分三段：通用的三样，一条线，各 Tab 自己的，一条线，拿来看的（规范、数据库……）
-    const list = sections(), group = k => (k.startsWith('tab:') ? 1 : BACK.some(x => x[0] === k) ? 2 : 0);
+  // 设置左栏分三段：通用的三样，一条线，各 Tab 自己的，一条线，拿来看的（规范、数据库……）。
+  // 各 Tab 自己的有几栏要等清单：没到之前只画通用的三样、下面转圈，到了后两段一次画齐，画出来的按钮不再挪位置
+  const navWait = el('div', 'navwait'); navWait.append(loading(true));
+  function drawNav() {
+    const all = sections(), group = k => (k.startsWith('tab:') ? 1 : BACK.some(x => x[0] === k) ? 2 : 0);
+    const list = prefsKnown ? all : all.filter(s => !group(s[0]));
     nav.replaceChildren(...list.flatMap(([k, name], i) => {
       const b = el('button', '', name); b.type = 'button'; b.setAttribute('aria-current', String(k === tab));
       b.onclick = () => { touched = true; tab = k; try { localStorage.setItem(TAB_KEY, k); } catch { /* 记不住就算了 */ } draw(); };
       return i && group(k) !== group(list[i - 1][0]) ? [el('hr', 'setsep'), b] : [b];
-    }));
-    const title = el('h2', '', list.find(s => s[0] === tab)?.[1] || '');
+    }), ...(prefsKnown ? [] : [navWait]));
+  }
+  function draw() {
+    drawNav();
+    const title = el('h2', '', sections().find(s => s[0] === tab)?.[1] || '');
     // 工具：一共多大写在标题后面
     if (tab === 'tools' && tools) title.append(el('span', 'h2sum', size((tools.groups || []).reduce((n, g) => n + g.items.reduce((m, i) => m + i.size, 0), 0))));
     if (tab !== 'platforms') { platsTried = false; if (plats === false) plats = null; }
@@ -273,7 +284,7 @@ function cupcatPanel() {
         platsAsking = true; platsTried = true;
         api('/api/platforms').then(d => { plats = d?.all ? d : first ? false : plats; }).catch(() => { if (first) plats = false; }).finally(() => { platsAsking = false; if (tab === 'platforms') draw(); });
       }
-      if (first) return [loading()];
+      if (first) return [loading('cb-pane')];
     }
     const head = el('div', 'setrow platrow plathead');
     head.append(el('span', 'platname'), el('span', 'platcol platlive', '直播'), el('span', 'platcol', '发布'));
@@ -335,7 +346,7 @@ function cupcatPanel() {
   let adding = false;
   // 生图一块：一行下拉——产品、模型强度，下面是这一个的指令；产品里可以加新的（part 也能画对话那块，现在不画）
   function agent() {
-    if (!data.imageAgents) return [asked ? failNote('没连上') : loading()];   // 还没读到：先转圈，不画一个空的下拉框
+    if (!data.imageAgents) return [asked ? failNote('没连上') : loading('cb-pane')];   // 还没读到：先转圈，不画一个空的下拉框
     const go = el('button', 'agentsave', saving || '切换'); go.type = 'button';
     go.disabled = !!saving || !Object.keys(pending).length;
     go.onclick = commit;
@@ -484,7 +495,7 @@ function cupcatPanel() {
   }
   function skillList() {
     void loadSkills();
-    if (!skillData) return [loading()];
+    if (!skillData) return [loading('cb-pane')];
     // 总纲、一件事一篇、资料，照干活先后排
     const list = el('nav', 'skillnav'), all = known();
     // 重画以后左边那一列留在原来滚到的地方
@@ -749,7 +760,7 @@ function cupcatPanel() {
     return wrap;
   }
   function dbPage() {
-    if (!dbData) { api('/api/db/tables').then(d => { dbData = d; if (tab === 'db') draw(); }).catch(e => { dbData = { error: '没连上' }; if (tab === 'db') draw(); }); return [loading()]; }
+    if (!dbData) { api('/api/db/tables').then(d => { dbData = d; if (tab === 'db') draw(); }).catch(e => { dbData = { error: '没连上' }; if (tab === 'db') draw(); }); return [loading('cb-pane')]; }
     const wrap = el('div', 'dbwrap'), nav = el('nav', 'dbnav');
     if (dbData.error) nav.append(el('p', 'dberr', dbData.error));
     const mapBtn = el('button', 'dbtable dbmapbtn', '表的关系图'); mapBtn.type = 'button'; mapBtn.setAttribute('aria-current', String(dbPick === MAP));
@@ -827,7 +838,7 @@ function cupcatPanel() {
     if (!tools && !toolsBusy) loadTools(false);   // 一般页面加载时已经拿好了，这里只是兜底
     // 「重新数」放在标签那一排的最右边
     const again = el('button', 'quietbtn recount', toolsBusy ? '正在数…' : '重新数'); again.type = 'button'; again.disabled = toolsBusy; again.onclick = () => loadTools(true);
-    if (!tools) return [loading()];
+    if (!tools) return [loading('cb-pane')];
     const out = [];
     // 五个标签都在，没东西的写 0；选中的那一个下面分组，每项写上放在哪
     const home = /^\/Users\/[^/]+/, groups = tools?.groups || [];
@@ -869,6 +880,7 @@ function cupcatPanel() {
   let prefsFailed = false;
   function prefRows(part) {
     return [...(prefsFailed ? [failNote()] : []), ...prefList.filter(p => p.part === part).map(p => row(p.label, seg(p.options, p.value, async v => {
+      prefsTurn++;
       const d = await api('/api/prefs', { part, key: p.key, value: v }).catch(() => null);
       prefsFailed = !d?.list;
       if (d?.list) prefList = d.list;
@@ -880,7 +892,7 @@ function cupcatPanel() {
   let logs = null, logErrors = false;
   const loadLogs = () => api('/api/db/query', { sql: 'SELECT logged_at, source, level, message FROM app_logs ORDER BY id DESC LIMIT 300' }).then(d => { logs = d.rows || []; }, () => { logs = []; }).finally(() => { if (tab === 'logs') draw(); });
   function logList() {
-    if (!logs) { void loadLogs(); return [loading()]; }
+    if (!logs) { void loadLogs(); return [loading('cb-pane')]; }
     const bar = el('div', 'toolsides');
     const pick = seg([['all', '全部'], ['error', '只看出错']], logErrors ? 'error' : 'all', k => { logErrors = k === 'error'; draw(); });
     const again = el('button', 'quietbtn recount', '刷新'); again.type = 'button'; again.onclick = () => { logs = null; draw(); };
@@ -898,7 +910,7 @@ function cupcatPanel() {
   let svc = null;
   const loadSvc = () => api('/api/services').then(d => { svc = d; }, () => { svc = { services: [] }; }).finally(() => { if (tab === 'services') draw(); });
   function serviceList() {
-    if (!svc) { void loadSvc(); return [loading()]; }
+    if (!svc) { void loadSvc(); return [loading('cb-pane')]; }
     const again = el('button', 'quietbtn recount', '刷新'); again.type = 'button'; again.onclick = () => { svc = null; draw(); };
     const rows = [row('自媒体服务', el('span', 'setval', svc.started ? `在跑　端口 ${svc.port}　${when(svc.started)} 起的　进程 ${svc.pid}　Node ${svc.node}` : '…'), again)];
     if (svc.commit) rows.push(row('代码', el('span', 'setval', `${svc.commit.hash}　${svc.commit.at ? `${when(svc.commit.at)} 提交的` : ''}`)));
@@ -910,7 +922,7 @@ function cupcatPanel() {
   let plug = null;
   const loadPlug = () => api('/api/edit/plugins').then(d => { plug = d; }, e => { plug = { plugins: [], models: [], broken: [], error: '没连上' }; }).finally(() => { if (tab === 'plugins') draw(); });
   function pluginList() {
-    if (!plug) { void loadPlug(); return [loading()]; }
+    if (!plug) { void loadPlug(); return [loading('cb-pane')]; }
     const out = [];
     if (plug.error) out.push(el('p', 'tryerr', plug.error));
     out.push(el('h4', 'toolgroup', '插件'));

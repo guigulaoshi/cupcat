@@ -69,6 +69,27 @@ test('设置里换生图用的 Agent：点「切换」存上，页面照新的�
   } finally { await b.close(); await site.done(); }
 });
 
+// 读设置清单的请求先攒着，__let() 才放行；__bad 时回错
+const HOLD_PREFS = `(() => { const real = window.fetch.bind(window), held = []; window.__let = () => { window.__open = true; held.splice(0).forEach(f => f()); };
+  window.fetch = async (url, opts) => { if (new URL(url, location.href).pathname === '/api/prefs') { if (!window.__open) await new Promise(ok => held.push(ok)); if (window.__bad) return new Response('{"error":"x"}', { status: 500 }); } return real(url, opts); }; })()`;
+test('设置左栏一次画齐：清单没到时先画通用三样、下面转圈，到了后面几栏一起出来，先画的不挪位置；读不到清单也照样列出别的', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
+  const site = await serve(), b = await browser(), base = site.url.replace(/\/studio$/, '');
+  const nav = () => b.run(`[...document.querySelectorAll('.setnav > *')].map(x => [x.tagName === 'HR' ? '—' : x.querySelector('.cb-loading') ? '圈' : x.textContent, Math.round(x.getBoundingClientRect().left), Math.round(x.getBoundingClientRect().top)])`), names = v => v.map(x => x[0]);
+  const top = ['通用', '平台', 'Agent'], rest = ['规范', '数据库', '文件', '日志', '服务', '插件和模型'];
+  try {
+    await b.send('Page.addScriptToEvaluateOnNewDocument', { source: HOLD_PREFS });
+    for (const width of [1280, 545]) for (const bad of [false, true]) {
+      await b.open(`${base}/lives?lang=zh`, width, 900, `!!document.getElementById('gear') && typeof window.cupcatOpenSettings === 'function'`);
+      await b.run(`sessionStorage.clear(); window.__bad = ${bad}; document.getElementById('gear').click()`);
+      const was = await nav(); assert.deepEqual(names(was), [...top, '圈'], `宽 ${width}`);
+      await b.run('window.__let()'); await until(async () => names(await nav()).includes('插件和模型'), '后面几栏出来');
+      const now = await nav(); assert.deepEqual(names(now), [...top, '—', ...(bad ? [] : ['剪辑', '—']), ...rest], `宽 ${width}`);
+      assert.deepEqual(now.slice(0, 3), was.slice(0, 3), `宽 ${width}：先画的没挪`);
+    }
+    assert.deepEqual(b.errors.filter(e => !/500/.test(JSON.stringify(e))), []);
+  } finally { await b.close(); await site.done(); }
+});
+
 // 读 Agent 设置的请求先攒着，__let() 才放行
 const HOLD_AGENTS = `(() => { const real = window.fetch.bind(window); let held = []; window.__hold = true; window.__let = () => { window.__hold = false; held.splice(0).forEach(f => f()); };
   window.fetch = async (url, opts) => { if (new URL(url, location.href).pathname === '/api/agents' && !opts?.method) { const got = await real(url, opts); if (window.__hold) await new Promise(ok => held.push(ok)); return got; } return real(url, opts); }; })()`;

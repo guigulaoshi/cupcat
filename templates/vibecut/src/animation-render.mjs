@@ -1,11 +1,12 @@
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {readFile,mkdir,mkdtemp,realpath,rm,stat} from 'node:fs/promises';
+import {readFile,mkdir,realpath,stat} from 'node:fs/promises';
 import {join,resolve,sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
 import {findChrome} from '../engine/tools/chrome.mjs';
+import {dropWork,sweep,workDir} from '../engine/tools/plugins.mjs';
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 export async function renderAnimation({projectDir,clip,start,duration,fps,width,height,output,signal,progress=()=>{}}){
  const spec=clip.aiCutAnimation;
@@ -15,7 +16,8 @@ export async function renderAnimation({projectDir,clip,start,duration,fps,width,
  if(createHash('sha256').update(await readFile(html)).digest('hex')!==spec.sha256)throw Error('动画源已改变，请在聊天中更新绑定后重试');
  const frames=Math.round(duration*fps);
  if(frames<1||frames>18000)throw Error('动画长度超出单次重建范围');
- const profile=await mkdtemp(join(tmpdir(),'vibecut-animation-'));
+ await sweep(tmpdir(),'vibecut-animation-');
+ const profile=workDir(join(tmpdir(),'vibecut-animation-'));
  const chrome=process.env.AICUT_CHROME || findChrome() || 'google-chrome';
  let browser,ff,socket,stderr='',browserError;
  const abort=()=>{ff?.kill();browser?.kill();socket?.close();};
@@ -56,5 +58,5 @@ export async function renderAnimation({projectDir,clip,start,duration,fps,width,
   ff.stdin.end();if((await done)[0]!==0)throw Error('动画编码失败：'+stderr);
   if(!(await stat(output)).size)throw Error('动画输出为空');
   return output;
- }finally{signal?.removeEventListener('abort',abort);abort();await delay(100);await rm(profile,{recursive:true,force:true}).catch(()=>{});}
+ }finally{signal?.removeEventListener('abort',abort);abort();await delay(100);await dropWork(profile);}
 }

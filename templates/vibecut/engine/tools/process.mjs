@@ -3,11 +3,11 @@
 // 做的时候在旁路文件夹里开一个 .work- 工作目录，做完把文件搬出来、最后写一份清单（<插件>-<指纹>.json）；命令被打断时工作目录和插件进程一起收掉。
 import { execFile } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { stat, mkdir, mkdtemp, rename, rm, readFile, writeFile, access, realpath } from 'node:fs/promises';
+import { stat, mkdir, rename, readFile, writeFile, access, realpath } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { safeRel, PluginError } from '../core/plugins.mjs';
-import { runProcess, children, sweep, works } from './plugins.mjs';
+import { runProcess, children, dropWork, sweep, workDir, works } from './plugins.mjs';
 import { ensureModels } from './models.mjs';
 
 // 命令被打断（Ctrl-C、超时被杀）时把子进程、工作目录、临时文件一起收掉，不留半截文件、不留没人管的进程
@@ -85,8 +85,7 @@ export async function processFile(plugin, { src = null, dir, params = {}, range 
   }
   await mkdir(dir, { recursive: true });
   await sweep(dir, '.work-');
-  const work = await mkdtemp(path.join(dir, '.work-'));
-  works.add(work);
+  const work = workDir(path.join(dir, '.work-'));
   try {
     let input = src;
     if (src && plugin.audio) { input = path.join(work, 'in.wav'); await extract(src, input, plugin.audio); }
@@ -94,5 +93,5 @@ export async function processFile(plugin, { src = null, dir, params = {}, range 
     const files = keep ? await collect(plugin, result, work, dir, key) : {};
     if (keep && src) await writeFile(index, JSON.stringify({ files, data: result.data ?? null, ops: result.ops ?? [] }));
     return { files: full(files), data: result.data ?? null, ops: result.ops ?? [] };
-  } finally { await rm(work, { recursive: true, force: true }); works.delete(work); }
+  } finally { await dropWork(work); }
 }

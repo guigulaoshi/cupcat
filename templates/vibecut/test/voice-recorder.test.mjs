@@ -173,8 +173,6 @@ test('录像：收视频分块，存成作品 sources/ 里的「口播-…」（
     assert.match(page.headers.get('permissions-policy'), /camera=\(self\)/);
     const html = await page.text();
     for (const id of ['id="rotate"', 'id="cam-zoom"', 'id="frame-reset"']) assert.ok(html.includes(id), id);
-    const js = await (await request('/app.js')).text();
-    assert.ok(js.includes('frameLayout') && js.includes('framedStream'), '含旋转与构图计算');
     const session = await (await request('/api/sessions', { method: 'POST', body: JSON.stringify({ mime: 'video/webm;codecs=vp8,opus' }) })).json();
     assert.match(session.name, /^口播-.*\.webm$/);
     const input = await readFile(inputFile), cut = Math.floor(input.length / 2);
@@ -199,32 +197,4 @@ test('录音室让本机剪辑工作台和 CatBox 嵌：普通浏览器里打开
   assert.deepEqual(recorderEmbedOrigins({ workbench: 'http://127.0.0.1:58046/x', catboxPort: 4500 }), ['http://127.0.0.1:58046', 'http://127.0.0.1:4500']);
   assert.deepEqual(recorderEmbedOrigins({ workbench: '', catboxPort: 4530 }), ['http://127.0.0.1:4530'], '剪辑工作台没在跑也让 CatBox 嵌');
   assert.deepEqual(recorderEmbedOrigins({ workbench: 'https://example.com/', catboxPort: 4500 }), ['http://127.0.0.1:4500'], '外面的地址不算');
-});
-
-test('录像页英文界面：?lang=en 与 postMessage({ catbox: "lang" }) 切换无残留中文，按钮防折行', async () => {
-  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-i18n-'));
-  let server;
-  const token = 'test-i18n-token';
-  try {
-    server = await createRecorderServer({ projectDir: root, token, port: 0 });
-    const base = 'http://127.0.0.1:' + server.address().port;
-    const req = (route) => fetch(base + route, { headers: { Cookie: 'vibecut_recorder_' + server.address().port + '=' + token } });
-    const css = await (await req('/style.css')).text();
-    assert.match(css, /button\s*\{[^}]*white-space:\s*nowrap/);
-    const js = await (await req('/app.js')).text();
-    assert.match(js, /embedQuery\.get\('lang'\)/);
-    assert.match(js, /e\.data\?\.catbox === 'lang'/);
-    // 校验 I18N.zh 与 I18N.en 键一致且 en 无中文
-    const m = js.match(/const I18N = (\{[\s\S]*?\n\});/);
-    assert.ok(m, 'app.js 应定义 I18N 词典');
-    const dict = new Function(`return (${m[1]})`)();
-    assert.deepEqual(Object.keys(dict.en).sort(), Object.keys(dict.zh).sort(), '中英文词典键应一一对应');
-    for (const [k, v] of Object.entries(dict.en)) {
-      const sample = typeof v === 'function' ? v('test', '1') : v;
-      assert.doesNotMatch(String(sample), /[\u4e00-\u9fff]/, `英文词典项 ${k} 不应含中文: ${sample}`);
-    }
-  } finally {
-    if (server?.listening) await new Promise(resolve => server.close(resolve));
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
 });

@@ -39,4 +39,4 @@ try {
     console.log('截好了', theme);
   }
   ws.close();
-} finally { chrome.kill(); await sleep(200); await rm(profile, { recursive: true, force: true }).catch(() => {}); }
+} finally { const gone = chrome.exitCode !== null || chrome.signalCode !== null ? null : new Promise(r => chrome.once('exit', r)); chrome.kill(); let late; await Promise.race([gone, new Promise(r => { late = setTimeout(r, 5000); })]); clearTimeout(late); await rm(profile, { recursive: true, force: true }).catch(() => {}); }

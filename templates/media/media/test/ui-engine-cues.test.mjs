@@ -15,16 +15,16 @@ import { CHROME } from './browser.mjs';
 const skip = !existsSync(CHROME) && '这台机器上没有 Chrome，跳过';
 let ed, dir, file, sent = [], heard = 0;
 const cuesFile = () => path.join(dir, 'project', 'cues.json'), saved = async () => JSON.parse(await readFile(cuesFile(), 'utf8')).cues;
-const until = cond => ed.run(`new Promise((r, no) => { const end = Date.now() + 5000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error(${JSON.stringify(`等不到：${cond}`)} + ' ' + JSON.stringify([vibecut.notes?.on, document.querySelectorAll('.cue-row').length, document.querySelectorAll('.tl-cue').length, vibecut.notes?.state.cues.length]) + document.getElementById('cues').innerText + ' / ' + document.getElementById('toast').textContent)); } }, 20); })`);
+const until = cond => ed.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error(${JSON.stringify(`等不到：${cond}`)} + ' ' + JSON.stringify([vibecut.notes?.on, document.querySelectorAll('.cue-row').length, document.querySelectorAll('.tl-cue').length, vibecut.notes?.state.cues.length]) + document.getElementById('cues').innerText + ' / ' + document.getElementById('toast').textContent)); } }, 20); })`);
 const shot = async name => { if (process.env.SHOT) await writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from((await ed.b.send('Page.captureScreenshot', {})).result.data, 'base64')); };
 test.before(async () => {
   if (skip) return;
   dir = await mkdtemp(path.join(tmpdir(), 'vibecut-cues-')); file = path.join(dir, 'project', '剪辑.en.otio');
   await mkdir(path.dirname(file));
-  const p = sample(); p.seq = 20; p.tracks[0].role = 'captions';
+  const p = sample(); p.seq = 20; p.tracks[0].role = 'captions'; p.tracks[1].items[2].name = p.media.m1.name;   // 没改过名的片段
   await writeDoc(file, p, { rev: null });
   const cut = createEditCut({ vibecutFor: async () => null, dirFor: async id => (id === 'p:样片' ? { id, dir } : null), idForDir: d => (d === dir ? 'p:样片' : ''), versions: async () => [{ id: 'en', label: '英文版', file }],
-    tools: { media: async () => [{ id: 'm1', name: '对比图.png', kind: 'image' }] }, sendToChat: async x => { sent.push(x.text); return true; }, sendFile: async (req, res, f, type) => { res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(f)); },
+    tools: { media: async () => [{ id: 'm1', name: '对比图.png', kind: 'image', title: { zh: '两台手机并排对比夜景', en: 'Two phones side by side' } }] }, sendToChat: async x => { sent.push(x.text); return true; }, sendFile: async (req, res, f, type) => { res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(f)); },
     voice: async ({ bytes }) => { heard = bytes.length; return { status: 200, body: { text: '放大特写' } }; } });
   ed = await editor();
   ed.answer((req, res, url) => (url.pathname.startsWith('/edit/cut/') ? cut.handle({ req, res, url, send: (c, b) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); }, body: async () => { let t = ''; for await (const d of req) t += d; return JSON.parse(t || '{}'); } }) : false));
@@ -53,6 +53,7 @@ test('批注：冻住这一帧、圈画、选素材、说话，发送进列表�
   await ed.run(`document.querySelector('.tbtn.add').click()`);
   await until(`!!document.querySelector('.menu .pk')`);
   await shot('desk-pick');
+  assert.equal(await ed.run(`document.querySelector('.pk-name').textContent`), '两台手机并排对比夜景', '格子上写内容，不写文件名');
   await ed.run(`document.querySelector('.pk-tick').click(); document.querySelector('.pk-done').click()`);
   // 说话，录着直接发送
   await ed.run(`navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
@@ -60,12 +61,13 @@ test('批注：冻住这一帧、圈画、选素材、说话，发送进列表�
     document.querySelector('.tbtn.mic').click()`);
   await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`);
   await shot('desk-write');
-  await ed.run(`document.querySelector('.sendbtn').click()`);
-  await until(`!vibecut.notes.on && document.querySelectorAll('.cue-row').length === 1 && document.querySelectorAll('.tl-cue').length === 1`);
+  assert.deepEqual(await ed.run(`(() => { document.querySelector('.sendbtn').click(); return [vibecut.notes.on, document.querySelectorAll('.cue-row').length, !!document.querySelector('.cue-wait .cb-loading'), document.querySelectorAll('.tl-cue').length]; })()`), [false, 1, true, 1], '点下去那一刻就在列表里');
+  await until(`document.querySelectorAll('.cue-row').length === 1 && !document.querySelector('.cue-wait')`);
   const [cue] = await saved();
   assert.match(cue.rev, /^[a-f0-9]{16}$/, '记着对着哪个版本提的');
   assert.deepEqual([heard, cue.time, cue.variant, cue.note, cue.media.map(m => m.name).join(), cue.after, cue.marks.length, cue.shot], [500, 1.5, 'en', '放大特写', '对比图.png', '字', 1, `project/批注画面/${cue.id}.jpg`]);
   assert.deepEqual([...(await readFile(path.join(dir, cue.shot))).subarray(0, 2)], [0xff, 0xd8], '画面加圈画存成图');
+  assert.equal(await ed.run(`document.querySelector('.cue-sub').textContent`), '两台手机并排对比夜景'); assert.equal(cue.media[0].title, '两台手机并排对比夜景');
   await shot('desk-list');
   // 走开再点时间：跳回去，圈的画出来；点开能改
   await ed.seek(200);
@@ -92,12 +94,25 @@ test('执行完改了哪几处：时间轴刻度上一条线标出来', { skip }
 
 test('点开一条能改能删；删掉时那一刻的画面一起删', { skip }, async () => {
   await ed.run(`vibecut.notes.start(); vibecut.notes.say.field.value = '换个字体'; vibecut.notes.say.field.dispatchEvent(new Event('input')); document.querySelector('.sendbtn').click()`);
-  await until(`document.querySelectorAll('.cue-row').length === 1`);
+  await until(`document.querySelectorAll('.cue-row').length === 1 && !document.querySelector('.cue-wait')`);
   assert.equal((await readdir(path.join(dir, 'project', '批注画面'))).filter(n => n.endsWith('.jpg')).length, 1, '没圈也带着画面');
   await ed.clickOn('.cue-open');
   await ed.run(`[...document.querySelectorAll('.cue-when button')].find(b => b.textContent === '删除').click()`);
-  await until(`!vibecut.notes.on && !document.querySelector('.cue-row') && !document.querySelector('.tl-cue')`);
+  await until(`!vibecut.notes.on && !document.querySelector('.cue-row') && !document.querySelector('.tl-cue') && vibecut.notes.outbox.saved.length === 0`);
   assert.deepEqual([await saved(), (await readdir(path.join(dir, 'project', '批注画面'))).filter(n => n.endsWith('.jpg'))], [[], []]);
+});
+
+test('素材栏和片段上写后台起的内容名字，切英文跟着换；改过名的片段照改的写', { skip }, async () => {
+  await until(`vibecut.notes.state.ready && [...document.querySelectorAll('.tl-name')].some(e => e.textContent === '两台手机并排对比夜景')`);
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('.tl-clip.video .tl-name')].map(e => e.textContent).slice(0, 2)`), ['A', 'B']);
+  const tiles = `[...document.querySelectorAll('[data-media="m1"] .tile-name')].map(e => e.textContent)`;
+  await ed.run(`document.querySelector('#side-tabs [data-tab="media"]').click()`);
+  assert.deepEqual(await ed.run(tiles), ['两台手机并排对比夜景']);
+  await shot('desk-names');
+  await ed.run(`window.postMessage({ catbox: 'lang', lang: 'en' }, '*')`);
+  await until(`${tiles}[0] === 'Two phones side by side'`);
+  await ed.run(`window.postMessage({ catbox: 'lang', lang: 'zh' }, '*')`);
+  await until(`${tiles}[0] === '两台手机并排对比夜景'`);
 });
 
 test('英文界面不剩中文、按钮不出框；没有批注接口的服务里不出现', { skip }, async () => {

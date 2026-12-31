@@ -8,6 +8,7 @@ button { font: inherit; color: inherit; }
 
 /* 文件：左栏目录树，右边这一层的小图 */
 body.files { display: grid; grid-template-columns: minmax(180px, 26%) 1fr; height: 100vh; overflow: hidden; }
+body.files > :has(> .cb-pane) { position: relative; }
 .tree { overflow: auto; padding: 12px 6px; border-right: 1px solid var(--line); background: var(--wash); font-size: 13px; }
 .node { display: flex; align-items: center; padding-left: calc(var(--depth) * 14px); border-radius: 6px; }
 .node[aria-current] { background: var(--paper); box-shadow: inset 2px 0 0 var(--honey); }

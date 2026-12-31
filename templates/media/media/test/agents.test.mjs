@@ -1,10 +1,13 @@
 import test from 'node:test';
 import { memorySetting } from '../common/settings.mjs';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { BUILTIN_AGENTS, IMAGE_COMMANDS, createAgents, findModels, jsonFrom, runAgentCommand, splitCommand } from '../platform/agent/agents.mjs';
+import { fakeCli, onPath } from './fake-cli.mjs';
+import { until } from './until.mjs';
 import { createPlatformChats } from '../common/platform-chat.mjs';
 
 process.env.CUPCAT_FIND_MODELS = 'off';
@@ -30,6 +33,14 @@ test('Agent 命令：写了 {prompt} 的当参数，没写的从标准输入喂�
   await assert.rejects(runAgentCommand('', 'x'), /命令是空的/);
   await assert.rejects(runAgentCommand(`node -e "console.error('坏了');process.exit(3)"`, 'x'), /坏了/);
   await assert.rejects(runAgentCommand(`node -e "setTimeout(()=>{},60000)"`, 'x', { timeoutMs: 300 }), /没答/);
+});
+
+test('命令按 PATH 找，npm 装的那种也起得来：参数带引号、括号、换行、中文都原样到；Windows 的路径拆命令不丢反斜杠', async t => {
+  const dir = path.join(await mkdtemp(path.join(tmpdir(), 'agent cli-')), '带 空格'); await mkdir(dir); t.after(() => rm(path.dirname(dir), { recursive: true, force: true })); onPath(t, dir);
+  await fakeCli(dir, 'fake-agent', `let t = ''; process.stdin.on('data', d => { t += d; }).on('end', () => console.log(JSON.stringify([process.argv.slice(2), t])));`);
+  assert.deepEqual(JSON.parse(await runAgentCommand('fake-agent -p --tools "" --allowedTools "Read(./**)" --x "50% & <a>"', '看图\n第二行')), [['-p', '--tools', '', '--allowedTools', 'Read(./**)', '--x', '50% & <a>'], '看图\n第二行']);
+  assert.deepEqual(JSON.parse(await runAgentCommand('fake-agent -p {prompt}', '第一行 "引号"\n第二行 %PATH%')), [['-p', '第一行 "引号"\n第二行 %PATH%'], '']);
+  assert.deepEqual(splitCommand('"C:\\Program Files\\nodejs\\node.exe" D:\\a\\b.mjs --q "说\\"好\\"" c\\ d', true), ['C:\\Program Files\\nodejs\\node.exe', 'D:\\a\\b.mjs', '--q', '说"好"', 'c d']);
 });
 
 test('Agent 的回答：取第一个 { 到最后一个 } 当 JSON；没有就报错', () => {
@@ -145,15 +156,12 @@ test('Agent 设置：「试一下」随便给提示词，对话回文字，生�
 
 test('模型清单：Codex 读它本机存的清单（只要界面上列的），Antigravity 问 agy models；查不到的那家不给', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-models-'));
-  const cache = path.join(dir, 'models_cache.json'), agy = path.join(dir, 'agy');
+  const cache = path.join(dir, 'models_cache.json');
   await writeFile(cache, JSON.stringify({ models: [{ slug: 'gpt-a', display_name: 'GPT-A', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'ultra' }] }, { slug: 'gpt-hidden', display_name: '藏着的', visibility: 'hide' }, { slug: 'bad name;', display_name: 'x', visibility: 'list' }] }));
-  await writeFile(agy, '#!/bin/sh\n[ "$1" = models ] || exit 2\necho "Fetching available models..."\nprintf "gem-high\\tGem (High)\\ngem-low\\tGem (Low)\\norch\\tOrchestrator (Neon)\\n"\n');
-  await chmod(agy, 0o755);
+  const agy = await fakeCli(dir, 'agy', `if (process.argv[2] !== 'models') process.exit(2); console.log('Fetching available models...\\ngem-high\\tGem (High)\\ngem-low\\tGem (Low)\\norch\\tOrchestrator (Neon)');`);
   assert.deepEqual(await findModels({ codexCache: cache, agy }), { codex: [{ id: 'gpt-a', name: 'GPT-A', efforts: ['low', 'ultra'] }], antigravity: [{ id: 'gem', name: 'Gem', efforts: ['low', 'high'] }, { id: 'orch', name: 'Orchestrator (Neon)', efforts: [] }] }, 'agy 同一个模型的几档并成一个，强度单独选');
   assert.deepEqual(await findModels({ codexCache: path.join(dir, '没有'), agy: path.join(dir, '没有') }), {});
-  const hang = path.join(dir, 'agy-hang');
-  await writeFile(hang, '#!/bin/sh\nsleep 30 &\nprintf "gem-high\\tGem (High)\\n"\n');
-  await chmod(hang, 0o755);
+  const hang = await fakeCli(dir, 'agy-hang', `import { spawn } from 'node:child_process'; spawn(process.execPath, ['-e', 'setTimeout(() => {}, 12000)'], { stdio: 'inherit' }).unref(); console.log('gem-high\\tGem (High)');`);
   const t = Date.now();
   assert.deepEqual((await findModels({ codexCache: cache, agy: hang })).antigravity, [{ id: 'gem', name: 'Gem', efforts: ['high'] }], '留下的子进程占着输出也不干等');
   assert.ok(Date.now() - t < 5000);
@@ -199,5 +207,22 @@ test('同时存两样设置，都留着', async () => {
 test('命令行吐一大段中文（分好多块来），读到的每个字都完整', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'agent-split-')), file = path.join(dir, 'long.mjs');
   await writeFile(file, `process.stdout.write('好'.repeat(200000));`);
-  assert.equal((await runAgentCommand(`${process.execPath} ${file}`, '')).replaceAll('好', ''), '');
+  assert.equal((await runAgentCommand(`"${process.execPath}" "${file}"`, '')).replaceAll('好', ''), '');
+});
+
+// 命令开了子进程、都不理会「请退出」：叫停、超时都连子进程一起收，收干净了才回话
+test('一次性的 Agent 命令：停掉、超时、服务自己退出，它开的子进程一个不留', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'agent-kids-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const kid = path.join(dir, 'kid.mjs'), boss = path.join(dir, 'boss.mjs'), alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  await writeFile(kid, `process.on('SIGTERM', () => {}); import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[2], String(process.pid)); setInterval(() => {}, 1000);`);
+  await writeFile(boss, `process.on('SIGTERM', () => {}); import { spawn } from 'node:child_process'; import { existsSync } from 'node:fs'; spawn(process.execPath, [${JSON.stringify(kid)}, process.argv[2]], { stdio: 'inherit' }); if (process.argv[3] !== 'leave') setInterval(() => {}, 1000); else setInterval(() => { if (existsSync(process.argv[2])) process.exit(0); }, 50);`);
+  const gone = pid => until(() => !alive(pid), `子进程 ${pid} 收掉`);   // 停了到系统销号还要一会儿
+  const pidOf = f => until(async () => Number(await readFile(f, 'utf8').catch(() => 0)), '子进程起来'), cmd = (f, more = '') => `"${process.execPath}" "${boss}" "${f}" ${more}`;
+  const a = path.join(dir, 'a'), ctl = new AbortController(), one = runAgentCommand(cmd(a), '', { signal: ctl.signal, graceMs: 200 }), said = assert.rejects(one, /停下了/), pid = await pidOf(a);
+  ctl.abort(); await said; await gone(pid);
+  const b = path.join(dir, 'b'), late = assert.rejects(runAgentCommand(cmd(b), '', { timeoutMs: 5000, graceMs: 200 }), /没答/), pidB = await pidOf(b); await late; await gone(pidB);
+  // 服务自己退出
+  const c = path.join(dir, 'c'), host = path.join(dir, 'host.mjs'); await writeFile(host, `import { runAgentCommand } from ${JSON.stringify(new URL('../platform/agent/agents.mjs', import.meta.url).href)}; import { existsSync } from 'node:fs'; runAgentCommand(${JSON.stringify(cmd(c))}, '').catch(() => {}); setInterval(() => { if (existsSync(${JSON.stringify(c)})) process.exit(0); }, 50);`);
+  execFileSync(process.execPath, [host]); const pidC = await pidOf(c); await gone(pidC);
+  if (process.platform !== 'win32') { const d = path.join(dir, 'd'), left = runAgentCommand(cmd(d, 'leave'), '', { timeoutMs: 60000 }), pidD = await pidOf(d); assert.equal(await left, ''); await gone(pidD); }   // 它自己退了，留下的也收，不等到超时
 });

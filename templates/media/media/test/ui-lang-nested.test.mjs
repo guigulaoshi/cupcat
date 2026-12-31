@@ -14,7 +14,7 @@ test('直播台跟着直播页和外壳的语言', { skip: !existsSync(CHROME) &
   try {
     await b.open(site.url.replace(/\/studio$/, '/live?lang=en'), 1512, 950, `!!document.querySelector('iframe[src^="/studio"]')`);
     let got = null;
-    for (let i = 0; i < 40 && !(got = await b.run(inner))?.lang; i++) await sleep(150);
+    await until(async () => (got = await b.run(inner))?.lang);
     await until(async () => { got = await b.run(inner); return got?.lang === 'en' && !got.obs; }, '直播台换成英文、字也翻好').catch(() => {});
     assert.equal(got?.lang, 'en', `直播台应该跟着直播页用英文：${JSON.stringify(got)}`);
     assert.equal(got.obs, false, '英文时直播台里不该还写「打开 OBS」');
