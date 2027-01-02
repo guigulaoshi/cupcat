@@ -9,6 +9,7 @@ import path from 'node:path';
 import { safeRel, PluginError } from '../core/plugins.mjs';
 import { runProcess, children, dropWork, sweep, workDir, works } from './plugins.mjs';
 import { ensureModels } from './models.mjs';
+import { listen } from './listen.mjs';
 
 // 命令被打断（Ctrl-C、超时被杀）时把子进程、工作目录、临时文件一起收掉，不留半截文件、不留没人管的进程
 function cleanup() {
@@ -28,7 +29,8 @@ async function quit() {
   await Promise.race([Promise.all(over), new Promise(done => setTimeout(done, 2000))]);
   cleanup(); process.exit(130);
 }
-const run = (cmd, args) => new Promise((resolve, reject) => {
+// 跑一个外面的工具，命令被打断时一起收掉
+export const run = (cmd, args) => new Promise((resolve, reject) => {
   const child = execFile(cmd, args, { maxBuffer: 1 << 26 }, (e, stdout, stderr) => { children.delete(child); e ? reject(new Error(String(stderr || e.message).trim().split('\n').slice(-3).join(' '))) : resolve(stdout); });
   children.add(child);
 });
@@ -53,7 +55,7 @@ export async function extract(src, out, { stereo = false, rate = 48000 } = {}) {
 export const sidecarDir = doc => path.join(path.dirname(doc), `${path.basename(doc, path.extname(doc))}.made`);
 
 // 按真实路径算（经软链打开的同一个文件也认得出）
-async function fingerprint(src, what) {
+export async function fingerprint(src, what) {
   const real = await realpath(src), s = await stat(real);
   return createHash('sha1').update(JSON.stringify([what, real, s.size, s.mtimeMs])).digest('hex').slice(0, 16);
 }
@@ -89,7 +91,8 @@ export async function processFile(plugin, { src = null, dir, params = {}, range 
   try {
     let input = src;
     if (src && plugin.audio) { input = path.join(work, 'in.wav'); await extract(src, input, plugin.audio); }
-    const result = await runProcess(plugin, { input, work, params, models, fps, ...(range ? { range } : {}), ...extra });
+    const words = src && plugin.words ? await listen(src, dir, { log }) : null;
+    const result = await runProcess(plugin, { input, work, params, models, fps, ...(range ? { range } : {}), ...(words ? { words } : {}), ...extra });
     const files = keep ? await collect(plugin, result, work, dir, key) : {};
     if (keep && src) await writeFile(index, JSON.stringify({ files, data: result.data ?? null, ops: result.ops ?? [] }));
     return { files: full(files), data: result.data ?? null, ops: result.ops ?? [] };

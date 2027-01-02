@@ -26,11 +26,12 @@ test('直播模板：挂在自媒体下只建一个，「直播」页指到直�
   const set = tpl.tabs.find(t => t.name === '设置');
   assert.equal(new URL(set.url).pathname + new URL(set.url).search, '/settings?scope=live', '直播的设置在直播对话的「系统 › 设置」里');
   const mediaTpl = JSON.parse(await readFile(path.join(templates, 'media', 'template.json'), 'utf8'));
-  assert.deepEqual(mediaTpl.tabs.map(t => [t.name, new URL(t.url).pathname]), [['数据', '/accounts'], ['人设画像', '/persona'], ['直播记录', '/lives'], ['设置', '/settings']], '直播记录、人设画像是自媒体对话的页签');
-  assert.deepEqual(tpl.tabs.map(t => t.name), ['直播', '设置']);
+  assert.deepEqual(mediaTpl.tabs.map(t => [t.name, new URL(t.url).pathname]), [['数据', '/accounts'], ['互动', '/engage'], ['收支', '/income'], ['设置', '/settings']], '数据、互动、收支、设置是自媒体对话的页签');
+  assert.deepEqual(tpl.tabs.map(t => [t.name, new URL(t.url).pathname]), [['直播', '/live'], ['直播记录', '/lives'], ['设置', '/settings']], '直播、直播记录、设置是直播对话的页签');
   const liveHtml = await readFile(path.join(media, 'web', 'live.html'), 'utf8');
   assert.deepEqual([...liveHtml.matchAll(/data-tab="(\w+)"/g)].map(m => m[1]), [], '直播页里没有标签，整页是电脑直播台');
   assert.equal(new URL(mediaTpl.tabs.find(t => t.name === '设置').url).search, '', '自媒体的设置不带直播那份');
+  for (const t of [tpl, mediaTpl]) assert.equal(t.tabs.find(x => x.name === '设置').mobile, undefined, '设置在手机上也显示');
 });
 
 test('提取口播：直播台找的脚本目录就是直播模板的技能目录，脚本回头找得到自媒体的直播记录代码', async () => {
@@ -85,8 +86,10 @@ test('页面叫换页：直播去自媒体下面的「直播」对话，数据�
   ];
   for (const mode of ['desktop']) assert.deepEqual(whereTo(nodes, 'media', { mode }), { id: 'media.直播', tab: '直播', liveTab: mode });
   assert.deepEqual(whereTo(nodes, 'media', { mode: 'accounts' }), { id: 'media', tab: '数据' });
-  assert.deepEqual(whereTo(nodes, 'media', { mode: 'lives' }), { id: 'media', tab: '直播记录' }, '直播记录在自媒体这段');
-  assert.deepEqual(whereTo(nodes, 'media', { mode: 'lives', open: 'settings' }), { id: 'media', tab: '设置' });
+  assert.deepEqual(whereTo(nodes, 'media', { mode: 'lives' }), { id: 'media.直播', tab: '直播记录' }, '直播记录在直播这段对话里');
+  assert.deepEqual(whereTo(nodes, 'media', { mode: 'lives', open: 'settings' }), { id: 'media.直播', tab: '设置' });
+  assert.equal(whereTo(nodes.filter(n => n.id !== 'media.直播'), 'media', { mode: 'lives' }), null, '没建直播对话就不跳直播记录');
+  assert.deepEqual(whereTo(nodes.filter(n => n.id !== 'media.直播'), 'media', { mode: 'lives', open: 'settings' }), { id: 'media', tab: '设置' });
   assert.deepEqual(whereTo(nodes, 'media', { mode: 'accounts', open: 'settings' }), { id: 'media', tab: '设置' });
   assert.deepEqual(whereTo(nodes, 'media', { mode: 'desktop', open: 'settings' }), { id: 'media.直播', tab: '设置' }, '直播页里点设置，去直播对话自己的设置');
   assert.deepEqual(whereTo(nodes.filter(n => n.id !== 'media.直播'), 'media', { mode: 'desktop', open: 'settings' }), { id: 'media', tab: '设置' });

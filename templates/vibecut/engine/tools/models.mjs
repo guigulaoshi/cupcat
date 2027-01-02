@@ -9,7 +9,7 @@ import { createWriteStream } from 'node:fs';
 import { readFile, stat, mkdir, rm, chmod } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { findMainRoot } from '../core/root.mjs';
+import { findMainRoot, userDir } from '../core/root.mjs';
 import { toolPath, markTool } from './tool-dirs.mjs';
 import { renameRetry } from './portable.mjs';
 
@@ -45,14 +45,22 @@ export function checkModels(list) {
 export async function loadModels(file = process.env.VIBECUT_MODELS || LIST) {
   const list = JSON.parse(await readFile(file, 'utf8')), bad = checkModels(list);
   if (bad.length) throw new Error(`模型清单不对：${bad.join('；')}`);
-  return list.map(m => forMachine(m));
+  return [...list, ...(await ownModels()).list].map(m => forMachine(m));
+}
+// 用户自己做的实现要的模型记在他自己的那份（userDir 下面 models.json，写法和规矩一样）。坏了、跟自带的重名都不算数，不耽误自带的：回 { list, error }
+export async function ownModels() {
+  const file = path.join(userDir(), 'models.json');
+  let list;
+  try { list = JSON.parse(await readFile(file, 'utf8')); } catch (e) { return { list: [], error: e.code === 'ENOENT' ? '' : `自己的模型清单读不了（${file}）：${e.message}` }; }
+  const builtin = JSON.parse(await readFile(LIST, 'utf8')), bad = [...checkModels(list), ...(Array.isArray(list) ? list.filter(m => builtin.some(x => x.id === m?.id)).map(m => `模型 ${m.id} 跟自带的重了`) : [])];
+  return bad.length ? { list: [], error: `自己的模型清单不对（${file}）：${bad.join('；')}` } : { list, error: '' };
 }
 export const modelPath = m => m.tool ? toolPath(m.tool) : path.isAbsolute(m.path) ? m.path : path.join(findMainRoot(), m.path);
 
 // 模型在不在：在回路径；不在就下、校验、改名，再回路径
 export async function ensureModel(id, { list, log = () => {}, get = fetch } = {}) {
   const m = (list || await loadModels()).find(x => x.id === id);
-  if (!m) throw new Error(`模型清单里没有 ${id}`);
+  if (!m) { const { error } = await ownModels(); throw new Error(`模型清单里没有 ${id}${error ? `；${error}` : ''}`); }
   if (m.unsupported) throw new Error(`${m.name || id} 没有这台电脑（${m.unsupported}）能用的版本`);
   const file = modelPath(m), have = await stat(file).catch(() => null);
   if (have) {

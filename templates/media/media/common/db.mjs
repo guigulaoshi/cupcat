@@ -1,6 +1,6 @@
 // 发布记录的数据存在自媒体数据库里。
 // 数据库是自媒体数据库（仓库主目录 .local/media/media.sqlite3，读写脚本是 templates/media/crawl/scripts/interaction_store.py，抓取、运营工作台也用它）：
-// - 写：一律经它的 CLI `interaction_store.py ingest`（JSONL，数据契约见 templates/media/skills/crawl/SKILL.md 的「数据契约」一节）。
+// - 写：一律经它的 CLI `interaction_store.py ingest`（JSONL，数据契约见 templates/media/skills/crawl/docs/database.md 的「数据契约」一节）。
 //   视频是 content（kind=video，进 posts 表），播放、点赞、评论、转发、收藏是 metric（进 metrics 表：数没变只更新最后看到的时间，变了才加一条，天然就有历史），粉丝是 account / self 的 follower_count。
 //   一个平台一个账号（accounts 表），记录里的 account_key 只是账号名，读的时候不按它分。
 // - 读：用 Node 自带的 node:sqlite 只读查询（契约允许只读 SQL，先看 schema 版本）。
@@ -22,7 +22,7 @@ const PLATFORM = Object.fromEntries(Object.entries(SOURCE).map(([p, s]) => [s, p
 // 这边的字段 → 数据库里的指标名（和抓取技能一致；视频号的“喜欢”记在 favorite_count）
 const METRIC = { play: 'view_count', like: 'like_count', comment: 'comment_count', share: 'share_count', collect: 'favorite_count', coin: 'coin_count', danmaku: 'danmaku_count' };
 const FIELD = Object.fromEntries(Object.entries(METRIC).map(([f, m]) => [m, f]));
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export function storeDb() {
   if (process.env.INTERACTION_STORE_DB) return process.env.INTERACTION_STORE_DB;
@@ -239,4 +239,9 @@ export function readPlatformReads({ db = storeDb(), keep = 200 } = {}) {
 export function groupRecord(groups = [], account = DEFAULT_ACCOUNT) {
   const members = g => g.filter(id => SOURCE[id.split(':')[0]]).map(id => ({ cupcat_id: id, source: SOURCE[id.split(':')[0]], external_id: externalId(id) }));
   return { record_type: 'video_groups', account_key: account, groups: groups.filter(g => g.length).map(g => ({ group_id: g[0], members: members(g) })) };
+}
+
+// 作品定稿文案、带时间字幕、切镜点记录（收摊和发布前留底）
+export function workTextRecord({ project, kind, content, cut_name = 'default' }) {
+  return { record_type: 'work_text', project, kind, content, cut_name };
 }

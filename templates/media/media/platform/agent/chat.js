@@ -2,7 +2,6 @@
 const params = new URLSearchParams(location.search), q = `?id=${encodeURIComponent(params.get('id') ?? '')}`;
 const phone = params.get('phone') === '1';
 if (phone) document.documentElement.dataset.phone = '1';
-if (params.get('tone') === 'dark') document.documentElement.dataset.mode = 'dark';
 // 地址都写相对的：电脑上这一页在终端服务的根下面，手机上在局域网入口的 /term/ 下面
 const post = (path, body, type = 'application/json') => fetch(path + q, { method: 'POST', body: typeof body === 'string' || body instanceof Blob ? body : JSON.stringify(body || {}), headers: { 'Content-Type': type } });
 const $ = id => document.getElementById(id);
@@ -10,17 +9,21 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 // 聊天内容（说的话、回答、问题和选项）：不跟着界面语言换
 const own = (tag, cls, text) => { const e = el(tag, cls, text); e.translate = false; return e; };
 
-// —— 一小段 Markdown：段落、标题、列表、代码、表格、粗体、链接；先转义，不认 HTML ——
+// —— 一小段 Markdown：段落、标题、列表、代码、表格、粗体、链接；先转义，HTML 只认 <br> 和几个不带属性的行内标签 ——
 const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const inline = s => {
   const slots = [];
   const hold = html => `\x00${slots.push(html) - 1}\x00`;
   let out = esc(s.replace(/\x00/g, ''))
     .replace(/`([^`]+)`/g, (_, c) => hold(`<code>${c}</code>`))
+    .replace(/&lt;br\s*\/?&gt;/gi, () => hold('<br>'));
+  // 只放行不带属性、配得上对的；带属性的、没关上的、别的标签照样当字
+  for (let was = ''; was !== out;) { was = out; out = out.replace(/&lt;(sup|sub|kbd|del|s|mark)&gt;((?:(?!&lt;\1&gt;)[\s\S])*?)&lt;\/\1&gt;/gi, (_, tag, t) => `${hold(`<${tag.toLowerCase()}>`)}${t}${hold(`</${tag.toLowerCase()}>`)}`); }
+  out = out
     // 本机图片（file:// 或绝对路径，Agent 写成图片或链接都算）：直接显示，经终端服务的 api/agent/image 取
     .replace(/!?\[([^\]]*)\]\(((?:file:\/\/)?\/[^)\s\x00]+?\.(?:png|jpe?g|webp|gif))\)/gi, (_, alt, at) => {
       const raw = at.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
-      const altText = alt.replace(/\x00(\d+)\x00/g, (_, i) => (slots[Number(i)] ?? '').replace(/<\/?code>/g, ''));
+      const altText = alt.replace(/\x00(\d+)\x00/g, (_, i) => (slots[Number(i)] ?? '').replace(/<[^>]+>/g, ''));
       return hold(`<img class="pic" src="api/agent/image${q}&path=${encodeURIComponent(raw)}" alt="${altText}" loading="lazy">`);
     })
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s\x00]+)\)/g, (_, label, url) => hold(`<a href="${url}" target="_blank" rel="noreferrer">${label}</a>`))

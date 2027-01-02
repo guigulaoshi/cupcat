@@ -91,7 +91,8 @@ export function readOn(saved) {
 
 // apis：有官方接口、而且授权过的平台（{ youtube: createYoutubeApi(...) }）放进 api 列表；这些平台发布记录里不开后台网页、读数不读网页（能用接口读数的平台优先用接口）
 // store：主播资料存在哪（默认数据库里的 settings/profile；测试给内存的）
-export function createPlatforms({ store = setting('profile'), apis = {} } = {}) {
+// changed：平台开关存好以后叫一声，给最新的样子
+export function createPlatforms({ store = setting('profile'), apis = {}, changed = () => {} } = {}) {
   const readProfile = async () => (await store.read(null)) || {};
   const authorized = async () => (await Promise.all(Object.entries(apis).map(async ([id, a]) => ((await a.status().catch(() => ({}))).authorized ? id : null)))).filter(Boolean);
   const state = async () => { const p = await readProfile(); return { known: KNOWN, all: ALL, ...readOn(p.platforms), accounts: readAccounts(p.accounts), rooms: readRooms(p.rooms), api: await authorized() }; };
@@ -115,7 +116,9 @@ export function createPlatforms({ store = setting('profile'), apis = {} } = {}) 
       p.rooms = rooms;
     }
     await store.write(p);
-    return state();
+    const saved = await state();
+    changed(saved);
+    return saved;
   }
   async function handle({ req, url, send, body, raw }) {
     if (url.pathname === '/platforms.js' && req.method === 'GET') {

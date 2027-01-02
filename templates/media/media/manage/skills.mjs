@@ -1,5 +1,6 @@
 // 后台的「规范」：只读。最上面是总纲（仓库根目录的 AGENTS.md），然后一件事一篇（skills/<名字>/SKILL.md），最后是项目 .catbox/docs/ 下的资料；点开一篇把原文给页面去排版。
-// 每个技能的说明下面一张脚本表：技能目录里 scripts/、bin/ 下的，加上 SKILL.md 里写到的别处脚本（skills/<目录>/…）；
+// 技能拆进 docs/ 的细则一份一行列在那个技能下面，照 SKILL.md 里点名的先后排；
+// 每个技能的说明下面一张脚本表：技能目录里 scripts/、bin/ 下的，加上 SKILL.md 和细则里写到的别处脚本（skills/<目录>/…）；
 // 「干什么的」取脚本开头那句注释（Python 的文档字符串也算），点脚本名看源码。
 // 单支视频的约定（videos/<项目>/.catbox/）、研究记录（research）、直播记录、数据导出不列：那些是本机的具体记录，不是规范。
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
@@ -63,7 +64,7 @@ async function about(file) {
   // 只要第一句
   return text.replace(/（[^（）]*(?:原样搬自|用户|20\d\d-\d\d)[^（）]*）/g, '').split(/(?<=。)/)[0].replace(/[：:]\s*$/, '').trim();
 }
-// SKILL.md 里写到的、确实在仓库里的脚本
+// SKILL.md 和细则里写到的、确实在仓库里的脚本
 async function refScripts(repo, text) {
   const out = [];
   for (const p of new Set(text.match(SCRIPT_REF) || [])) if ((await stat(path.join(repo, p)).catch(() => null))?.isFile()) out.push(p);
@@ -102,7 +103,11 @@ export function createSkills({ repo, skillsDir = path.join(repo, 'skills'), extr
       const f = front(text);
       const own = await ownScripts(root, id), mine = `skills/${id}/`;
       const refBase = path.dirname(root);
-      const scripts = [...new Set([...own, ...(await refScripts(refBase, text))])]
+      // 细则照 SKILL.md 点名的先后排，没点名的在最后
+      const at = r => { const i = text.indexOf(`docs/${r}`); return i < 0 ? text.length : i; };
+      const details = [];
+      for (const r of (await walk(path.join(root, id, 'docs'))).sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1))) details.push({ path: `${mine}docs/${r}`, name: r, text: await readFile(path.join(root, id, 'docs', r), 'utf8').catch(() => '') });
+      const scripts = [...new Set([...own, ...(await refScripts(refBase, [text, ...details.map(d => d.text)].join('\n')))])]
         .map(p => ({ path: p, title: p.startsWith(mine) ? p.slice(mine.length) : p.slice('skills/'.length), _file: p.startsWith(mine) ? path.join(root, id, p.slice(mine.length)) : path.join(refBase, p) }));
       for (const x of scripts) x.about = await about(x._file);
       skills.push({
@@ -112,7 +117,7 @@ export function createSkills({ repo, skillsDir = path.join(repo, 'skills'), extr
         name: f.name || id,
         description: f.description,
         path: `skills/${id}/SKILL.md`,
-        docs: [],
+        docs: details.map(d => ({ path: d.path, title: titleOf(d.text, d.name) })),
         scripts: scripts.map(({ path: p, title, about: a }) => ({ path: p, title, about: a })),
       });
     }
@@ -131,15 +136,15 @@ export function createSkills({ repo, skillsDir = path.join(repo, 'skills'), extr
   async function doc(rel) {
     rel = String(rel || '');
     if (rel.includes('\0') || rel.includes('\\') || rel.split(/[\\/]/).includes('..')) throw Object.assign(new Error('没有这一篇'), { status: 404 });
-    const okSkill = /^skills\/[^/]+\/SKILL\.md$/.test(rel) && SKILL_TASK.has(rel.split('/')[1]);
+    const okSkill = /^skills\/[^/]+\/(?:SKILL|docs\/.+)\.md$/.test(rel) && SKILL_TASK.has(rel.split('/')[1]);
     const okNorm = rel.endsWith('.md') && rel.startsWith('.catbox/docs/') && !rel.split(/[\\/]/).includes('..');
     const okScript = !rel.endsWith('.md') && SCRIPT_EXT.test(rel) && (await list()).skills.some(x => x.scripts.some(d => d.path === rel));
     if (!okSkill && !okNorm && !okScript && rel !== 'AGENTS.md') throw Object.assign(new Error('没有这一篇'), { status: 404 });
     let file = '', allowBase = '';
     if (okSkill) {
-      const found = await locateSkill(rel.split('/')[1]);
+      const id = rel.split('/')[1], found = await locateSkill(id);
       if (!found) throw Object.assign(new Error('没有这一篇'), { status: 404 });
-      file = found.file;
+      file = path.join(found.dir, rel.slice(`skills/${id}/`.length));
       allowBase = found.dir;
     } else if (okScript && rel.startsWith('skills/')) {
       const id = rel.split('/')[1], sub = rel.slice(`skills/${id}/`.length);

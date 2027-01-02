@@ -69,7 +69,7 @@ async function checkDrafts(dir, project) {
     try { session = JSON.parse(readFileSync(path.join(folder, 'session.json'), 'utf8')); } catch { /* 读不懂的当成未保存 */ }
     if (session?.finished !== true) drafts.push(session?.name || entry.name);
   }
-  if (drafts.length) blocked(`「${project}」还有 ${drafts.length} 段没保存的录音草稿（${drafts.join('、')}），先在「录像」页处理`);
+  if (drafts.length) blocked(`「${project}」还有 ${drafts.length} 段没保存的录音草稿（${drafts.join('、')}），先在「稿子」页处理`);
 }
 
 // 数据库、钥匙在自媒体主目录：先定好主目录再载模块（从视频目录里跑也不会认错）
@@ -86,6 +86,7 @@ if (!process.env.CUPCAT_MAIN_ROOT) {
 }
 process.env.CATBOX_CONNECTIONS ||= '1';
 const { ingest, readVideoRecords } = await import('../common/db.mjs');
+const { collectWorkTexts } = await import('../common/work-texts.mjs');
 const { createDrive } = await import('../common/google-drive.mjs');
 const { findMainRoot, projectKeyFromDir, secretsFor } = await import('../common/paths.mjs');
 const { ALBUM, createPhotos } = await import('../manage/google-photos.mjs');
@@ -186,6 +187,9 @@ async function run() {
 
 async function clean({ dir, project, key, videos, sendPhotos, sendDrive }) {
   const isChild = p => p !== dir && isChat(p);
+  // 清理本地前先把定稿文案、字幕与切镜时间点留底进数据库 work_texts
+  const texts = await collectWorkTexts(key || project, dir).catch(() => []);
+  if (texts.length) await ingest(texts).catch(() => {});
   // 都核验完：删本地的视频文件，再删缓存和空目录
   let freed = 0;
   for (const f of videos) { await rm(f.file, { force: true }); freed += f.size; }

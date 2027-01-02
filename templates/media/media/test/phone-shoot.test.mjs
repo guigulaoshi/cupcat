@@ -1,4 +1,4 @@
-// 手机拍的视频按开拍前最后显示的是哪条视频的「录像」页认领，手机插着就拷进那条视频（edit/phone-shoot.mjs）
+// 手机拍的视频按开拍前最后显示的是哪条视频的「稿子」页认领，手机插着就拷进那条视频（edit/phone-shoot.mjs）
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
@@ -146,4 +146,26 @@ test('整段拷过来却读不出时长的：只拉一次，不每 20 秒重拉�
     for (let i = 0; i < 5; i++) await shoot.poll();
     assert.deepEqual(pulls, ['192.0.2.1_5555-VID_x.mp4']);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('跳过安卓模拟器，且相机目录为空时 shell 带 || true 不误报读手机失败', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'shoot-emu-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'videos', '甲'), now = 100 * 86400e3;
+  await mkdir(dir, { recursive: true });
+  await markShow(dir, now - 30 * M);
+  const seen = [], logs = [];
+  const exec = async (_file, args) => {
+    if (args[0] === 'devices') return 'List of devices attached\nemulator-5554\tdevice\nREALPHONE1\tdevice\n';
+    if (args[2] === 'shell') {
+      seen.push({ serial: args[1], cmd: args[3] });
+      assert.match(args[3], /\|\| true/, '空目录时 stat 不应导致整条 adb shell 命令失败');
+      return '';
+    }
+    throw new Error('unexpected');
+  };
+  const shoot = createPhoneShoot({ dirFor: async () => null, videosDir: path.join(root, 'videos'), inboxDir: path.join(root, 'inbox'), exec, log: m => logs.push(m), now: () => now });
+  await shoot.poll();
+  assert.deepEqual(seen.map(x => x.serial), ['REALPHONE1'], '只扫描真手机，跳过 emulator-5554');
+  assert.deepEqual(logs, [], '空相机目录不应记录失败日志');
 });

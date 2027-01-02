@@ -4,7 +4,7 @@
 //   装到哪一套：给了根目录就是它；给了 --port / --api（或命令前写了 CATBOX_PORT=…）就问那一套自己在哪；
 //   都没给：在 CatBox 的对话里跑就是那一套（CATBOX_EDIT_DIR 往上找），否则 ~/CatBox。
 //   在对话里替另一套装时，对话继承来的 CATBOX_API、CATBOX_EDIT_DIR 指的是外面这一套，一律让位给明确给的参数
-// macOS：把自媒体、直播、剪辑三个模板和审稿技能链进 <根>/templates、<根>/skills，建「哈基杯」对话，CatBox 在跑就加进左栏。
+// macOS：把自媒体、直播、剪辑、视频合集四个模板和审稿技能链进 <根>/templates、<根>/skills，建「哈基杯」对话，CatBox 在跑就加进左栏。
 // Windows：直播暂只支持 macOS，不链；数据页、剪辑和审稿技能照常装。
 // 已存在的同名实体目录不动，只提示。Windows 上用目录联接（junction），不要管理员权限。
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -49,7 +49,7 @@ function link(part) {
   console.log(`已链接 ${part}`);
 }
 
-const parts = WIN ? ['templates/media', 'templates/vibecut', 'skills/video-writing'] : ['templates/media', 'templates/live', 'templates/vibecut', 'skills/video-writing'];
+const parts = ['templates/media', ...(WIN ? [] : ['templates/live']), 'templates/vibecut', 'templates/series', 'skills/video-writing'];
 for (const p of parts) link(p);
 
 if (WIN) {
@@ -77,15 +77,15 @@ if (!existsSync(profile)) {
 }
 // 只给了根目录、没说是哪一套的服务：不去登记（登记到别的服务上，对话会记进那一套）
 const explicitCustom = Boolean(rootArg) && !target && root !== path.resolve(homedir(), 'CatBox') && root !== rootOfChat(process.env.CATBOX_EDIT_DIR);
-if (explicitCustom) { console.log(`已安装到自定义目录：起好那套 CatBox 后在左栏「+ 新对话」选目录 ${chatDir} 即可`); process.exit(0); }
+if (explicitCustom) { console.log(`已安装到自定义目录：起好那套 CatBox 后在左栏「新对话」选目录 ${chatDir} 即可`); process.exit(0); }
 try {
   // 登记前核对：那一套的对话目录得是这里，不然不登记（免得记进别的那一套）
   const there = await rootOfServer(base);
-  if (there && path.resolve(there) !== root) { console.log(`${base} 是另一套（${there}），没登记：起好 ${root} 那一套后在左栏「+ 新对话」选目录 ${chatDir} 即可`); process.exit(0); }
+  if (there && path.resolve(there) !== root) { console.log(`${base} 是另一套（${there}），没登记：起好 ${root} 那一套后在左栏「新对话」选目录 ${chatDir} 即可`); process.exit(0); }
   const tree = await (await fetch(`${base}/api/tree`, { signal: AbortSignal.timeout(3000) })).json();
   if (JSON.stringify(tree).includes(JSON.stringify(chatDir).slice(1, -1))) console.log('CatBox 里已有这个对话');
   else {
     const r = await fetch(`${base}/api/tree/add`, { method: 'POST', headers: { 'X-Catbox': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ parent: '', name: chatName, dir: chatDir, id: 'media', template: 'media' }) });
-    console.log(r.ok ? '已加进 CatBox 左栏' : `没加进左栏（${r.status}）：在左栏「+ 新对话」选目录 ${chatDir} 即可`);
+    console.log(r.ok ? '已加进 CatBox 左栏' : `没加进左栏（${r.status}）：在左栏「新对话」选目录 ${chatDir} 即可`);
   }
-} catch { console.log(`CatBox 没在运行：起来后在左栏「+ 新对话」选目录 ${chatDir} 即可`); }
+} catch { console.log(`CatBox 没在运行：起来后在左栏「新对话」选目录 ${chatDir} 即可`); }

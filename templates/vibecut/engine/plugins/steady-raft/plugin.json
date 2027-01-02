@@ -16,5 +16,29 @@
   },
   "models": ["raft-small"],
   "license": "BSD-3-Clause",
-  "about": "镜头晃的片段稳一稳（RAFT 光流看出怎么晃，反着挪回去，画面放大一点盖住边）：只去手抖，慢慢摇的留着；已经拖影的糊去不掉"
+  "about": "镜头晃的片段稳一稳（RAFT 光流看出怎么晃，反着挪回去，画面放大一点盖住边）：只去手抖，慢慢摇的留着；已经拖影的糊去不掉",
+  "functions": ["steady"],
+  "by": "RAFT 光流",
+  "feature": "visual.steady-raft",
+  "how": [
+    "取片段用到的那一截画面",
+    "RAFT 光流看出每一帧背景往哪边晃了多少",
+    "把手抖的部分反着挪回去，慢慢摇的留着",
+    "画面放大一点盖住露出来的边（默认最多 1.12 倍）",
+    "存成一份新素材，片段换上它；用了挡脸的要重新找一次脸"
+  ],
+  "speed": "约为片段时长的两三倍",
+  "en": {
+    "name": "Stabilize",
+    "by": "RAFT optical flow",
+    "about": "Steadies shaky clips: removes hand shake, keeps slow pans; motion blur stays",
+    "how": [
+      "Take the part of the picture the clip uses",
+      "RAFT optical flow measures how far the background moved in each frame",
+      "Move hand shake back the other way and keep slow pans",
+      "Zoom in slightly to hide the exposed edges (1.12× at most by default)",
+      "Save it as new media and switch the clip to it; if faces are covered, find faces again"
+    ],
+    "speed": "About two to three times the clip length"
+  }
 }

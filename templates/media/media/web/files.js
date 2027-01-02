@@ -3,7 +3,6 @@
 // Esc 关，←／→ 看这一层的上一个、下一个（看原始像素时 ←／→ 是左右拨图）；视频先拿大图当封面，网页放不了的格式（ProRes 等）至少看得到画面。窗口回到前面就重读一遍当前这层和已经展开的目录（Agent 可能刚加了文件）。
 (() => {
   const q = new URLSearchParams(location.search), id = q.get('id') || '';
-  if (q.get('tone') === 'dark') document.documentElement.dataset.mode = 'dark';
   const tree = document.getElementById('tree'), grid = document.getElementById('grid');
   const api = (what, rel) => `/edit/files/${what}?${new URLSearchParams({ id, path: rel })}`;
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };

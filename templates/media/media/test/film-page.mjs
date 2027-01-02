@@ -5,9 +5,9 @@ import path from 'node:path';
 
 const root = path.join(import.meta.dirname, '..'), KIT = path.join(root, '..', '..', 'vibecut', 'engine', 'web');
 // 页面引的脚本：圈画语音那两份跟电脑剪辑页共用（vibecut），别的在 cut/，语言表和加载动画在 web/
-const fileOf = p => (/^\/edit\/cut\/web\/(cue-kit|cut-tree)\.js$/.test(p) ? path.join(KIT, path.basename(p))
+const fileOf = p => (/^\/edit\/cut\/web\/(cue-kit|cut-tree|functions)\.js$/.test(p) ? path.join(KIT, path.basename(p))
   : /^\/edit\/cut\/web\/[\w-]+\.js$/.test(p) ? path.join(root, 'cut', path.basename(p))
-    : /^\/(lang(-en)?\.js|loading\.css)$/.test(p) ? path.join(root, 'web', path.basename(p)) : '');
+    : /^\/((tone|lang(-en)?)\.js|loading\.css)$/.test(p) ? path.join(root, 'web', path.basename(p)) : '');
 // 是页面自己的脚本就送出去、回 true
 export async function pageFile(res, url) {
   const file = fileOf(url.pathname);

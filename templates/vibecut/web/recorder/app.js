@@ -17,7 +17,7 @@ if (embedParent) document.body.classList.add('embedded');
 const LANG_KEY = 'catbox.lang';
 const I18N = {
   zh: {
-    pageTitle: '录像',
+    pageTitle: '稿子',
     studioAria: '录制',
     shapeAria: '画幅',
     wide: '横版',
@@ -48,6 +48,8 @@ const I18N = {
     count: n => `${n} 条`,
     errLoad: '没连上录像服务',
     trashSummary: '最近删除',
+    statusOpening: '正在打开…',
+    statusNoDevice: '还不能录',
     statusReady: '准备好了',
     statusSaving: '正在保存…',
     statusSaved: '已保存',
@@ -102,7 +104,7 @@ const I18N = {
     errRecInterrupted: '录制中断，正在保存已录部分。',
   },
   en: {
-    pageTitle: 'Record',
+    pageTitle: 'Script',
     studioAria: 'Recording',
     shapeAria: 'Aspect ratio',
     wide: 'Landscape',
@@ -133,6 +135,8 @@ const I18N = {
     count: n => (n === 1 ? '1 take' : `${n} takes`),
     errLoad: 'Could not reach the recorder',
     trashSummary: 'Recently deleted',
+    statusOpening: 'Opening…',
+    statusNoDevice: 'Can’t record yet',
     statusReady: 'Ready',
     statusSaving: 'Saving…',
     statusSaved: 'Saved',
@@ -200,7 +204,7 @@ const t = (key, ...args) => {
   const v = I18N[lang]?.[key] ?? I18N.zh[key];
   return typeof v === 'function' ? v(...args) : v;
 };
-let statusKey = 'statusReady';
+let statusKey = 'statusOpening';
 let storageKey = '';
 let noticeKey = '';
 let errorSay = null;   // 报错记的是「怎么说」不是说好的字：正亮着时切换语言也跟着换
@@ -257,18 +261,10 @@ function applyLangText() {
   for (const p of players) p.refreshLang?.();
 }
 
-// 白色还是深色跟着宿主/自媒体走：剪辑页带 tone 或 CatBox 外壳发 postMessage({ catbox: 'tone' })
-const applyRecorderTone = mode => {
-  if (mode === 'dark') document.documentElement.dataset.mode = 'dark';
-  else if (mode === 'light') document.documentElement.dataset.mode = 'light';
-  else delete document.documentElement.dataset.mode;
-};
-{ const asked = embedQuery.get('tone'); if (asked === 'dark' || asked === 'light') store('recorder-tone', asked); let mode = ''; try { mode = localStorage.getItem('recorder-tone') || ''; } catch {} if (mode) applyRecorderTone(mode); }
 let recorderReady = false;
 window.addEventListener('message', e => {
   if (e.source !== window.parent) return;
   if (embedParent && e.origin !== embedParent && e.origin !== location.origin) return;
-  if (e.data?.catbox === 'tone') applyRecorderTone(e.data.tone);
   // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left, exit }（像素，不全屏时全是 0；exit 是右上角退出钮占的宽）：写成 --safe-*，样式照着让开
   if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left', 'exit']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
   if (e.data?.catbox === 'lang' && (e.data.lang === 'en' || e.data.lang === 'zh')) {
@@ -383,6 +379,9 @@ let camFailed = false;
 async function openMedia() {
   if (busy() || document.hidden || window.__cupcatAsleep) return;
   if (opening) return opening;
+  // 设备打开了才写「准备好了」；刚存完、等着存这些话不盖
+  const waiting = () => ['statusOpening', 'statusReady', 'statusNoDevice'].includes(statusKey);
+  if (waiting()) setStatus('statusOpening');
   opening = (async () => {
     if (media) { media.getTracks().forEach(tr => tr.stop()); media = null; }
     const cam = localStorage.getItem('recorder-camera'), mic = localStorage.getItem('recorder-mic');
@@ -401,7 +400,7 @@ async function openMedia() {
         media = await navigator.mediaDevices.getUserMedia({ audio: { ...audioWanted, ...(mic ? { deviceId: { ideal: mic } } : {}) }, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, deviceId: { exact: real.deviceId } } });
       }
       camFailed = camOn && !media.getVideoTracks().length;
-      $('preview').srcObject = camOn ? media : null; await listen(media); error(null);
+      $('preview').srcObject = camOn ? media : null; await listen(media); error(null); if (waiting() || statusKey === 'statusNotStarted') setStatus('statusReady');
       await fill('audioinput', $('mic'), media.getAudioTracks()[0]?.getSettings().deviceId, 'recorder-mic');
       if (camOn) {
         const vt = media.getVideoTracks()[0];
@@ -411,7 +410,7 @@ async function openMedia() {
     } catch (e) {
       if (media) { media.getTracks().forEach(tr => tr.stop()); media = null; }
       $('preview').srcObject = null;
-      camFailed = camOn;
+      camFailed = camOn; setStatus('statusNoDevice');
       let notFound = camOn ? 'errNoCam' : 'errNoMic';
       if (e.name === 'NotFoundError' && camOn) {
         const devs = await navigator.mediaDevices.enumerateDevices().catch(() => []);
@@ -881,6 +880,6 @@ catch {
   if (!scriptReady) { scriptFailed = true; scriptBar(); lockPrompt(false); }
   if (!libraryLoaded) $('list').replaceChildren();
 }
-history.replaceState(null, '', location.pathname);
+{ const tone = embedQuery.get('tone'); history.replaceState(null, '', `${location.pathname}${tone === 'dark' || tone === 'light' ? `?tone=${tone}` : ''}`); }   // 口令不留在网址里；深浅色留着，刷新不闪
 paint(); void openMedia();
 notifyStudio();

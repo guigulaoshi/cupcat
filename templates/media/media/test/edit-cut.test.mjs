@@ -1,4 +1,4 @@
-// 剪辑页「发布」读哪里的封面（规范：templates/vibecut/SKILL.md「项目和目录」）
+// 剪辑页「发布」读哪里的封面（规范：templates/vibecut/docs/project.md）
 import test from 'node:test';
 import { scriptRev } from '../../../vibecut/src/script-file.mjs';
 import assert from 'node:assert/strict';
@@ -58,7 +58,7 @@ test('录音室标签：桌面端跳录音室 64979，手机端只给纯录音�
   const mobileEn = await go(async () => ({ dir: '/v/街角小吃' }), async () => { throw new Error('手机端不应调桌面录音室'); }, { headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile' }, query: 'id=p1&lang=en' });
   assert.equal(mobileEn.code, 200);
   assert.match(mobileEn.html, /<html lang="en">/);
-  assert.match(mobileEn.html, /<title>Record<\/title>/);
+  assert.match(mobileEn.html, /<title>Script<\/title>/);
   assert.match(mobileEn.html, /Start recording/);
   assert.doesNotMatch(mobileEn.html, /Ready|Choose audio file|type="file"/i);
   assert.doesNotMatch(mobileEn.html, /[\u4e00-\u9fff]/);
@@ -194,7 +194,9 @@ test('手机录音页的提词稿能改：页面上是输入框，改了存回�
     assert.match(page.html, /id="script-save"[^>]*>保存/);
     assert.match(page.html, /id="toast"[^>]*hidden/);
     assert.ok(page.html.indexOf('id="deck"') > page.html.indexOf('id="script-box"'), '录音栏在最下面');
-    assert.ok(page.html.indexOf('id="float"') > page.html.indexOf('id="deck"'), '浮窗在录音栏内');
+    assert.ok(page.html.indexOf('id="float"') > page.html.indexOf('id="mic-ask"') && page.html.indexOf('id="float"') < page.html.indexOf('id="dictate"'), '浮窗归属底栏选麦胶囊旁');
+    assert.match(page.html, /--mic-icon:/, '红色录音键内置麦克风图标');
+    assert.match(page.html, /--cam-icon:/, '浮窗按钮带摄像机图标');
     // 没有稿子：存到 project/文案.txt
     assert.deepEqual(await call('GET', '/edit/cut/script?id=p1'), { code: 200, text: '', from: '', rev: '' });
     assert.deepEqual(await call('POST', '/edit/cut/script', { id: 'p1', text: '第一版', from: '', seq: 10 }), { code: 200, ok: true, rev: scriptRev('第一版'), from: 'project/文案.txt' });
@@ -510,7 +512,7 @@ test('待改批注交给 AI：只发看着的那一版的，写明改哪个工�
       await writeDoc(file, p, { rev: null });
       vs.push({ id, label, file });
     }
-    const sent = [], cut = createEditCut({ vibecutFor: async () => null, dirFor: async () => ({ dir }), versions: async () => vs, sendFile: () => {}, sendToChat: async x => { sent.push(x.text); return true; } });
+    const sent = [], cut = createEditCut({ vibecutFor: async () => null, dirFor: async () => ({ dir }), versions: async () => vs, sendFile: () => {}, sendToChat: async x => { sent.push(x.note || x.text); return true; } });
     const call = async (method, u, payload = {}) => { let got; await cut.handle({ req: { method, headers: {} }, res: {}, url: new URL(`http://x${u}`), send: (code, v) => { got = { code, ...v }; }, body: async () => payload }); return got; };
     const saved = await call('POST', '/edit/cut/cues', { id: 'p1', base: '', cues: [{ id: 'c1', time: 1, note: '默认版改这里' }, { id: 'c2', variant: 'en', time: 2, note: '英文版改这里' }, { id: 'c3', variant: '../x', time: 3, note: '坏版本名' }] });
     assert.deepEqual(saved.cues.map(c => c.variant), [undefined, 'en', undefined]);

@@ -1,21 +1,21 @@
 {
-  "name": "剪辑",
-  "description": "哈基杯下的一条视频：时间轴剪辑、提词录像，在剪辑页面「发布」里定时并看各平台定时状态（挂在哈基杯对话下，也能挂在另一条视频下面当它的下级）。",
+  "name": "创作",
+  "description": "哈基杯下的一条视频：时间轴剪辑、提词录像，在剪辑页面「发布」里定时并看各平台定时状态（挂在哈基杯对话下，也能挂在视频合集或另一条视频下面当它的下级）。",
   "requiresTools": [
     "ffmpeg",
     "chrome"
   ],
-  "welcome": "这是一条视频。可以：\n· 写稿、审稿，在「录像」页面对着提词录口播\n· 在「剪辑」页面看预览，看到要改的地方就加批注（打字、说话、在画面上圈），攒够了一起交给我改，在时间轴上剪、加字幕和花字、导出\n· 做封面，在「剪辑」页面的「发布」里定时发到各平台、看各平台定好没有；发完说「上传删除」就备份后清掉本地",
+  "welcome": "这是一条视频。可以：\n· 写稿、审稿，在「稿子」页面对着提词录口播\n· 在「剪辑」页面看预览，看到要改的地方就加批注（打字、说话、在画面上圈），攒够了一起交给我改，在时间轴上剪、加字幕和花字、导出\n· 做封面，在「剪辑」页面的「发布」里定时发到各平台、看各平台定好没有；发完说「上传删除」就备份后清掉本地",
   "en": {
-    "name": "Edit",
-    "description": "One video under CupCat (or nested under another video): timeline editing, teleprompter recording, and scheduling with per-platform status in Edit › Publish.",
+    "name": "Create",
+    "description": "One video under CupCat (or nested under a Video Series or another video): timeline editing, teleprompter recording, and scheduling with per-platform status in Edit › Publish.",
     "tabs": {
       "edit": {
         "name": "Edit",
         "description": "Timeline editing, notes on the preview (type, speak or circle the frame), review and export for this video"
       },
       "record": {
-        "name": "Record",
+        "name": "Script",
         "description": "Teleprompter video and audio recording"
       },
       "materials": {
@@ -23,16 +23,18 @@
         "description": "Scripts and collected materials for this video: outlines, drafts, source list, documents, screenshots and images"
       }
     },
-    "welcome": "One video:\n· Write and review the script and record with the teleprompter (Record)\n· Add notes on the preview (type, speak or circle the frame) and run them all at once, add subtitles/titles, and export (Edit)\n· Make covers, schedule posts and check each platform in Edit › Publish; when done, say “upload and delete” to back up and clear local files"
+    "welcome": "One video:\n· Write and review the script and record with the teleprompter (Script)\n· Add notes on the preview (type, speak or circle the frame) and run them all at once, add subtitles/titles, and export (Edit)\n· Make covers, schedule posts and check each platform in Edit › Publish; when done, say “upload and delete” to back up and clear local files"
   },
   "icon": "icon.svg",
   "offline": {
+    "tab": "record",
     "docs": [
       { "path": "project/文案.txt", "name": "文案", "also": ["文案.txt", "口播稿.txt", "project/口播稿.txt"] }
     ]
   },
   "requires": [
     "media",
+    "series",
     "vibecut"
   ],
   "requiresSkills": [
@@ -53,7 +55,7 @@
     },
     {
       "id": "record",
-      "name": "录像",
+      "name": "稿子",
       "description": "提词录像和录音",
       "url": "http://127.0.0.1:4319/edit/cut/recorder?dir={dir}"
     },
@@ -65,7 +67,7 @@
     }
   ],
   "test": {
-    "command": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs test/python.test.mjs",
+    "command": "node --import ./test/_tmp.mjs --test --test-timeout=600000 test/standalone.test.mjs test/voice-recorder.test.mjs test/compat-open-ui.test.mjs test/loading-ui.test.mjs test/tool-dirs.test.mjs test/python.test.mjs test/docs.test.mjs test/functions.test.mjs test/voice.test.mjs",
     "cwd": "{template}",
     "push": "npm run test:push"
   }

@@ -371,3 +371,29 @@ test('录音室选麦克风：不列「默认」，写它指的那个真设备�
     await page.evaluate(() => plug(['inner'])); await at('inner'); assert.deepEqual(await names(), ['Inner Mic']);
   } finally { await page.close(); app.closeAllConnections?.(); await new Promise(r => app.close(r)); await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });
+
+test('录像页：设备打开了才写「准备好了」；打不开写「还不能录」，不跟下面的红字打架，重开好了再变回来', { skip }, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-rec-status-'));
+  const server = await createRecorderServer({ projectDir: root, token: 'k', port: 0 });
+  const page = await browser.newPage();
+  const says = t => page.waitForFunction(t => document.getElementById('status').textContent === t, t);
+  try {
+    await page.addInitScript(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'm1', label: 'Fake Mic' }];
+      let broken; const gate = new Promise((_, no) => { broken = no; });
+      window.__break = () => broken(new Error('boom'));
+      navigator.mediaDevices.getUserMedia = async () => { if (!window.__ok) await gate; const a = new AudioContext(); return a.createMediaStreamDestination().stream; };
+    });
+    await page.goto(`http://127.0.0.1:${server.address().port}/?key=k&lang=zh`);
+    await says('正在打开…');
+    await page.evaluate(() => window.__break());
+    await says('还不能录');
+    assert.match(await page.textContent('#error'), /打不开摄像头和麦克风/);
+    await page.evaluate(() => { window.__ok = true; document.getElementById('cam').click(); });
+    await says('准备好了');
+    assert.equal(await page.isVisible('#error'), false);
+  } finally {
+    await page.close(); server.closeAllConnections?.(); await new Promise(r => server.close(r));
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

@@ -273,10 +273,10 @@ test('直播台页面在真浏览器里：整页一屏不滚动、预览是 9:16
     await b.run(`localStorage.removeItem('cupcat-settings-tab'); document.getElementById('gear').click()`);
     let setPage = await b.run(`(() => { const p = document.querySelector('.setpage').getBoundingClientRect(), bar = document.querySelector('.bar').getBoundingClientRect(); return { open: !document.querySelector('.setpage').hidden, full: Math.abs(p.top - bar.bottom) < 2 && p.left === 0 && Math.abs(p.right - innerWidth) < 1 && Math.abs(p.bottom - innerHeight) < 1, nav: [...document.querySelectorAll('.setnav button')].map(x => x.textContent), rows: [...document.querySelectorAll('.setbody .setrow .setlabel')].map(x => x.textContent) }; })()`);
     // 通用页下面还有备份那几行，是另外取了数才画出来的，有几行看取到没有；这里只认最前面两行。各 Tab 自己的设置只有部分登记了 prefs 才出一栏，现在只有剪辑登记了；它和下面几栏要等清单，都出来了再比
-    await waitFor(async () => { setPage.nav = await b.run(`[...document.querySelectorAll('.setnav button')].map(x => x.textContent)`); return ['剪辑', '插件和模型'].every(x => setPage.nav.includes(x)); });
-    assert.deepEqual({ ...setPage, rows: setPage.rows.slice(0, 2) }, { open: true, full: true, nav: ['通用', '平台', 'Agent', '剪辑', '规范', '数据库', '文件', '日志', '服务', '插件和模型'], rows: ['页面颜色', '语言'] }, '设置是顶栏下面的整页，左边分类，通用里最前面是页面颜色和语言');
+    await waitFor(async () => { setPage.nav = await b.run(`[...document.querySelectorAll('.setnav button')].map(x => x.textContent)`); return ['剪辑', '服务'].every(x => setPage.nav.includes(x)); });
+    assert.deepEqual({ ...setPage, rows: setPage.rows.slice(0, 2) }, { open: true, full: true, nav: ['通用', '平台', 'Agent', '剪辑', '规范', '数据库', '文件', '日志', '服务'], rows: ['页面颜色', '语言'] }, '设置是顶栏下面的整页，左边分类，通用里最前面是页面颜色和语言');
     await b.run(`[...document.querySelectorAll('.setrow')[0].querySelectorAll('button')].find(x => x.textContent === '深色').click()`);
-    const dark = await b.run(`[document.documentElement.dataset.mode, getComputedStyle(document.body).backgroundColor, localStorage.getItem('cupcat-studio-mode'), document.documentElement.scrollHeight <= innerHeight]`);
+    const dark = await b.run(`[document.documentElement.dataset.mode, getComputedStyle(document.body).backgroundColor, localStorage.getItem('catbox.tone'), document.documentElement.scrollHeight <= innerHeight]`);
     assert.deepEqual(dark, ['dark', 'rgb(22, 23, 28)', 'dark', true], '深色：整页变深、记下来、还是一屏');
     // 设置里「直播」那一栏和开灯没有了
     assert.equal(await b.run(`localStorage.getItem('cupcat-live-light')`), null);
@@ -568,7 +568,11 @@ test('DJ 台的框：贴图片显示在框里并直接上屏；图片链接、Yo
     assert.equal(await b.run(`document.getElementById('djpick').hidden`), true, '图在框里，下面不再放一遍');
     // 预览上的框：拖里面挪、拖角改大小、双击回默认（竖屏默认在画面的 5%–95% 宽、16%–76% 高，和 wall.css 一样）
     assert.equal(await until(`document.getElementById('stickbox').hidden`, false), false, '上屏着：预览上出框');
-    const sb = await b.run(box('#stickbox')), pv = await b.run(box('#preview'));
+    let sb, pv;
+    await waitFor(async () => {
+      sb = await b.run(box('#stickbox')); pv = await b.run(box('#preview'));
+      return sb && pv && sb.h > 0 && Math.abs(sb.w / sb.h - 64 / 48) < .03;
+    }, '等贴图载入后虚线框按图片比例收紧').catch(() => {});
     // 框照图的比例收紧：64×48 的图放进默认那一块，宽占满、上下居中
     assert.ok(Math.abs((sb.x - pv.x) / pv.w - .05) < .02 && Math.abs(sb.w / pv.w - .9) < .02 && Math.abs(sb.w / sb.h - 64 / 48) < .03 && Math.abs((sb.y + sb.h / 2 - pv.y) / pv.h - .46) < .02, `框就是图在画面上那一块：${JSON.stringify([sb, pv])}`);
     const drag = async (x0, y0, x1, y1) => { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 }); await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', clickCount: 1 }); for (let i = 1; i <= 5; i++) { await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + (x1 - x0) * i / 5, y: y0 + (y1 - y0) * i / 5, button: 'left', buttons: 1 }); await b.run(`new Promise(r => requestAnimationFrame(r))`); } await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1 }); };
@@ -1047,7 +1051,7 @@ test('日历：剪辑页「发布」排好的那条点线框、平台色点，�
   } finally { await b.close(); await site.done(); }
 });
 
-// 设置最下面一段是拿来看的：规范、数据库、文件、日志、服务、插件和模型（跟通用三样、各 Tab 自己的各隔一条线）
+// 设置最下面一段是拿来看的：规范、数据库、文件、日志、服务（跟通用三样、各 Tab 自己的各隔一条线）
 test('设置里的备份说明按在不在 CatBox 里写：单独跑时说只在本机，在 CatBox 里说随快照', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
   const site = await serve(), b = await browser(), was = process.env.CATBOX_CONNECTIONS, at = p => site.url.replace(/\/studio$/, p);
   // 设置弹窗（数据页的齿轮）和单独的设置页，两处写的一样
@@ -1065,20 +1069,20 @@ test('设置里的备份说明按在不在 CatBox 里写：单独跑时说只在
   } finally { if (was == null) delete process.env.CATBOX_CONNECTIONS; else process.env.CATBOX_CONNECTIONS = was; await b.close(); await site.done(); }
 });
 
-test('设置里拿来看的几类：规范、数据库（只读）、文件、日志、服务、插件和模型', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
+test('设置里拿来看的几类：规范、数据库（只读）、文件、日志、服务', { skip: !existsSync(CHROME) && '这台机器上没有 Chrome，跳过界面测试' }, async () => {
   // 规范读的总纲和资料用一份假的对话目录，不读这台电脑上真的
   const fake = await mkdtemp(path.join(tmpdir(), 'cupcat-norms-'));
   await mkdir(path.join(fake, '.catbox', 'docs'), { recursive: true });
-  await writeFile(path.join(fake, 'AGENTS.md'), '# 总纲\n\n- 一条规矩\n');
+  await writeFile(path.join(fake, 'AGENTS.md'), '# 总纲\n\n- 一条规矩\n\n|甲|乙|\n|---|---|\n|一<br>二 H<sub>2</sub>O|`<br>` <br onclick=x()> <s>没关|\n');
   for (const n of ['档案', '选题', '做法', '素材', '记录']) await writeFile(path.join(fake, '.catbox', 'docs', `${n}.md`), `# ${n}\n\n一段说明。\n`);
   const site = await serve({ mainRoot: fake }), b = await browser();
   const go = name => b.run(`[...document.querySelectorAll('.setpage .setnav button')].find(x => x.textContent === ${JSON.stringify(name)}).click()`);
   try {
     await b.open(site.url.replace(/\/studio$/, '/accounts'), 1512, 950, `!!document.getElementById('gear')`);
     await b.run(`document.getElementById('gear').click()`);
-    const navOf = async () => settle(() => b.run(`[...document.querySelectorAll('.setpage .setnav > *')].map(x => x.tagName === 'HR' ? '—' : x.textContent)`), v => v && ['剪辑', '插件和模型'].every(x => v.includes(x)));
+    const navOf = async () => settle(() => b.run(`[...document.querySelectorAll('.setpage .setnav > *')].map(x => x.tagName === 'HR' ? '—' : x.textContent)`), v => v && ['剪辑', '服务'].every(x => v.includes(x)));
     const nav0 = await navOf();
-    assert.deepEqual(nav0, ['通用', '平台', 'Agent', '—', '剪辑', '—', '规范', '数据库', '文件', '日志', '服务', '插件和模型'], '通用三样在最上面，各 Tab 自己的在中间，拿来看的在最下面，各隔一条线');
+    assert.deepEqual(nav0, ['通用', '平台', 'Agent', '—', '剪辑', '—', '规范', '数据库', '文件', '日志', '服务'], '通用三样在最上面，各 Tab 自己的在中间，拿来看的在最下面，各隔一条线');
     // 数据库：左边表和行数，点一张表就查出来，结果是表格；写不进去
     const { ingest } = await import('../common/db.mjs');
     await ingest([{ record_type: 'interaction', source: 'douyin', account_key: 'me', kind: 'live_chat', parent_external_id: 'x', body: '测试评论', occurred_at: '2026-12-06T14:00:00Z' }], { db: process.env.INTERACTION_STORE_DB });
@@ -1094,6 +1098,8 @@ test('设置里拿来看的几类：规范、数据库（只读）、文件、�
     assert.equal(await b.run(`localStorage.removeItem('cupcat-skill-side'); localStorage.removeItem('cupcat-skill-pick'); localStorage.removeItem('cupcat-skill-open'); [...document.querySelectorAll('.setpage .setnav button')].find(x => x.textContent === '规范').click(); !!document.querySelector('.setpage .setbody .cb-loading')`), true, '规范还没读到时转着圈，不是一片空白');
     const wait = async (expr, ok = v => !!v) => settle(() => b.run(expr), ok);
     assert.ok(await wait(`document.querySelector('.skilldoc .doch')?.textContent`), '技能那边默认打开第一篇，有标题');
+    // <br> 换行、不带属性又关上了的行内标签照画，代码里的、带属性的、没关上的当字
+    assert.deepEqual(await wait(`[...document.querySelectorAll('.skilldoc td')].map(x => x.innerHTML)`, v => v?.length), ['一<br>二 H<sub>2</sub>O', '<code>&lt;br&gt;</code> &lt;br onclick=x()&gt; &lt;s&gt;没关']);
     assert.deepEqual(await b.run(`[...document.querySelectorAll('.setbody .toolsides button')].map(x => x.textContent)`), ['刷新'], '上面只有一个刷新');
     // 总纲、一件事一篇（一行就是那一篇）、资料（点开是它下面的几篇），照干活先后排
     const tree = () => b.run(`[...document.querySelectorAll('.skillnav .skillitem')].map(n => [n.textContent, n.classList.contains('topic') ? 0 : n.classList.contains('d1') ? 1 : 2, n.getAttribute('aria-expanded')])`);
@@ -1101,7 +1107,7 @@ test('设置里拿来看的几类：规范、数据库（只读）、文件、�
     // 各件事的技能都在模板里或随导出清单带上，私有总仓库和导出的仓库列的一样
     const tasks = ['写稿', '剪辑', '封面和配图', '发布', '备份和清理', '收摊', '抓取数据', '直播提取口播', '自媒体开发', '代码和游戏发布'];
     assert.deepEqual(nav.filter(x => x[1] === 0).map(x => x[0]), ['总纲', ...tasks, '资料'], '最上面一层是总纲、各件事、资料');
-    assert.deepEqual(nav.filter(x => x[1] === 0 && x[2] != null).map(x => x[0]), ['资料'], '只有资料能展开，别的一行就是一篇');
+    assert.deepEqual(nav.filter(x => x[1] === 0 && x[2] != null).map(x => x[0]), ['剪辑', '发布', '抓取数据', '自媒体开发', '资料'], '带细则的技能和资料能展开，别的一行就是一篇');
     assert.equal(await b.run(`getComputedStyle(document.querySelector('.skillitem.topic[aria-expanded="false"]'), '::before').content`), '"＋"', '收着的前面是加号');
     assert.ok(!nav.some(x => /frontend-design|sync-agents|impeccable|workbench/.test(x[0])), '无关的、搬走的技能不列');
     assert.equal(await b.run(`document.querySelectorAll('.skilldoc .skillpath').length`), 0, '右边不显示文件路径');
@@ -1112,7 +1118,17 @@ test('设置里拿来看的几类：规范、数据库（只读）、文件、�
     const rowTall = await b.run(`Math.min(...[...document.querySelectorAll('.skillnav .skillitem')].map(x => x.getBoundingClientRect().height))`);
     assert.ok(rowTall >= 28, `每一行不能被压扁：${rowTall}`);
     await b.run(`[...document.querySelectorAll('.skillnav .skillitem')].find(x => x.textContent === '剪辑').click()`);
-    assert.ok(/剪辑/.test(await wait(`document.querySelector('.skilldoc .doch')?.textContent`, v => /剪辑/.test(v || ''))), '点开剪辑那一篇');
+    assert.ok(/剪辑|创作/.test(await wait(`document.querySelector('.skilldoc .doch')?.textContent`, v => /剪辑|创作/.test(v || ''))), '点开剪辑那一篇');
+    // 细则列在那个技能下面，从左边点、从正文的表里点都打得开；再点技能那一行回到说明
+    assert.ok((await tree()).some(x => x[0] === '导出与交付' && x[1] === 1), '剪辑下面列出细则');
+    await b.run(`[...document.querySelectorAll('.skillnav .skillitem')].find(x => x.textContent === '导出与交付').click()`);
+    assert.ok(await wait(`document.querySelector('.skilldoc .doch')?.textContent`, v => v === '导出与交付'), '点细则打开那一份');
+    await b.run(`[...document.querySelectorAll('.skillnav .skillitem')].find(x => x.textContent === '剪辑').click()`);
+    assert.ok(await wait(`!![...document.querySelectorAll('.skilldoc td a.doclink')].find(a => a.textContent === '画面')`), '正文表里的细则是能点的链接');
+    await b.run(`[...document.querySelectorAll('.skilldoc td a.doclink')].find(a => a.textContent === '画面').click()`);
+    assert.ok(await wait(`document.querySelector('.skilldoc .doch')?.textContent`, v => v === '画面'), '从表里点开细则');
+    await b.run(`[...document.querySelectorAll('.skillnav .skillitem')].find(x => x.textContent === '剪辑').click()`);
+    assert.ok(/剪辑|创作/.test(await wait(`document.querySelector('.skilldoc .doch')?.textContent`, v => /剪辑|创作/.test(v || ''))), '回到技能说明');
     assert.ok(await wait(`document.querySelectorAll('.skilldoc p, .skilldoc li').length`, v => v > 3), '原文排成段落、列表');
     assert.equal(await b.run(`document.querySelector('.skilldoc').innerHTML.includes('<script')`), false);
     // 点哪一篇左边那一列都留在原来滚到的地方，不跳回顶上
@@ -1141,8 +1157,10 @@ test('设置里拿来看的几类：规范、数据库（只读）、文件、�
     const port = Number(new URL(site.url).port);
     assert.ok((await until(`document.querySelector('.setpage .setbody')?.textContent || ''`, v => v.includes(`端口 ${port}`))).includes(`端口 ${port}`), '服务：这个服务在跑、写着它的端口');
     assert.ok((await b.run(`document.querySelector('.setpage .setbody').textContent`)).includes('终端服务'), '列出旁边的终端服务');
-    await go('插件和模型');
-    assert.ok((await until(`document.querySelector('.setpage .setbody')?.textContent || ''`, v => v.includes('降噪'))).includes('降噪'), '插件和模型：列出剪辑的插件');
+    await go('剪辑');
+    assert.ok(await until(`document.querySelector('.setpage .setbody [data-fn="denoise"]')?.textContent || ''`, v => v.includes('DeepFilterNet3')), '剪辑：画幅下面接着列各个功能用什么做的');
+    assert.equal(await b.run(`document.querySelector('.setpage .setbody .setlabel').textContent`), '新视频的画幅');
+    if (process.env.SHOT) await writeFile(path.join(process.env.SHOT, '自媒体设置-剪辑.png'), Buffer.from((await b.send('Page.captureScreenshot', {})).result.data, 'base64'));
     await go('日志');
     assert.deepEqual(await until(`[...document.querySelectorAll('.setpage .setseg button')].map(x => x.textContent)`, v => v.length === 2), ['全部', '只看出错'], '日志：能只看出错的');
     assert.deepEqual(b.errors, [], '页面脚本不该抛错');

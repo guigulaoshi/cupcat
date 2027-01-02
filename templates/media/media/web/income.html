@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>收支</title>
+<script src="/tone.js"></script>
+<link rel="stylesheet" href="/pane.css">
+<link rel="stylesheet" href="/loading.css">
+<link rel="stylesheet" href="/income.css">
+</head>
+<body class="income">
+<header class="inc-top">
+  <div class="inc-head">
+    <nav class="inc-gran" id="inc-gran" role="tablist" aria-label="统计周期">
+      <button type="button" role="tab" data-gran="month" aria-selected="true">按月</button>
+      <button type="button" role="tab" data-gran="year" aria-selected="false">按年</button>
+      <button type="button" role="tab" data-gran="all" aria-selected="false">全部</button>
+    </nav>
+  </div>
+</header>
+
+<main class="inc-wrap">
+  <section class="inc-chart-sec" id="inc-chart-sec" data-swipe aria-label="收支图"></section>
+
+  <section class="inc-ledger" id="inc-ledger" aria-label="逐笔明细">
+    <div class="cb-loading cb-page" role="status" aria-label="正在加载收支记录"></div>
+  </section>
+</main>
+
+<div class="inc-mask" id="inc-mask" hidden></div>
+<aside class="inc-drawer" id="inc-drawer" hidden aria-label="编辑收支记录">
+  <div class="inc-drawer-head">
+    <h2 id="inc-form-title">记一笔收支</h2>
+    <button type="button" class="inc-close" id="inc-close">关闭</button>
+  </div>
+  <form class="inc-form" id="inc-form">
+    <input type="hidden" id="f-id">
+    <div class="inc-row2">
+      <label><span>收支方向</span>
+        <select id="f-direction">
+          <option value="income">收入</option>
+          <option value="expense">支出（报税成本）</option>
+        </select>
+      </label>
+      <label><span>类型</span>
+        <select id="f-kind"></select>
+      </label>
+    </div>
+    <label><span>项目名称</span><input type="text" id="f-title" required placeholder="例如：某品牌商单 / AI 订阅 / 云盘续费"></label>
+    <div class="inc-row2" id="f-income-row">
+      <label><span>结算方式</span>
+        <select id="f-channel">
+          <option value="platform">水上（平台结算）</option>
+          <option value="offline">水下（私下结算）</option>
+        </select>
+      </label>
+      <label><span>状态</span>
+        <select id="f-status">
+          <option value="paid">已到账</option>
+          <option value="negotiating">洽谈中</option>
+          <option value="confirmed">已定待发</option>
+          <option value="published">已发待结</option>
+          <option value="cancelled">已取消</option>
+        </select>
+      </label>
+    </div>
+    <div class="inc-row2" id="f-expense-row" hidden>
+      <label><span>报税归类</span>
+        <input type="text" id="f-tax-cat" placeholder="例如：软件与 AI 订阅">
+      </label>
+      <label class="inc-check-field"><span>固定月付</span>
+        <span class="inc-check-line"><input type="checkbox" id="f-recurring"><span>每月自动续费订阅</span></span>
+      </label>
+    </div>
+    <div class="inc-row2">
+      <label><span id="f-brand-label">品牌 / 供应商</span><input type="text" id="f-brand" placeholder="例如：某品牌 / 云服务商"></label>
+      <label><span>投放平台</span><input type="text" id="f-platform" placeholder="例如：抖音 + 视频号"></label>
+    </div>
+    <div class="inc-row3">
+      <label><span>币种</span>
+        <select id="f-currency">
+          <option value="CNY">CNY ¥</option>
+          <option value="USD">USD $</option>
+          <option value="CAD">CAD $</option>
+        </select>
+      </label>
+      <label><span id="f-gross-label">金额</span><input type="number" id="f-gross" min="0" step="0.01" required placeholder="0"></label>
+      <label id="f-rebate-wrap"><span>返点比例（%）</span><input type="number" id="f-rebate" min="0" max="100" step="0.1" value="0"></label>
+    </div>
+    <div class="inc-row2" id="f-net-work-row">
+      <label id="f-net-wrap"><span>预计净收</span><input type="number" id="f-net" min="0" step="0.01" placeholder="留空按返点自动算"></label>
+      <label><span>关联视频</span><select id="f-work"><option value="">暂不关联视频</option></select></label>
+    </div>
+    <div class="inc-row2">
+      <label id="f-expected-wrap"><span>预计发布 / 结款日</span><input type="date" id="f-expected"></label>
+      <label><span id="f-paid-label">实际到账 / 扣款日</span><input type="date" id="f-paid"></label>
+    </div>
+    <label><span>前提与条款备注</span><textarea id="f-terms" rows="3" placeholder="例如：水上或水下说明、扣款账单号、报税用途"></textarea></label>
+    <div class="inc-form-foot">
+      <button type="button" class="inc-btn danger" id="f-del" hidden>删除</button>
+      <span class="inc-spacer"></span>
+      <button type="submit" class="inc-btn primary" id="f-save">保存</button>
+    </div>
+  </form>
+</aside>
+
+<script src="/keep.js"></script>
+<script src="/income.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>

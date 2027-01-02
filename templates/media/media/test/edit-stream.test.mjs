@@ -150,7 +150,7 @@ test('两版差在哪的接口：版本树上的点跟现在比；认不得的�
 
 test('批注带着对着哪个版本提的：发给 Agent 的话写明历史编号，工程后来改过的算好现在在第几秒；时间轴照那一版去比', async () => {
   const { dir, versions } = await project(captions), sent = [];
-  const streams = createEditStream({ run: async () => {} }), cut = createEditCut({ vibecutFor: async () => null, versions: async () => versions, dirFor: async () => ({ dir }), sendFile: () => {}, streams, sendToChat: async x => { sent.push(x.text); return true; } });
+  const streams = createEditStream({ run: async () => {} }), cut = createEditCut({ vibecutFor: async () => null, versions: async () => versions, dirFor: async () => ({ dir }), sendFile: () => {}, streams, sendToChat: async x => { sent.push(x.note || x.text); return true; } });
   const call = async (u, payload) => { let got = null; await cut.handle({ req: { method: payload ? 'POST' : 'GET', headers: {} }, res: {}, url: new URL(`http://x${u}`), send: (code, v) => { got = { code, ...v }; }, body: async () => payload }); return got; };
   const file = versions[0].file, rev = async () => (await streams.status(file)).rev, note = (...cues) => call('/edit/cut/cues', { id: 'p1', base: '', cues }), texts = p => p.tracks.find(t => t.type === 'text').items;
   try {

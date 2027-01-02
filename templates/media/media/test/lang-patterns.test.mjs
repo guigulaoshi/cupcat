@@ -74,16 +74,8 @@ test('几截拼起来的句子有英文：日历悬停、趋势图日期、文�
     ['在跑　端口 4319　12/4 20:30 起的　进程 88　Node v24.1.0', 'Running · port 4319 · since 12/4 20:30 · process 88 · Node v24.1.0'],
     ['abc1234　12/4 20:30 提交的', 'abc1234 · committed 12/4 20:30'],
     ['不在　端口 4359', 'Not running · port 4359'],
-    ['没下载　MIT　不能商用', 'Not downloaded · MIT · Non-commercial only'],
     ['抖音那边开播了：让应用里的抖音直播间重新打开，接上直播', 'Live on Douyin now: reopen the Douyin room in the app to hook up the stream'],
   ]) assert.equal(deep(zh), en);
-});
-
-test('设置里的插件和模型：名字、介绍带着许可都有英文', () => {
-  const engine = new URL('../../../vibecut/engine/', import.meta.url), json = f => JSON.parse(readFileSync(new URL(f, engine), 'utf8'));
-  const plugins = readdirSync(new URL('plugins/', engine), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => json(`plugins/${d.name}/plugin.json`));
-  assert.ok(plugins.length > 3);
-  for (const text of [...plugins.flatMap(p => [p.name, `${p.about}　${p.license}`]), ...json('models.json').map(m => m.name)]) assert.doesNotMatch(deep(text), /[㐀-鿿　]/, text);
 });
 
 // 每一页自己写的字都要有英文：接了 lang.js 的页面（web/ 里的，加上对话页、终端）和它引的脚本，从源码抓字逐个查。
@@ -136,4 +128,15 @@ test('接了 lang.js 的页面，页面和脚本里写的每个字都有英文',
     for (const text of all) if (!spare.includes(text) && fills(text).every(x => /[㐀-鿿]/.test(deep(x)))) missing.push(`${f}：${text.replaceAll(HOLE, '…')}`);
   }
   assert.deepEqual(missing, []);
+});
+
+test('剪辑工具条的提示：每个动作带每个快捷键都有英文，不剩中文', async () => {
+  const { DEFAULT_KEYS, ACTION_NAMES, label } = await import('../../../vibecut/engine/web/keys.js');
+  const bad = [];
+  for (const [act, name] of Object.entries(ACTION_NAMES)) for (const key of DEFAULT_KEYS[act]) {
+    const said = tr(`${name}（${label(key)}）`);
+    if (!said || /[\u3400-\u9fff（）]/.test(said)) bad.push(`${name}（${label(key)}） → ${said}`);
+  }
+  assert.deepEqual(bad, []);
+  assert.equal(tr('放大（⌘=）'), 'Zoom in (⌘=)');
 });

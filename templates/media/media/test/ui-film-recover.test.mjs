@@ -59,6 +59,11 @@ test('预览断了自己接上；生成中等着、出好自己放', { skip }, a
     stream = { ...stream, status: 'complete', mp4: true, mp4Url: '/a.webm' };
     await until(`!${V}.paused && ${V}.currentTime > 1`, '出好了自己放');
     assert.deepEqual([await ready(), await ed.run(`${V}.controls`)], [true, false], '不用播放器自带的控件，免得多一条进度条');
+    // iPhone 那样没有元素全屏、视频还没准备好会抛错：说一声，不冒出没接住的错
+    await ed.run(`window.__full = 0; ${V}.requestFullscreen = undefined; ${V}.webkitEnterFullscreen = () => { if (!window.__full++) throw new DOMException('x', 'InvalidStateError'); }; document.getElementById('v-full').click()`);
+    await until(`/先播放再点全屏/.test(document.body.innerText)`, '说先播放');
+    await ed.run(`document.getElementById('v-full').click()`);
+    assert.deepEqual([await ed.run('window.__full'), ed.errors], [2, []]);
     // 掐断：报错以后放行，从断的地方接着放，不从头来
     await until(`!!${V}.error || !${V}.getAttribute('src') || document.getElementById('buf').hidden === false`, '断了');
     const at = await ed.run(`${V}.currentTime`);

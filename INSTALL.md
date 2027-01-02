@@ -4,9 +4,10 @@ CupCat is a set of [CatBox](https://github.com/guigulaoshi/catbox) templates:
 
 | Template | Folder | Pages | What it is |
 |---|---|---|---|
-| CupCat | `templates/media/` | Stats, Persona, Past streams, Settings | The parent: shared database and local services, followers and views from every platform, posting calendar |
-| Live | `templates/live/` | Live, Settings | A chat under CupCat: go live on several platforms at once (OBS), one feed for all comments and gifts, put them on screen |
-| Edit | `templates/vibecut/` | Edit, Record, Materials | A chat under CupCat, one per video: agent-driven editing and teleprompter recording on an OpenTimelineIO timeline; also runs without CatBox |
+| CupCat | `templates/media/` | Stats, Engage, Finances, Settings | The parent: shared database and local services, followers and views from every platform, posting calendar |
+| Live | `templates/live/` | Live, Past streams, Settings | A chat under CupCat: go live on several platforms at once (OBS), one feed for all comments and gifts, put them on screen, and review past streams |
+| Edit | `templates/vibecut/` | Edit, Script, Materials | A chat under CupCat, one per video: agent-driven editing and teleprompter recording on an OpenTimelineIO timeline; also runs without CatBox |
+| Video Series | `templates/series/` | Series, Materials | A chat under CupCat: a container for a multi-episode series, with every episode's cover, status and per-platform progress; each episode is an Edit chat underneath |
 | Script review | `skills/video-writing/` | — | Reviews a script: is the opening strong, is it well structured and backed up |
 
 Everything runs on your computer. Platform logins and Google access live in CatBox under Settings › Connections.
@@ -24,7 +25,7 @@ git clone https://github.com/guigulaoshi/cupcat.git $HOME/CupCat
 node $HOME/CupCat/install.mjs      # links into the CatBox you're using (run from one of its chats; otherwise $HOME/CatBox) and creates the CupCat chat (without Live on Windows); for another CatBox add `--port <its main port>` or pass its root, which wins over inherited variables
 ```
 
-Open the CupCat chat in the CatBox sidebar. Its pages (Stats, Persona, Past streams, Settings) start their services on their own; create Live and Edit chats under it with "+ New chat". Fill in your profile and live rooms in Settings, then sign in to the platforms you use in CatBox under Settings › Connections.
+Open the CupCat chat in the CatBox sidebar. Its pages (Stats, Engage, Finances, Settings) start their services on their own; create Live and Edit chats under it with "New chat". First sign in to the platforms you use in CatBox under System › Settings › Connections (“Sign in” on CupCat’s Settings page also takes you there). Then tell the Agent in the CupCat chat your account names, home pages and live rooms so it can fill them in; Settings shows what is filled in and lets you turn publishing on or off per platform.
 
 Editor only: `node templates/vibecut/server.mjs --dir <video folder>` (see [templates/vibecut/README.md](templates/vibecut/README.md)).
 

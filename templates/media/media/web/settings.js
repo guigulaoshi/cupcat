@@ -6,7 +6,8 @@
 // 下面一条线，是不用调、拿来看的：
 // - 规范：仓库里的技能和规范，点开看原文排好版的样子（服务的 /api/skills，见 skills.mjs；只读）；
 // - 数据库：表、字段、只读查询；文件：下载的工具、模型、缓存，以及数据库和本地数据各占多少地方（服务的 /api/tools，见 tools.mjs）；
-// - 日志：app_logs 表最近的；服务：这个服务和旁边几样在不在（/api/services）；插件和模型：剪辑的（/api/edit/plugins）。
+// - 日志：app_logs 表最近的；服务：这个服务和旁边几样在不在（/api/services）。
+// 剪辑那一段下面接着列剪辑的功能各用什么做的（/vibecut/web/functions.js，跟剪辑页的设置是同一份）。
 // 在 Mac 应用里，开着设置时页面要盖在平台网页、剪辑右栏这些框上面：告诉应用（shell 通道的 settings）。
 function cupcatPanel() {
   const gear = document.getElementById('gear');
@@ -20,7 +21,7 @@ function cupcatPanel() {
   const TAB_NAMES = { live: '直播', edit: '剪辑', manage: '管理' };
   const tabName = id => window.__cupcatTabs?.tabs?.find(t => t.id === id)?.label || TAB_NAMES[id] || id;
   const hereTab = window.__cupcatTabs?.tabs?.find(t => t.pages.some(p => p.id === window.__cupcatTabs.page))?.id || '';
-  const BACK = [['skills', '规范'], ['db', '数据库'], ['tools', '文件'], ['logs', '日志'], ['services', '服务'], ['plugins', '插件和模型']];
+  const BACK = [['skills', '规范'], ['db', '数据库'], ['tools', '文件'], ['logs', '日志'], ['services', '服务']];
   // 在 CatBox 里：Agent、文件（存储）、服务归 CatBox 的「平台」，这里不列
   const SHARED = new Set(['agent', 'tools', 'services']);
   const sections = () => [['general', '通用'], ['platforms', '平台'], ['agent', 'Agent'], ...[...new Set(prefList.map(p => p.part))].map(id => [`tab:${id}`, tabName(id)]), ...BACK].filter(s => !(window.inCupcat && SHARED.has(s[0])));
@@ -145,7 +146,7 @@ function cupcatPanel() {
     // 工具：一共多大写在标题后面
     if (tab === 'tools' && tools) title.append(el('span', 'h2sum', size((tools.groups || []).reduce((n, g) => n + g.items.reduce((m, i) => m + i.size, 0), 0))));
     if (tab !== 'platforms') { platsTried = false; if (plats === false) plats = null; }
-    const parts = tab === 'general' ? general() : tab === 'platforms' ? platformList() : tab === 'agent' ? agent() : tab.startsWith('tab:') ? prefRows(tab.slice(4)) : tab === 'skills' ? skillList() : tab === 'db' ? dbPage() : tab === 'logs' ? logList() : tab === 'services' ? serviceList() : tab === 'plugins' ? pluginList() : toolList();
+    const parts = tab === 'general' ? general() : tab === 'platforms' ? platformList() : tab === 'agent' ? agent() : tab.startsWith('tab:') ? prefRows(tab.slice(4)) : tab === 'skills' ? skillList() : tab === 'db' ? dbPage() : tab === 'logs' ? logList() : tab === 'services' ? serviceList() : toolList();
     body.replaceChildren(title, ...parts);
   }
 
@@ -501,7 +502,7 @@ function cupcatPanel() {
     // 重画以后左边那一列留在原来滚到的地方
     const was = body.querySelector('.skillnav')?.scrollTop || 0;
     queueMicrotask(() => { list.scrollTop = was; });
-    // 一件事只有一篇的就是一行；资料点开是它下面的几篇。哪些点开了记在这个应用里；换到哪一篇，它上面那层自动点开。
+    // 一件事只有一篇的就是一行；带细则的技能、资料点开是下面的几篇。哪些点开了记在这个应用里；换到哪一篇，它上面那层自动点开。
     const leaf = (p, text, depth, cls = '') => { const b = el('button', `skillitem d${depth} ${cls}`.trim(), text); b.type = 'button'; b.setAttribute('aria-current', String(p === skillPick)); b.onclick = () => pick(p); return b; };
     const branch = (key, text, depth, cls, p) => {
       const b = el('button', `skillitem fold d${depth} ${cls}`.trim(), text); b.type = 'button'; b.dataset.key = key;
@@ -522,6 +523,12 @@ function cupcatPanel() {
       // 一件事只有一篇的，这一行点了就是那一篇
       const only = t.skills.length + t.norms.length === 1 && !t.skills[0]?.docs?.length ? (t.skills[0] || t.norms[0]).path : '';
       if (only) { list.append(leaf(only, t.name, 0, 'topic')); continue; }
+      // 一件事只有一个技能、技能带细则的：这一行就是技能说明，点开是它的细则
+      if (t.skills.length === 1 && !t.norms.length) {
+        list.append(branch(tk, t.name, 0, 'topic', t.skills[0].path));
+        if (skillOpen.has(tk)) for (const d of t.skills[0].docs) list.append(leaf(d.path, d.title, 1, 'sub'));
+        continue;
+      }
       list.append(branch(tk, t.name, 0, 'topic'));
       if (!skillOpen.has(tk)) continue;
       for (const x of t.skills) {
@@ -584,7 +591,7 @@ function cupcatPanel() {
       return all.has(p) ? p : '';
     };
     function inline(str, into) {
-      const re = /(`+)([\s\S]*?)\1|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|(https?:\/\/[^\s<>()，。、）]+)/g;
+      const re = /(`+)([\s\S]*?)\1|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(?<![\w*])\*([^*\s][^*]*?)\*(?![\w*])|(https?:\/\/[^\s<>()，。、）]+)|<br\s*\/?>|<(sup|sub|kbd|del|s|mark)>((?:(?!<\/?\8>|`)[\s\S])*?)<\/\8>/gi;   // HTML 只认 <br> 和这几个不带属性、关上了的（不跨同名嵌套与行内代码）
       let at = 0, m;
       while ((m = re.exec(str))) {
         if (m.index > at) into.append(str.slice(at, m.index));
@@ -597,6 +604,8 @@ function cupcatPanel() {
           else { const sp = el('span', 'deadlink'); inline(m[4], sp); into.append(sp); }
         } else if (m[6]) { const i = el('em'); inline(m[6], i); into.append(i); }
         else if (m[7]) { const a = el('a', '', m[7]); a.href = m[7]; a.target = '_blank'; a.rel = 'noopener noreferrer'; into.append(a); }
+        else if (m[8]) { const x = el(m[8].toLowerCase()); inline(m[9], x); into.append(x); }
+        else into.append(el('br'));
         at = re.lastIndex;
       }
       if (at < str.length) into.append(str.slice(at));
@@ -885,7 +894,18 @@ function cupcatPanel() {
       prefsFailed = !d?.list;
       if (d?.list) prefList = d.list;
       draw();
-    })))];
+    }))), ...(part === 'edit' ? [functions()] : [])];
+  }
+  // 剪辑的功能：盒子只建一次，别的设置改了重画时接着用
+  let fnBox = null;
+  function functions() {
+    if (fnBox) return fnBox;
+    fnBox = el('div', 'setfns'); fnBox.append(loading('cb-pane'));
+    const s = document.createElement('script'); s.src = '/edit/cut/web/functions.js';
+    s.onload = () => window.cutFunctions.mount(fnBox, { keep: 'fn-at' });
+    s.onerror = () => { const b = el('button', 'quietbtn', '重试'); b.type = 'button'; b.onclick = () => { fnBox = null; draw(); }; fnBox.replaceChildren(el('p', 'tryerr', '没连上'), b); };
+    document.head.append(s);
+    return fnBox;
   }
 
   // 日志：app_logs 表最近 300 条，新的在上面；可以只看出错的
@@ -916,21 +936,6 @@ function cupcatPanel() {
     if (svc.commit) rows.push(row('代码', el('span', 'setval', `${svc.commit.hash}　${svc.commit.at ? `${when(svc.commit.at)} 提交的` : ''}`)));
     for (const x of svc.services || []) rows.push(row(x.name, el('span', x.up || x.optional ? 'setval' : 'setval off', `${x.up ? '在' : x.optional ? '没开' : '不在'}${x.port ? `　端口 ${x.port}` : ''}`)));
     return rows;
-  }
-
-  // 插件和模型：剪辑的（插件目录现扫，模型照清单），写上在不在本机、许可、能不能商用
-  let plug = null;
-  const loadPlug = () => api('/api/edit/plugins').then(d => { plug = d; }, e => { plug = { plugins: [], models: [], broken: [], error: '没连上' }; }).finally(() => { if (tab === 'plugins') draw(); });
-  function pluginList() {
-    if (!plug) { void loadPlug(); return [loading('cb-pane')]; }
-    const out = [];
-    if (plug.error) out.push(el('p', 'tryerr', plug.error));
-    out.push(el('h4', 'toolgroup', '插件'));
-    for (const p of plug.plugins || []) out.push(row(p.name, el('span', 'setval', [p.about, p.license].filter(Boolean).join('　'))));
-    for (const b of plug.broken || []) out.push(row(b.dir.split('/').pop(), el('span', 'setval off', b.errors.join('；'))));
-    out.push(el('h4', 'toolgroup', '模型'));
-    for (const m of plug.models || []) out.push(row(m.name, el('span', m.here ? 'setval' : 'setval off', [m.here ? size(m.size) : '没下载', m.license, m.commercial ? '' : '不能商用'].filter(Boolean).join('　'))));
-    return out;
   }
 }
 cupcatPanel();

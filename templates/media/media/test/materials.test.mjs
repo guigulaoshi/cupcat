@@ -184,3 +184,14 @@ test('资料页：刚新建尚无工程/素材的合法目录传 ?dir= 返回 20
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test('资料页不列工程用的动画副本、批注画面和素材名字', async () => {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), 'mat-in-')));
+  const put = async rel => { await mkdir(path.dirname(path.join(dir, rel)), { recursive: true }); await writeFile(path.join(dir, rel), 'x'); };
+  try {
+    for (const f of ['project/graphics/title-0123/main.js', 'project/graphics/title-0123/a.ograf.json', 'project/graphics/files/a.png', 'project/批注画面/已发/a.jpg', 'project/素材名字.json', 'sources/说明.md']) await put(f);
+    const m = createEditMaterials({ dirFor: async () => ({ dir }) }), d = await m.data('p:p');
+    assert.deepEqual([d.scripts, d.docs.map(f => f.path), d.images], [[], ['sources/说明.md'], []]);
+    assert.equal(await m.doc('p:p', 'project/素材名字.json'), null);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

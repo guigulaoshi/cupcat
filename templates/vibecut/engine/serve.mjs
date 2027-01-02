@@ -20,6 +20,10 @@ import { fileOf, nativePath, renameRetry } from './tools/portable.mjs';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 const DIRS = ['web', 'core'];
+// 自己写的内容安全策略会盖掉服务给的那份（谁能嵌这一页）：接在后面一起写
+const withFrame = (res, csp) => [csp, res.getHeader('Content-Security-Policy')].filter(Boolean).join('; ');
+// 用户的图片：SVG 直接打开时里面的脚本不许跑
+const IMAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
 // 是剪辑的地址就送出去、回 true；不是回 false。/vibecut/file 要先交给 handleFile，这里不送素材
 export async function handle(req, res, url) {
@@ -63,6 +67,7 @@ export async function handleFile(req, res, url, allowed) {
 // 送一个文件，支持 Range
 function sendRange(req, res, file, size, open = {}) {
   const type = MEDIA_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream';
+  open = { ...open, 'X-Content-Type-Options': 'nosniff', ...(type === 'image/svg+xml' ? { 'Content-Security-Policy': withFrame(res, IMAGE_CSP) } : {}) };
   // 看不懂的 Range（bytes=-、bytes=5-2）照规范不管它，送整个文件；读文件出错、浏览器中途断开都把读流关掉
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
   let range = null;
@@ -113,7 +118,7 @@ async function serveGraphic(req, res, url) {
     // 浏览器那头看到的地址：经平台转发来的由平台写明（x-catbox-base），不然就是 Host
     const from = /^https?:\/\/[^\s;,'"]+$/.test(req.headers['x-catbox-base'] || '') ? req.headers['x-catbox-base'] : `http://${req.headers.host}`;
     if (res.destroyed) return true;
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': cspOf(`${from}/vibecut/graphic/${m[1]}/`) });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': withFrame(res, cspOf(`${from}/vibecut/graphic/${m[1]}/`)) });
     res.end(manifest.$schema === SCHEMA_V1 ? hostPage(path.posix.normalize(String(manifest.main))) : '<!doctype html><script>parent.postMessage({ vibecutGraphic: 1, error: "不是 OGraf v1 的动画" }, "*")</script>');
     return true;
   }
@@ -127,7 +132,7 @@ async function serveGraphic(req, res, url) {
     const body = await readFile(from);
     if (res.destroyed || res.writableEnded) return true;
     // 来源是空的：脚本模块、字体、fetch 都要放行跨来源；网页直接打开也一样关着
-    res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "sandbox; default-src 'none'" });
+    res.writeHead(200, { 'Content-Type': type, 'Content-Length': body.length, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': withFrame(res, "sandbox; default-src 'none'") });
     res.end(body);
   } catch { return plain(res, 404, '没有这个文件'); }
   return true;
@@ -143,7 +148,7 @@ export async function sendGraphic(res, doc, at, { small = false } = {}) {
   if (home) [from, type] = await lighter(file, type, home);
   const body = await readFile(from);
   if (res.destroyed) return true;
-  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'" });
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': withFrame(res, IMAGE_CSP) });
   res.end(body);
   return true;
 }
@@ -336,7 +341,7 @@ export async function handleDoc(req, res, url, allowed) {
   }
 }
 
-// 这支视频的封面和文案：读项目目录里的交付清单 project/deliverables.json（covers、copy、tags，格式见 templates/vibecut/SKILL.md「交付清单」），
+// 这支视频的封面和文案：读项目目录里的交付清单 project/deliverables.json（covers、copy、tags，格式见 templates/vibecut/docs/project.md「交付清单」），
 // 跟自媒体剪辑页「发布」那一页是同一份。项目目录从工程文件往上找（最多三层），第一个带 project/deliverables.json 或 final/ 的就是；
 // 没有清单时封面只认 final/ 里那三个固定名字的图。
 //   GET /vibecut/deliver?path=<工程>        { covers: [{ name, url }], copy: [{ name, text }], tags, plan: { at, platforms, times? } }
@@ -346,13 +351,16 @@ export async function handleDoc(req, res, url, allowed) {
 //   GET /vibecut/final/file?path=<工程>      那个成片，支持 Range
 //   PUT /vibecut/deliver?path=<工程>        界面改了标题、英文标题、标签、排期：{ title?, titleEn?, tags?, plan? }，带了哪样换哪样（标题、英文标题只换清单里「标题」「英文标题」那一条），别的照留。
 //                                           页面开着的时候别处可能改过，只带动过的：plan 只写 at、platforms 或 times（times 只写动过的那个平台，空的是去掉、跟回 at）；tags 写 { add, drop } 是加哪几个、去哪几个（写成数组是整份换掉）
-// plan 是排好的发布：at 定在什么时刻（UTC ISO，空着是还没定），platforms 发到哪几个平台（编号同发布记录，没写过就是除 X 以外的全部，X 要发的自己勾上），
+// plan 是排好的发布：at 定在什么时刻（UTC ISO，空着是还没定），platforms 发到哪几个平台（编号同发布记录，没写过就照 setPlanDefault 给的：自媒体设置里开着「发布」的；没给过是除 X 以外的全部。X 要发的自己勾上），
 // times 是单独定了时刻的平台（{ 平台: UTC ISO }），没写的平台跟 at 走；一个都没单独定就没有这一项
 export const PLAN_PLATFORMS = ['douyin', 'wechat', 'xiaohongshu', 'bilibili', 'youtube', 'x', 'tiktok'];
 export const PLAN_DEFAULT = PLAN_PLATFORMS.filter(p => p !== 'x');
+let planDefault = PLAN_DEFAULT;
+// 自媒体的平台编号里视频号叫 weixin
+export function setPlanDefault(list) { planDefault = Array.isArray(list) ? PLAN_PLATFORMS.filter(p => list.includes(p) || (p === 'wechat' && list.includes('weixin'))) : PLAN_DEFAULT; }
 export function cleanPlan(plan) {
   const at = typeof plan?.at === 'string' && Number.isFinite(Date.parse(plan.at)) ? new Date(Date.parse(plan.at)).toISOString() : '';
-  const platforms = Array.isArray(plan?.platforms) ? PLAN_PLATFORMS.filter(p => plan.platforms.includes(p)) : [...PLAN_DEFAULT];
+  const platforms = Array.isArray(plan?.platforms) ? PLAN_PLATFORMS.filter(p => plan.platforms.includes(p)) : [...planDefault];
   const times = {};
   for (const p of PLAN_PLATFORMS) { const t = plan?.times?.[p], ms = typeof t === 'string' ? Date.parse(t) : NaN; if (Number.isFinite(ms)) times[p] = new Date(ms).toISOString(); }
   return { at, platforms, ...(Object.keys(times).length ? { times } : {}) };

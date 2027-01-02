@@ -12,5 +12,26 @@
   "params": { "size": { "type": "int", "default": 1024, "min": 256, "max": 2048, "name": "模型看的边长" } },
   "models": ["birefnet-portrait"],
   "license": "MIT",
-  "about": "抠出人像（BiRefNet-portrait），片段的画面换成背景透明的那份；1080×1920 约两三秒一帧，长片段要等"
+  "about": "抠出人像（BiRefNet-portrait），片段的画面换成背景透明的那份；1080×1920 约两三秒一帧，长片段要等",
+  "functions": ["matte"],
+  "by": "BiRefNet-portrait",
+  "feature": "visual.matting-birefnet",
+  "how": [
+    "取片段用到的那一截画面",
+    "BiRefNet 一帧一帧认出人，出一份黑白遮罩",
+    "FFmpeg 把遮罩跟原画面合成背景透明的视频，带上原声",
+    "存成一份新素材，片段换上它，片段上显示「抠像」"
+  ],
+  "speed": "1080×1920 约两三秒一帧，长片段要等",
+  "en": {
+    "name": "Cutout",
+    "about": "Cuts out the person and gives the clip a transparent background",
+    "how": [
+      "Take the part of the picture the clip uses",
+      "BiRefNet finds the person frame by frame and makes a mask",
+      "FFmpeg merges the mask with the picture into a video with a transparent background, keeping the sound",
+      "Save it as new media and switch the clip to it, with a “Cutout” badge"
+    ],
+    "speed": "About 2–3 s per frame at 1080×1920; long clips take a while"
+  }
 }

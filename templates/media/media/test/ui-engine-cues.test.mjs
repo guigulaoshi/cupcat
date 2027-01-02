@@ -13,7 +13,7 @@ import { apply } from '../../../vibecut/engine/core/ops.mjs';
 import { CHROME } from './browser.mjs';
 
 const skip = !existsSync(CHROME) && '这台机器上没有 Chrome，跳过';
-let ed, dir, file, sent = [], heard = 0;
+let ed, dir, file, answer, mine = [], sent = [], heard = 0;
 const cuesFile = () => path.join(dir, 'project', 'cues.json'), saved = async () => JSON.parse(await readFile(cuesFile(), 'utf8')).cues;
 const until = cond => ed.run(`new Promise((r, no) => { const end = Date.now() + 20000; const t = setInterval(() => { if (${cond}) { clearInterval(t); r(true); } else if (Date.now() > end) { clearInterval(t); no(new Error(${JSON.stringify(`等不到：${cond}`)} + ' ' + JSON.stringify([vibecut.notes?.on, document.querySelectorAll('.cue-row').length, document.querySelectorAll('.tl-cue').length, vibecut.notes?.state.cues.length]) + document.getElementById('cues').innerText + ' / ' + document.getElementById('toast').textContent)); } }, 20); })`);
 const shot = async name => { if (process.env.SHOT) await writeFile(`${process.env.SHOT}-${name}.png`, Buffer.from((await ed.b.send('Page.captureScreenshot', {})).result.data, 'base64')); };
@@ -24,10 +24,11 @@ test.before(async () => {
   const p = sample(); p.seq = 20; p.tracks[0].role = 'captions'; p.tracks[1].items[2].name = p.media.m1.name;   // 没改过名的片段
   await writeDoc(file, p, { rev: null });
   const cut = createEditCut({ vibecutFor: async () => null, dirFor: async id => (id === 'p:样片' ? { id, dir } : null), idForDir: d => (d === dir ? 'p:样片' : ''), versions: async () => [{ id: 'en', label: '英文版', file }],
-    tools: { media: async () => [{ id: 'm1', name: '对比图.png', kind: 'image', title: { zh: '两台手机并排对比夜景', en: 'Two phones side by side' } }] }, sendToChat: async x => { sent.push(x.text); return true; }, sendFile: async (req, res, f, type) => { res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(f)); },
+    tools: { media: async () => [{ id: 'm1', name: '对比图.png', kind: 'image', title: { zh: '两台手机并排对比夜景', en: 'Two phones side by side' } }] }, sendToChat: async x => { sent.push(x.note || x.text); mine.push(x); return true; }, sendFile: async (req, res, f, type) => { res.writeHead(200, { 'Content-Type': type }); res.end(await readFile(f)); },
     voice: async ({ bytes }) => { heard = bytes.length; return { status: 200, body: { text: '放大特写' } }; } });
   ed = await editor();
-  ed.answer((req, res, url) => (url.pathname.startsWith('/edit/cut/') ? cut.handle({ req, res, url, send: (c, b) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); }, body: async () => { let t = ''; for await (const d of req) t += d; return JSON.parse(t || '{}'); } }) : false));
+  answer = (req, res, url) => (url.pathname.startsWith('/edit/cut/') ? cut.handle({ req, res, url, send: (c, b) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); }, body: async () => { let t = ''; for await (const d of req) t += d; return JSON.parse(t || '{}'); } }) : false);
+  ed.answer(answer);
   await ed.openFile(file, p);
 });
 test.after(async () => { await ed?.close(); if (dir) await rm(dir, { recursive: true, force: true }); });
@@ -82,6 +83,7 @@ test('批注：冻住这一帧、圈画、选素材、说话，发送进列表�
   await until(`document.getElementById('toast').textContent === '已交给 Agent，改好了这里跟着变' && !document.querySelector('.cue-row') && !document.querySelector('.tl-cue')`);
   assert.deepEqual(await saved(), []);
   assert.match(sent[0], /project\/剪辑\.en\.otio（英文版）/); assert.match(sent[0], /圈出来的地方（占画面宽、高的百分比）：横 \d+–\d+、竖 \d+–\d+/);
+  assert.deepEqual([mine[0].page, mine[0].text], ['剪辑', '[00:01.5] 放大特写 「对比图.png」'], '对话里露出来的只有用户写的');
   const kept = /当时的画面：(project\/批注画面\/已发\/[\w-]+\.jpg)/.exec(sent[0])[1];
   assert.deepEqual([...(await readFile(path.join(dir, kept))).subarray(0, 2)], [0xff, 0xd8]);
 });
@@ -127,4 +129,63 @@ test('英文界面不剩中文、按钮不出框；没有批注接口的服务�
   await ed.openFile(file);
   await ed.run('vibecut.notes.load()');
   assert.deepEqual(await ed.run(`[document.getElementById('cue-add').hidden, document.querySelector('[data-tab="cues"]').hidden]`), [true, true]);
+});
+
+test('批注没写完翻到别的页：空的收掉、画面解冻；写了字的留在批注页，不丢', { skip }, async () => {
+  ed.answer(answer);
+  await ed.openFile(file);
+  await until(`vibecut.notes?.state.ready`);
+  await ed.clickOn('#cue-add'); await until('vibecut.notes.on');
+  await ed.clickOn('#side-tabs [data-tab="publish"]');
+  await until(`!vibecut.notes.on && !document.body.classList.contains('noting') && !document.getElementById('publish').hidden`);
+  await ed.clickOn('#cue-add'); await until('vibecut.notes.on');
+  await ed.run(`(() => { const t = document.querySelector('.say textarea, .say [contenteditable]'); if ('value' in t) t.value = '这里慢一点'; else t.textContent = '这里慢一点'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await ed.clickOn('#side-tabs [data-tab="publish"]');
+  assert.deepEqual(await ed.run(`[vibecut.notes.on, document.getElementById('cues').hidden, vibecut.notes.say.text]`), [true, false, '这里慢一点']);
+  await ed.run('vibecut.notes.stop()');
+});
+
+test('桌面「发布」页能导出这一版：点了看得到进度、能取消，没成说原因，导好了收掉', { skip }, async () => {
+  let job = { status: 'idle' }; const asked = [], was = answer;
+  ed.answer(async (req, res, url) => {
+    if (!url.pathname.startsWith('/edit/cut/export')) return was(req, res, url);
+    if (req.method === 'POST') { req.resume(); asked.push(url.pathname); job = url.pathname.endsWith('cancel') ? { status: 'idle' } : { status: 'running', progress: 12 }; }
+    res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(job)); return true;
+  });
+  const has = t => `[...document.querySelectorAll('.pub-final button, .pub-final span')].some(x => x.textContent === ${JSON.stringify(t)})`;
+  const press = t => ed.run(`[...document.querySelectorAll('.pub-final button')].find(x => x.textContent === ${JSON.stringify(t)}).click()`);
+  try {
+    await ed.openFile(file);
+    await until(`vibecut.notes?.state.ready`);
+    await ed.clickOn('#side-tabs [data-tab="publish"]');
+    await until(has('导出')); await press('导出');
+    await until(has('导出中 12%')); await press('取消');
+    await until(has('导出')); await press('导出'); await until(has('导出中 12%'));
+    job = { status: 'failed', why: 'captions' }; await until(has('有几句字幕在声音里对不上，让 Agent 对一遍再导'));
+    await press('导出'); await until(has('导出中 12%'));
+    job = { status: 'done', url: '/x' }; await until(`!${has('导出')} && !${has('导出中 12%')}`);
+    assert.deepEqual(asked, ['/edit/cut/export', '/edit/cut/export/cancel', '/edit/cut/export', '/edit/cut/export']);
+  } finally { ed.answer(was); }
+});
+
+test('还没有视频：能导入素材（传进 sources/、登记进素材表）、把要说的话填进对话框；没传成的说出来', { skip }, async () => {
+  const empty = path.join(dir, 'project', '空.otio'), p = sample(), got = []; let refuse = false;
+  for (const t of p.tracks) t.items = [];
+  p.seq = 20;
+  await writeDoc(empty, p, { rev: null });
+  ed.answer(async (req, res, url) => {
+    const json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); return true; };
+    if (url.pathname === '/edit/cut/cues') return json({ id: 'p:样片', variant: '', cues: [], rev: 0 });
+    if (url.pathname === '/edit/cut/web/send-file.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(`window.sendFile = ({ name }) => ({ done: Promise.resolve(${refuse} ? { ok: false, why: 'offline' } : { ok: true, name }) });`); return true; }
+    if (url.pathname === '/edit/cut/assets') { let t = ''; for await (const d of req) t += d; got.push(JSON.parse(t)); return json({ added: 1 }); }
+    return false;
+  });
+  const choose = () => ed.run(`(() => { const i = document.querySelector('#no-video input[type=file]'), d = new DataTransfer(); d.items.add(new File(['x'], '甲.mp4')); i.files = d.files; i.dispatchEvent(new Event('change')); })()`);
+  const go = async () => { await ed.b.open(`${await ed.run('location.origin')}/vibecut/?file=${encodeURIComponent(empty)}`, 900, 700, `!!document.querySelector('#no-video input[type=file]')`); await choose(); };
+  try {
+    await go(); await until(`document.querySelector('.nv-say').textContent === '已导入 1 个素材，接着在对话里说想怎么剪'`);
+    assert.deepEqual(got, [{ id: 'p:样片', names: ['甲.mp4'] }]);
+    refuse = true; await go(); await until(`document.querySelector('.nv-say').textContent === '1 个文件没导入，再试一次'`);
+    assert.equal(got.length, 1);
+  } finally { ed.answer(null); }
 });

@@ -10,10 +10,10 @@ import { audioClips, totalFrames } from '../core/render.mjs';
 import { groupWords } from '../core/srt.mjs';
 import { edit, readDoc } from '../store.mjs';
 import { exportSound } from './export.mjs';
-import { dropWork, findPlugin, sweep, workDir } from './plugins.mjs';
+import { pluginFor } from './functions.mjs';
+import { dropWork, sweep, workDir } from './plugins.mjs';
 import { processFile, sidecarDir } from './process.mjs';
 
-const PLUGIN = 'captions-whisper';
 // 识别出来的字词拼成字幕，开口、收声往声音的起落上靠
 export function captionsFrom({ words, sounds = [] }, fps, maxLen) {
   const items = groupWords(words, fps, maxLen), ms = f => f / fps * 1000;
@@ -26,7 +26,7 @@ export async function withMix(project, fn) {
   try { const wav = path.join(tmp, 'mix.wav'); await exportSound(project, wav); return await fn(wav); } finally { await dropWork(tmp); }
 }
 // 听一遍成片的声音
-const hear = (file, project, { lang = 'zh', log = () => {} } = {}) => withMix(project, async wav => (await processFile(await findPlugin(PLUGIN), { src: wav, dir: sidecarDir(file), params: { lang }, fps: project.fps, keep: false, log })).data);
+const hear = (file, project, { lang = 'zh', log = () => {} } = {}) => withMix(project, async wav => (await processFile(await pluginFor('captions'), { src: wav, dir: sidecarDir(file), params: { lang }, fps: project.fps, keep: false, log })).data);
 // 听得见的声音现在什么样：听的工夫里它变了，听出来的时间就不能用
 export const soundSign = p => JSON.stringify([p.fps, audioClips(p).map(a => [p.media[a.media].url, a.start, a.seconds, a.from, a.speed, a.volume])]);
 const said = c => c.props.text ?? c.name;

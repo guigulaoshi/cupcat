@@ -25,7 +25,7 @@ import { sizeOf } from '../common/disk.mjs';
 import { findMainRoot, idOk, nameOk, nestedVideoDirs, projectKeyFromDir, projectKeyOk, shortName } from '../common/paths.mjs';
 import { planTimes } from '../../../vibecut/engine/serve.mjs';
 import { publicationIndex, publicationManifest, publicationState } from '../common/video-publication.mjs';
-import { LOADING_CSS, loading } from '../common/loading.mjs';
+import { LOADING_CSS, loading, toneBg } from '../common/loading.mjs';
 import { handoffPrompt } from '../platform/agent/handoff.mjs';
 
 
@@ -141,9 +141,12 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     const out = [];
     for (const name of await videoNames()) {
       const dir = path.join(videos, name);
+      const chat = (await isDir(path.join(dir, '.catbox'))) ? await readJson(path.join(dir, '.catbox', 'chat.json'), {}).catch(() => ({})) : {};
+      // 视频合集容器本身不是单条待剪视频，下面挂的分集由 nestedVideoDirs 扫进来
+      if (chat?.template === 'series') continue;
       const fromBox = (await isDir(path.join(dir, '.catbox'))) && (await isDir(path.join(dir, 'project')));
       if (!own.has(name) && !fromBox && !(await hasMedia(dir))) continue;
-      const chat = fromBox ? await readJson(path.join(dir, '.catbox', 'chat.json'), {}).catch(() => ({})) : {}, chatName = String(chat?.name || '').trim();
+      const chatName = String(chat?.name || '').trim();
       const at = Math.max(own.get(name) || 0, ...await Promise.all([dir, ...['sources', 'drafts', 'project', 'final'].map(s => path.join(dir, s))].map(mtime)));
       out.push({ id: `p:${name}`, title: name, project: name, ...(chatName && chatName !== name ? { chatName } : {}), chatId: String(chat?.id || ''), at: Math.round(at), local: true });
     }
@@ -808,7 +811,7 @@ export function createEditProjects({ mainRoot = findMainRoot(), cacheDir, termFi
     if (to) { res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }); res.end(); return true; }
     res.writeHead(retry ? 503 : 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     // 终端服务还没起来：等待页转圈，两秒后自己再来一次
-    res.end(`<!doctype html><meta charset="utf-8">${retry ? `<meta http-equiv="refresh" content="2"><style>${LOADING_CSS}</style>` : ''}<body style="margin:0;background:${tone === 'dark' ? '#16171c' : '#fff'}">${retry ? loading('正在读', 'cb-page') : ''}</body>`);
+    res.end(`<!doctype html><html><head><meta charset="utf-8">${toneBg}${retry ? `<meta http-equiv="refresh" content="2"><style>${LOADING_CSS}</style>` : ''}</head><body>${retry ? loading('正在读', 'cb-page') : ''}</body></html>`);
     return true;
   }
 

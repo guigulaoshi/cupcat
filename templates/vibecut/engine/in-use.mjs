@@ -9,7 +9,7 @@ import { fileOf, foldPath } from './tools/portable.mjs';
 import { readTree } from './tree.mjs';
 
 // 防抖做出来的素材是从哪条原片来的（素材编号）：照记着的地址找，没记的照名字找；不是防抖的回 ''
-export const steadyFrom = (p, k) => { const m = p.media[k]; return m?.made !== 'steady-raft' ? '' : Object.keys(p.media).find(x => x !== k && !p.media[x].from && (m.was ? p.media[x].url === m.was.url : `${p.media[x].name}（${m.label || '防抖'}）` === m.name)) || ''; };
+export const steadyFrom = (p, k) => { const m = p.media[k]; return !m?.was && m?.made !== 'steady-raft' ? '' : Object.keys(p.media).find(x => x !== k && !p.media[x].from && (m.was ? p.media[x].url === m.was.url : `${p.media[x].name}（${m.label || '防抖'}）` === m.name)) || ''; };
 const sourceOf = (p, k) => (p.media[p.media[k]?.from] ? p.media[k].from : steadyFrom(p, k));
 // 这些素材的来处，一直往上找到头
 function withSources(p, ids) {

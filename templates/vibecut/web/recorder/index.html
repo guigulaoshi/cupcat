@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>录像</title><link rel="stylesheet" href="loading.css"><link rel="stylesheet" href="style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>稿子</title><script src="tone.js"></script><link rel="stylesheet" href="loading.css"><link rel="stylesheet" href="style.css"></head>
 <body>
 <main>
   <span id="project" translate="no" hidden></span>
@@ -17,7 +17,7 @@
     </div>
     <div id="stage" class="stage wide">
       <div class="finder"><video id="preview" muted playsinline autoplay></video><div id="finder-off">摄像头关着</div>
-        <div id="status" class="status" role="status" aria-live="polite">准备好了</div><span id="time" class="time">00:00</span><canvas id="meter" width="160" height="12" aria-label="麦克风音量"></canvas>
+        <div id="status" class="status" role="status" aria-live="polite"></div><span id="time" class="time">00:00</span><canvas id="meter" width="160" height="12" aria-label="麦克风音量"></canvas>
         <div class="shutter"><button id="start" class="rec-button" disabled>开始</button><button id="stop" class="rec-button stop" disabled>结束并保存</button><button id="pause" class="pause" disabled>暂停</button></div>
       </div>
       <div class="prompt-col">

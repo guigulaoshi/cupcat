@@ -6,7 +6,6 @@ import json
 import math
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import urllib.request
@@ -21,6 +20,7 @@ for _stream in (sys.stdout, sys.stderr):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_lock import file_lock as lock  # noqa: E402
 from tool_dirs import tool_path, mark_tool, model_builds, use_venv  # noqa: E402
+from voice_level import measure, model_lift  # noqa: E402
 
 # CatBox 里在总目录 tools/deepfilternet3/，脱离 CatBox 在工作区 .local/audio-tools/deepfilternet3/（规则见 tool_dirs.py）
 # 各系统用哪个文件、校验值照模型清单 engine/models.json；同一台电脑上装着的是别的芯片的版本（转译着跑）也认
@@ -73,12 +73,6 @@ def setup():
                 temp.unlink(missing_ok=True)
         print(run([str(BIN), '--version']).stdout.strip())
         print('DeepFilterNet3 model is embedded; no separate model download is needed.')
-
-
-def measure(path):
-    r = run(['ffmpeg', '-hide_banner', '-nostats', '-i', str(path), '-af',
-             'loudnorm=I=-14:TP=-2.5:LRA=11:print_format=json', '-f', 'null', '-'])
-    return json.loads(re.search(r'\{\s*"input_i".*?\}', r.stderr, re.S).group())
 
 
 def encode(src, dst, filters):
@@ -153,21 +147,24 @@ def process(args):
             padded = w / 'padded.wav'
             # CLI -D removes its delay but does not flush the tail; pad before inference.
             pad = 4800 + (-count % 480)
+            source_measurement = measure(raw)
+            lift = model_lift(source_measurement)
+            up, down = (f'volume={lift}dB,', f',volume={-lift}dB') if lift else ('', '')
             run(['ffmpeg', '-y', '-v', 'error', '-i', str(raw), '-af',
-                 f'atrim=end_sample={count},apad=pad_len={pad}', '-c:a', 'pcm_f32le', str(padded)])
+                 f'{up}atrim=end_sample={count},apad=pad_len={pad}', '-c:a', 'pcm_f32le', str(padded)])
             log = run([str(BIN), '-D', '-v', '--atten-lim-db', str(args.atten_lim_db),
                        '-o', str(w / 'enhanced'), str(padded)])
             logs = log.stdout + log.stderr
             if 'model type deepfilternet3' not in logs:
                 raise RuntimeError('Runtime did not confirm DeepFilterNet3.')
             cleaned = w / 'clean.wav'
-            encode(w / 'enhanced/padded.wav', cleaned, f'atrim=end_sample={count},asetpts=PTS-STARTPTS')
+            encode(w / 'enhanced/padded.wav', cleaned, f'atrim=end_sample={count},asetpts=PTS-STARTPTS{down}')
             record = {'model': 'DeepFilterNet3', 'runtime': '0.5.6', 'binary_sha256': binary_sha256,
                       'source': str(source), 'source_sha256': digest(source), 'sample_rate': 48000,
                       'channels': channels, 'samples': count, 'duration': count/48000,
                       'atten_lim_db': args.atten_lim_db, 'post_filter': False,
                       'extra_denoisers': [], 'delay_compensation': 'official -D with pre-padding',
-                      'source_measurement': measure(raw), 'clean_measurement': measure(cleaned),
+                      'model_input_lift_db': lift, 'source_measurement': source_measurement, 'clean_measurement': measure(cleaned),
                       'actual_listening': False, 'model_log': logs}
             final = cleaned
             if args.normalized_output:

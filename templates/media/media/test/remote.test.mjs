@@ -68,7 +68,7 @@ test('局域网入口的清单：平板只看面板和推送；手机只管剪�
 });
 
 test('手机剪辑、录音那几页的脚本里每一个 POST，手机钥匙都放行：加了新的写接口没进清单就在这里挂', async () => {
-  const ok = remoteRules(), files = ['../cut/film.js', '../cut/mobile-audio.js', '../cut/send-file.js', '../../../vibecut/engine/web/cue-kit.js', '../../../vibecut/engine/web/cut-tree.js'];
+  const ok = remoteRules(), files = ['../cut/film.js', '../cut/mobile-audio.js', '../cut/send-file.js', '../../../vibecut/engine/web/cue-kit.js', '../../../vibecut/engine/web/cut-tree.js', '../../../vibecut/engine/web/functions.js'];
   const found = new Set(), lost = [];
   for (const f of files) {
     const js = await readFile(new URL(f, import.meta.url), 'utf8');

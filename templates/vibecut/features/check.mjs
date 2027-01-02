@@ -54,7 +54,7 @@ export function loadRegistry(){
 const sha256=file=>new Promise((ok,fail)=>{const h=createHash('sha256');createReadStream(file).on('data',b=>h.update(b)).on('end',()=>ok(h.digest('hex'))).on('error',fail);});
 // 清单里写的 python3 / python 照这台机器换成兼容层给的 Python（Windows 上没有 python3），npm 这类 .cmd 经兼容层起
 const program=argv=>/^python3?$/.test(argv[0])?[...python(),...argv.slice(1)]:argv;
-function which(cmd){if(cmd.includes('/')||cmd.includes('\\'))return existsSync(cmd)?cmd:null;return findOnPath(program([cmd])[0])||null;}
+export function which(cmd){if(cmd.includes('/')||cmd.includes('\\'))return existsSync(cmd)?cmd:null;return findOnPath(program([cmd])[0])||null;}
 function run(argv,cwd,timeoutSeconds=60){
  const [p0,...rest]=program(argv),[file,args]=command(p0,rest);
  const r=spawnSync(file,args,{cwd,encoding:'utf8',timeout:timeoutSeconds*1000,maxBuffer:4*1024*1024,env:{...process.env,PYTHONDONTWRITEBYTECODE:'1'}});
@@ -71,6 +71,19 @@ function fromModels(d){
  if(b.unsupported)return {...d,none:`没有这台电脑（${b.unsupported}）能用的版本`};
  return {...d,path:toolPath(b.tool,{workspaces:toolWorkspaces}),sha256:b.sha256,sizeBytes:b.size};
 }
+// 一个功能靠的东西，只看在不在（不算哈希、不跑 --check，设置页列功能用）：[{ name, en, license, licenseEn, size, sha256, model, here }]，here 是 null 表示看不出来。
+// 依赖别的功能的换成那个功能靠的；optional 的是这个功能的别的用法才要的、with 的是跟着别的一起装的，不算
+export function depsOf(id,seen=new Set()){
+ const raw=registryOnce().features.find(f=>f.id===id);if(!raw)throw new Error(`功能清单里没有 ${id}`);
+ seen.add(id);
+ return (raw.dependencies||[]).filter(d=>!d.optional&&!d.with).flatMap(d=>{
+  if(d.kind==='feature')return seen.has(d.ref)?[]:depsOf(d.ref,seen);
+  const x=fromModels(expand(d));
+  const here=x.none?false:x.kind==='command'?!!which(x.command):x.path?existsSync(x.path)&&(!x.sizeBytes||statSync(x.path).size===x.sizeBytes):null;
+  return [{name:x.name,en:x.en||'',license:x.license||'',licenseEn:x.licenseEn||'',size:x.sizeBytes||x.aboutBytes||0,sha256:x.sha256||'',model:x.model||'',here}];
+ });
+}
+let registry;const registryOnce=()=>registry||=loadRegistry();
 async function checkFeature(raw,{deep}){
  const f=expand(raw),items=[];
  for(const d of (f.dependencies||[]).map(fromModels)){

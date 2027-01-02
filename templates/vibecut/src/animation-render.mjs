@@ -24,10 +24,10 @@ export async function renderAnimation({projectDir,clip,start,duration,fps,width,
  signal?.addEventListener('abort',abort,{once:true});
  try {
   if(signal?.aborted)throw Error('已取消');
-  browser=spawn(chrome,['--headless=new','--use-mock-keychain','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--allow-file-access-from-files','about:blank'],{stdio:'ignore'});
+  browser=spawn(chrome,['--headless=new','--use-mock-keychain','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'--no-first-run','--no-default-browser-check','--disable-background-networking','--allow-file-access-from-files','about:blank'],{stdio:'ignore',windowsHide:true});
   browser.on('error',e=>browserError=e);
   let port;
-  for(let n=0;n<100&&!port;n++){if(browserError)throw browserError;if(signal?.aborted)throw Error('已取消');try{port=Number((await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]);}catch{await delay(100);}}
+  for(let n=0;n<450&&!port&&browser.exitCode===null;n++){if(browserError)throw browserError;if(signal?.aborted)throw Error('已取消');try{port=Number((await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]);}catch{await delay(100);}}
   if(!port)throw Error('动画渲染器未启动');
   const pages=await (await fetch(`http://127.0.0.1:${port}/json`,{signal})).json();
   socket=new WebSocket(pages.find(p=>p.type==='page').webSocketDebuggerUrl);

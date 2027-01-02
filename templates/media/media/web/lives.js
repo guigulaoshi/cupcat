@@ -207,7 +207,7 @@ function clipList(rec) {
 }
 // 右栏信息流：标签「全部」（各平台的评论和礼物，不含我说的话）、每个平台一个、「礼物」、「我说的话」（单独一个，不进「全部」）。
 // 都按时间倒序、最新的在最上面；礼物在哪个标签里都高亮；名字按平台上色。选的哪个标签换场次也留着。
-let FTAB = 'all';
+let FTAB = window.catboxKeep?.get('feed') || 'all';
 function feed(rec) {
   const box = $('livefeed'), same = box.dataset.view === `${rec.id}|${FTAB}`, keep = same ? box.querySelector('.lcol')?.scrollTop : null;   // 同一场、同一个标签刷新时留在原处；换了就回到最上面（最新的）
   box.dataset.view = `${rec.id}|${FTAB}`;
@@ -217,7 +217,7 @@ function feed(rec) {
   const tabs = [['all', '全部', items.length], ...plats.map(p => [p, NAMES[p] || p, items.filter(x => x.platform === p).length]), ['gift', '礼物', items.filter(x => x.kind === 'g').length], ['me', '我说的话', (rec.host || []).length], ['clips', '提取口播', clips.id === rec.id && clips.candidates.length ? clips.candidates.length : null]];
   if (!tabs.some(([k]) => k === FTAB)) FTAB = 'all';
   const bar = el('div', 'ftabs'); bar.setAttribute('role', 'tablist');
-  for (const [k, text, n] of tabs) { const b = el('button', '', text); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === FTAB)); if (ORDER.includes(k)) b.dataset.p = k; if (n != null) b.append(el('small', '', String(n))); b.onclick = () => { FTAB = k; feed(rec); }; bar.append(b); }
+  for (const [k, text, n] of tabs) { const b = el('button', '', text); b.type = 'button'; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(k === FTAB)); if (ORDER.includes(k)) b.dataset.p = k; if (n != null) b.append(el('small', '', String(n))); b.onclick = () => { FTAB = k; window.catboxKeep?.set('feed', k); feed(rec); }; bar.append(b); }
   let list = el('div', 'lcol');
   if (FTAB === 'clips') list = clipList(rec);
   else if (FTAB === 'me') {

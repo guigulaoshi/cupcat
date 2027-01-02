@@ -52,6 +52,9 @@ try { state = JSON.parse(await readFile(stateFile, 'utf8')); } catch { state = {
 state.port = svcPort(64979);
 const project = option('--project');
 if (project && (path.basename(project) !== project || project === '.' || project === '..')) throw new Error('请使用一个作品名称，不要使用路径');
+// --owner：替哪个服务开的（进程号）；它没了录音室跟着退
+const owner = Number(option('--owner')) || 0;
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const desired = option('--project-dir') ? path.resolve(option('--project-dir')) : project ? path.join(workspace, 'videos', project) : state.projectDir;
 const cookie = `vibecut_recorder_${state.port}=${state.token}`;
 const base = `http://127.0.0.1:${state.port}`;
@@ -67,9 +70,20 @@ if (command === 'serve') {
   const logFile = path.join(runtimeDir, 'server.log'), old = await readFile(logFile, 'utf8').catch(() => '');
   if (old.includes('?key=')) await writeFile(logFile, old.replace(/\?key=[\w-]+/g, ''), { mode: 0o600 });   // 日志里已有的口令抹掉
   console.log(`录音室已启动：${base}`);   // 这行进 server.log，不带口令；带口令的地址只由 start / status 给调用方
-  process.on('SIGTERM', () => server.close(() => process.exit(0)));
+  const quit = () => { server.close(() => process.exit(0)); server.closeAllConnections?.(); setTimeout(() => process.exit(0), 1000).unref(); };
+  process.on('SIGTERM', quit);
+  // 服务重启后新的那个会把自己写进 runtime.json：照最新的认。正录着（隔一秒来一段）的先录完
+  if (state.owner) setInterval(async () => {
+    if (alive(state.owner)) return;
+    const now = await readFile(stateFile, 'utf8').then(JSON.parse).catch(() => null);
+    if (now?.owner && now.owner !== state.owner) { state.owner = now.owner; console.log(`原来的服务没了，换由 ${now.owner} 接手`); return; }
+    if (now && !now.owner) { state.owner = 0; return; }
+    if (!server.recording?.()) quit();
+  }, 1000);
 } else {
   let context = await ready();
+  // 换了主人（服务重启过，或改由命令行直接开）就记下来
+  if (command === 'start' && (state.owner || 0) !== owner) { state.owner = owner; if (context) await writeFile(stateFile, JSON.stringify(state), { mode: 0o600 }); }
   if (command === 'status') {
     if (!context) { console.log('录音服务尚未启动。'); process.exit(1); }
     console.log(JSON.stringify({ ...context, url }));

@@ -196,7 +196,7 @@ export function createCutTools({ dirFor, versions, node = process.execPath, cli 
     void titleNew(path.resolve(where.dir), files).catch(() => {});
     const vs = await versions(id, { exact: true });
     if (!vs.length) return { added: files.length };
-    // 每一版都登记过的不用再加，传上来只登记，看、量、听写等剪到它的时候 Agent 自己做（剪辑技能「素材用到才看」）
+    // 每一版都登记过的不用再加，传上来只登记，看、量、听写等剪到它的时候 Agent 自己做（templates/vibecut/docs/picture.md「素材用到才看」）
     const lack = await lacking(vs, files), fresh = files.filter(f => lack.get(f).length === vs.length);
     for (const v of vs) { const mine = files.filter(f => lack.get(f).includes(v)); if (mine.length) await register(v, mine); }
     if (fresh.length) log(`剪辑：手机加了 ${fresh.length} 个素材`);

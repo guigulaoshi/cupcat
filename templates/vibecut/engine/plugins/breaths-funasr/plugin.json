@@ -1,0 +1,40 @@
+{
+  "id": "breaths-funasr",
+  "name": "去气口",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "audio": { "rate": 48000 },
+  "words": true,
+  "apply": "sound",
+  "refuse": ["breaths-funasr", "loudness"],
+  "params": {
+    "level": { "type": "string", "default": "soft", "options": ["soft", "strong"], "name": "soft 压低（−14 dB，还留一点换气），strong 几乎去掉（−32 dB）" }
+  },
+  "license": "MIT (FunASR)",
+  "about": "只压字和字之间的换气，字一点不碰，长度不变；降噪之后、响度之前做",
+  "functions": ["breaths"],
+  "by": "FunASR 找字，中间的换气压低",
+  "feature": "audio.breath-soften",
+  "how": [
+    "FunASR 把声音听成一个个字，每个字带起止时间",
+    "只在字和字之间找换气：有气声、没有嗓音、又不是字的才算，分不清的不动",
+    "只把那几处的音量压下来，两头各用 18 毫秒渐变；别的地方一个采样都不改",
+    "存成一份新素材，片段换上它；长度和时间不变"
+  ],
+  "speed": "比放一遍快得多；不用显卡",
+  "en": {
+    "name": "Soften breaths",
+    "by": "FunASR finds the words, breaths between them are turned down",
+    "about": "Turns down only the breaths between words; words and timing stay untouched. Run it after denoise and before loudness",
+    "how": [
+      "FunASR turns the sound into words, each with a start and an end",
+      "Look for breaths only between words: audible air with no voice that is not a word; anything unclear is left alone",
+      "Turn down just those spots with an 18 ms fade on each side; not one sample changes anywhere else",
+      "Save it as new media and switch the clip to it; length and timing stay the same"
+    ],
+    "speed": "Far quicker than real time; no GPU needed"
+  }
+}

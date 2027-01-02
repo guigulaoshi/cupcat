@@ -2,9 +2,9 @@
 import { read, done, run, command, script, pythonIn, fail, path } from '../lib.mjs';
 
 try {
-  const { input, work } = await read();
+  const { input, work, params } = await read(), limit = params?.limit ?? 100;
   // 降噪程序不靠 Python 的包，核对有没有错位要 numpy、scipy：借 ClearerVoice 的环境，没装就用系统的
   const [cmd, ...pre] = command('VIBECUT_DENOISE', () => [...pythonIn('clearvoice/venv'), script('denoise_speech.py')]);
-  await run(cmd, [...pre, '--input', input, '--output', path.join(work, 'sound.wav'), '--report', path.join(work, 'report.json'), '--work-dir', path.join(work, 'tmp')]);
+  await run(cmd, [...pre, '--input', input, '--output', path.join(work, 'sound.wav'), '--report', path.join(work, 'report.json'), '--work-dir', path.join(work, 'tmp'), ...(limit < 100 ? ['--atten-lim-db', String(limit)] : [])]);
   done({ files: { sound: 'sound.wav' } });
 } catch (e) { fail(e); }

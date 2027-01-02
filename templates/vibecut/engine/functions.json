@@ -1,0 +1,175 @@
+{
+  "categories": [
+    { "id": "sound", "name": "声音", "en": "Sound" },
+    { "id": "text", "name": "文字", "en": "Text" },
+    { "id": "picture", "name": "画面", "en": "Picture" },
+    { "id": "generate", "name": "生成", "en": "Generate" }
+  ],
+  "functions": [
+    {
+      "id": "denoise", "category": "sound", "name": "降噪", "about": "去掉说话声后面的底噪、空调声、街道声",
+      "en": { "name": "Denoise", "about": "Removes background hiss, air-conditioning and street noise behind a voice" },
+      "command": "denoise <工程> <片段>… [--limit 100]", "apply": "sound", "default": "denoise-df3"
+    },
+    {
+      "id": "repair", "category": "sound", "name": "去风声和换气", "about": "没戴麦、户外风声大的现场声，去掉风声，顺带按音量压换气；只是换气明显的用「去气口」",
+      "en": { "name": "Wind & breath repair", "about": "For windy outdoor sound without a microphone: removes wind and turns breaths down by level. If breaths are the only problem, use Soften breaths" },
+      "command": "repair <工程> <片段>…", "apply": "sound", "default": "repair-clearvoice"
+    },
+    {
+      "id": "breaths", "category": "sound", "name": "去气口", "about": "把说话中间听得出来的换气压低，字不动、长度不变",
+      "en": { "name": "Soften breaths", "about": "Turns down audible breaths between words without touching the words or the length" },
+      "command": "breaths <工程> <片段>… [--level soft|strong]", "apply": "sound", "params": ["level"], "default": "breaths-funasr"
+    },
+    {
+      "id": "separate", "category": "sound", "name": "人声分离", "about": "把声音分成人声和伴奏，只留其中一份",
+      "en": { "name": "Vocal separation", "about": "Splits sound into vocals and music and keeps one of them" },
+      "command": "separate <工程> <片段>… [--keep vocals|music]", "apply": "sound", "outputs": ["vocals", "music"], "default": "separate-demucs"
+    },
+    {
+      "id": "loudness", "category": "sound", "name": "响度", "about": "把声音拉到平台要的响度，不爆音",
+      "en": { "name": "Loudness", "about": "Brings the sound to the loudness platforms expect, without clipping" },
+      "command": "loudness <工程> <片段>… [--lufs -14] [--tp -1]", "apply": "sound", "params": ["lufs", "tp"], "default": "loudness"
+    },
+    {
+      "id": "captions", "category": "text", "name": "识别字幕", "about": "把成片里说的话识别成字幕，时间跟着声音对好",
+      "en": { "name": "Auto captions", "about": "Turns speech in the finished video into captions, timed to the voice" },
+      "command": "captions <工程> [--lang zh] [--max-len 14]", "apply": "captions", "params": ["lang"], "default": "captions-whisper"
+    },
+    {
+      "id": "transcribe", "category": "text", "name": "逐字听写", "about": "剪口播时找说重了的话、核对句尾有没有剪掉",
+      "en": { "name": "Word-by-word transcript", "about": "Finds repeated phrases when cutting speech and checks that sentence endings were not cut off" },
+      "default": "funasr",
+      "tools": [
+        {
+          "id": "funasr", "by": "FunASR（Paraformer）", "feature": "speech.transcribe-funasr",
+          "about": "中文逐字给时间，紧挨着说两遍的都听得出来",
+          "how": ["Agent 取要核对的那一段声音", "Paraformer 听成字，每个字带起止时间", "Agent 照这份找重复的、被剪掉的，再去时间轴上改"],
+          "en": {
+            "by": "FunASR (Paraformer)", "about": "Chinese, timed per word; hears the same phrase said twice in a row",
+            "how": ["The agent takes the stretch of sound to check", "Paraformer turns it into words, each with a start and an end", "The agent looks for repeats and missing endings, then edits the timeline"]
+          }
+        },
+        {
+          "id": "whisper", "by": "whisper.cpp（large-v3-turbo）", "feature": "speech.transcribe-whisper",
+          "about": "多种语言都行；紧挨着重复的话会并成一句，不适合找重说",
+          "how": ["Agent 取要核对的那一段声音", "whisper.cpp 听成整段文字", "Agent 拿它跟稿子对"],
+          "en": {
+            "by": "whisper.cpp (large-v3-turbo)", "about": "Many languages; merges phrases repeated back to back, so not good for finding retakes",
+            "how": ["The agent takes the stretch of sound to check", "whisper.cpp turns it into text", "The agent compares it with the script"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "matte", "category": "picture", "name": "抠像", "about": "把人抠出来，背景变透明",
+      "en": { "name": "Cutout", "about": "Cuts the person out and makes the background transparent" },
+      "command": "matte <工程> <片段>…", "apply": "picture", "default": "matte-birefnet"
+    },
+    {
+      "id": "steady", "category": "picture", "name": "防抖", "about": "手持拍晃了的镜头稳一稳",
+      "en": { "name": "Stabilize", "about": "Steadies shaky handheld shots" },
+      "command": "steady <工程> <片段>…", "apply": "picture", "moves": true, "default": "steady-raft"
+    },
+    {
+      "id": "look", "category": "picture", "name": "找晃动的镜头", "about": "量每条素材哪几秒抖、哪几秒稳，挑镜头用",
+      "en": { "name": "Find shaky shots", "about": "Measures which seconds of each source are shaky, to help pick shots" },
+      "command": "look <工程> [素材…]", "default": "raft",
+      "fixed": "templates/vibecut/engine/tools/look.mjs",
+      "tools": [
+        {
+          "id": "raft", "by": "RAFT 光流", "feature": "visual.steady-raft", "about": "跟防抖是同一个模型，只量不改",
+          "how": ["RAFT 光流看出每半秒背景晃了多少", "连着晃的几秒标成「抖」，量过的存下来不重量"],
+          "en": {
+            "by": "RAFT optical flow", "about": "The same model as Stabilize, measuring only",
+            "how": ["RAFT optical flow measures how much the background moves every half second", "Shaky stretches are marked and the result is kept, so nothing is measured twice"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "faces", "category": "picture", "name": "挡脸", "about": "找出画面里的脸，认出是不是同一个人，模糊、打码或贴图",
+      "en": { "name": "Cover faces", "about": "Finds faces, tells who is who, then blurs, pixelates or covers them with a sticker" },
+      "command": "faces <工程> [片段…]", "default": "yunet",
+      "fixed": "templates/vibecut/engine/tools/faces.mjs",
+      "tools": [
+        {
+          "id": "yunet", "by": "YuNet 和 SFace", "models": ["yunet", "sface", "ort-web", "ort-web-loader", "ort-web-wasm"], "needs": ["ffmpeg"],
+          "about": "只在本机找，画面不传出去", "speed": "约一秒画面找一秒",
+          "how": ["FFmpeg 把片段用到的画面一帧一帧取出来", "YuNet 找脸，SFace 认是不是同一个人，都用 ONNX Runtime 跑", "连成轨迹记在原片上，剪开、挪动、变速都跟着走", "预览和导出时照选的样子画上去"],
+          "en": {
+            "by": "YuNet and SFace", "about": "Runs on this computer only; the picture is never uploaded", "speed": "About one second per second of picture",
+            "how": ["FFmpeg takes the frames the clips use", "YuNet finds faces and SFace tells people apart, both on ONNX Runtime", "Faces are linked into tracks stored on the source, so they follow cuts, moves and speed changes", "Preview and export draw the cover you picked"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "graphics", "category": "picture", "name": "动画和图表", "about": "标题、人名条、示意图、图表这类会动的画面",
+      "en": { "name": "Motion graphics & charts", "about": "Titles, name tags, diagrams and charts that move" },
+      "command": "graphic <工程> <动画目录>", "default": "html",
+      "fixed": "templates/vibecut/engine/GRAPHICS.md",
+      "tools": [
+        {
+          "id": "html", "by": "HTML 动画（Chrome）", "needs": ["chrome"],
+          "about": "Agent 现写网页动画；GSAP、Lottie、three.js 都能用，改字改颜色不用重出视频",
+          "how": ["Agent 写一个网页动画，画面只由时间和参数决定", "剪辑页和手机预览直接现画", "导出时在后台的 Chrome 里一帧一帧画好，叠进成片"],
+          "en": {
+            "by": "HTML animation (Chrome)", "about": "The agent writes web animations; GSAP, Lottie and three.js all work, and changing words or colors needs no re-render",
+            "how": ["The agent writes a web animation driven only by time and parameters", "The editor and the phone preview draw it live", "Export draws it frame by frame in a background Chrome and lays it over the video"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "export", "category": "picture", "name": "导出成片", "about": "把画面、字幕、声音合成一个视频，手机拍的 HDR 颜色换好",
+      "en": { "name": "Export", "about": "Combines picture, captions and sound into one video and converts phone HDR colors" },
+      "command": "deliver <工程>", "default": "ffmpeg",
+      "fixed": "templates/vibecut/engine/tools/export.mjs",
+      "tools": [
+        {
+          "id": "ffmpeg", "by": "FFmpeg 和 Chrome", "feature": "base.ffmpeg", "needs": ["chrome"],
+          "about": "H.264 画面加 AAC 声音，画幅和帧率照工程",
+          "how": ["字幕和花字在后台的 Chrome 里画成图", "FFmpeg 照时间轴剪、叠、调色、混音，编成 MP4", "导完逐项检查画幅、时长、响度，全过才换上"],
+          "en": {
+            "by": "FFmpeg and Chrome", "about": "H.264 video with AAC sound at the project’s size and frame rate",
+            "how": ["Captions and titles are drawn in a background Chrome", "FFmpeg cuts, layers, converts colors, mixes and encodes an MP4", "Size, length and loudness are checked, and the file is replaced only when all pass"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "voice", "category": "generate", "name": "克隆声音念稿", "about": "照你的声音把稿子念出来，做旁白",
+      "en": { "name": "Voice cloning", "about": "Reads a script aloud in your voice for narration" },
+      "default": "fish-s2",
+      "tools": [
+        {
+          "id": "fish-s2", "by": "Fish Audio S2 Pro", "feature": "audio.voice-clone-fish-s2",
+          "about": "只在本机跑；许可只许研究和非商业用，有收益的账号不能用", "speed": "约比念出来的时长慢 5 倍",
+          "how": ["取你约 14 秒干净的口播当参考", "Fish S2 在本机照着这个声音念稿", "Agent 听写一遍核对有没有念错，念错的改同音字重念", "样片给你听过，再放进时间轴"],
+          "en": {
+            "about": "Runs on this computer only; licensed for research and non-commercial use, so not for monetized accounts", "speed": "About 5× slower than the speech it makes",
+            "how": ["Take about 14 seconds of your clean speech as a reference", "Fish S2 reads the script in that voice on this computer", "The agent transcribes it to catch misreadings and redoes them", "You listen to a sample before it goes on the timeline"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "image", "category": "generate", "name": "花字、配图和封面", "about": "照这条片子的画风画花字、插图和封面",
+      "en": { "name": "Artistic titles, pictures & covers", "about": "Draws titles, illustrations and covers in the style of the video" },
+      "default": "image-agent",
+      "fixed": "用哪个生图 Agent 由用户在对话底下选（不在 CatBox 里的在自媒体设置「Agent」里选），读法和底线见 templates/media/skills/cover/SKILL.md「生图配置与视觉底线」",
+      "tools": [
+        {
+          "id": "image-agent", "by": "生图 Agent（默认 Codex）", "service": true,
+          "about": "在线服务，算在那家 Agent 的额度里",
+          "how": ["按片子的画风写好要画什么", "选好的生图 Agent 在纯色底上画", "BiRefNet 或按颜色把字抠出来，存成透明的图", "放进时间轴或合成封面，中文一个字一个字核对"],
+          "en": {
+            "by": "Image agent (Codex by default)", "about": "An online service that counts toward that agent’s quota",
+            "how": ["Describe what to draw in the style of the video", "The image agent you chose draws it on a plain background", "BiRefNet or color keying cuts it out into a transparent picture", "It goes on the timeline or into the cover, with every Chinese character checked"]
+          }
+        }
+      ]
+    }
+  ]
+}

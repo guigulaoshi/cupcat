@@ -8,7 +8,7 @@ import { createAwake } from './awake.mjs';
 export { markSynthetic } from './focus.mjs';
 
 let ctx = null;
-// 每一页认哪个地址（只看路径：试用时页面从别的端口出；「直播」页 /live 里嵌着电脑直播 /studio；直播记录 /lives 是自媒体对话自己的页签）
+// 每一页认哪个地址（只看路径：试用时页面从别的端口出；「直播」页 /live 里嵌着电脑直播 /studio；「直播记录」/lives 在直播对话的页签里）
 const PAGE_OF = {
   live: u => u.pathname === '/live',
   desktop: u => u.pathname === '/studio',

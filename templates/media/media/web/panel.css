@@ -4,9 +4,7 @@
   --display: "Songti SC", "STSongti-SC-Black", "Source Han Serif SC", "Noto Serif CJK SC", "STSong", serif;
   color-scheme: dark;
 }
-@media (prefers-color-scheme: light) {
-  :root { --bg: #faf7f0; --line: #e6e0d2; --text: #23211c; --dim: #6f6a5f; --faint: #a39d8f; --honey: #b87a00; --on-honey: #fff; color-scheme: light; }
-}
+:root[data-mode="light"] { --bg: #faf7f0; --line: #e6e0d2; --text: #23211c; --dim: #6f6a5f; --faint: #a39d8f; --honey: #b87a00; --on-honey: #fff; color-scheme: light; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { display: flex; flex-direction: column; background: var(--bg); color: var(--text); font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }

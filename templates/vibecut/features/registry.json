@@ -107,7 +107,7 @@
         "passed=true"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/review.md"
       ]
     },
     {
@@ -127,17 +127,18 @@
       "outputs": [],
       "dependencies": [
         {
-          "name": "ffmpeg",
+          "name": "FFmpeg",
           "kind": "command",
           "command": "ffmpeg",
           "versionArgs": [
             "-version"
           ],
           "version": "9.0.2（Homebrew）",
-          "license": "GPL/LGPL（Homebrew 构建）"
+          "license": "GPL / LGPL"
         },
         {
           "name": "ffprobe",
+          "with": "ffmpeg",
           "kind": "command",
           "command": "ffprobe",
           "versionArgs": [
@@ -166,7 +167,8 @@
       "notWhen": [
         "没戴麦、户外风声大的现场声 → 用 audio.wind-breath-repair",
         "音乐演唱或需保留现场声",
-        "输入已被 Demucs/afftdn/高通处理过"
+        "输入已被 Demucs/afftdn/高通处理过",
+        "去过气口、做过响度的声音 → 换回原声再降"
       ],
       "entry": {
         "kind": "cli",
@@ -191,6 +193,7 @@
         },
         {
           "name": "python3（系统）+ numpy/scipy",
+          "en": "Python 3 with numpy/scipy",
           "kind": "command",
           "command": "python3",
           "versionArgs": [
@@ -224,7 +227,7 @@
         "交用户真实试听"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/audio.md"
       ]
     },
     {
@@ -239,7 +242,7 @@
       "notWhen": [
         "普通室内口播 → audio.speech-denoise-df3",
         "麦克风录的口播和配音",
-        "只是换气明显 → 在时间轴上剪掉"
+        "只是换气明显 → audio.breath-soften"
       ],
       "entry": {
         "kind": "cli",
@@ -270,6 +273,7 @@
         },
         {
           "name": "FFmpeg（highpass、sidechaingate）",
+          "en": "FFmpeg",
           "kind": "feature",
           "ref": "base.ffmpeg"
         }
@@ -292,7 +296,59 @@
         "真实听审句首句尾（realListening 由用户完成）"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/audio.md"
+      ]
+    },
+    {
+      "id": "audio.breath-soften",
+      "name": "去气口（按逐字时间压换气）",
+      "category": "audio",
+      "status": "stable",
+      "purpose": "FunASR 给出每个字的起止，只在字和字之间找换气（有气声、没有嗓音、频谱平、低频少），只压那几处：压低 −14 dB（默认）或几乎去掉 −32 dB。字不碰、长度不变。",
+      "when": [
+        "口播、配音里换气听得出来",
+        "降噪之后、响度之前"
+      ],
+      "notWhen": [
+        "没戴麦、户外风声大 → 先用 audio.wind-breath-repair（自动处理时它不压换气）",
+        "唱歌"
+      ],
+      "entry": {
+        "kind": "cli",
+        "command": "node templates/vibecut/engine/tools/cli.mjs breaths 工程.otio 片段… [--level soft|strong]"
+      },
+      "inputs": [
+        "工程里的音频或视频片段"
+      ],
+      "outputs": [
+        "48 kHz 24 位 WAV，片段换上它",
+        "压了哪几处（秒、比说话低多少）"
+      ],
+      "dependencies": [
+        {
+          "name": "FunASR 逐字转写",
+          "en": "FunASR word timings",
+          "kind": "feature",
+          "ref": "speech.transcribe-funasr"
+        },
+        {
+          "name": "FFmpeg",
+          "kind": "feature",
+          "ref": "base.ffmpeg"
+        }
+      ],
+      "setup": "装好 speech.transcribe-funasr 就能用",
+      "check": null,
+      "limits": [
+        "分不清是字还是气的地方不动，会留下几处",
+        "没听出字的录音不处理"
+      ],
+      "acceptance": [
+        "换气以外的采样一个不差",
+        "交用户真实试听"
+      ],
+      "docs": [
+        "templates/vibecut/docs/audio.md"
       ]
     },
     {
@@ -341,14 +397,14 @@
       },
       "limits": [
         "只给建议；执行删除仍走 timeline.patch",
-        "保护字头字尾，见 templates/vibecut/SKILL.md#句间停顿"
+        "保护字头字尾，见 templates/vibecut/docs/speech.md#句间停顿"
       ],
       "acceptance": [
         "建议区间两侧保留 guard 余量",
         "改后真实听审"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/speech.md"
       ]
     },
     {
@@ -391,7 +447,7 @@
         "退出码 0"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/speech.md"
       ]
     },
     {
@@ -438,7 +494,7 @@
         "退出码 0，再抽看实际画面"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/captions.md"
       ]
     },
     {
@@ -446,7 +502,7 @@
       "name": "本地录音室",
       "category": "audio",
       "status": "service",
-      "purpose": "在自媒体剪辑页「录像」标签录口播视频或旁白，多条保存、真实波形试听、删除恢复，存进本项目 sources/。",
+      "purpose": "在自媒体剪辑页「稿子」标签录口播视频或旁白，多条保存、真实波形试听、删除恢复，存进本项目 sources/。",
       "when": [
         "用户说我要录音、录旁白"
       ],
@@ -481,7 +537,7 @@
       ],
       "acceptance": [],
       "docs": [
-        "templates/vibecut/SKILL.md#素材导入"
+        "templates/vibecut/docs/import.md"
       ]
     },
     {
@@ -507,6 +563,7 @@
       "dependencies": [
         {
           "name": "whisper-cli（whisper.cpp）",
+          "en": "whisper-cli (whisper.cpp)",
           "kind": "command",
           "command": "whisper-cli",
           "version": "1.8.4（Homebrew）",
@@ -538,26 +595,28 @@
       "id": "speech.transcribe-funasr",
       "name": "逐字转写（FunASR Paraformer）",
       "category": "speech",
-      "status": "model-only",
-      "purpose": "中文逐字时间戳转写，用于查口播里紧挨着的重复短语和被剪掉的句尾字；whisper 会把这类重复合并漏掉。",
+      "status": "stable",
+      "purpose": "中文逐字时间戳转写：查口播里紧挨着的重复短语和被剪掉的句尾字（whisper 会把这类重复合并漏掉）；去气口找字和字之间的空当、自动处理声音前后核对字也靠它。",
       "when": [
         "初剪和每次改剪点后查重复、查句尾字",
-        "确定重复两遍之间的剪点"
+        "确定重复两遍之间的剪点",
+        "去气口、自动处理声音（程序自己调）"
       ],
       "entry": {
         "kind": "command",
-        "command": "${tool:funasr/venv/bin/python} ${tool:funasr/asr.py} IN.wav [起秒 止秒]"
+        "command": "${tool:funasr/venv/bin/python} templates/vibecut/scripts/listen_words.py IN16k.wav OUT.json [IN2.wav OUT2.json …]"
       },
       "inputs": [
-        "任意音视频（脚本内转 16k 单声道）"
+        "16 kHz 单声道 wav；别的先用 ffmpeg 转"
       ],
       "outputs": [
-        "整段文本 + 每个字的 [起-止] 秒"
+        "JSON：words [{from, to, text}]，毫秒，一个字（英文一个词）一条"
       ],
       "dependencies": [
         {
           "name": "funasr",
-          "kind": "python",
+          "kind": "python-venv",
+          "path": "${tool:funasr/venv/bin/python}",
           "version": "1.4.29",
           "license": "MIT"
         },
@@ -571,14 +630,23 @@
           "name": "paraformer-zh + fsmn-vad",
           "kind": "model",
           "path": "${tool:funasr/models}",
+          "aboutBytes": 958000000,
           "note": "约 958MB，首次运行从 ModelScope 下载"
         }
       ],
-      "setup": "python3.12 -m venv ${tool:funasr}/venv，装 funasr、modelscope、torch、torchaudio；asr.py 把 MODELSCOPE_CACHE 指向 models/",
-      "check": null,
+      "setup": "python3 templates/vibecut/scripts/listen_words.py --setup（负责人执行一次，约 1 GB，装完核验哈希）",
+      "check": {
+        "command": [
+          "python3",
+          "templates/vibecut/scripts/listen_words.py",
+          "--check"
+        ],
+        "timeoutSeconds": 60
+      },
       "limits": [
         "从句中切进去、没有上下文时，快读的字容易听错；判断重复用包含前后几秒的整段",
-        "同音字不算错"
+        "同音字不算错",
+        "识别本来就拿不准的地方，同一段稍微变一点音量也会听成别的字：核对处理前后时先去掉这些地方"
       ],
       "acceptance": [
         "重复处每一遍都有逐字时间",
@@ -624,7 +692,8 @@
           "path": "${tool:fish-s2/model/model.safetensors}",
           "sha256": "98cc58881489808dbe46e2def8dc2a34ccd03352f19aa33785b45f60a39685e2",
           "sizeBytes": 4847255597,
-          "license": "Fish Audio Research License（非商业）"
+          "license": "Fish Audio Research License（非商业）",
+          "licenseEn": "Fish Audio Research License (non-commercial)"
         },
         {
           "name": "Fish S2 codec-mlx",
@@ -632,7 +701,8 @@
           "path": "${tool:fish-s2/model/codec-mlx/model.safetensors}",
           "sha256": "543445a2ebc5224d2af5956d422f88c2cd21f4018c1a26d81b51ec231bb630f2",
           "sizeBytes": 1874070622,
-          "license": "Fish Audio Research License（非商业）"
+          "license": "Fish Audio Research License（非商业）",
+          "licenseEn": "Fish Audio Research License (non-commercial)"
         }
       ],
       "setup": "已装；重装需联网下载约 6.7GB，先问用户",
@@ -688,6 +758,7 @@
         },
         {
           "name": "htdemucs 权重",
+          "en": "htdemucs weights",
           "kind": "model",
           "path": "${tool:demucs/hub/checkpoints/955717e8-8726e21a.th}",
           "sha256": "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4",
@@ -759,14 +830,14 @@
       "limits": [
         "中文逐字核对，错字重新生成",
         "不用 CSS/系统字体/WordArt 直接排花字",
-        "位置和字号见 templates/vibecut/SKILL.md「花字」"
+        "位置和字号见 templates/vibecut/docs/captions.md「花字」"
       ],
       "acceptance": [
         "抠图边缘无底色残留",
         "手机尺寸实看清楚"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/captions.md"
       ]
     },
     {
@@ -881,6 +952,7 @@
         },
         {
           "name": "跟抠像同一个环境（torch、torchvision、opencv）",
+          "en": "Same Python environment as cutout (torch, torchvision, opencv)",
           "kind": "python-venv",
           "path": "${tool:birefnet-portrait/venv/bin/python}"
         },
@@ -909,7 +981,7 @@
         "稳前稳后抽同样几秒连着看：没有果冻一样的扭动、没有露边、没有忽然跳一下"
       ],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/picture.md"
       ]
     },
     {
@@ -945,11 +1017,13 @@
         },
         {
           "name": "timm 1.0.30 等依赖",
+          "optional": true,
           "kind": "path",
           "path": "${workspace}/.local/cover-matting/deps"
         },
         {
           "name": "video-fx 环境（torch、torchvision、transformers、einops、kornia、timm、opencv-python-headless、pillow）",
+          "en": "Python environment (torch, torchvision, transformers, einops, kornia, timm, opencv, pillow)",
           "kind": "path",
           "path": "${tool:birefnet-portrait/venv/bin/python}"
         }
@@ -1005,7 +1079,7 @@
       ],
       "acceptance": [],
       "docs": [
-        "templates/vibecut/SKILL.md"
+        "templates/vibecut/docs/legacy-otio.md"
       ]
     }
   ]

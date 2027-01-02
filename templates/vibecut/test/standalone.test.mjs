@@ -41,6 +41,11 @@ test('standalone server: health, desktop vibecut, doc GET/PUT, mobile film & rec
     assert.deepEqual(await fetch(`${base}/api/edit/sessions?offset=0&limit=200`).then(r => (assert.equal(r.status, 200), r.json())), { sessions: [] });
     assert.deepEqual(await fetch(`${base}/api/calendar`).then(r => (assert.equal(r.status, 200), r.json())), { videos: [] });
 
+    // 设置页列得出功能；这里没有对话，「更改」把话交回页面
+    assert.ok((await fetch(`${base}/edit/cut/functions`).then(r => r.json())).functions.length > 5);
+    const ask = await fetch(`${base}/edit/cut/functions/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ function: 'denoise', lang: 'en' }) });
+    assert.equal(ask.status, 409); assert.match((await ask.json()).words, /^Change how “Denoise” is done/);
+
     // /vibecut/doc 可读可写
     const docUrl = `${base}/vibecut/doc?path=${encodeURIComponent(h.doc)}`;
     const getDoc = await fetch(docUrl);
@@ -140,6 +145,11 @@ test('多项目模式（CatBox）：/open?dir= 打开哪个项目就编辑哪个
     const at2 = performance.now();
     for (const p of ['doc', 'file']) assert.equal((await fetch(`${base}/vibecut/${p}?path=${far}%2Fx.otio`)).status, 404, p);
     assert.ok(performance.now() - at2 < 2000, '去连那台主机了');
+    // 用户的图片也不许别的网站嵌；SVG 直接打开时里面的脚本不许跑
+    await wf(path.join(a, '图.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>');
+    const svg = await fetch(`${base}/vibecut/file?path=${encodeURIComponent(path.join(a, '图.svg'))}`), csp = svg.headers.get('content-security-policy') || '';
+    assert.deepEqual([svg.status, svg.headers.get('content-type'), svg.headers.get('x-content-type-options')], [200, 'image/svg+xml', 'nosniff']);
+    assert.match(csp, /^sandbox; default-src 'none'/); assert.match(csp, /frame-ancestors 'self' http:\/\/127\.0\.0\.1:\*/);
     // 软链越界到项目外的文件以及 .local 下的敏感文件都不给读
     const outside = path.join(top, 'outside.mp4');
     await wf(outside, 'secret');
@@ -172,7 +182,7 @@ test('多项目模式：看片、录音各认各的项目；开别的项目不�
     const films = [];
     for (const d of dirs) films.push((await fetch(`${base}/open?dir=${encodeURIComponent(d)}`, phone)).headers.get('location'));
     for (const [i, f] of films.entries()) {
-      const src = /src="([^"]+)"/.exec(await (await fetch(base + f)).text())[1];
+      const src = /<video[^>]* src="([^"]+)"/.exec(await (await fetch(base + f)).text())[1];
       assert.equal(await (await fetch(base + src)).text(), `片 ${'ab'[i]}`);
     }
     const rec = async d => (await fetch(`${base}/recorder?dir=${encodeURIComponent(d)}`, { redirect: 'manual' })).headers.get('location');

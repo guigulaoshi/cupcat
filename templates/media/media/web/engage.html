@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>互动</title>
+<script src="/tone.js"></script>
+<link rel="stylesheet" href="/pane.css">
+<link rel="stylesheet" href="/loading.css">
+<link rel="stylesheet" href="/engage.css">
+</head>
+<body class="engage">
+<header class="eng-top">
+  <div class="eng-head">
+    <h1 class="eng-title">待处理评论<span class="eng-cnt" id="cnt-todo"></span></h1>
+  </div>
+</header>
+
+<main class="eng-main" id="eng-list">
+  <div class="cb-loading cb-page" role="status" aria-label="正在加载评论"></div>
+</main>
+
+<div class="eng-toast" id="eng-toast" hidden role="status" aria-live="polite">
+  <span id="eng-toast-msg"></span>
+  <button type="button" id="eng-toast-undo" hidden>撤销</button>
+</div>
+
+<div class="eng-drawer-mask" id="eng-mask" hidden></div>
+<aside class="eng-drawer" id="eng-drawer" hidden aria-label="观众卡片">
+  <div class="eng-drawer-head">
+    <h2 id="fan-title" translate="no">观众</h2>
+    <button type="button" class="eng-close" id="fan-close" aria-label="关闭">关闭</button>
+  </div>
+  <div class="eng-drawer-body" id="fan-body"></div>
+</aside>
+
+<script src="/engage.js"></script>
+<script src="/lang-en.js"></script>
+<script src="/lang.js"></script>
+</body>
+</html>

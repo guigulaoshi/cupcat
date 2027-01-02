@@ -1,15 +1,42 @@
 {
   "id": "repair-clearvoice",
   "name": "去风声和换气",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 1,
   "kind": "process",
   "entry": "run.mjs",
   "input": "clip",
   "audio": { "rate": 48000 },
   "apply": "sound",
-  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs"],
+  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs", "breaths-funasr", "loudness"],
+  "params": {
+    "breath": { "type": "bool", "default": true, "name": "顺便按音量压一遍换气；后面要单独去气口就写 false" }
+  },
   "models": ["mossformer2-se-48k"],
   "license": "Apache-2.0",
-  "about": "没戴麦、户外风声大的现场声才用，麦克风录的不用（ClearerVoice MossFormer2 降噪、去低频风噪、压换气）；要用没处理过的原声"
+  "about": "没戴麦、户外风声大的现场声才用，麦克风录的不用（ClearerVoice MossFormer2 降噪、去低频风噪、压换气）；要用没处理过的原声",
+  "functions": ["repair"],
+  "by": "MossFormer2（ClearerVoice）",
+  "feature": "audio.wind-breath-repair",
+  "how": [
+    "把整条原片的声音解成 48 kHz 的 wav，太小声的先抬到正常音量",
+    "ClearerVoice 的 MossFormer2_SE_48K 降噪",
+    "100 Hz 高通去掉低频的风声",
+    "按响度柔和地压低换气和停顿（最多 18 dB）；接着要去气口的不压这一遍",
+    "存成一份新素材，片段换上它；原片不动"
+  ],
+  "speed": "比 DeepFilterNet3 慢，有显卡会快些",
+  "en": {
+    "name": "Wind & breath repair",
+    "by": "MossFormer2 (ClearerVoice)",
+    "about": "Only for outdoor sound with strong wind and no microphone; not for mic recordings; needs the untouched original sound",
+    "how": [
+      "Decode the whole source to 48 kHz wav, lifting quiet recordings to a normal level first",
+      "Denoise with MossFormer2_SE_48K from ClearerVoice",
+      "Remove low wind rumble with a 100 Hz high-pass",
+      "Gently turn down breaths and pauses (18 dB at most), skipped when breaths are softened separately afterwards",
+      "Save it as new media and switch the clip to it; the source stays untouched"
+    ],
+    "speed": "Slower than DeepFilterNet3; a GPU helps"
+  }
 }

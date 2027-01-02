@@ -62,9 +62,11 @@ export async function editor() {
   let b; try { b = await browser(); } catch (e) { server.close(); throw e; }
   const base = `http://127.0.0.1:${server.address().port}/vibecut/?doc=/doc.otio&zoom=${ZOOM}`;
   const mouse = (type, x, y, extra = {}) => b.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...extra });
+  const fresh = () => b.run('try { sessionStorage.clear(); } catch { /* 还没打开过页面 */ }').catch(() => {});
   const page = {
     b,
-    async open(p = sample(), query = '') { project = p; docFile = null; await b.open(base + query, 1440, 900, `document.body.dataset.ready === '1'`); },
+    // 每次都当新开的窗口：刷新后留在原处记的东西（sessionStorage）不带给下一条测试
+    async open(p = sample(), query = '') { project = p; docFile = null; await fresh(); await b.open(base + query, 1440, 900, `document.body.dataset.ready === '1'`); },
     // 按工程文件打开（界面每步存进这个文件，文件变了界面跟着变）；p 是文件里现在的工程（素材放行按它）
     async openFile(file, p = sample()) { project = p; docFile = file; await b.open(`${base.replace('doc=/doc.otio', `file=${encodeURIComponent(file)}`)}`, 1440, 900, `document.body.dataset.ready === '1'`); },
     // 剪辑服务以外的接口（批注这些）由测试自己答：回 true 是答了

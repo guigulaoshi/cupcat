@@ -331,10 +331,16 @@ function buildToolbar() {
   right.append(button('magnet', '主轨磁吸', 'magnet', () => run('magnet'), 'switch'), button('snap', '自动吸附', 'snap', () => run('snap'), 'switch'), link,
     button('preview', '预览轴', 'preview', () => run('preview'), 'switch'), h('i', 'tb-sep'),
     button('zoomOut', '缩小', 'zoomOut', () => run('zoomOut')), zoom, button('zoomIn', '放大', 'zoomIn', () => run('zoomIn')), button('fit', '适应屏幕', 'zoomFit', () => run('zoomFit')),
-    h('i', 'tb-sep'), button('keys', '快捷键', null, () => openShortcuts(map => { keys = map; buildToolbar(); drawToolbar(); })));
+    h('i', 'tb-sep'), button('keys', '快捷键', null, () => openShortcuts(map => { keys = map; buildToolbar(); drawToolbar(); })), button('features', '功能', null, () => window.cutFunctions.open(functionsFor)));
   bar.replaceChildren(left, right);
 }
-function toggleMenu(menu) { const was = menu.hidden; for (const m of document.querySelectorAll('.tb-menu')) m.hidden = true; menu.hidden = !was; }
+// 功能（functions.js）里点「更改」时说的是哪条视频
+const functionsFor = { where: () => (docFile ? { file: docFile } : {}) };
+function toggleMenu(menu) {
+  const was = menu.hidden;
+  for (const m of document.querySelectorAll('.tb-menu')) m.hidden = true; menu.hidden = !was;
+  if (was) { const at = menu.parentElement.getBoundingClientRect(); menu.style.bottom = `${innerHeight - at.top + 4}px`; menu.style.left = `${Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8))}px`; }
+}
 // 缩放条：每帧 0.02～40 像素，按对数排
 const ZMIN = Math.log(0.02), ZMAX = Math.log(40);
 const ppfOf = v => Math.exp(ZMIN + (ZMAX - ZMIN) * v / 1000);
@@ -471,7 +477,8 @@ function closeMenus() { for (const m of document.querySelectorAll('.tb-menu')) i
 // ——— 侧栏与双布局切换：两栏（左预览、右侧栏） / 三栏（左素材与发布、中预览、右字幕与属性） ———
 const LEFT_TABS = new Set(['media', 'publish']);
 let layoutMode = localStorage.getItem('vibecut.layout') === 'three' ? 'three' : 'two';
-let sideTab = 'media', leftTab = 'media', rightTab = 'subs';
+const keptTabs = window.catboxKeep?.get('tabs') || {}, tabIn = (box, v, or) => (v && document.querySelector(`#${box} button[data-tab="${CSS.escape(v)}"]`) ? v : or);   // 刷新前看的那几栏
+let sideTab = tabIn('side-tabs', keptTabs.sideTab, 'media'), leftTab = tabIn('left-tabs', keptTabs.leftTab, 'media'), rightTab = tabIn('side-tabs', keptTabs.rightTab, 'subs');
 const paneVisible = name => (layoutMode === 'three' ? leftTab === name || rightTab === name : sideTab === name);
 
 function setLayout(mode, { persist = true, fresh = false } = {}) {
@@ -508,6 +515,7 @@ function setLayout(mode, { persist = true, fresh = false } = {}) {
 
 // fresh：发布页的封面、文案重新读（翻到那一页时）；别的时候改了工程只重画素材和属性
 function drawSide(fresh = false) {
+  window.catboxKeep?.set('tabs', { sideTab, leftTab, rightTab });
   if (layoutMode === 'three') {
     for (const b of document.querySelectorAll('#left-tabs button[data-tab]')) b.classList.toggle('on', b.dataset.tab === leftTab);
     for (const b of document.querySelectorAll('#side-tabs button[data-tab]')) b.classList.toggle('on', b.dataset.tab === rightTab);
@@ -666,7 +674,8 @@ const FINAL_SAYS = { current: '跟当前工程一致', stale: '导出后工程�
 async function drawFinal(box) {
   if (!docFile) return;
   box.replaceChildren(h('span', 'cb-loading inline'));
-  let drawn = '';
+  let drawn = '', shown = [];
+  const make = exporter(() => box.replaceChildren(...shown, ...make.parts));
   for (let first = true; first || box.isConnected; first = false) {
     if (first || (box.offsetParent && !document.hidden && !window.__cupcatAsleep)) {
       const m = await fetch(`/vibecut/final?path=${encodeURIComponent(docFile)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null);
@@ -681,11 +690,46 @@ async function drawFinal(box) {
           open.textContent = '预览成片';
           open.addEventListener('click', () => { if (ui.state.rate) play(0); showViewer({ kind: 'video', src: m.url, name: m.name, note: says.textContent, begin: true }); });
         }
-        box.replaceChildren(...(open ? [open, says] : [says]));
+        shown = open ? [open, says] : [says];
+        box.replaceChildren(...shown, ...make.parts);
       }
+      await make.look();
     }
-    await new Promise(r => setTimeout(r, 4000));
+    await new Promise(r => setTimeout(r, make.busy ? 1500 : 4000));
   }
+}
+
+// 「导出」：跟手机剪辑页同一组接口（/edit/cut/export，media/edit/cut-tools.mjs），导这一版到 final/；没有这组接口的（单独跑的剪辑服务）不出现
+const EXPORT_WHY = {
+  loudness: '还没做响度，先让 Agent 在工程里做好响度再导', loud: '响度没达到目标，让 Agent 调好再导',
+  changed: '导出的时候工程改了，重新导一次', interrupted: '上次导到一半断了，重新导一次', failed: '导出没成，再试一次；还不行就让 Agent 看看', offline: '没连上电脑',
+  captions: '有几句字幕在声音里对不上，让 Agent 对一遍再导',
+};
+function exporter(redraw) {
+  const go = h('button', 'cue-btn', { type: 'button' }), halt = h('button', 'cue-btn', { type: 'button' }), why = h('span', 'pub-final-says stale');
+  halt.textContent = '取消';
+  const me = { parts: [], busy: false, look: () => call(false) };
+  let sent = 0;
+  const paint = s => {
+    me.busy = ['running', 'fixing'].includes(s.status);
+    go.textContent = s.status === 'running' ? `导出中 ${s.progress || 0}%` : s.status === 'fixing' ? '调响度中…' : '导出';
+    go.disabled = me.busy; halt.disabled = false;
+    why.textContent = s.status === 'failed' ? EXPORT_WHY[s.why] || EXPORT_WHY.failed : '';
+    // 已经有对得上的成片就不用再导
+    const parts = s.status === 'none' || s.status === 'done' ? [] : [go, ...(me.busy ? [halt] : []), ...(why.textContent ? [why] : [])];
+    if (parts.length !== me.parts.length || parts.some((p, i) => p !== me.parts[i])) { me.parts = parts; redraw(); }
+  };
+  // post：开始导（tail 是 /cancel 就是停）；不是就问一次。先问的晚到就不用
+  async function call(post, tail = '') {
+    const { id, variant = '' } = notes?.state || {}, n = ++sent;
+    if (!id) return;
+    const r = await fetch(`/edit/cut/export${tail}${post ? '' : `?${new URLSearchParams({ id, variant })}`}`, post ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, variant }) } : { cache: 'no-store' }).then(x => (x.ok ? x.json() : null), () => null);
+    if (n !== sent) return;
+    if (r?.status) paint(r); else if (post) paint({ status: 'failed', why: 'offline' });
+  }
+  go.addEventListener('click', async () => { go.disabled = true; await saving; void call(true); });
+  halt.addEventListener('click', () => { halt.disabled = true; void call(true, '/cancel'); });
+  return me;
 }
 
 // 排期下面各平台实际定好没有：向自媒体问这支视频（工程在 <视频>/project/ 下，按 <视频> 名找）的剪辑清单和发布日历，
@@ -810,7 +854,11 @@ function drawProps() {
   // 正在填倍数、拖滑杆的不重画
   const typing = document.activeElement;
   if (typing && f && pane.contains(typing) && typing.matches('.prop-speed-in, .prop-speed-slide[data-drag]') && typing.dataset.id === f.item.id) return;
-  if (!c) { pane.replaceChildren(...(f ? [...faceRows(f.item, f.track), ...speedRows(f.item, f.track), ...versionRows(f.item)] : [])); return; }
+  if (!c) {
+    const rows = f ? [...faceRows(f.item, f.track), ...speedRows(f.item, f.track), ...versionRows(f.item)] : [];
+    pane.replaceChildren(...(rows.length ? rows : [Object.assign(h('p', 'side-none'), { textContent: f ? '这一段没有能在这里改的' : ids.length ? '一次选一段才能改' : '在时间轴上点一段，在这里改它的字、速度或版本' })]));
+    return;
+  }
   const box = h('div', 'prop'), label = h('label', null, { for: 'prop-text' }), area = h('textarea', null, { id: 'prop-text', 'data-id': c.id, rows: 4 });
   label.textContent = '文字';
   area.value = c.props.text || '';
@@ -1258,13 +1306,45 @@ document.addEventListener('keydown', e => {
   run(name);
 });
 
-// 还没有视频（没有工程文件，或者时间轴上一段都没有）：不摆空的预览和时间轴，只写一行字；隔几秒看一眼，有了就换成剪辑页
+// 空着时的两个按钮：导入素材（跟手机剪辑页同一条路：传进 sources/，登记进素材表）、把要说的话填进对话框。单独跑的剪辑服务没有这组接口，不出现
+async function emptyActs(acts, say) {
+  const act = (cls, text, on) => { const b = Object.assign(h('button', `cue-btn ${cls}`.trim(), { type: 'button' }), { textContent: text }); b.addEventListener('click', on); return b; };
+  const ask = act('', '说想怎么剪', () => window.parent.postMessage({ catbox: 'draft', text: document.documentElement.lang === 'en' ? 'Edit a video from the media in sources/: ' : '用 sources/ 里的素材剪一条视频：' }, '*'));
+  if (window.parent !== window) acts.append(ask);
+  const id = docFile && await fetch(`/edit/cut/cues?file=${encodeURIComponent(docFile)}`, { cache: 'no-store' }).then(r => (r.ok ? r.json() : null), () => null).then(j => j?.id);
+  if (!id || !acts.isConnected) return;
+  const pick = h('input', null, { type: 'file', multiple: '', hidden: '', accept: 'video/*,image/*,audio/*' }), add = act('main', '导入素材', () => pick.click());
+  acts.prepend(add, pick);
+  pick.addEventListener('change', async () => {
+    const files = [...pick.files], names = [], bad = [];
+    pick.value = '';
+    if (!files.length) return;
+    add.disabled = true;
+    try {
+      if (!window.sendFile) await new Promise((ok, no) => { const s = h('script', null, { src: '/edit/cut/web/send-file.js' }); s.onload = ok; s.onerror = no; document.head.append(s); });
+      for (const [i, file] of files.entries()) {
+        const tell = part => { say.textContent = `正在导入 ${i + 1}/${files.length} · ${Math.round(part * 100)}%`; };
+        tell(0);
+        const got = await window.sendFile({ id, file, name: file.name, onProgress: tell }).done;
+        if (got.ok) names.push(got.name); else bad.push(file.name);
+      }
+      if (names.length) {
+        const r = await fetch('/edit/cut/assets', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify({ id, names }) }).catch(() => null);
+        if (!r?.ok) bad.push(...names.splice(0));
+      }
+      say.textContent = bad.length ? `${bad.length} 个文件没导入，再试一次` : `已导入 ${names.length} 个素材，接着在对话里说想怎么剪`;
+    } catch { say.textContent = '没连上，稍后再试'; } finally { add.disabled = false; }
+  });
+}
+// 还没有视频（没有工程文件，或者时间轴上一段都没有）：不摆空的预览和时间轴，只写下一步做什么；隔几秒看一眼，有了就换成剪辑页
 const hasClips = p => (p.tracks || []).some(t => (t.items || []).length);
 function noVideo() {
   // 没有剪辑工程的（还没剪，或发完清掉了本地）照样看得到各平台定好没有
   const wrap = h('div', null, { id: 'no-video' }), status = h('div', 'pub-status', { hidden: '' });
-  wrap.append(Object.assign(h('p'), { textContent: '还没有视频，视频还没有生成' }), status);
+  const line = (cls, text) => Object.assign(h('p', cls), { textContent: text }), acts = h('div', 'nv-acts'), say = h('p', 'nv-say', { role: 'status' });
+  wrap.append(line('nv-title', '还没有视频'), line('nv-how', '先导入素材，再在对话里说想怎么剪；剪好了这里自己换成时间轴'), acts, say, status);
   document.body.replaceChildren(wrap);
+  void emptyActs(acts, say);
   void drawPlanStatus(status);
   setInterval(async () => {
     try {
@@ -1291,10 +1371,12 @@ async function boot() {
   else if (doc) p = fromOtio(await (await fetch(doc)).json());
   if (docFile && !hasClips(p)) return noVideo();
   history = createHistory(p);
-  $('left-tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) { leftTab = b.dataset.tab; drawSide(true); } });
+  // 批注没写完翻到别的页：空的收掉；写了东西的先留在这里，不丢也不让画面一直停在圈画里
+  const leaveNote = tab => { if (!notes?.on || tab === 'cues') return true; notes.escape(); if (notes.on) toast('批注还没写完，先发送或取消'); return !notes.on; };
+  $('left-tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b && leaveNote(b.dataset.tab)) { leftTab = b.dataset.tab; drawSide(true); } });
   $('side-tabs').addEventListener('click', e => {
     const b = e.target.closest('button[data-tab]');
-    if (b) {
+    if (b && leaveNote(b.dataset.tab)) {
       if (layoutMode === 'three') rightTab = b.dataset.tab;
       else sideTab = b.dataset.tab;
       drawSide(true);
@@ -1308,6 +1390,7 @@ async function boot() {
   mountSplit();
   mountTextDrag();
   $('play').addEventListener('click', () => run('play'));
+  for (const on of ['scroll', 'resize']) (on === 'scroll' ? $('toolbar') : window).addEventListener(on, () => { for (const m of document.querySelectorAll('#toolbar .tb-menu')) m.hidden = true; });
   buildToolbar();
   tl = mountTimeline($('timeline'), ui);
   $('timeline').addEventListener('contextmenu', clipMenu);
@@ -1318,6 +1401,7 @@ async function boot() {
   tl.showMain();
   if (docFile) { watch(); mountNotes(); }
   $('boot-loading')?.remove();
+  window.cutFunctions.reopen(functionsFor);
   document.body.dataset.ready = '1';
 }
 // 打不开（连不上、工程文件读不懂）：说一声，给重试

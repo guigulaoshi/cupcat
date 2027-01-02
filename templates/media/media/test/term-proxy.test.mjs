@@ -25,3 +25,15 @@ test('/term/ 转给对话服务，别的来源的改动请求挡住', async () =
     assert.equal((await fetch(`${base}/term/chat?id=p:x`)).status, 503);
   } finally { main.close(); fake.close(); }
 });
+
+test('对话服务回到一半断了：对方也断开，不当成正常收完', async () => {
+  const fake = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.write('data: 1\n\n', () => res.destroy()); });
+  await new Promise(r => fake.listen(0, '127.0.0.1', r));
+  const proxy = createTermProxy({ termInfo: async () => ({ port: fake.address().port, token: 'x' }) });
+  const main = http.createServer((req, res) => proxy(req, res, new URL(req.url, 'http://127.0.0.1')));
+  await new Promise(r => main.listen(0, '127.0.0.1', r));
+  try {
+    const whole = await new Promise((done, no) => http.get({ host: '127.0.0.1', port: main.address().port, path: '/term/api/agent/stream' }, r => { r.on('error', () => {}); r.on('close', () => done(r.complete)); r.resume(); }).on('error', no));
+    assert.equal(whole, false);
+  } finally { main.closeAllConnections(); main.close(); fake.closeAllConnections(); fake.close(); }
+});

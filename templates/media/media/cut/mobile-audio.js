@@ -1,4 +1,4 @@
-// 手机端纯录音页（/edit/cut/recorder 手机访问时）：只录音频、不申请摄像头，录完自动上传到本项目的 sources/ 并登记进剪辑素材（弹 toast 提示），提词稿占满中间、能看能改（停手自动存回这个视频的文案），录音与浮窗提词在最下面一条。
+// 手机端纯录音页（/edit/cut/recorder 手机访问时）：只录音频、不申请摄像头，录完自动上传到本项目的 sources/ 并登记进剪辑素材（弹 toast 提示），提词稿占满中间、能看能改（停手自动存回这个视频的文案），底部左侧为纯录音红键（内置麦克风图标）+ 选麦胶囊 + 浮窗录像钮（带摄像机图标），右侧为语音听写钮。
 const $ = i => document.getElementById(i);
 const BASE = (/^\/svc\/\d+/.exec(location.pathname) || [''])[0];
 const here = new URLSearchParams(location.search);
@@ -9,8 +9,8 @@ const withBase = u => (typeof u === 'string' && u.startsWith('/') && !u.startsWi
 const LANG_KEY = 'catbox.lang';
 const I18N = {
   zh: {
-    pageTitle: '录音',
-    floatBtn: '浮窗提词',
+    pageTitle: '稿子',
+    floatBtn: '浮窗',
     deckLabel: '录制控件',
     meterLabel: '音量',
     ready: '',
@@ -50,7 +50,6 @@ const I18N = {
     fontAria: '提词字号',
     scriptPlaceholder: '输入或粘贴文案',
     scriptSave: '保存',
-    scriptLoading: '正在读取…',
     scriptSaving: '正在保存…',
     scriptSaved: '已保存到电脑',
     scriptHeld: '已存在这台设备上，连上自动交',
@@ -66,10 +65,21 @@ const I18N = {
     scriptTheirs: '用改过的',
     scriptMine: '留我写的',
     offline: '连不上电脑',
+    dictIdle: '按住说话 / 轻点听写',
+    dictHold: '松手转文字 · 上滑取消',
+    dictCancel: '松手取消',
+    dictTap: '听写中 · 再点停止',
+    dictWait: '识别中…',
+    dictFail: '没转成',
+    dictNoTool: '电脑没装语音识别',
+    dictRetry: '重试',
+    dictInstall: '安装',
+    dictTitle: '语音输入',
+    dictErrConn: '语音识别没连上，再试一次',
   },
   en: {
-    pageTitle: 'Record',
-    floatBtn: 'Float prompter',
+    pageTitle: 'Script',
+    floatBtn: 'Teleprompter',
     deckLabel: 'Recording controls',
     meterLabel: 'Volume',
     ready: '',
@@ -109,7 +119,6 @@ const I18N = {
     fontAria: 'Script font size',
     scriptPlaceholder: 'Write or paste a script',
     scriptSave: 'Save',
-    scriptLoading: 'Loading…',
     scriptSaving: 'Saving…',
     scriptSaved: 'Saved to computer',
     scriptHeld: 'Saved on this device; sends when connected',
@@ -125,6 +134,17 @@ const I18N = {
     scriptTheirs: 'Use that version',
     scriptMine: 'Keep mine',
     offline: 'Cannot reach computer',
+    dictIdle: 'Hold or tap to speak',
+    dictHold: 'Release to insert · Slide up to cancel',
+    dictCancel: 'Release to cancel',
+    dictTap: 'Listening · Tap to stop',
+    dictWait: 'Transcribing…',
+    dictFail: 'Failed',
+    dictNoTool: 'Voice tool not installed',
+    dictRetry: 'Retry',
+    dictInstall: 'Install',
+    dictTitle: 'Voice input',
+    dictErrConn: 'Could not reach voice recognition',
   },
 };
 
@@ -151,6 +171,7 @@ const stamp = () => {
 
 let rec = null, stream = null, ctx = null, analyser = null, raf = 0, timer = 0;
 let activeAt = 0, elapsed = 0, chunks = [], uploading = false;
+let dict = null;
 let statusKey = 'ready';
 let toastTimer = 0, toastKey = '', toastArgs = [];
 
@@ -195,6 +216,7 @@ function applyLang() {
   $('pause').textContent = rec?.state === 'paused' ? t('resume') : t('pause');
   $('up-retry').textContent = t('uploadAgain');
   $('up-cancel').textContent = t('cancel');
+  $('dict-cancel').textContent = t('cancel');
   $('float').textContent = t('floatBtn');
   $('script-box')?.setAttribute('aria-label', t('scriptTab'));
   $('script-body')?.setAttribute('placeholder', t('scriptPlaceholder'));
@@ -205,20 +227,8 @@ function applyLang() {
   setError(errorSay); renderMic();
   renderScript();
 }
-const TONE_VARS = {
-  light: { '--bg': '#fff', '--ink': '#14151a', '--mute': '#7b7f8c', '--line': '#e7e8ec', '--wash': '#f4f5f7', '--honey': '#f5b92e', '--honey-ink': '#8a5600', '--rec': '#e5342b', '--saved': '#24724e' },
-  dark: { '--bg': '#16171c', '--ink': '#eceef3', '--mute': '#9a9cab', '--line': '#2a2c35', '--wash': '#22242c', '--honey': '#f5b92e', '--honey-ink': '#f5b92e', '--rec': '#ef4444', '--saved': '#81c9a3' },
-};
-function applyTone(t) {
-  const vars = TONE_VARS[t];
-  if (!vars) return;
-  const s = document.documentElement.style;
-  for (const [k, v] of Object.entries(vars)) s.setProperty(k, v);
-  s.colorScheme = t;
-}
 window.addEventListener('message', e => {
   if (window.parent !== window && e.source !== window.parent) return;
-  if (e.data?.catbox === 'tone' && (e.data.tone === 'dark' || e.data.tone === 'light')) applyTone(e.data.tone);
   // 外壳全屏铺进屏幕挖孔区时发 { catbox: 'safe', top, right, bottom, left, exit }（像素，不全屏时全是 0；exit 是右上角退出钮占的宽）：写成 --safe-*，样式照着让开
   if (e.data?.catbox === 'safe') for (const k of ['top', 'right', 'bottom', 'left', 'exit']) document.documentElement.style.setProperty(`--safe-${k}`, `${Number(e.data[k]) || 0}px`);
   const l = e.data?.catbox === 'lang' && e.data.lang;
@@ -290,7 +300,7 @@ let left = [], sending = null;
 const keep = one => { left = [...left.filter(x => x.take !== one.take), one]; $('up-retry').hidden = false; };
 const unkeep = take => { left = left.filter(x => x.take !== take); $('up-retry').hidden = !left.length; };
 async function uploadLeft({ all = false } = {}) { for (const one of left.filter(x => all || !x.cancelled)) { if (uploading || rec || opening) return; if (!await uploadAudio(one.blob, one.filename, one.take)) return; } }
-async function uploadAudio(blob, filename, take) {
+async function uploadAudio(blob, filename, take, saving = Promise.resolve()) {
   // 存不了（没打开哪个视频、没录到东西）也要把按钮和状态放回来，不卡在「正在录音」
   if (!id || !blob?.size) {
     uploading = false;
@@ -305,6 +315,7 @@ async function uploadAudio(blob, filename, take) {
   setStatus('uploading', false); setError(null);
   sending = window.sendFile({ id, file: blob, name: filename, audio: true, base: BASE, onProgress: p => { $('progress').value = p; } });
   const got = await sending.done;
+  if (got.ok) { await saving.catch(() => {}); await takes.drop(take).catch(() => {}); disown(take); }
   sending = null; uploading = false;
   $('toggle').disabled = false; $('up-cancel').hidden = true; $('progress').hidden = true;
   if (got.ok) {
@@ -312,7 +323,6 @@ async function uploadAudio(blob, filename, take) {
     setStatus('saved', false);
     showToast('savedToAssets');
     $('time').textContent = '00:00'; elapsed = 0; activeAt = 0;
-    void takes.drop(take).catch(() => {}).then(() => disown(take));
     // 同步登记进剪辑工程的素材表（尚未建工程的新项目也由服务端直接从 sources/ 列出）
     void fetch(withBase('/edit/cut/assets'), {
       method: 'POST',
@@ -369,17 +379,70 @@ function setPick(x, by) {
   micPick = { id: x.id, label: x.id === OWN ? '' : x.label, by };
   try { localStorage.setItem(MIC_KEY, JSON.stringify(micPick)); } catch { /* 记不住就只管这一次 */ }
 }
+let micRows = [], micMenuOpen = false;
+function tellOverlay(open) {
+  if (window.top === window) return;
+  try { window.top.postMessage({ catbox: 'overlay', open: !!open }, '*'); } catch { /* 跨域忽略 */ }
+}
+function closeMicMenu() {
+  if (!micMenuOpen) return;
+  micMenuOpen = false;
+  $('mic-back').hidden = true;
+  $('mic-menu').hidden = true;
+  $('mic-pick')?.setAttribute('aria-expanded', 'false');
+  tellOverlay(false);
+}
+function drawMicMenu() {
+  const menu = $('mic-menu'), cur = $('mic').value;
+  if (!menu) return;
+  menu.setAttribute('aria-label', t('micAsk'));
+  const grip = document.createElement('div'); grip.className = 'menu-grip'; grip.setAttribute('aria-hidden', 'true');
+  const title = document.createElement('div'); title.className = 'menu-title'; title.textContent = t('micAsk');
+  const items = micRows.map(([value, text, off]) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'item'; b.setAttribute('role', 'option');
+    b.dataset.value = value;
+    b.translate = false;
+    b.textContent = off ? t('micBlocked', text) : text;
+    b.disabled = !!off;
+    b.setAttribute('aria-selected', String(value === cur));
+    b.onclick = () => {
+      if (b.disabled) return;
+      $('mic').value = value;
+      $('mic').dispatchEvent(new Event('change'));
+      closeMicMenu();
+    };
+    return b;
+  });
+  menu.replaceChildren(grip, title, ...items);
+}
+function openMicMenu() {
+  const pick = $('mic-pick');
+  if (!named || !pick || pick.disabled) return;
+  drawMicMenu();
+  micMenuOpen = true;
+  $('mic-back').hidden = false;
+  $('mic-menu').hidden = false;
+  pick.setAttribute('aria-expanded', 'true');
+  tellOverlay(true);
+}
 function renderMic() {
-  const select = $('mic');
+  const select = $('mic'), pick = $('mic-pick'), textEl = $('mic-text');
   $('mic-label').textContent = t('micLabel'); $('mic-ask').textContent = t('micAsk');
-  select.hidden = !named; $('mic-ask').hidden = named;
-  select.disabled = $('mic-ask').disabled = !!rec || opening || uploading;
+  select.hidden = !named; if (pick) pick.hidden = !named; $('mic-ask').hidden = named;
+  const off = !!rec || opening || uploading || !!dict?.active();
+  select.disabled = $('mic-ask').disabled = off;
+  if (pick) pick.disabled = off;
+  if (off && micMenuOpen) closeMicMenu();
   if (!named) return;
   const now = inUse || micNow(), rows = [[OWN, t('micOwn')], ...(head || now.id === HEADSET ? [[HEADSET, headName()]] : []), ...mics.map((d, i) => [d.deviceId, d.label || t('micNumber', i + 1)])];
   if (!rows.some(([v]) => v === now.id)) rows.push([now.id, now.label]);   // 录着的时候拔了，也还写着录的是哪个
-  const sig = JSON.stringify([lang, rows.map(([v, text]) => [v, text, blocked(v)])]);
-  if (select.dataset.sig !== sig) { select.dataset.sig = sig; select.replaceChildren(...rows.map(([value, text]) => Object.assign(document.createElement('option'), { value, textContent: blocked(value) ? t('micBlocked', text) : text, disabled: blocked(value) }))); }
+  micRows = rows.map(([v, text]) => [v, text, blocked(v)]);
+  const sig = JSON.stringify([lang, micRows]);
+  if (select.dataset.sig !== sig) { select.dataset.sig = sig; select.replaceChildren(...micRows.map(([value, text, dis]) => Object.assign(document.createElement('option'), { value, textContent: dis ? t('micBlocked', text) : text, disabled: dis }))); }
   select.value = now.id;
+  if (textEl) textEl.textContent = rows.find(([v]) => v === now.id)?.[1] || now.label || t('micOwn');
+  if (micMenuOpen) drawMicMenu();
 }
 const wireOf = d => ({ deviceId: `wire:${d.name || ''}`, label: d.name || t('micWire') }), isWire = x => String(x?.id).startsWith('wire:'), isUsb = d => String(d.deviceId).startsWith('wire:') || /usb/i.test(d.label);
 const inApp = () => { try { return !!(window.catboxHeadset || window.parent.catboxHeadset || window.top.catboxHeadset); } catch { return false; } };
@@ -415,6 +478,10 @@ $('mic').onchange = () => {
   if (x) { hot = null; chosen = { id: x.id, label: x.label }; setPick(x, 'user'); }
   renderMic();
 };
+$('mic-pick').onclick = () => { if (micMenuOpen) closeMicMenu(); else openMicMenu(); };
+$('mic-back').onclick = () => closeMicMenu();
+window.addEventListener('keydown', e => { if (e.key === 'Escape' && micMenuOpen) { e.preventDefault(); closeMicMenu(); } });
+window.addEventListener('message', e => { if (e.source === window.top && e.data?.catbox === 'back' && micMenuOpen) closeMicMenu(); });
 // 真正在收音的是 got：框里照它写，也记成上次用的；跟按下时显示的 want 不一样就说一声
 function nowUsing(got, want) {
   inUse = got;
@@ -441,8 +508,30 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => { void loadMics
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void loadMics(); });
 setInterval(() => { if ((window.catboxMics || window.catboxHeadsetName) && !document.hidden && !rec && !opening) void loadMics(); }, 3000);
 void loadMics();
+async function openMicStream() {
+  // 只申请麦克风，绝不请求摄像头；录口播与语音听写共用当前选中的麦克风
+  const audio = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, open = more => navigator.mediaDevices.getUserMedia({ audio: { ...audio, ...more } }), auto = () => (window.catboxListen ? window.catboxListen(audio) : open({}));
+  await loadMics();   // 刚插上、刚拔掉的
+  // 还没准过麦克风时列表没有名字，认不出接着哪些：先开一次系统默认的，有了名字再照显示的开
+  if (!named && !(micPick?.id === OWN && micPick.by === 'user')) { const first = await open({}); await loadMics(); first.getTracks().forEach(x => x.stop()); }
+  const want = micNow(), mine = want.id === OWN && micPick?.id === OWN && micPick.by === 'user' && !hot;   // 自己选了手机自带的：不去连蓝牙耳机
+  let got = want, gotStream = null;
+  // 只用显示着的那一个；它打不开（刚拔掉、被占着）才换别的
+  const at = mics.some(isUsb) && !shellSays && ids[want.id];   // 浏览器里插着 USB 却选了自带、耳机的：指着编号开，不然系统给的还是 USB
+  try { gotStream = at ? await open({ deviceId: { exact: at } }) : mine || isWire(want) ? await open({}) : [OWN, HEADSET].includes(want.id) ? await auto() : await open({ deviceId: { exact: want.id } }); }
+  catch (e) { if ([OWN, HEADSET].includes(want.id) || isWire(want) || e?.name === 'NotAllowedError') throw e; gotStream = await auto(); got = null; }
+  if (at && want.id === HEADSET) gotStream.headset = want.label;
+  // 真正开着的是哪个：框里照它写，也记成上次用的
+  const same = gotStream.headset && mics.find(d => d.label === gotStream.headset);
+  if (same) got = here1({ id: same.deviceId });
+  else if (gotStream.headset) { head = gotStream.headset; got = here1({ id: HEADSET }); }
+  else if (!got || got.id === HEADSET) { if (got) head = ''; const devId = gotStream.getAudioTracks()[0]?.getSettings?.().deviceId; got = here1({ id: devId }) || here1({ id: OWN }); }
+  nowUsing(got, want);
+  return gotStream;
+}
+
 async function startRecording() {
-  if (uploading || rec || opening || floating) return;
+  if (uploading || rec || opening || floating || dict?.active()) return;
   if (!id) { setError(() => t('noProject')); return; }   // 录了也存不下，不让开始
   setError(null);
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
@@ -452,24 +541,7 @@ async function startRecording() {
   opening = true;
   renderScript();
   try {
-    // 只申请麦克风，绝不请求摄像头
-    const audio = { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false }, open = more => navigator.mediaDevices.getUserMedia({ audio: { ...audio, ...more } }), auto = () => (window.catboxListen ? window.catboxListen(audio) : open({}));
-    await loadMics();   // 刚插上、刚拔掉的
-    // 还没准过麦克风时列表没有名字，认不出接着哪些：先开一次系统默认的，有了名字再照显示的开
-    if (!named && !(micPick?.id === OWN && micPick.by === 'user')) { const first = await open({}); await loadMics(); first.getTracks().forEach(x => x.stop()); }
-    const want = micNow(), mine = want.id === OWN && micPick?.id === OWN && micPick.by === 'user' && !hot;   // 自己选了手机自带的：不去连蓝牙耳机
-    let got = want;
-    // 只用显示着的那一个；它打不开（刚拔掉、被占着）才换别的
-    const at = mics.some(isUsb) && !shellSays && ids[want.id];   // 浏览器里插着 USB 却选了自带、耳机的：指着编号开，不然系统给的还是 USB
-    try { stream = at ? await open({ deviceId: { exact: at } }) : mine || isWire(want) ? await open({}) : [OWN, HEADSET].includes(want.id) ? await auto() : await open({ deviceId: { exact: want.id } }); }
-    catch (e) { if ([OWN, HEADSET].includes(want.id) || isWire(want) || e?.name === 'NotAllowedError') throw e; stream = await auto(); got = null; }
-    if (at && want.id === HEADSET) stream.headset = want.label;
-    // 真正开着的是哪个：框里照它写，也记成上次用的
-    const same = stream.headset && mics.find(d => d.label === stream.headset);
-    if (same) got = here1({ id: same.deviceId });
-    else if (stream.headset) { head = stream.headset; got = here1({ id: HEADSET }); }
-    else if (!got || got.id === HEADSET) { if (got) head = ''; const at = stream.getAudioTracks()[0]?.getSettings?.().deviceId; got = here1({ id: at }) || here1({ id: OWN }); }
-    nowUsing(got, want);
+    stream = await openMicStream();
   } catch (e) {
     micError(e);
     return;
@@ -489,7 +561,8 @@ async function startRecording() {
   let count = 0;
   const notKept = () => { if (sent.has(take)) return; unkept.add(take); setError(errorSay); };   // 存不进设备：说清楚，录完传上去之前别关
   const begun = own(take).then(() => takes.begin({ take, project: id, uid: chatUid(), filename, type: kind, at: Date.now() })).catch(notKept);
-  rec.ondataavailable = e => { if (e.data?.size) { chunks.push(e.data); void takes.chunk(take, count++, e.data).catch(notKept); } };
+  let saving = begun;
+  rec.ondataavailable = e => { if (e.data?.size) { chunks.push(e.data); const idx = count++, part = e.data; saving = saving.then(() => takes.chunk(take, idx, part)).catch(notKept); } };
   rec.onerror = () => setError(() => t('recInterrupted'));
   rec.onstop = () => {
     if (activeAt) { elapsed += performance.now() - activeAt; activeAt = 0; }
@@ -500,8 +573,8 @@ async function startRecording() {
     $('toggle').setAttribute('aria-label', t('startRec'));
     $('toggle').textContent = t('startRec');
     $('pause').hidden = true;
-    if (!blob.size) { unkept.delete(take); void begun.then(() => takes.drop(take)).catch(() => {}).then(() => disown(take)); $('toggle').disabled = false; setStatus('ready', false); setError(() => t('noAudio')); return; }
-    void uploadAudio(blob, filename, take);
+    if (!blob.size) { unkept.delete(take); void saving.then(() => takes.drop(take)).catch(() => {}).then(() => disown(take)); $('toggle').disabled = false; setStatus('ready', false); setError(() => t('noAudio')); return; }
+    void uploadAudio(blob, filename, take, saving);
   };
   rec.start(1000); void checkMic(rec);
   timer = setInterval(tickClock, 250); tickClock();
@@ -556,7 +629,7 @@ const isDirty = () => script.text !== script.savedText;
 const canSave = () => script.loaded && !script.partial && !script.clash && (isDirty() || (!script.from && !!script.text.trim()));
 
 function scriptStatus() {
-  if (!script.loaded) return script.loadFailed ? 'scriptFail' : 'scriptLoading';
+  if (!script.loaded) return script.loadFailed ? 'scriptFail' : '';   // 在读：稿子那块转圈（#script-loading，读屏念它的 aria-label），这里不写字
   if (script.clash) return 'scriptClash';
   if (script.partial) return 'scriptPartial';
   if (script.saving) return 'scriptSaving';
@@ -580,7 +653,7 @@ function renderScript() {
   $('script-loading').hidden = script.loaded || script.loadFailed;
   const status = scriptStatus(), note = $('script-note');
   note.dataset.state = status;
-  const label = t(status);
+  const label = status ? t(status) : '';
   if (note.textContent !== label) note.textContent = label;
   $('script-save').disabled = !canSave() || !!script.saving;
   const retryRead = !script.loaded && script.loadFailed, clash = !!script.clash;
@@ -590,7 +663,11 @@ function renderScript() {
   $('script-b').hidden = !clash;
   $('script-b').textContent = t('scriptMine');
   $('float').hidden = !floatOk || !!rec || uploading;
-  $('float').disabled = floating || opening || !script.loaded || script.partial || !!script.clash || !script.text.trim();
+  $('float').disabled = floating || opening || !script.loaded || script.partial || !!script.clash || !script.text.trim() || !!dict?.active();
+  const deck = $('deck');
+  if (deck) deck.dataset.mode = rec ? 'rec' : uploading ? 'up' : '';
+  $('toggle').disabled = uploading || opening || !!dict?.active();
+  dict?.render();
 }
 
 // 在猫窝外壳里打开、这段对话的稿子能离线改时：稿子先存进设备的待交箱，由它交给电脑（platform/web/outbox.js），这一页不自己存
@@ -754,11 +831,287 @@ if ('IntersectionObserver' in window) new IntersectionObserver(es => { onScreen 
 else judge();
 document.addEventListener('visibilitychange', judge);
 
+// —— 提词稿语音输入：对齐对话页设计语言（圆形麦克风钮 + 蜂蜜黄波形 + 红字计时 + 识别中/重试/取消），按住超过 0.3 秒松手即停（上滑取消），轻点持续听写再点停 ——
+const spoken = s => String(s || '').replace(/[\s\p{P}]+/gu, '');
+dict = (() => {
+  const btn = $('dictate'), waveEl = $('dict-wave'), timeEl = $('dict-time'), busyEl = $('dict-busy'), sayEl = $('dict-say'), retryBtn = $('dict-retry'), cancelBtn = $('dict-cancel'), field = $('script-body');
+  let dStream = null, dRec = null, live = null, turn = 0, dOpening = false, failed = false, ours = false, pumping = null, ctrlNow = null;
+  let peekAt = 0, peeking = false, peekOn = true, timers = [], wRaf = 0, wAudio = null, wAn = null, need = [], recAt = 0;
+  let head = '', tail = '', segs = [], floor = 0, loud = 0, quietAt = 0;
+  let mode = '', holdCancel = false, downAt = 0, downY = 0, ptrId = null, stopAfterOpen = false, cancelAfterOpen = false;
+  const buf = new Float32Array(1024);
+  const waiting = () => segs.some(s => s.blob || (s.open && s !== live));
+  const recording = () => !!dRec || dOpening;
+  const active = () => recording() || waiting();
+  const canUse = () => script.loaded && !script.partial && !script.clash && !rec && !uploading && !floating && !opening;
+  const fmtDictTime = () => {
+    const s = Math.max(0, Math.floor((Date.now() - recAt) / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  function draw() {
+    let out = head;
+    for (const s of segs) if (s.shown) out += (/[\x21-\x7e]$/.test(out) && /^[\x21-\x7e]/.test(s.shown) ? ' ' : '') + s.shown;
+    const at = out.length;
+    ours = true;
+    try {
+      field.value = out + tail;
+      field.setSelectionRange(Math.min(at, field.value.length), Math.min(at, field.value.length));
+      field.dispatchEvent(new Event('input'));
+    } finally { ours = false; }
+  }
+  const cutAt = () => {
+    const p = field.selectionEnd ?? field.value.length;
+    head = field.value.slice(0, p);
+    tail = field.value.slice(p);
+  };
+  field.addEventListener('input', () => {
+    if (ours || !segs.length) return;
+    cutAt();
+    segs = segs.filter(s => !s.done);
+    for (const s of segs) { s.skip = (s.skip || 0) + spoken(s.shown).length; s.shown = ''; }
+  });
+  function write(seg, said) {
+    let n = seg.skip || 0, k = 0;
+    while (k < said.length && n > 0) { if (spoken(said[k])) n--; k++; }
+    if (k) said = said.slice(k).replace(/^[\s\p{P}]+/u, '');
+    if (said || seg.done) { if (said) seg.shown = said; draw(); }
+  }
+  function render() {
+    if (!btn) return;
+    const on = !!dRec, wait = !on && !dOpening && waiting();
+    btn.disabled = !recording() && !canUse();
+    if (dOpening) btn.dataset.open = '1'; else delete btn.dataset.open;
+    if (on) btn.dataset.rec = '1'; else delete btn.dataset.rec;
+    if (on && mode === 'hold' && holdCancel) btn.dataset.cancel = '1'; else delete btn.dataset.cancel;
+    if (wait && !failed) btn.dataset.wait = '1'; else delete btn.dataset.wait;
+    waveEl.hidden = !on;
+    timeEl.hidden = !on;
+    if (on) timeEl.textContent = mode === 'hold' && holdCancel ? t('dictCancel') : fmtDictTime();
+    busyEl.hidden = !wait;
+    busyEl.toggleAttribute('data-failed', wait && failed);
+    sayEl.textContent = !failed ? t('dictWait') : need.length ? t('dictNoTool') : t('dictFail');
+    retryBtn.hidden = !(wait && failed);
+    retryBtn.textContent = t(need.length ? 'dictInstall' : 'dictRetry');
+    cancelBtn.textContent = t('cancel');
+    const aria = on
+      ? (mode === 'hold' ? t(holdCancel ? 'dictCancel' : 'dictHold') : t('dictTap'))
+      : wait
+        ? (!failed ? t('dictWait') : need.length ? t('dictNoTool') : t('dictFail'))
+        : t('dictIdle');
+    btn.setAttribute('aria-label', aria);
+  }
+  const post = (blob, extra, signal) => fetch(withBase('/edit/cut/voice'), {
+    method: 'POST',
+    headers: { 'X-Cupcat': '1', ...extra, 'Content-Type': blob.type || 'audio/webm' },
+    body: blob,
+    signal,
+  }).then(async r => ({ ok: r.ok, j: await r.json().catch(() => ({})) }));
+  const install = () => {
+    if (window.parent !== window) window.parent.postMessage({ catbox: 'popup', title: t('dictTitle'), url: `/raw/catbox/tabs/need/index.html?${new URLSearchParams({ tools: need.join(','), lang })}` }, '*');
+  };
+  function pump() {
+    failed = false; renderScript();
+    return pumping ||= (async () => {
+      const mine = turn;
+      try {
+        for (let s; !failed && (s = segs.find(x => x.blob));) {
+          const ctrl = ctrlNow = new AbortController(), tm = setTimeout(() => ctrl.abort(), 100e3);
+          const r = await post(s.blob, {}, ctrl.signal).catch(() => null);
+          clearTimeout(tm);
+          if (mine !== turn) return;
+          if (r?.ok && typeof r.j.text === 'string') { s.blob = null; s.done = true; need = []; write(s, r.j.text.trim()); }
+          else {
+            failed = true;
+            need = Array.isArray(r?.j?.need) ? r.j.need : [];
+            const msg = r?.j?.error && (lang === 'zh' || !/[\u4e00-\u9fff]/.test(r.j.error)) ? r.j.error : t('dictErrConn');
+            setError(() => msg);
+            if (need.length) install();
+          }
+        }
+      } finally { pumping = null; renderScript(); }
+    })();
+  }
+  async function peek(seg) {
+    peeking = true; seg.sent = seg.parts.length;
+    try {
+      const r = await post(new Blob(seg.parts, { type: seg.type }), { 'X-Voice-Partial': '1' });
+      if (r.j.skip === 'none') peekOn = false;
+      if (!r.ok) return;
+      const said = String(r.j.text || '').trim().replace(/[。.]$/, '');
+      if (said && !seg.done && segs.includes(seg)) write(seg, said);
+    } catch { /* 等定稿 */ } finally { peeking = false; peekAt = Date.now(); }
+  }
+  function release() {
+    for (const x of timers) clearInterval(x);
+    timers = [];
+    cancelAnimationFrame(wRaf); wRaf = 0;
+    if (wAudio) { void wAudio.close().catch(() => {}); wAudio = null; wAn = null; }
+    if (dStream) { dStream.getTracks().forEach(tr => tr.stop()); dStream = null; }
+    dRec = null; live = null; inUse = null; mode = ''; holdCancel = false; ptrId = null;
+    renderScript();
+  }
+  function begin() {
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(m => MediaRecorder.isTypeSupported?.(m)) || '';
+    const me = new MediaRecorder(dStream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 128000 });
+    const seg = { parts: [], type: me.mimeType || type || 'audio/webm', t0: Date.now(), shown: '', open: true }, mine = turn;
+    me.ondataavailable = e => { if (e.data?.size) seg.parts.push(e.data); };
+    me.onstop = () => {
+      seg.open = false;
+      if (mine !== turn) return;
+      if (dRec === me) release();
+      if (seg.discard) { segs = segs.filter(s => s !== seg); renderScript(); return; }
+      const blob = new Blob(seg.parts, { type: seg.type });
+      if (blob.size < 200) { segs = segs.filter(s => s !== seg); renderScript(); return; }
+      seg.blob = blob;
+      void pump();
+    };
+    me.start(500);
+    dRec = me; live = seg; segs.push(seg); quietAt = 0;
+  }
+  function hear() {
+    const seg = live, now = Date.now(), age = now - (seg?.t0 || now);
+    if (!seg || dRec?.state !== 'recording') return;
+    if (wAn && wAudio?.state === 'running') {
+      wAn.getFloatTimeDomainData(buf);
+      let peak = 0; for (const x of buf) peak = Math.max(peak, Math.abs(x));
+      floor = floor ? Math.min(peak || floor, floor * 1.004) : peak;
+      loud = Math.max(peak, loud * 0.9995);
+      if (peak > Math.min(loud * 0.25, Math.max(loud * 0.06, floor * 2.5))) { quietAt = 0; seg.heard = true; } else quietAt ||= now;
+    } else { quietAt = 0; seg.heard = true; }
+    const quiet = quietAt ? now - quietAt : 0;
+    if (age >= 28000 || (seg.heard && ((age >= 4000 && quiet >= 600) || (age >= 18000 && quiet >= 250)))) {
+      const old = dRec; try { begin(); } catch { return; } old.stop(); return;
+    }
+    if (peekOn && !peeking && !waiting() && seg.heard && seg.parts.length > (seg.sent || 0) && age >= 800 && now - peekAt >= 700) void peek(seg);
+  }
+  function startWave() {
+    try {
+      wAudio = new (window.AudioContext || window.webkitAudioContext)();
+      wAn = wAudio.createAnalyser(); wAn.fftSize = 1024;
+      wAudio.createMediaStreamSource(dStream).connect(wAn);
+      const bytes = new Uint8Array(wAn.fftSize), g = waveEl.getContext('2d'), hist = [], STEP = 60;
+      const color = getComputedStyle(document.documentElement).getPropertyValue('--honey').trim() || '#f5b92e';
+      let acc = 0, last = performance.now();
+      const step = () => {
+        wAn.getByteTimeDomainData(bytes);
+        for (const x of bytes) acc = Math.max(acc, Math.abs(x - 128));
+        const now = performance.now();
+        if (now - last >= STEP) { hist.push(Math.min(1, acc / 64)); acc = 0; last = now - ((now - last) % STEP); }
+        const k = devicePixelRatio || 1, w = waveEl.clientWidth || 140, h = waveEl.clientHeight || 22;
+        if (waveEl.width !== w * k) { waveEl.width = w * k; waveEl.height = h * k; }
+        const bars = Math.max(1, Math.floor(w / 4));
+        while (hist.length > bars) hist.shift();
+        g.setTransform(k, 0, 0, k, 0, 0);
+        g.clearRect(0, 0, w, h);
+        g.fillStyle = color;
+        hist.forEach((v, i) => { const bh = Math.max(2, v * h); g.fillRect(w - (hist.length - i) * 4, (h - bh) / 2, 2, bh); });
+        wRaf = requestAnimationFrame(step);
+      };
+      step();
+    } catch { /* 声波不影响听写 */ }
+  }
+  async function start(initialMode) {
+    if (recording() || !canUse()) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setError(() => t('micUnsupported')); return; }
+    setError(null);
+    mode = initialMode; holdCancel = false; stopAfterOpen = false; cancelAfterOpen = false;
+    dOpening = true;
+    renderScript();
+    try {
+      dStream = await openMicStream();
+    } catch (e) {
+      dOpening = false; mode = ''; ptrId = null;
+      micError(e);
+      renderScript();
+      return;
+    }
+    dOpening = false;
+    if (cancelAfterOpen || !canUse()) { release(); return; }
+    if (!waiting()) { cutAt(); segs = []; }
+    floor = loud = quietAt = 0;
+    recAt = Date.now();
+    try { begin(); } catch (e) { release(); micError(e); return; }
+    startWave();
+    timers.push(setInterval(hear, 60));
+    timers.push(setInterval(() => { if (dRec && !(mode === 'hold' && holdCancel)) timeEl.textContent = fmtDictTime(); }, 500));
+    renderScript();
+    if (stopAfterOpen) stopAndCommit();
+  }
+  function stopAndCommit() {
+    if (dOpening) { stopAfterOpen = true; return; }
+    if (dRec && dRec.state !== 'inactive') {
+      const old = dRec;
+      release();
+      old.stop();
+    } else if (dStream) release();
+  }
+  function cancelLive() {
+    if (dOpening) { cancelAfterOpen = true; return; }
+    if (live) live.discard = true;
+    if (dRec && dRec.state !== 'inactive') {
+      const old = dRec;
+      release();
+      old.stop();
+    } else release();
+  }
+  function cancelAll() {
+    turn++;
+    ctrlNow?.abort(); ctrlNow = null;
+    segs = []; failed = false; need = [];
+    if (dRec && dRec.state !== 'inactive') { const old = dRec; release(); old.stop(); }
+    else if (dStream || dOpening) { cancelAfterOpen = true; release(); }
+    else renderScript();
+  }
+  if (btn) {
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+    btn.addEventListener('pointerdown', e => {
+      if (e.button && e.button !== 0) return;
+      if (btn.disabled) return;
+      e.preventDefault();
+      if (recording() && mode === 'tap') { stopAndCommit(); return; }
+      if (recording()) return;
+      ptrId = e.pointerId; downAt = Date.now(); downY = e.clientY;
+      try { btn.setPointerCapture(e.pointerId); } catch {}
+      void start('hold');
+    });
+    btn.addEventListener('pointermove', e => {
+      if (ptrId == null || e.pointerId !== ptrId || mode !== 'hold') return;
+      const next = downY - e.clientY > 48;
+      if (next !== holdCancel) { holdCancel = next; render(); }
+    });
+    const finishPointer = (e, cancelled = false) => {
+      if (ptrId == null || e.pointerId !== ptrId) return;
+      ptrId = null;
+      if (mode !== 'hold') return;
+      if (cancelled || holdCancel) { cancelLive(); return; }
+      if (Date.now() - downAt < 300) { mode = 'tap'; render(); return; }
+      stopAndCommit();
+    };
+    btn.addEventListener('pointerup', e => finishPointer(e, false));
+    btn.addEventListener('pointercancel', e => finishPointer(e, true));
+    btn.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      if (recording()) stopAndCommit();
+      else void start('tap');
+    });
+  }
+  retryBtn?.addEventListener('click', () => {
+    if (need.length) install();
+    else { setError(null); void pump(); }
+  });
+  cancelBtn?.addEventListener('click', () => { setError(null); cancelAll(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && recording()) stopAndCommit(); });
+  window.addEventListener('pagehide', () => { if (recording()) stopAndCommit(); });
+  return { active, recording, render, stop: stopAndCommit };
+})();
+
 window.cupcatPause = () => {
   for (const a of document.querySelectorAll('audio')) a.pause();
 };
 window.addEventListener('beforeunload', e => {
-  if (rec || uploading || left.length || isDirty() || script.saving) { e.preventDefault(); e.returnValue = ''; }
+  if (rec || uploading || left.length || isDirty() || script.saving || dict.active()) { e.preventDefault(); e.returnValue = ''; }
 });
 
 applyLang();

@@ -1,10 +1,10 @@
 // 读数脚本共用的几个函数（lines、at、poll……），拼在每个平台的读数脚本前面（原样搬自原来的 mac/Accounts.swift，2026-12-04）。这是一段函数体：可以直接 return、await，参数由 app/accounts.mjs 包成同名变量传进来。
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-// 像人一样停一下：每次长短不一（翻页、滚动、点下一页之间都用它，不用固定的间隔）
+// 停一下：每次长短不一（翻页、滚动、点下一页之间都用它，不用固定的间隔）
 const rest = (lo, hi) => sleep(lo + Math.random() * (hi - lo));
 // 走接口的读法只问一回：poll / pollVideos 重试时只重读页面，不再一遍遍打平台接口
 const once = fn => { let p = null; return () => (p ||= fn()); };
-// 像人一样往下滚：找页面上真在滚的那一块，一次滚大半屏、分几下滚完，不一下跳到底
+// 往下滚：找页面上真在滚的那一块，一次滚大半屏、分几下滚完，不一下跳到底
 const humanScroll = async () => {
   const box = [...document.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(e).overflowY)).sort((a, b) => b.clientHeight - a.clientHeight)[0];
   const view = box ? box.clientHeight : innerHeight, total = view * (0.6 + Math.random() * 0.3), steps = 3 + Math.floor(Math.random() * 3);

@@ -14,5 +14,29 @@
     "tp": { "type": "float", "default": -1, "min": -6, "max": 0, "name": "真峰值上限（dBTP）" }
   },
   "license": "LGPL-2.1-or-later (FFmpeg)",
-  "about": "整条声音拉到目标响度（LUFS-I），超出真峰值上限的用 4 倍过采样限幅压住；降噪之后做"
+  "about": "整条声音拉到目标响度（LUFS-I），超出真峰值上限的用 4 倍过采样限幅压住；降噪之后做",
+  "functions": ["loudness"],
+  "by": "FFmpeg（压缩和限幅）",
+  "feature": "base.ffmpeg",
+  "how": [
+    "先量整条声音现在多响（ebur128）",
+    "挪到合适的电平，过一级柔和的压缩，再拉到目标响度",
+    "在 4 倍过采样下限幅，压住真峰值",
+    "再量一遍，差多少补多少，最多试六次；拉不到就报出来",
+    "存成一份新素材，片段换上它；交付时照这里记的目标核对"
+  ],
+  "speed": "很快",
+  "en": {
+    "name": "Loudness",
+    "by": "FFmpeg (compressor and limiter)",
+    "about": "Brings the whole track to the target loudness (LUFS-I) and limits true peaks; run it after denoise",
+    "how": [
+      "Measure how loud the whole track is now (ebur128)",
+      "Set a sensible level, apply gentle compression, then raise it to the target",
+      "Limit true peaks with 4× oversampling",
+      "Measure again and correct the difference, up to six passes; says so if the target cannot be reached",
+      "Save it as new media and switch the clip to it; delivery checks against the target recorded here"
+    ],
+    "speed": "Fast"
+  }
 }

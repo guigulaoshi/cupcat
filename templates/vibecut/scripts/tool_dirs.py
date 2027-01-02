@@ -1,6 +1,7 @@
 """本机工具和模型在哪（清单 engine/tool-dirs.json，和 engine/tools/tool-dirs.mjs 同一套规则）。
 
 在 CatBox 里统一放总目录的 tools/<名>/，工作树里跑也认主目录那份；脱离 CatBox 时放工作区的旧目录（清单里的 legacy）。
+平台起的进程带着 CATBOX_TOOLS_DIR（这一套的 tools/ 绝对路径），先认它：模板可能是软链进来的，按真实路径往上找不到 CatBox。
 找一个文件或目录：tools/ 下有就用；没有再看旧目录；两边都没有，在 CatBox 里回 tools/ 下那个（装和下载都落到这里），不在回旧目录。
 """
 import importlib.util
@@ -25,13 +26,23 @@ def catbox_root(start=HERE):
     return hit
 
 
+def tools_dir(root=...):
+    """tools/ 在哪：明说了 root 的照它，没说的先认 CATBOX_TOOLS_DIR；不在 CatBox 里回 None。"""
+    told = os.environ.get('CATBOX_TOOLS_DIR') or ''
+    if root is ... and os.path.isabs(told):
+        return Path(os.path.abspath(told))
+    root = catbox_root() if root is ... else root
+    return Path(root, 'tools') if root else None
+
+
 def workspace_root(start=HERE):
     """旧布局的工作区：VIBECUT_WORKSPACE 优先；否则往上找含 .local/audio-tools 的目录（工作树里也能找到）；都没有取仓库根。"""
     env = os.environ.get('VIBECUT_WORKSPACE')
     if env:
         return Path(env).resolve()
     # CatBox 里旧布局的工具在用自媒体模板的那段对话里（跟 core/root.mjs 找的是同一处）
-    cb = catbox_root(start)
+    told = tools_dir() if os.environ.get('CATBOX_TOOLS_DIR') else None
+    cb = told.parent if told else catbox_root(start)
     for f in sorted(cb.glob('chats/*/.catbox/chat.json')) if cb else []:
         try:
             if json.loads(f.read_text(encoding='utf-8')).get('template') == 'media' and (f.parents[1] / '.local' / 'audio-tools').is_dir():
@@ -73,8 +84,8 @@ def model_builds(model_id):
 def tool_path(rel, root=..., workspace=None):
     """rel 是「工具名/工具里的路径」；root 是 CatBox 总目录（None 表示不在 CatBox），workspace 是旧布局的工作区。"""
     rel = venv_rel(rel)
-    root = catbox_root() if root is ... else root
-    fresh = Path(root, 'tools', *[x for x in rel.split('/') if x]) if root else None
+    tools = tools_dir(root)
+    fresh = Path(tools, *[x for x in rel.split('/') if x]) if tools else None
     if fresh and fresh.exists():
         return fresh
     old = Path(workspace or workspace_root()) / legacy_path(rel)
@@ -104,17 +115,17 @@ def use_venv(rel, *modules, must=True, how='先跑 fix_wind_breath.py --setup �
 
 def mark_tool(path, root=...):
     """往 CatBox 的 tools/<名>/ 装东西前调：目录建好、没有 tool.json 就照清单写一份；path 不在 tools/ 下什么都不做。"""
-    root = catbox_root() if root is ... else root
-    if not root:
+    tools = tools_dir(root)
+    if not tools:
         return
     try:
-        rel = Path(path).relative_to(Path(root, 'tools'))
+        rel = Path(path).relative_to(tools)
     except ValueError:
         return
     if not rel.parts:
         return
     name = rel.parts[0]
-    d = Path(root, 'tools', name)
+    d = tools / name
     d.mkdir(parents=True, exist_ok=True)
     info = TOOL_DIRS.get(name, {})
     f = d / 'tool.json'

@@ -126,7 +126,6 @@ test('先问的晚回来，不盖掉后问的：顶栏警告、数据、日历�
     ['直播记录', '/lives', '^/api/lives$', { lives: [] }, { lives: [{ id: 'l1', start: at, minutes: 5, comments: 1, gifts: 0 }] }, 'void loadList()', `!!document.querySelector('.liveitem')`],
     ['剪辑清单', '/edit', '^/api/edit/sessions$', { sessions: [], next: null }, one('新的一条'), 'void refresh()', has('新的一条')],
     ['资料', '/materials?id=p%3Ax', '^/edit/materials/data$', { id: 'p:x', links: [], docs: [], images: [] }, { id: 'p:x', links: [], docs: [{ path: '新的.md', name: '新的.md', kind: 'doc', size: 1, at }], images: [] }, focus, `!!document.querySelector('.mat-docrow')`],
-    ['人设', '/persona', '^/api/persona$', { text: '# 旧的', at: 1 }, { text: '# 新的', at }, focus, has('新的')],
     ['手机剪辑', '/m/edit', '^/api/edit/sessions$', { sessions: [], next: null }, one('新的一条'), 'void refresh()', has('新的一条')],
   ];
   let script = null;

@@ -188,3 +188,6 @@ html[lang=en] .crow.labeled { grid-template-columns: 56px minmax(0, 1fr); }
 .livethumb { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; background: color-mix(in srgb, var(--rec, #e5342b) 12%, var(--wash)); color: var(--rec, #e5342b); white-space: nowrap; }
 .livethumb b { font-size: 15px; font-weight: 700; }
 .livethumb small { font-size: 12px; color: var(--mute, #7b7f8c); }
+.signin-hint { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0 0 12px; padding: 0 2px; color: var(--mute); font-size: 13.5px; }
+.signin-hint button { min-height: 36px; padding: 6px 16px; border: 0; border-radius: 999px; background: var(--honey); color: #2b1f00; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.signin-hint button:active { opacity: .65; }

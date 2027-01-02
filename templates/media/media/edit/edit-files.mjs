@@ -8,6 +8,7 @@ import { access, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { IS_MAC, renameRetry } from '../lib/portable.mjs';
 import { HDR_VERSION, TO_JPEG, hdrOf, sdrOf } from '../../../vibecut/engine/tools/hdr.mjs';
+import { swapsSize } from '../../../vibecut/engine/tools/orient.mjs';
 
 export const IMAGE = /\.(jpe?g|png|webp|gif|heic|heif|tiff?|bmp)$/i;
 const HEIC = /\.(heic|heif)$/i;
@@ -106,10 +107,10 @@ export function createEditFiles({ dirFor, cacheDir, ffmpeg = 'ffmpeg', ffprobe =
     return { width: n('pixelWidth'), height: n('pixelHeight') };
   };
   const probeImageByFfprobe = async file => {
-    const j = JSON.parse(await read(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-print_format', 'json', '-show_streams', file]));
+    const j = JSON.parse(await read(ffprobe, ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-print_format', 'json', '-show_streams', '-show_frames', file]));
     const v = (j.streams || [])[0];
     if (!v || !(v.width > 0) || !(v.height > 0)) throw new Error('读不到图片尺寸');
-    const rot = Math.abs(Number(v.side_data_list?.find(d => 'rotation' in d)?.rotation || v.tags?.rotate || 0)) % 180 === 90;
+    const rot = await swapsSize(file, v, (j.frames || [])[0]);
     return { width: rot ? v.height : v.width, height: rot ? v.width : v.height };
   };
   const probeMedia = probe || (async (file, kind) => {

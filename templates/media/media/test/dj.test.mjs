@@ -3,10 +3,11 @@ import './isolate.mjs';
 // 视频文件、音频不收；别的链接不取。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createDj } from '../live/dj.mjs';
+import { createDj, sendFile } from '../live/dj.mjs';
 import { until } from './until.mjs';
 import { createApp } from '../server.mjs';
 
@@ -254,4 +255,15 @@ test('内网地址认得全：组播、绕回 IPv4 的 IPv6、旧式站内地址
   const { isPrivateHost } = await import('../live/dj.mjs');
   for (const h of ['64:ff9b::7f00:1', '2002:7f00:1::', 'fec0::1', 'fe80::1%en0', 'ff02::1', 'fd00::1', '::1', '::', '[::ffff:7f00:1]', '::ffff:10.0.0.1', '224.0.0.1', '255.255.255.255', '100.64.0.1']) assert.equal(isPrivateHost(h), true, h);
   for (const h of ['93.184.216.34', '2606:4700::1111', '::ffff:93.184.216.34', '100.128.0.1', 'img.example', 'fd.example']) assert.equal(isPrivateHost(h), false, h);
+});
+
+test('送出去的图片：SVG 直接打开时里面的脚本不许跑，服务给的「谁能嵌」也留着', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'cupcat-svg-')), file = path.join(dir, '图.svg');
+  await writeFile(file, '<svg xmlns="http://www.w3.org/2000/svg"><script>1</script></svg>');
+  const server = http.createServer((req, res) => { res.setHeader('Content-Security-Policy', "frame-ancestors 'self'"); void sendFile(req, res, file, 'image/svg+xml'); });
+  t.after(async () => { server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const r = await fetch(`http://127.0.0.1:${server.address().port}/`);
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get('content-security-policy'), /^sandbox; default-src 'none'.*; frame-ancestors 'self'$/);
 });

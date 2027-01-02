@@ -36,18 +36,20 @@ test('录音页「浮窗提词」：安卓 App 里才有；点了存稿并把稿
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.CatboxAndroid = { capabilities: () => JSON.stringify({ version: 2, keyed: true, methods: ["overlay.show"] }), callSync: () => JSON.stringify({ ok: true }) };' });
     await b.open(`${base}/shell`, 420, 860, ready);
     assert.equal(await b.run(`${frame}.getElementById('float').hidden`), false, '安卓 App 里有浮窗提词');
-    assert.equal(await b.run(`${frame}.getElementById('float').textContent`), '浮窗提词');
+    assert.equal(await b.run(`${frame}.getElementById('float').textContent`), '浮窗');
     // 改一句不等自动存，直接点：先存回文案，再发给外壳
     await b.run(`(() => { const t = ${frame}.getElementById('script-body'); t.value = '改过的第一句\\n第二句'; t.dispatchEvent(new Event('input')); ${frame}.getElementById('float').click(); })()`);
     const got = await settle(() => b.run('window.got'), g => g?.length === 1);
     assert.equal(got[0].origin, base, '只发给同源的外壳');
     assert.deepEqual(got[0].data, { catbox: 'prompter', text: '改过的第一句\n第二句', title: 'p1' });
     assert.equal(await readFile(path.join(dir, 'project', '文案.txt'), 'utf8'), '改过的第一句\n第二句', '发之前已经存回文案');
-    assert.equal(await b.run(`${frame}.getElementById('float').closest('#deck') !== null`), true);
-    // 英文界面按钮是英文
-    await b.open(`${base}/shell`, 420, 860, ready);
+    assert.equal(await b.run(`${frame}.getElementById('float').closest('.deck') !== null`), true, '浮窗按钮在底栏，挨着选麦');
+    // 英文界面按钮是 Teleprompter，窄屏下不折行、不横向溢出
+    await b.open(`${base}/shell`, 360, 860, ready);
     await b.run(`document.getElementById('f').contentWindow.postMessage({ catbox: 'lang', lang: 'en' }, '*')`);
-    assert.equal(await settle(() => b.run(`${frame}.getElementById('float').textContent`), t => t === 'Float prompter'), 'Float prompter');
+    assert.equal(await settle(() => b.run(`${frame}.getElementById('float').textContent`), t => t === 'Teleprompter'), 'Teleprompter');
+    const fit = await b.run(`(() => { const d = ${frame}, b = d.getElementById('float'), r = b.getBoundingClientRect(), w = d.defaultView; return { nowrap: getComputedStyle(b).whiteSpace === 'nowrap', h: Math.round(r.height), overflow: d.documentElement.scrollWidth > w.innerWidth, rightOk: r.right <= w.innerWidth + 0.5 }; })()`);
+    assert.deepEqual(fit, { nowrap: true, h: 36, overflow: false, rightOk: true }, '英文窄屏下 Teleprompter 按钮不折行、不横向溢出');
   } finally {
     await b.close();
     server.closeAllConnections?.(); server.close();

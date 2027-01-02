@@ -71,3 +71,12 @@ test('顶栏认得换了端口的猫窝，不认别套的', async () => {
     for (const [i, k] of ['CATBOX_PORT', 'CATBOX_SITE_PORT'].entries()) if (before[i] === undefined) delete process.env[k]; else process.env[k] = before[i];
   }
 });
+
+test('在 CatBox 里跑：页面、平板页、接口、脚本都不许别的网站嵌', async () => {
+  const was = process.env.CATBOX_CODE; process.env.CATBOX_CODE = 'x';
+  const app = await createApp({});
+  try {
+    const port = await listen(app.server);
+    for (const p of ['/accounts', '/tablet', '/topbar.js', '/api/lives']) assert.match((await fetch(`http://127.0.0.1:${port}${p}`)).headers.get('content-security-policy') || '', /frame-ancestors 'self' chrome-extension: http:\/\/127\.0\.0\.1:\*/, p);
+  } finally { if (was === undefined) delete process.env.CATBOX_CODE; else process.env.CATBOX_CODE = was; await app.close(); }
+});

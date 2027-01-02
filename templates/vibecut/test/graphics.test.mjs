@@ -119,7 +119,8 @@ test('送动画：包里的文件只凭口令、只读这一个包；.. 、符�
   await writeFile(img, GREEN); await writeFile(doc, '{}');
   const pic = await storeFile(doc, img), file = await resolveUrl(doc, url), at = graphicPath(file);
   const linked = await symlink(path.join(dir, pic), path.join(path.dirname(file), 'l.png')).then(() => true, () => false);
-  const server = http.createServer(async (req, res) => { const u = new URL(req.url, 'http://x'); if (await handleGraphic(req, res, u, f => f === doc)) return; if (!(await handle(req, res, u))) { res.writeHead(404); res.end(); } });
+  let embed = '';
+  const server = http.createServer(async (req, res) => { const u = new URL(req.url, 'http://x'); if (embed) res.setHeader('Content-Security-Policy', embed); if (await handleGraphic(req, res, u, f => f === doc)) return; if (!(await handle(req, res, u))) { res.writeHead(404); res.end(); } });
   await new Promise(r => server.listen(0, '127.0.0.1', r)); t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`, get = async (u, o) => { const r = await fetch(base + u, { redirect: 'manual', ...o }); return [r.status, r]; };
   const [, host] = await get(at), csp = host.headers.get('content-security-policy');
@@ -127,6 +128,10 @@ test('送动画：包里的文件只凭口令、只读这一个包；.. 、符�
   assert.deepEqual([(await get(`${at}main.mjs`))[0], (await get(`${at}lib/box.mjs`))[1].headers.get('access-control-allow-origin')], [200, '*']);
   for (const x of ['..%2f..%2ffiles%2f' + path.basename(pic), '%2e%2e/%2e%2e/' + pic, '..%5c..%5c剪辑.otio', 'nope.js', ...(linked ? ['l.png'] : [])]) assert.equal((await get(at + x))[0], 404, x);
   assert.equal((await get(at.replace(/[0-9a-f]{4}\/$/, m => (m === '0000/' ? '1111/' : '0000/'))))[0], 404);
+  // 在 CatBox 里跑时服务给的「谁能嵌」要留着，动画页、包里的文件、单张图都一样
+  embed = "frame-ancestors 'self'";
+  for (const u of [at, `${at}main.mjs`, `/vibecut/graphic?doc=${encodeURIComponent(doc)}&at=${encodeURIComponent(pic)}`]) assert.match((await get(u))[1].headers.get('content-security-policy'), /^sandbox.*; frame-ancestors 'self'$/, u);
+  embed = '';
   const ask = (d, u) => `/vibecut/graphic?doc=${encodeURIComponent(d)}&at=${encodeURIComponent(u)}`;
   assert.deepEqual([(await get(ask(doc, url)))[1].headers.get('location'), (await get(ask(doc, pic)))[0], (await get(ask(`${doc}x`, url)))[0], (await get(ask(doc, 'graphics/../剪辑.otio')))[0], (await get(ask(doc, `${url.split('/').slice(0, 2).join('/')}/main.mjs`)))[0]], [at, 200, 404, 404, 404]);
 });

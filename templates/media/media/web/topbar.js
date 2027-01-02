@@ -1,6 +1,5 @@
 // 顶栏：直播管理、发布记录、直播记录三个页面共用（各页在自己的脚本前面引它）。
-// - 页面白色 / 深色：三个页面和手机版共用一份。在 Mac 应用里由应用记着——点了告诉应用，换页面、重开时应用在页面一开始就把
-//   window.__cupcatTone 设好（mac/Studio.swift 的 tone），不会先闪一下另一种颜色；浏览器里记在 localStorage。设置弹窗（settings.js）调 setTone。
+// - 页面白色 / 深色：tone.js 在 <head> 里先定好；在 Mac 应用里由应用记着（开页时设好 window.__cupcatTone，换了叫 window.cupcatTone），浏览器里记在 localStorage。设置弹窗（settings.js）调 setTone。
 // - Tab 和 Tab 里的页两排切换（Tab 在顶栏，页在页面左栏最上面）：只在 Mac 应用里有，点了让应用换页面（应用的 shell 通道）。
 //   页面在应用里开了就一直留着，换页只是把那一页叠到最上面（换页不卡），底下的照常运行；
 //   换下去时应用叫 window.cupcatCovered()，换上来时叫 window.cupcatShown()，页面要在这两个时候做事就定义它们。
@@ -15,59 +14,16 @@ window.inCupcat = (() => {
 })();
 if (window.inCupcat) document.documentElement.dataset.cupcat = '1';
 const appShell = window.webkit?.messageHandlers?.shell;
-const TONE_KEY = 'cupcat-studio-mode';
-const darkMQ = window.matchMedia?.('(prefers-color-scheme: dark)');
-
-// 读取宿主的显式主题（同源 /svc/ 下可直接看父窗口 /theme.css 的 color-scheme，支持强制深色/浅色与跟随系统）
-function hostTone() {
-  if (window.__catboxTone === 'dark' || window.__catboxTone === 'light') return window.__catboxTone;
-  if (window.__cupcatTone === 'dark' || window.__cupcatTone === 'light') return window.__cupcatTone;
-  if (window.parent && window.parent !== window) {
-    try {
-      const cs = window.parent.getComputedStyle(window.parent.document.documentElement).colorScheme || '';
-      if (cs === 'dark' || cs === 'light') return cs;
-    } catch { /* 跨域 iframe 退回 prefers-color-scheme */ }
-  }
-  return '';
-}
-function savedTone() {
-  if (window.inCupcat) return '';
-  try {
-    const v = localStorage.getItem(TONE_KEY) || localStorage.getItem('cupcat-studio-mode') || '';
-    return v === 'dark' || v === 'light' ? v : '';
-  } catch { return ''; }
-}
-const autoTone = () => hostTone() || savedTone() || (darkMQ?.matches ? 'dark' : 'light');
-
-// 直播台、数据页等统一跟随宿主/系统深浅色；只有用户显式切换（tell=true）才写 localStorage，避免手机端被旧值锁死在浅色
-let chosenTone = 'light';
-function paintTone() {
-  if (chosenTone === 'dark') document.documentElement.dataset.mode = 'dark'; else delete document.documentElement.dataset.mode;
-}
-function setTone(tone, tell = true) {
-  chosenTone = tone === 'dark' ? 'dark' : 'light';
-  if (window.__cupcatTone) window.__cupcatTone = chosenTone;   // 应用开页时给的值跟着换，系统深浅色一变不至于改回去
-  paintTone();
-  if (tell) {
-    try { localStorage.setItem(TONE_KEY, chosenTone); } catch { /* 存不了就只管这一次 */ }
-    appShell?.postMessage({ op: 'tone', tone: chosenTone });
-  }
-}
-window.catboxTone = window.cupcatTone = tone => setTone(tone, false);
-// CatBox 外壳跨域嵌着这一页（普通浏览器里打开 CatBox）：换深浅色时发 { catbox: 'tone' }，照着换
-window.addEventListener('message', e => {
-  const d = e.data;
-  if (d?.catbox === 'tone' && (d.tone === 'dark' || d.tone === 'light')) { window.__catboxTone = d.tone; setTone(d.tone, false); }
-});
-// 设置里看的是选的颜色
-window.cupcatChosenTone = () => chosenTone;
-// 在别的页面的设置里换了颜色：这一页跟着变
-window.addEventListener('storage', e => { if (!window.inCupcat && (e.key === TONE_KEY || e.key === 'cupcat-studio-mode') && e.newValue) { chosenTone = e.newValue === 'dark' ? 'dark' : 'light'; paintTone(); } });
-darkMQ?.addEventListener?.('change', () => setTone(autoTone(), false));
+// 深浅色归 tone.js（平台同步来的那份，在 <head> 里先跑）；这里只管设置里点了换、应用叫的老名字，和以前记的键换成共用的
 try {
-  new BroadcastChannel('catbox-theme').onmessage = () => setTimeout(() => setTone(autoTone(), false), 80);
-} catch { /* 浏览器不支持 BroadcastChannel */ }
-setTone(autoTone(), false);
+  const old = localStorage.getItem('cupcat-studio-mode');
+  if (old) { localStorage.removeItem('cupcat-studio-mode'); if (!localStorage.getItem('catbox.tone')) { localStorage.setItem('catbox.tone', old); if (!window.inCupcat && !window.__cupcatTone) window.catboxSetTone(old); } }
+} catch { /* 读不了就算了 */ }
+// 点了换：这一页当场换、记在本机，应用里还告诉应用
+function setTone(tone) { window.catboxSetTone(tone); appShell?.postMessage({ op: 'tone', tone: window.catboxGetTone() }); }
+window.cupcatTone = t => window.catboxTone(t);
+// 设置里看的是选的颜色
+window.cupcatChosenTone = () => window.catboxGetTone();
 
 // 一排切换按钮：选中的那个用 selectedAttr 标着，点别的就让应用换过去
 function wireSwitch(id, selectedAttr) {

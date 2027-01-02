@@ -360,7 +360,7 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   const see = q => ed.run(`(() => { const e = document.querySelector('${q}'); return !!e && e.offsetParent !== null; })()`), box = q => ed.run(`(() => { const r = document.querySelector('${q}').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, right: r.right }; })()`);
 
   await until(`!document.body.classList.contains('empty') && document.getElementById('tl-dur').textContent === '00:30'`, '预览与时间轴就绪');
-  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#cards button')].map(b => b.textContent)`), ['预览', '素材', '发布']);
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('#cards [data-card]')].map(b => b.textContent)`), ['预览', '素材', '发布']);
   // 读取失败：列表里说一声、给重试，这时不能加（免得覆盖写）
   await until(`document.querySelector('#cues-list button')?.textContent === '重试' && document.getElementById('cue-mark').disabled`, '读取失败给重试');
   failGet = false;
@@ -413,6 +413,13 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   const cell = await box('.pk'); assert.ok(cell.w > 120 && Math.abs(cell.w - cell.h) < 1, `大图：${JSON.stringify(cell)}`);
   assert.deepEqual(await ed.run(`[...document.querySelectorAll('.pk')].map(b => [b.querySelector('.pk-name').textContent, b.querySelector('.pk-long')?.textContent || ''])`), [['对比图.png', ''], ['长镜头', '1:15'], ['配乐.mp3', '']], '画面在前，视频写着多长');
   assert.deepEqual(await ed.run(`[document.querySelectorAll('.menu .item').length, [...document.querySelectorAll('.pk-top > *')].map(x => x.textContent)]`), [0, ['选已有素材', '添加新素材']]);
+  // 收起又马上打开：前一次的清单这时才到，不重画、不冲掉已经选的
+  await ed.run(`(() => { const real = window.fetch; let n = 0; window.__late = {}; window.fetch = (u, o) => { if (!String(u).includes('/edit/cut/assets?')) return real(u, o); const got = real(u, o); return ++n === 1 ? new Promise(ok => { window.__late.go = () => got.then(x => { ok(x); window.fetch = real; }); }) : got; }; const b = document.querySelector('.tbtn.add'); b.click(); b.click(); b.click(); b.click(); })()`);
+  await until(`document.querySelectorAll('.menu .pk').length === 3`, '第二次打开的清单到了');
+  await ed.run(`document.querySelectorAll('.pk-tick')[2].click(); window.__late.go().then(() => new Promise(r => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r))))).then(() => { window.__late.done = true; })`);
+  await until(`window.__late.done`, '晚到的那次也回来了');
+  assert.deepEqual(await ed.run(`[...document.querySelectorAll('.pk-tick')].map(b => b.getAttribute('aria-pressed'))`), ['false', 'false', 'true'], '刚选的还在');
+  await ed.run(`document.querySelectorAll('.pk-tick')[2].click()`);
   await ed.run(`document.querySelectorAll('.pk-tick')[1].click(); document.querySelectorAll('.pk-tick')[0].click()`);
   await shotTo('pick');
   await ed.run(`document.querySelectorAll('.pk-tick')[1].click()`);
@@ -456,6 +463,12 @@ test('批注：预览下面一排按钮、画面冻住、圈画，输入框跟�
   await shotTo('listen');
   await ed.run(`document.querySelector('.tbtn.mic').click()`);
   await until(`!document.querySelector('.tbtn.mic').dataset.rec && say.field.value === '放大特写'`, '点一下停、字出来');
+  // 上一段还在识别：照样能点开接着录，两段按先后出字
+  const tap = () => ed.run(`document.querySelector('.tbtn.mic').click()`), mic = (k, why) => until(`document.querySelector('.tbtn.mic').dataset.${k} === '1'`, why);
+  speak = Promise.withResolvers(); hush = speak.promise;
+  await tap(); await mic('rec', '录第二段'); await tap(); await mic('wait', '第二段在识别');
+  await tap(); await mic('rec', '识别没好也能接着录'); await tap(); speak.resolve(); hush = null;
+  await until(`!document.querySelector('.tbtn.mic').dataset.wait && say.field.value === '放大特写放大特写放大特写'`, '两段都出字');
   await ed.run(`document.querySelectorAll('.cue-when button')[1].click(); document.getElementById('cue-mark').click(); document.querySelector('.tbtn.mic').click()`);
   await until(`document.querySelector('.tbtn.mic').dataset.rec === '1'`, '又在听');
   words = ''; await ed.run(`document.querySelector('.sendbtn').click()`);

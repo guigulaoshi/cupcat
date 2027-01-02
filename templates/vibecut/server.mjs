@@ -15,6 +15,7 @@ import { writeDoc } from './engine/store.mjs';
 import { fromHere, handle, handleFile, handleThumbs, handleWave, handleDoc, handleDeliver, mediaPaths } from './engine/serve.mjs';
 import { createRecorderServer } from './src/voice-recorder.mjs';
 import { withToolPath } from './compat/deps.mjs';
+import { handleFunctions } from './engine/tools/functions.mjs';
 import { IS_WIN, strayNetPath, tagResponse } from './engine/tools/portable.mjs';
 
 withToolPath();
@@ -86,7 +87,7 @@ const SAFE = `<script>addEventListener('message',e=>{if(e.data&&e.data.catbox===
 function filmHtml(projectName, hasVideo, stream, lang) {
   const en = lang === 'en';
   const title = projectName.replace(/[<>&"]/g, s => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' }[s]));
-  return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${title} · ${en ? 'Preview' : '预览'}</title><style>
+  return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="light dark"><title>${title} · ${en ? 'Preview' : '预览'}</title><script src="/vibecut/web/tone.js"></script><style>
 :root{color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:calc(16px + max(env(safe-area-inset-top, 0px), var(--safe-top, 0px))) calc(16px + max(env(safe-area-inset-right, 0px), var(--safe-right, 0px))) calc(16px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) calc(16px + max(env(safe-area-inset-left, 0px), var(--safe-left, 0px)));font:14px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;background:canvas;color:canvastext}
 video{max-width:100%;max-height:76dvh;border-radius:12px;background:#000}p{margin:0;opacity:.72}a{color:inherit}
 </style></head><body>${hasVideo ? `<video controls playsinline preload="metadata" src="${stream}"></video>` : `<p>${en ? 'No finished video yet. Export one to final/*.mp4, then refresh to play it.' : '暂无可预览成片，导出到 final/*.mp4 后刷新即可播放。'}</p>`}<p translate="no">${title}</p>${LANG_SWITCH}${SAFE}</body></html>`;
@@ -245,7 +246,7 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
     if (multi && !docFile && url.pathname !== '/api/health') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       const en = pageLang(req, url) === 'en';
-      res.end(`<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><meta charset="utf-8"><meta name="color-scheme" content="light dark"><body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:90vh;opacity:.7">${en ? 'Open the Edit page of a video project in CatBox' : '在 CatBox 里点开一个剪辑项目的「剪辑」页'}${LANG_SWITCH}</body></html>`);
+      res.end(`<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><script src="/vibecut/web/tone.js"></script></head><body style="font:14px -apple-system,sans-serif;display:grid;place-items:center;height:90vh;opacity:.7">${en ? 'Open the Edit page of a video project in CatBox' : '在 CatBox 里点开一个剪辑项目的「剪辑」页'}${LANG_SWITCH}</body></html>`);
       return;
     }
 
@@ -316,6 +317,14 @@ export async function createStandaloneServer({ dir = process.cwd(), port = 4370,
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store', 'X-Catbox-Live': '1' });
       res.end(text);
       return;
+    }
+
+    // 设置页列功能；这里没有对话，「更改」把话交回页面让用户自己贴给 Agent
+    if (url.pathname.startsWith('/edit/cut/functions')) {
+      if (!fromHere(req)) { res.writeHead(403); res.end(); return; }
+      const send = (code, data) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
+      const body = async () => { let t = ''; for await (const c of req) { t += c; if (t.length > 65536) return {}; } try { return JSON.parse(t); } catch { return {}; } };
+      if (await handleFunctions({ req, url, send, body })) return;
     }
 
     if (await handleDoc(req, res, url, allowedDoc)) return;

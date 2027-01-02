@@ -17,7 +17,7 @@ export async function videoProjects(videos) {
   const readChat = dir => readFile(path.join(dir, '.catbox', 'chat.json'), 'utf8').then(JSON.parse).catch(() => null);
   return Promise.all([...top, ...await nestedVideoDirs(videos)].map(async p => {
     const chat = await readChat(p.dir);
-    return { ...p, key: projectKeyFromDir(videos, p.dir), chatId: String(chat?.id || ''), chatName: String(chat?.name || '').trim(), manifest: await publicationManifest(p.dir) };
+    return { ...p, key: projectKeyFromDir(videos, p.dir), chatId: String(chat?.id || ''), chatName: String(chat?.name || '').trim(), template: String(chat?.template || ''), manifest: await publicationManifest(p.dir) };
   }));
 }
 
@@ -96,6 +96,20 @@ function platformStatus(row, now) {
   }
   if (PUBLISHED.test(status) && !UNSETTLED.test(status)) return { kind: 'published', when: Date.parse(row.recorded_at) || 0 };
   return { kind: SUBMITTED.test(status) ? 'submitted' : 'pending', when: 0 };
+}
+
+export function publicationPlatforms(rows = [], manifest = {}, now = Date.now()) {
+  const latest = latestByTarget(rows), byPlatform = latest.filter(r => r.target);
+  const tracked = new Map((byPlatform.length ? byPlatform : latest).map(r => [r.target, platformStatus(r, now)]));
+  const plan = Array.isArray(manifest.plan?.platforms) ? cleanPlan(manifest.plan).platforms : [];
+  const names = [...new Set([...plan, ...tracked.keys()].filter(Boolean))];
+  const out = [];
+  for (const id of names) {
+    const st = tracked.get(id);
+    if (st?.kind === 'dropped') continue;
+    out.push({ id, status: st?.kind || 'planned', ...(st?.when ? { at: st.when } : {}) });
+  }
+  return out;
 }
 
 export function publicationState(rows = [], manifest = {}, now = Date.now()) {

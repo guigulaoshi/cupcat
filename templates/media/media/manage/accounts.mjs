@@ -241,6 +241,18 @@ export function createAccounts({ db, cacheDir, ask, agentName = async () => 'Age
       const { videos, full, ...rest } = snap;
       watched.push([p, snap]);
       recs.push(platformReadRecord(p, { ...rest, ...(Array.isArray(videos) ? { videoCount: videos.length } : {}) }, at, account));
+      recs.push({
+        record_type: 'source_run',
+        source: p === 'weixin' ? 'wechat' : p,
+        account_key: account,
+        stream: 'stats',
+        started_at: new Date(at).toISOString(),
+        finished_at: new Date(at).toISOString(),
+        status: snap.login === false ? 'auth_failed' : (snap.error || snap.videosError) ? 'partial' : 'success',
+        fetched_count: Array.isArray(videos) ? videos.length : 0,
+        error_kind: snap.login === false ? 'auth' : (snap.error || snap.videosError) ? 'read_error' : null,
+        error_message: snap.error || snap.videosError || null,
+      });
       log(`读数：${PLATFORM_NAMES[p]}${snap.login === false ? '登录失效了' : snap.fans != null ? `粉丝 ${snap.fans}` : `没读到粉丝（${String(snap.error || '').slice(0, 120)}）`}${Array.isArray(videos) ? `，作品 ${videos.length} 条` : ''}${snap.videosError ? `，作品没读到（${String(snap.videosError).slice(0, 120)}）` : ''}`);
     }
     await ingest([...recs, ...toRecords(stats, at, { account })], { db });

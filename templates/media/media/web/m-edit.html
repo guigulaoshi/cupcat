@@ -7,6 +7,7 @@
 <title>哈基杯 · 剪辑</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="manifest" href="/m-edit.webmanifest">
+<script src="/tone.js"></script>
 <link rel="stylesheet" href="/m-edit.css">
 <link rel="stylesheet" href="/settings.css">
 <link rel="stylesheet" href="/loading.css">
@@ -44,7 +45,7 @@
       <input id="recfile" type="file" accept="audio/*" capture hidden>
     </div>
     <ul id="jobs" class="jobs"></ul>
-    <div id="filelist" class="filelist"><div class="cb-loading" role="status" aria-label="正在读"></div></div>
+    <div id="filelist" class="filelist"><div class="cb-loading cb-page" role="status" aria-label="正在读"></div></div>
   </div>
 </section>
 <dialog id="viewer" class="viewer" aria-label="看大图"><button class="close" type="button" aria-label="关上"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button><div class="stage"></div></dialog>

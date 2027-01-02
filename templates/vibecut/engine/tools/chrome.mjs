@@ -59,10 +59,10 @@ export async function openPage({ files = new Map(), offline = false } = {}) {
   };
   try {
     let port = 0;
-    for (let i = 0; i < 120 && !port && !spawnErr && !left; i++) { await sleep(100); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
+    for (let i = 0; i < 450 && !port && !spawnErr && !left; i++) { await sleep(100); port = Number((await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split('\n')[0]) || 0; }
     if (!port) throw new Error(spawnErr ? `导出要用的后台 Chrome 起不来（${CHROME}：${spawnErr.code || spawnErr.message}）` : '导出要用的后台 Chrome 没起来');
     let target;
-    for (let i = 0; i < 40 && !target; i++) { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === 'page'); if (!target) await sleep(100); }
+    for (let i = 0; i < 100 && !target && !left; i++) { const list = await fetch(`http://127.0.0.1:${port}/json`).then(r => r.json()).catch(() => null); target = Array.isArray(list) ? list.find(t => t.type === 'page') : null; if (!target) await sleep(100); }
     if (!target) throw new Error('导出要用的后台 Chrome 没起来');
     ws = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });

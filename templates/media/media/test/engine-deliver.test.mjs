@@ -104,7 +104,7 @@ test('交付：没有响度目标不导；做了响度导到 final/、检查全�
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('第 0 帧封面一致性检查：有成品竖版封面但第 0 帧不一致时 deliver 与 verify 均拦下，放对第 0 帧后通过', { skip }, async () => {
+test('第 0 帧封面：交付清单没要求的不查；要求了的，第 0 帧跟封面不一致时 deliver 与 verify 都拦下，放对后通过', { skip }, async () => {
   const { root, home, doc, clip } = await project();
   const final = path.join(home, 'final', '样片.mp4');
   const cover = path.join(home, 'final', '封面-3x4.png');
@@ -112,7 +112,12 @@ test('第 0 帧封面一致性检查：有成品竖版封面但第 0 帧不一�
     await ok('run', doc, 'loudness', clip, '--lufs', '-16', '--tp', '-1.5');
     // 先生成一张与口播画面完全不同的竖版成品封面（testsrc2 彩条图）
     await new Promise((res, rej) => execFile('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=240x320:duration=1', '-frames:v', '1', cover], e => e ? rej(e) : res()));
-    // 工程第 0 帧还没放封面：deliver 必须拦下且不生成 final/样片.mp4
+    // 做好了封面、清单没要求放第 0 帧：照常交付
+    assert.match(await ok('deliver', doc), /过 +第 0 帧封面：交付清单没要求/);
+    assert.equal((await cli('verify', doc, final)).code, 0);
+    await rm(final);
+    // 清单要求了、工程第 0 帧还没放：拦下，不生成成片
+    await writeFile(path.join(home, 'project', 'deliverables.json'), JSON.stringify({ revision: 1, coverFrame0: true }));
     let r = await cli('deliver', doc);
     assert.equal(r.code, 1);
     assert.match(r.err, /第 0 帧与封面不一致/);

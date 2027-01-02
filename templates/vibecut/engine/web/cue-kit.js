@@ -243,7 +243,7 @@ window.cueKit = (() => {
       if (failed) void pump();
     }
     const cancel = () => { turn++; stop?.abort(); release(); segs = []; failed = false; need = []; opening = false; look(); };
-    ui.mic.onclick = () => { if (rec) halt(); else if (!opening && !ui.mic.dataset.wait) void start(); };
+    ui.mic.onclick = () => { if (rec) halt(); else if (!opening) void start(); };   // 上一段还在识别也能接着录，排在它后面
     ui.retry.onclick = () => { if (need.length) install(); void pump(); };
     ui.stop.onclick = cancel;   // 已经出来的字留着
     document.addEventListener('visibilitychange', () => { if (document.hidden) halt(); });
@@ -327,7 +327,9 @@ window.cueKit = (() => {
     const item = (text, onClick) => { const b = button('item', null, onClick); b.append(el('span', 'iname', text)); return b; };
     function menu() { if (!pop.hidden) closeMenu(); else void choose(); }
     // 选已有素材：像相册那样一格一格的大图，视频标着多长，能一次选几个。点画面在原地看（左右划换一条，当场能选），点角上的圈直接选
+    let asked = 0;   // 只认最后一次打开的：收起又马上打开，前一次的清单晚到了不能重画，把刚选的冲掉
     async function choose() {
+      const mine = ++asked;
       const plain = u => String(u || '').split('?')[0], title = '选已有素材';
       const grid = list => {
         // 刚传的那个用文件名、素材表里的名字可能不带后缀：有地址的按地址认
@@ -387,7 +389,7 @@ window.cueKit = (() => {
       };
       show(title, [el('div', 'cb-loading')]);
       const r = await fetch(`${base}/edit/cut/assets?${new URLSearchParams({ id: id(), variant: variant() })}`).then(async x => ({ status: x.status, j: await x.json().catch(() => ({})) }), () => null);
-      if (pop.hidden || pop.getAttribute('aria-label') !== title) return;
+      if (mine !== asked || pop.hidden || pop.getAttribute('aria-label') !== title) return;
       const list = r?.status === 200 ? (r.j.media || []).filter(m => !m.missing) : r?.status === 404 ? [] : null, seen = m => (['image', 'video'].includes(m.kind) ? 0 : 1);
       if (!list) return show(title, [el('p', 'none', '素材列表没读出来'), item('重试', () => void choose())]);
       if (!list.length) return show(title, [el('p', 'none', '还没有素材，点「添加新素材」加进来')]);

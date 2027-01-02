@@ -34,6 +34,7 @@ test('可选卡片：默认样子、开关、排序、按需取数、重画、�
     const open = (lang, w, h) => b.open(`${base}/accounts?lang=${lang}`, w, h, `!!document.querySelector('#overview .card-slot')`);
     await open('zh', 1280, 860);
     await ready(`document.querySelectorAll('#overview .heatsvg').length === ${only('heat', 'frequency').length}`);
+    assert.equal(await b.run(`[...document.querySelectorAll('#overview .heatsvg')].every(el => !!el.closest('[data-swipe]'))`), true, '时序图必须标记 data-swipe，防止手机右拖图时误触外壳切回中栏');
     assert.equal(await slots(), only('followers', 'heat', 'frequency').join(), '和原来一样三张、同样的顺序');
     assert.equal(await b.run(`new Set([...document.querySelectorAll('#overview > .card-slot')].map(x => x.getBoundingClientRect().top)).size`), 1, '并排一行');
     assert.deepEqual([await asked('growth'), await asked('conversion')], [false, false], '关着的不取数据');
@@ -106,6 +107,7 @@ test('「数据」页在手机上：一个平台一行、五项各占一列，�
       const heads = [...c.querySelectorAll('.vlabels span')].map(e => [e.textContent, Math.round(box(e).left)]);
       return { heads: heads.map(h => h[0]), lined: rows.every(r => nums(r).every((n, i) => Math.abs(n.left - heads[i][1]) < 2)), apart: rows.every(r => nums(r).every((n, i, a) => !i || n.left >= a[i - 1].right)), stacked: rows.every((r, i) => !i || box(r).top >= box(rows[i - 1]).bottom), even: new Set(rows.slice(1).map((r, i) => Math.round(box(r).top - box(rows[i]).top))).size, fits: document.documentElement.scrollWidth <= innerWidth }; })()`);
     assert.deepEqual(got, { heads: ['播放', '点赞', '收藏', '转发', '评论'], lined: true, apart: true, stacked: true, even: 1, fits: true });
+    assert.equal(await b.run(`[...document.querySelectorAll('.vcard:not(.livecard) .vhead b')].every(e => e.getAttribute('translate') === 'no')`), true, '用户视频标题应标 translate="no"');
     await until(() => b.run(`performance.getEntriesByType('resource').some(x => new URL(x.name).pathname === '/svc/4319/api/accounts/cover')`), '封面到带前缀的地址去取'); assert.equal(await b.run(`performance.getEntriesByType('resource').some(x => new URL(x.name).pathname === '/api/accounts/cover')`), false);
   } finally { await b.close(); await site.done(); }
 });

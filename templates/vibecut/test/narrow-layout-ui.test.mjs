@@ -81,3 +81,34 @@ test('窄屏（390×844）上下堆叠不裁切右侧栏，桌面端（1280×800
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test('右栏各种宽度：工具条放不下就横滑、不把右边撑出去，菜单不被裁；没选片段时「属性」说怎么用；还没有视频时写下一步', { skip: !browser && '没有无头浏览器' }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'vc-bar-')), app = await createStandaloneServer({ dir, port: 0 }), base = `http://127.0.0.1:${app.port}`;
+  const page = await browser.newPage({ viewport: { width: 700, height: 900 } });
+  try {
+    const doc = (await fetch(`${base}/api/health`).then(r => r.json())).doc, at = `${base}/vibecut/?file=${encodeURIComponent(doc)}&lang=zh`;
+    await page.goto(at);
+    await page.waitForFunction(() => /先导入素材/.test(document.querySelector('#no-video')?.textContent || ''));
+    await mkdir(path.dirname(doc), { recursive: true });
+    const p = createProject({ name: '示例' });
+    p.tracks.unshift({ id: 't9', type: 'text', name: '', locked: false, hidden: false, muted: false, items: [makeItem(p, { kind: 'text', start: 0, duration: 3 * p.fps, props: { text: '字' } })], extra: {} });
+    await writeFile(doc, JSON.stringify(toOtio(p)));
+    await page.goto(at);
+    await page.waitForFunction(() => document.body.dataset.ready === '1');
+    for (const width of [390, 560, 644, 680, 700, 720, 800, 1200]) {
+      await page.setViewportSize({ width, height: 900 });
+      const got = await page.evaluate(() => {
+        const bar = document.getElementById('toolbar'); bar.scrollLeft = 1e4;
+        const last = bar.querySelector('.tb-group:last-child > :last-child').getBoundingClientRect(), out = ['side-head', 'side', 'toolbar', 'workspace'].filter(id => document.getElementById(id).getBoundingClientRect().right > innerWidth + 1);
+        bar.scrollLeft = 0;
+        return { out, last: last.right <= innerWidth + 1 };
+      });
+      assert.deepEqual(got, { out: [], last: true }, `${width}`);
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));   // 滑动会收菜单，等它的 scroll 事件过去
+      const menu = await page.evaluate(() => { const b = document.querySelector('[data-action="tool"]'); b.click(); const m = b.parentElement.querySelector('.tb-menu'), r = m.getBoundingClientRect(), on = m.contains(document.elementFromPoint(r.left + 20, r.top + 12)); b.click(); return [on, r.left >= 0 && r.right <= innerWidth]; });
+      assert.deepEqual(menu, [true, true], `${width} 的工具菜单`);
+    }
+    await page.click('#side-tabs [data-tab="props"]');
+    assert.match(await page.textContent('#props'), /在时间轴上点一段/);
+  } finally { await page.close(); await app.close?.(); await rm(dir, { recursive: true, force: true }); }
+});

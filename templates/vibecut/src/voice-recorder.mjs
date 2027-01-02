@@ -7,7 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { SCRIPT_FILES, createScriptFiles, findScript, scriptRev } from './script-file.mjs';
+import { SCRIPT_FILES, captionScript, createScriptFiles, findScript, scriptRev } from './script-file.mjs';
 
 const web = fileURLToPath(new URL('../web/recorder/', import.meta.url));
 const mimeExt = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg', 'video/webm': 'webm', 'video/mp4': 'mp4' };
@@ -93,6 +93,7 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
   const frameAncestors = parents.length ? parents.join(' ') : "'none'";
   let root = path.resolve(projectDir), listing;
   const jobs = new Map();
+  let lastChunk = 0;
   const layouts = () => ({ sources: path.join(root, 'sources'), meta: path.join(root, 'project/recordings'), cache: path.join(root, 'project/.cache/recording'), trash: path.join(root, 'project/recordings/.trash') });
   const scripts = createScriptFiles();
   const serial = (key, task) => {
@@ -190,8 +191,9 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
       }
       if (req.method === 'GET' && url.pathname === '/api/script') {
         // 原样给（不修剪），提词器改完整份写回去；太长的只给前面一段，标 partial，提词器就不让改，免得写回去把后面截掉
-        const { text, from } = await findScript(root) || { text: '', from: '' };
-        return reply(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from, partial: true } : { text, from, rev: scriptRev(text) });
+        // 还没有稿子的，先给时间轴上口播字幕的字（跟手机稿子页一样），改了才存成稿子
+        const { text, from } = await findScript(root) || { text: await captionScript(path.join(root, 'project', '剪辑.otio')), from: '' };
+        return reply(200, text.length > SCRIPT_MAX ? { text: text.slice(0, SCRIPT_MAX), from, partial: true } : { text, from, rev: from ? scriptRev(text) : '' });
       }
       // 提词器里改了稿子：存回读出来的那个文件（不是这几个之一就存 project/文案.txt）；稿子在别处改过的不盖，回 409 让人选（script-file.mjs）
       if (req.method === 'POST' && url.pathname === '/api/script') {
@@ -211,6 +213,7 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
         }));
       }
       const chunkRoute = url.pathname.match(/^\/api\/sessions\/([a-z0-9-]+)\/chunks\/(\d+)$/i);
+      if (chunkRoute) lastChunk = Date.now();
       if (req.method === 'PUT' && chunkRoute) {
         const [, id, indexText] = chunkRoute, index = Number(indexText), data = await body(req); if (!data.length) throw fault('录音分块为空');
         return reply(200, await serial(`session:${id}`, async () => {
@@ -265,7 +268,7 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
         headers['Content-Length'] = end - start + 1; res.writeHead(code, headers); if (req.method === 'HEAD') return res.end();
         return await pipeline(createReadStream(file, { start, end }), res);
       }
-      const asset = { '/': 'index.html', '/app.js': 'app.js', '/swipe.js': 'swipe.js', '/style.css': 'style.css', '/loading.css': 'loading.css' }[url.pathname]; if (req.method !== 'GET' || !asset) throw fault('找不到页面', 404);
+      const asset = { '/': 'index.html', '/app.js': 'app.js', '/swipe.js': 'swipe.js', '/tone.js': 'tone.js', '/style.css': 'style.css', '/loading.css': 'loading.css' }[url.pathname]; if (req.method !== 'GET' || !asset) throw fault('找不到页面', 404);
       const type = asset.endsWith('.html') ? 'text/html' : asset.endsWith('.js') ? 'text/javascript' : asset.endsWith('.svg') ? 'image/svg+xml' : 'text/css';
       res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store', 'Permissions-Policy': 'microphone=(self), camera=(self)', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors ${frameAncestors}` }); res.end(await readFile(path.join(webDir, asset)));
     } catch (error) {
@@ -274,5 +277,6 @@ export async function createRecorderServer({ projectDir, token, port = svcPort(6
       if (!res.headersSent) reply(error.status || 500, { error: error.status ? error.message : '没做成，稍后再试' }); else res.destroy();
     }
   });
+  server.recording = () => jobs.size > 0 || Date.now() - lastChunk < 5000;   // 正录着（录的时候一秒来一段）或正在存
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); }); return server;
 }

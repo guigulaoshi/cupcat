@@ -193,8 +193,30 @@ test('录像：收视频分块，存成作品 sources/ 里的「口播-…」（
   }
 });
 
-test('录音室让本机剪辑工作台和 CatBox 嵌：普通浏览器里打开 CatBox，右栏「录像」页也不是一片白', () => {
+test('录音室让本机剪辑工作台和 CatBox 嵌：普通浏览器里打开 CatBox，右栏「稿子」页也不是一片白', () => {
   assert.deepEqual(recorderEmbedOrigins({ workbench: 'http://127.0.0.1:58046/x', catboxPort: 4500 }), ['http://127.0.0.1:58046', 'http://127.0.0.1:4500']);
   assert.deepEqual(recorderEmbedOrigins({ workbench: '', catboxPort: 4530 }), ['http://127.0.0.1:4530'], '剪辑工作台没在跑也让 CatBox 嵌');
   assert.deepEqual(recorderEmbedOrigins({ workbench: 'https://example.com/', catboxPort: 4500 }), ['http://127.0.0.1:4500'], '外面的地址不算');
+});
+
+test('替服务开的录音室：那个服务没了自己退；服务重启后新的接手，不退', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'vibecut-recorder-owner-')), script = fileURLToPath(new URL('../scripts/voice-recorder.mjs', import.meta.url));
+  const probe = createServer();
+  await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+  const port = probe.address().port;
+  await new Promise(resolve => probe.close(resolve));
+  const env = { ...process.env, CUPCAT_MAIN_ROOT: root, CATBOX_SVC_OFFSET: String(port - 64979) }, idle = () => spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  const start = owner => new Promise((ok, no) => { const c = spawn(process.execPath, [script, 'start', '--project-dir', path.join(root, 'videos', 'a'), '--owner', String(owner)], { env, stdio: ['ignore', 'ignore', 'pipe'] }); let err = ''; c.stderr.on('data', d => { err += d; }); c.on('exit', code => (code ? no(new Error(err)) : ok())); });
+  const up = () => fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false);
+  const end = c => new Promise(r => { if (c.exitCode !== null || c.signalCode) return r(); c.once('exit', r); c.kill('SIGKILL'); });
+  const one = idle(), two = idle();
+  try {
+    await start(one.pid); assert.equal(await up(), true);
+    await start(two.pid); await end(one);
+    const log = path.join(root, '.local', 'voice-recorder', 'server.log'), took = async () => (await readFile(log, 'utf8').catch(() => '')).includes(`换由 ${two.pid} 接手`);
+    for (const stop = Date.now() + 15000; !await took();) { assert.ok(Date.now() < stop, '没换人接手'); await new Promise(r => setTimeout(r, 100)); }
+    assert.equal(await up(), true, '新的服务接手了');
+    await end(two);
+    for (const stop = Date.now() + 15000; await up();) { assert.ok(Date.now() < stop, '录音室没跟着退'); await new Promise(r => setTimeout(r, 200)); }
+  } finally { await end(one); await end(two); for (let i = 0; i < 100 && await up(); i++) await new Promise(r => setTimeout(r, 100)); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
 });

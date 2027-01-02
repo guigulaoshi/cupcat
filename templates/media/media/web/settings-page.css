@@ -1,6 +1,5 @@
 /* 自媒体设置页：单页平铺（向 CatBox 通用设置看齐），不分左栏 tab 和右栏内容；平台账号信息只读展示 */
 :root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey: #f5b92e; --honey-ink: #b87c00; color-scheme: light dark; }
-@media (prefers-color-scheme: dark) { :root { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-ink: #f5b92e; } }
 :root[data-mode="dark"] { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; --honey-ink: #f5b92e; color-scheme: dark; }
 :root[data-mode="light"] { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f1f2f5; --honey-ink: #b87c00; color-scheme: light; }
 * { box-sizing: border-box; }
@@ -35,7 +34,8 @@ html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 268px; }
 .pname svg.platbadge { width: 18px; height: 18px; border-radius: 4px; flex: none; display: block; }
 .pname i { width: 18px; height: 18px; border-radius: 4px; background: var(--wash); flex: none; }
 .conn-state { color: var(--mute); font-size: 11px; white-space: nowrap; }
-.conn-go { color: var(--honey-ink); font-size: 11px; }
+.conn-go { color: var(--honey-ink); font-size: 11px; white-space: nowrap; }
+button.conn-go { padding: 0 2px; border: 0; background: none; text-decoration: underline; text-underline-offset: 2px; }
 .pcol { display: flex; justify-content: flex-end; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding-left: 26px; font-size: 12px; }
 .mitem { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
@@ -53,4 +53,11 @@ html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 268px; }
   .plat-top .pname { flex: 1 0 auto; }
   .plathead .plive, .plive, html[lang=en] .plathead .plive, html[lang=en] .plive { min-width: 0; width: auto; }
   .plathead .ppub, .ppub { min-width: 0; width: auto; }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  main { padding: 14px 16px 40px; }
+  .btn, .seg button { min-height: 40px; }
+  .seg button { min-width: 44px; padding: 3px 12px; font-size: 13px; }
+  .cpbtn { min-height: 32px; padding: 1px 10px; font-size: 12px; }
+  .conn-go { padding: 10px 4px; font-size: 13px; }
 }

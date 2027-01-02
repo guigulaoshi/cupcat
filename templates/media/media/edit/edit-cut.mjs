@@ -18,10 +18,10 @@ import { changes, changesAt, mergeAt, placeIn } from '../../../vibecut/engine/co
 import { listPast, readPast } from '../../../vibecut/engine/past.mjs';
 import { goTo, nodeText, pickOption, readTree, turn, unturn } from '../../../vibecut/engine/tree.mjs';
 import { LockedError, revOf } from '../../../vibecut/engine/store.mjs';
-import { SCRIPT_FILES, createScriptFiles, findScript, scriptRev } from '../../../vibecut/src/script-file.mjs';
+import { SCRIPT_FILES, captionScript, captionSegments, createScriptFiles, findScript, scriptRev } from '../../../vibecut/src/script-file.mjs';
 import { nativePath, withFileLock } from '../lib/portable.mjs';
 import { findMainRoot, shortName } from '../common/paths.mjs';
-import { LOADING_CSS, loading, loadingInline } from '../common/loading.mjs';
+import { LOADING_CSS, loading, toneBg } from '../common/loading.mjs';
 
 import { CUE_MAX, CUE_NOTE_MAX, CUE_SHOTS, goneWith, normalizeCues, readCuesFile, SCRIPT_MAX, shotOf, takeOps, takeWhole, writeCues } from './cue-store.mjs';
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -36,6 +36,7 @@ export const isMobileReq = (req, url) =>
   req?.headers?.['sec-ch-ua-mobile'] === '?1' ||
   /Android|iPhone|iPod|Mobile/i.test(String(req?.headers?.['user-agent'] || ''));
 const CUT_TREE = path.resolve(here, '..', '..', 'vibecut', 'engine', 'web', 'cut-tree.js');
+const FUNCTIONS_JS = path.resolve(here, '..', '..', 'vibecut', 'engine', 'web', 'functions.js');
 const CUE_KIT = path.resolve(here, '..', '..', 'vibecut', 'engine', 'web', 'cue-kit.js');
 // 批注的输入框跟对话页是同一套样式（从 platform/lib/agent/chat.css 同步来的）
 const SAY_CSS = readFileSync(path.join(path.dirname(CUE_KIT), 'say.css'), 'utf8');
@@ -48,7 +49,7 @@ const SENT_DAYS = 14, VOICE_MAX = 15 << 20;   // 交给 Agent 以后画面挪进
 const recorderOf = async () => RECORDER;
 const openRecorder = async dir => {
   const script = await recorderOf(dir);
-  return new Promise((done, fail) => execFile(process.execPath, [script, 'start', '--project-dir', dir], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
+  return new Promise((done, fail) => execFile(process.execPath, [script, 'start', '--project-dir', dir, '--owner', String(process.pid)], { timeout: 20000, env: { ...process.env, CUPCAT_MAIN_ROOT: findMainRoot() } }, (error, out, err) => {
     const url = /录音页面：(http:\/\/127\.0\.0\.1:\d+\/\S*)/.exec(String(out || ''))?.[1];
     if (url) done(url); else if (/Cannot find module|ERR_MODULE_NOT_FOUND/.test(String(err || '') + (error?.message || ''))) fail(new Error('录音室没找到，请检查剪辑模板是否装好')); else fail(new Error((String(err || '').trim().split('\n').filter(l => /Error|错误|：/.test(l)).at(-1) || '录音室没开起来').replace(/^.*Error:\s*/, '').slice(0, 200)));
   }));
@@ -110,7 +111,7 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
     const got = cleanDeliverables(m), covers = got.covers, copy = got.copy, views = got.views.filter(v => VIEW_TYPES.has(v.type));
     let tags = got.tags;
     // 没有清单：只认 final/ 里固定名字的封面，不去 drafts/ 里翻（那里是候选旧稿）
-    // 规范见 templates/vibecut/SKILL.md「项目和目录」
+    // 规范见 templates/vibecut/docs/project.md
     if (!covers.length) for (const [name, file] of FINAL_COVERS) {
       try { if ((await stat(path.join(where.dir, 'final', file))).isFile()) covers.push({ name, path: `final/${file}` }); } catch { /* 没有这一张 */ }
     }
@@ -140,36 +141,20 @@ export function createEditCut({ vibecutFor, dirFor = async () => null, versions 
     try { const root = await realpath(dir), file = await realpath(path.join(dir, rel)); return file.startsWith(root + path.sep) ? file : null; } catch { return null; }
   }
   const esc = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-  // 字幕轨（role: captions）上的字，按时间连起来；以及带精确时间戳的逐句列表
-  const captionSegments = p => {
-    const fps = Number(p?.fps) > 0 ? Number(p.fps) : 30;
-    return (p?.tracks || []).filter(t => t.role === 'captions' && !t.hidden)
-      .flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
-      .sort((a, b) => a.start - b.start)
-      .map(c => ({
-        start: Math.max(0, Math.round((Number(c.start) / fps) * 100) / 100),
-        end: Math.max(0, Math.round(((Number(c.start) + Number(c.duration || 0)) / fps) * 100) / 100),
-        text: String(c.props?.text || '').trim(),
-      })).filter(s => s.text);
-  };
-  const captionText = p => captionSegments(p).map(s => s.text).join('\n');
   // 下面两张手机页（剪辑预览、录音）全屏铺进屏幕挖孔区时按 --safe-* 让开（脚本照外壳发来的写，不全屏时是 0）：
   // 顶上和两边 body 让，底下由最下面那块自己让；底色和页面不同的条两边伸到屏幕边。页面样式里不写中文注释，会跟着发给英文界面
   // 手机端「剪辑」页（/edit/cut/film）：预览播放器贴顶，操作栏紧随其后；「素材」列工程用的素材、能导入素材
-  const themeVars = tone => {
+  const themeVars = () => {
     const light = '--bg:#fff;--ink:#14151a;--mute:#7b7f8c;--line:#e7e8ec;--wash:#f4f5f7;--honey:#f5b92e;--honey-ink:#8a5600;--rec:#e5342b;--saved:#24724e;';
     const dark = '--bg:#16171c;--ink:#eceef3;--mute:#9a9cab;--line:#2a2c35;--wash:#22242c;--honey:#f5b92e;--honey-ink:#f5b92e;--rec:#ef4444;--saved:#81c9a3;';
-    // 开着的时候外壳换了深浅色：页面收到就写 data-tone（cut/film.js）
-    const forced = `:root[data-tone=dark]{${dark}color-scheme:dark}:root[data-tone=light]{${light}color-scheme:light}`;
-    if (tone === 'dark') return `:root{${dark}color-scheme:dark}${forced}`;
-    if (tone === 'light') return `:root{${light}color-scheme:light}${forced}`;
-    return `:root{${light}color-scheme:light dark}@media(prefers-color-scheme:dark){:root{${dark}}}${forced}`;
+    return `:root{${light}color-scheme:light}:root[data-mode=dark]{${dark}color-scheme:dark}`;
   };
-  const film = tone => `<!doctype html><html lang="zh-CN" data-phone><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title><script src="/lang-en.js"></script><script src="/lang.js"></script>
-<style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
+  const film = () => `<!doctype html><html lang="zh-CN" data-phone><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>预览</title><script src="/tone.js"></script><script src="/keep.js"></script><script src="/lang-en.js"></script><script src="/lang.js"></script>
+<style>${themeVars()}*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"PingFang SC",sans-serif}
 body{display:flex;flex-direction:column;height:100dvh;padding:var(--safe-top, 0px) var(--safe-right, 0px) 0 var(--safe-left, 0px)}[hidden]{display:none!important}
 #cards{display:flex;padding:4px 14px 0;border-bottom:1px solid var(--line);flex:none}
 #cards button{flex:1;border:0;border-bottom:2px solid transparent;background:none;color:var(--mute);font:inherit;font-size:14.5px;padding:8px 0;cursor:pointer;white-space:nowrap}
+#cards #features-open{flex:none;width:44px;padding:0;line-height:0}#cards #features-open:active{opacity:.6}
 #cards button[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--honey);font-weight:600}
 #assets{flex:1;overflow:auto;min-height:0;padding-bottom:var(--safe-bottom, 0px)}
 .a-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:4px 14px;padding:12px 16px;border-bottom:1px solid var(--line)}
@@ -373,24 +358,24 @@ ${SAY_CSS}
 /* 输入框的样式照对话页；颜色的名字两边不一样，在这里对上 */
 .say,.menu,.vt{--paper:var(--bg);--honey-ink:#2b1f00}
 </style></head><body class="empty">
-<div id="cards" role="tablist"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button><button type="button" role="tab" data-card="publish" aria-selected="false">发布</button></div>
+<div id="cards"><div role="tablist" style="display:contents"><button type="button" role="tab" data-card="film" aria-selected="true">预览</button><button type="button" role="tab" data-card="assets" aria-selected="false">素材</button><button type="button" role="tab" data-card="publish" aria-selected="false">发布</button></div><button type="button" id="features-open" aria-label="功能" title="功能"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6.5H9.4a2.3 2.3 0 1 1 3.2 0H16a1.5 1.5 0 0 1 1.5 1.5v3.4a2.3 2.3 0 1 1 0 3.2V18a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18v-3.4a2.3 2.3 0 1 0 0-3.2V8A1.5 1.5 0 0 1 6 6.5z"/></svg></button></div>
 <div id="vtabs" role="tablist" hidden></div>
 <div id="film" class="film"><div class="stage"><video id="v" playsinline preload="none"></video><div id="live" aria-hidden="true" hidden></div><canvas id="ink" role="img" aria-label="圈画"></canvas><button id="v-new" class="v-new" type="button" hidden><span>你看的是旧版</span><b>看新版</b></button><button id="v-stop" class="v-stop" type="button" hidden>取消</button><div id="v-seen" class="v-seen" hidden><span>正在看：</span><span id="v-seen-name" translate="no"></span></div><div id="buf" role="status" aria-live="polite" hidden><span class="cb-loading cb-cover" aria-label="正在缓冲"></span><div class="buf-say"><span id="buf-text">正在缓冲…</span><button id="buf-stop" class="buf-stop" type="button" hidden>取消</button></div></div><button id="v-play" class="v-play" type="button" aria-label="播放视频"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z"/></svg></button><div class="v-low"><span id="tl-cur">00:00</span> / <span id="tl-dur">00:00</span><button id="v-full" type="button" aria-label="全屏"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button></div><div id="tl-track" class="tl-track" data-swipe role="slider" tabindex="0" aria-label="时间轴" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="tl-clip"><div id="tl-wide" class="tl-wide"><div id="tl-chg" class="tl-chg" aria-hidden="true"></div><div class="tl-rail"><div id="tl-shots" class="tl-shots" aria-hidden="true"></div><div id="tl-buf" class="tl-buf"></div><div id="tl-prog" class="tl-prog"></div></div><div id="tl-head" class="tl-head"></div><div id="tl-pins" class="tl-pins"></div></div></div><div class="tl-over" aria-hidden="true"><i id="tl-view"></i></div></div><div id="tl-tip" class="tl-tip" hidden></div></div><div class="rail"><button id="cue-mark" class="r-btn r-main" type="button" disabled>批注</button><button id="cue-send" class="r-btn r-main" type="button" hidden><span>执行</span><b id="cue-n" class="r-n" translate="no"></b></button><button id="versions" class="r-btn r-main" type="button">版本</button><button id="export" class="r-btn r-main" type="button" hidden>导出</button></div></div>
-<div class="bar"><div id="note" role="status" aria-live="polite">${loadingInline()}</div></div>
+<div class="bar"><div id="note" role="status" aria-live="polite">${loading('正在读', 'cb-page')}</div></div>
 <div id="dl-box" class="dl-box" hidden><div class="dl-head"><span id="dl-text" role="status" aria-live="polite"></span><button id="dl-cancel" type="button" class="a-act" hidden>取消</button></div><div id="dl-bar" class="a-bar"><i></i></div></div>
 <p id="export-why" role="status" hidden></p>
 <section id="cues-panel" aria-label="待改批注"><div id="cues-list"></div></section>
 <div id="assets"><div class="a-head"><span id="a-sum">素材</span><button id="import-other" type="button">导入其他文件</button><button id="import" type="button">导入素材</button><input id="pick" type="file" multiple accept="image/*,video/*" hidden><input id="pick-other" type="file" multiple hidden></div><div id="a-up"></div><div id="a-list"></div></div>
 <div id="publish" role="tabpanel"></div>
 <div id="cue-toast" class="cue-toast" role="status" aria-live="polite" hidden></div>
-<script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/headset.js"></script><script src="/edit/cut/web/swipe.js"></script><script src="/edit/cut/web/tl-zoom.js"></script><script src="/edit/cut/web/pieces.js"></script><script src="/edit/cut/web/live.js"></script><script src="/edit/cut/web/cue-kit.js"></script><script src="/edit/cut/web/cut-tree.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
+<script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/headset.js"></script><script src="/edit/cut/web/swipe.js"></script><script src="/edit/cut/web/tl-zoom.js"></script><script src="/edit/cut/web/pieces.js"></script><script src="/edit/cut/web/live.js"></script><script src="/edit/cut/web/cue-kit.js"></script><script src="/edit/cut/web/cut-tree.js"></script><script src="/edit/cut/web/functions.js"></script><script src="/edit/cut/web/film.js"></script></body></html>`;
   // 手机录音页：纯粹的大字提词稿 + 底部轻录音与浮窗提词，录完自动存进剪辑素材并弹提示。
-  const mobileAudio = (tone, lang = '') => {
+  const mobileAudio = (lang = '') => {
     const en = lang === 'en';
-    return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Record' : '录音'}</title>
-<style>${themeVars(tone)}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif}[hidden]{display:none!important}
+    return `<!doctype html><html lang="${en ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${en ? 'Script' : '稿子'}</title><script src="/tone.js"></script>
+<style>${themeVars()}*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.55 -apple-system,system-ui,"PingFang SC",sans-serif}[hidden]{display:none!important}
 body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding:var(--safe-top, 0px) var(--safe-right, 0px) 0 var(--safe-left, 0px)}
-.head{padding:12px 16px 8px;flex:none}.head h1{margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head{padding:10px 14px 8px;flex:none;display:flex;align-items:center;gap:8px}.head h1{flex:1;min-width:0;margin:0;font-size:16px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badge{font-size:12.5px;border-radius:99px;color:var(--mute);white-space:nowrap}.badge:not(:empty){padding:3px 10px}.recording .badge{background:var(--rec);color:#fff}
 .panel{flex:1;min-height:0;display:flex;flex-direction:column}
 #script-box{border-top:1px solid var(--line)}
@@ -401,59 +386,130 @@ body{display:flex;flex-direction:column;height:100dvh;overflow:hidden;padding:va
 #script-save:not(:disabled){background:var(--honey);color:#14151a;border-color:var(--honey);font-weight:600}
 .font{display:flex;flex:none;align-items:center;gap:4px;white-space:nowrap;font-size:12px;color:var(--mute)}.font input{width:clamp(42px,15vw,84px);margin:0;accent-color:var(--honey)}
 #script-loading:not([hidden]){position:relative;flex:1;min-height:0}#script-body{flex:1;min-height:0;width:100%;margin:0;padding:12px 16px 16px;border:0;outline:0;resize:none;background:transparent;color:inherit;font:inherit;font-weight:500;line-height:1.65;overflow-y:auto}#script-body::placeholder{color:var(--mute);font-weight:400}
-.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);margin:0 calc(0px - var(--safe-right, 0px)) 0 calc(0px - var(--safe-left, 0px));padding:8px calc(14px + var(--safe-right, 0px)) calc(8px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) calc(14px + var(--safe-left, 0px));display:flex;flex-direction:column}
+.deck{flex:none;border-top:1px solid var(--line);background:var(--wash);margin:0 calc(0px - var(--safe-right, 0px)) 0 calc(0px - var(--safe-left, 0px));padding:6px calc(12px + var(--safe-right, 0px)) calc(8px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) calc(12px + var(--safe-left, 0px));display:flex;flex-direction:column;gap:6px}
 .deck-feedback{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.deck-feedback:has(.badge:not(:empty),#up-retry:not([hidden])),.deck > #error,.deck > #progress{margin-bottom:6px}
+.deck-feedback:not(:has(.badge:not(:empty),#up-retry:not([hidden]))){display:none}
 #error{white-space:pre-line}
-.deck-row{display:flex;align-items:center;gap:12px}
-.mic{display:flex;align-items:center;gap:10px;margin-bottom:6px;font-size:13px;color:var(--mute);white-space:nowrap}.mic select{flex:1;min-width:0;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;text-overflow:ellipsis}.mic select:disabled{opacity:.55}
+.deck-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px}
+.deck-left{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px}
+.dict-zone{flex:0 0 auto;min-width:0;display:flex;align-items:center;gap:6px}
+.rec-group{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:3px 6px 3px 4px;border:1px solid var(--line);border-radius:99px;background:var(--bg)}
+.deck[data-mode="rec"] .deck-left,.deck[data-mode="up"] .deck-left{flex:0 0 auto}
+.deck[data-mode="rec"] .rec-group,.deck[data-mode="up"] .rec-group{padding:0;border-color:transparent;background:transparent}
+.deck-row:has(#dict-busy:not([hidden]),#dict-wave:not([hidden]),#dict-time:not([hidden])) .deck-left{display:none}
+.deck-row:has(#dict-busy:not([hidden]),#dict-wave:not([hidden]),#dict-time:not([hidden])) .dict-zone{flex:1;justify-content:flex-end}
+.deck-row:has(#dict-busy:not([hidden]),#dict-wave:not([hidden]),#dict-time:not([hidden])) #dict-wave{flex:1;width:auto;max-width:220px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.rec-group .mic{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;flex:0 1 auto;color:var(--mute);font-size:12.5px;white-space:nowrap}
+.rec-group .mic select{display:none}
+.mic-pick{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;height:34px;padding:0 6px 0 8px;border:0;border-radius:99px;background:transparent;color:var(--ink);font-family:inherit;font-size:12.5px;font-weight:500;line-height:1;white-space:nowrap;cursor:pointer}
+.mic-pick:hover,.mic-pick:focus-visible,.mic-pick[aria-expanded="true"]{background:color-mix(in oklab,var(--ink) 8%,transparent)}
+.mic-pick:focus-visible{outline:2px solid var(--honey);outline-offset:2px}
+.mic-pick:disabled{opacity:.55;cursor:default}
+.mic-pick .plabel{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mic-pick .mic-caret{flex:none;width:12px;height:12px;opacity:.6;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6l4 4 4-4'/%3E%3C/svg%3E") center/contain no-repeat}
+.rec-group .mic #mic-ask{border:0;background:transparent;padding:0 8px}
+.popback{position:fixed;inset:0;z-index:35;background:rgb(0 0 0 / .42)}
+.popback[hidden]{display:none}
+.menu{position:fixed;left:0;right:0;bottom:0;z-index:40;max-height:76dvh;overflow-y:auto;border-top:1px solid var(--line);border-radius:18px 18px 0 0;background:var(--bg);padding:10px 14px calc(18px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));box-shadow:0 -8px 30px rgb(0 0 0 / .28)}
+.menu[hidden]{display:none}
+.menu-grip{width:38px;height:4px;border-radius:99px;background:var(--line);margin:2px auto 10px}
+.menu-title{padding:0 10px 8px;font-size:13px;font-weight:600;color:var(--mute)}
+.menu .item{display:block;width:100%;min-height:44px;padding:9px 12px 9px 30px;border:0;border-radius:11px;background:none;color:var(--ink);font-family:inherit;font-size:15px;line-height:1.35;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;position:relative}
+.menu .item:hover:not(:disabled),.menu .item:focus-visible{background:var(--wash)}
+.menu .item:focus-visible{outline:2px solid var(--honey);outline-offset:-2px}
+.menu .item:disabled{opacity:.45;cursor:default}
+.menu .item[aria-selected="true"]{font-weight:600}
+.menu .item[aria-selected="true"]::before{content:"";position:absolute;left:12px;top:50%;width:4px;height:8px;margin-top:-6px;border:solid var(--honey);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.btn.sm{min-height:30px;height:30px;padding:0 10px;font-size:12.5px}
+.tbtn{flex:none;width:36px;height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--mute);display:grid;place-items:center;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.tbtn:hover,.tbtn:focus-visible{background:color-mix(in oklab,var(--ink) 8%,transparent);color:var(--ink)}
+.tbtn:focus-visible{outline:2px solid var(--honey);outline-offset:2px}
+.tbtn:disabled{opacity:.4;cursor:default}
+.tbtn::before{content:"";width:18px;height:18px;background:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+.tbtn.mic{--icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='2' width='6' height='12' rx='3'/%3E%3Cpath d='M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8'/%3E%3C/svg%3E")}
+.tbtn.mic[data-rec="1"]{background:color-mix(in oklab,#d64541 18%,transparent);color:#d64541;animation:breathe 1s ease-in-out infinite}
+.tbtn.mic[data-rec="1"][data-cancel="1"]{background:#d64541;color:#fff;animation:none}
+.tbtn.mic[data-open]{opacity:.45}
+.rectime{flex:none;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:#d64541;white-space:nowrap}
+.rectime[hidden]{display:none}
+.recwave{flex:0 1 140px;min-width:60px;width:140px;height:22px}
+.recwave[hidden]{display:none}
+.recbusy{flex:0 1 auto;min-width:0;display:inline-flex;align-items:center;gap:4px;color:var(--honey);font-size:12.5px;font-weight:600;white-space:nowrap}
+.recbusy[hidden],.recbusy [hidden]{display:none}
+.recbusy button{margin-left:4px;padding:5px 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font-family:inherit;font-size:12.5px;font-weight:500;line-height:1.2;white-space:nowrap;cursor:pointer;flex:none}
+.recbusy[data-failed]{color:var(--mute)}
+.recbusy[data-failed] .cb-loading{display:none}
+#dict-say{min-width:0;overflow:hidden;text-overflow:ellipsis}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.tbtn.mic[data-rec="1"]{animation:none}}
+.deck:not([data-mode="rec"]) #time,.deck:not([data-mode="rec"]) #meter{display:none}
+.deck[data-mode="rec"] .dict-zone,.deck[data-mode="rec"] .mic,.deck[data-mode="rec"] #float,.deck[data-mode="up"] .dict-zone,.deck[data-mode="up"] .mic,.deck[data-mode="up"] #float{display:none}
 .clock{font-size:18px;font-weight:600;font-feature-settings:"tnum";min-width:3.2em}
 #meter{flex:1;min-width:0;height:6px;border-radius:99px;background:var(--line)}
-.rec{width:52px;height:52px;border-radius:50%;border:3px solid var(--ink);background:transparent;position:relative;cursor:pointer;padding:0;font-size:0;flex:none}
-.rec::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--rec);transition:inset .15s,border-radius .15s}
-#pause:not([hidden]) ~ .rec::after{inset:14px;border-radius:5px}.rec:disabled{opacity:.4;cursor:default}
+.rec{width:44px;height:44px;border-radius:50%;border:0;background:transparent;position:relative;cursor:pointer;padding:0;font-size:0;flex:none;--mic-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='9' y='2' width='6' height='12' rx='3'/%3E%3Cpath d='M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8'/%3E%3C/svg%3E")}
+.rec::after{content:"";position:absolute;inset:4px;border-radius:50%;background:var(--rec);transition:inset .15s,border-radius .15s}
+.rec::before{content:"";position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);z-index:1;background:#fff;-webkit-mask:var(--mic-icon) center/contain no-repeat;mask:var(--mic-icon) center/contain no-repeat;transition:opacity .15s}
+.deck[data-mode="rec"] .rec{background:color-mix(in oklab,var(--rec) 20%,transparent)}
+.deck[data-mode="rec"] .rec::after{inset:14px;border-radius:4px}
+.deck[data-mode="rec"] .rec::before{opacity:0}
+.rec:disabled{opacity:.4;cursor:default}
 .btn{border:1px solid var(--line);border-radius:99px;background:var(--bg);color:var(--ink);font:inherit;font-size:13px;min-height:40px;padding:6px 12px;cursor:pointer;white-space:nowrap;flex:none}.btn:disabled{opacity:.55}
-#float{border-color:var(--honey);color:var(--honey-ink)}
+#float{display:inline-flex;align-items:center;gap:5px;min-height:36px;height:36px;padding:0 10px;border-color:var(--honey);color:var(--honey-ink);--cam-icon:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='14' height='12' rx='2.5'/%3E%3Cpath d='M16 10.5l6-3.5v10l-6-3.5z'/%3E%3C/svg%3E")}
+#float::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:var(--cam-icon) center/contain no-repeat;mask:var(--cam-icon) center/contain no-repeat}
 .err{margin:0;color:var(--rec);font-size:13px}.prog{width:100%;accent-color:var(--honey)}
-.toast{position:fixed;left:50%;bottom:calc(92px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));transform:translateX(-50%);max-width:calc(100vw - 32px);padding:8px 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:13.5px;font-weight:500;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;z-index:20}
+.toast{position:fixed;left:50%;bottom:calc(84px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));transform:translateX(-50%);max-width:calc(100vw - 32px);padding:8px 16px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:13.5px;font-weight:500;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.22);pointer-events:none;z-index:20}
 ${LOADING_CSS}
 </style></head><body>
-<header class="head"><h1 id="title">${en ? 'Record' : '录音'}</h1></header>
+<header class="head"><h1 id="title">${en ? 'Script' : '稿子'}</h1></header>
 <section id="script-box" class="panel" aria-label="${en ? 'Script' : '提词稿'}">
   <div class="script-bar">
     <span id="script-note" class="script-note" role="status"></span>
     <label class="font"><span id="font-label">${en ? 'Size' : '字号'}</span><input id="font" type="range" min="16" max="56" step="1" value="26" aria-label="${en ? 'Script font size' : '提词字号'}"></label>
-    <button id="script-save" class="btn" type="button" disabled>${en ? 'Save' : '保存'}</button>
+    <button id="script-save" class="btn sm" type="button" disabled>${en ? 'Save' : '保存'}</button>
   </div>
   <div id="script-actions" class="script-actions" hidden><button id="script-a" class="btn" type="button" hidden></button><button id="script-b" class="btn" type="button" hidden></button></div>
   <div id="script-loading">${loading(en ? 'Loading' : '正在读', 'cb-pane')}</div>
   <textarea id="script-body" hidden translate="no" spellcheck="false" aria-label="${en ? 'Script' : '提词稿'}"></textarea>
 </section>
-<section id="deck" class="deck" aria-label="${en ? 'Audio recording' : '纯录音'}">
+<section id="deck" class="deck" aria-label="${en ? 'Recording controls' : '录制控件'}">
   <progress id="progress" class="prog" max="1" value="0" hidden></progress>
   <p id="error" class="err" role="alert" hidden></p>
-  <div class="deck-feedback"><span id="status" class="badge" role="status" aria-live="polite"></span><button id="up-retry" class="btn" type="button" hidden>${en ? 'Upload again' : '重新上传'}</button></div>
-  <div class="mic"><label id="mic-label" for="mic">${en ? 'Microphone' : '麦克风'}</label><select id="mic" translate="no" hidden></select><button id="mic-ask" class="btn" type="button">${en ? 'Choose microphone' : '选择麦克风'}</button></div>
+  <div class="deck-feedback"><span id="status" class="badge" role="status" aria-live="polite"></span><button id="up-retry" class="btn sm" type="button" hidden>${en ? 'Upload again' : '重新上传'}</button></div>
   <div class="deck-row">
+    <div class="deck-left">
+      <div class="rec-group">
+        <button id="toggle" class="rec" type="button" aria-label="${en ? 'Start recording' : '开始录音'}">${en ? 'Start recording' : '开始录音'}</button>
+        <div class="mic"><label id="mic-label" class="sr-only" for="mic">${en ? 'Microphone' : '麦克风'}</label><select id="mic" translate="no" hidden tabindex="-1" aria-hidden="true"></select><button id="mic-pick" class="mic-pick" type="button" hidden aria-haspopup="listbox" aria-expanded="false"><span id="mic-text" class="plabel" translate="no"></span><span class="mic-caret" aria-hidden="true"></span></button><button id="mic-ask" class="btn sm" type="button">${en ? 'Choose microphone' : '选择麦克风'}</button></div>
+        <button id="pause" class="btn" type="button" hidden>${en ? 'Pause' : '暂停'}</button>
+        <button id="up-cancel" class="btn" type="button" hidden>${en ? 'Cancel' : '取消'}</button>
+      </div>
+      <button id="float" class="btn sm" type="button" hidden>${en ? 'Teleprompter' : '浮窗'}</button>
+    </div>
     <div id="time" class="clock">00:00</div>
     <canvas id="meter" width="200" height="6" aria-label="${en ? 'Volume' : '音量'}"></canvas>
-    <button id="float" class="btn" type="button" hidden>${en ? 'Float prompter' : '浮窗提词'}</button>
-    <button id="pause" class="btn" type="button" hidden>${en ? 'Pause' : '暂停'}</button>
-    <button id="up-cancel" class="btn" type="button" hidden>${en ? 'Cancel' : '取消'}</button>
-    <button id="toggle" class="rec" type="button" aria-label="${en ? 'Start recording' : '开始录音'}">${en ? 'Start recording' : '开始录音'}</button>
+    <div class="dict-zone">
+      <canvas id="dict-wave" class="recwave" hidden aria-hidden="true"></canvas>
+      <span id="dict-busy" class="recbusy" role="status" hidden><i class="cb-loading inline"></i><span id="dict-say">${en ? 'Transcribing' : '识别中'}</span><button id="dict-retry" type="button" hidden>${en ? 'Retry' : '重试'}</button><button id="dict-cancel" type="button">${en ? 'Cancel' : '取消'}</button></span>
+      <span id="dict-time" class="rectime" hidden>0:00</span>
+      <button id="dictate" class="tbtn mic" type="button" aria-label="${en ? 'Voice input' : '语音输入'}"></button>
+    </div>
   </div>
 </section>
+<div id="mic-back" class="popback" hidden></div>
+<div id="mic-menu" class="menu" role="listbox" aria-label="${en ? 'Choose microphone' : '选择麦克风'}" hidden></div>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <script src="/edit/cut/web/send-file.js"></script><script src="/edit/cut/web/headset.js"></script><script src="/edit/cut/web/mobile-audio.js"></script></body></html>`;
   };
   // 「发布」那一页：上面三版封面并排（一样高、按比例分满一行，名字写在底下），下面是文案——标题最大，各平台的配文一条一块，最后是标签；
-  // 每块右上角「复制」，字也能直接选中。发布照这一页原样填，不另加字（见 templates/media/skills/publish/SKILL.md）
-  function sheet(id, m, tone) {
+  // 每块右上角「复制」，字也能直接选中。发布照这一页原样填，不另加字（见 templates/media/skills/publish/docs/prepare.md「标题和配文」）
+  function sheet(id, m) {
     const fileUrl = (rel, v = '') => `/edit/cut/file/${encodeURIComponent(id)}/${rel.split('/').map(encodeURIComponent).join('/')}${v ? `?v=${encodeURIComponent(v)}` : ''}`;
-    const dark = tone === 'dark', title = m.copy.find(c => c.name === '标题'), rest = m.copy.filter(c => c !== title);
+    const title = m.copy.find(c => c.name === '标题'), rest = m.copy.filter(c => c !== title);
     const copyBtn = text => `<button type="button" class="cp" data-text="${esc(text)}">复制</button>`;
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>发布</title><style>
-:root { --paper: ${dark ? '#16171c' : '#fff'}; --ink: ${dark ? '#eceef3' : '#14151a'}; --mute: ${dark ? '#9a9cab' : '#7b7f8c'}; --line: ${dark ? '#2a2c35' : '#e7e8ec'}; --wash: ${dark ? '#22242c' : '#f4f5f7'}; --honey: #f5b92e; }
+    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>发布</title><script src="/tone.js"></script><style>
+:root { --paper: #fff; --ink: #14151a; --mute: #7b7f8c; --line: #e7e8ec; --wash: #f4f5f7; --honey: #f5b92e; color-scheme: light; }
+:root[data-mode=dark] { --paper: #16171c; --ink: #eceef3; --mute: #9a9cab; --line: #2a2c35; --wash: #22242c; color-scheme: dark; }
 * { box-sizing: border-box; } body { margin: 0; padding: 22px 24px 40px; background: var(--paper); color: var(--ink); font: 15px/1.6 -apple-system, "PingFang SC", sans-serif; }
 section + section { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--line); }
 .covers { display: flex; gap: 16px; align-items: flex-start; }
@@ -546,7 +602,9 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       mark: i => { const c = list[i], move = at.get(c.rev), to = move && typeof c.time === 'number' ? move(c.time) : null; return `${!one && ids[i] ? `（对着版本 ${ids[i]}）` : ''}${!to ? '' : to.touched ? `（那以后这里改过，现在在 ${fmtSec(to.t)} 附近）` : Math.abs(to.t - c.time) >= 0.1 ? `（现在在 ${fmtSec(to.t)}）` : ''}`; },
       say: one ? `时间按提批注时看的版本 ${one} 算${at.size ? '，那以后工程改过，挪了位置的写着现在在哪' : '，就是你动手前的样子'}；要看那一版用剪辑命令 ${cmd}。拿不准就用当时的画面和口播核对。` : ids.some(Boolean) ? `每条的时间按它写着的那个版本算，挪了位置的写着现在在哪；要看那一版用剪辑命令 ${cmd}；没写版本的，拿当时的画面和口播对上现在的位置再改。` : '时间是按提批注时看到的那一版算的：工程后来改过的话，先拿当时的画面和口播对上现在的位置再改。',
     };
-    if (!await sendToChat({ dir: where.dir, text: text(refs), force: true, ms: 60000 })) {
+    // 对话里露出来的只有用户写的那几句；版本、画面、坐标这些收在说明里
+    const said = list.map((c, i) => `${list.length > 1 ? `${i + 1}. ` : ''}${typeof c.time === 'number' ? `[${fmtSec(c.time)}] ` : ''}${[c.note, c.media && `「${c.media.map(m => m.name).join('、')}」`].filter(Boolean).join(' ') || '圈出来的地方'}`).join('\n');
+    if (!await sendToChat({ dir: where.dir, page: '剪辑', text: said, note: text(refs), force: true, ms: 60000 })) {
       for (const f of copied.values()) await rm(path.join(where.dir, f), { force: true }).catch(() => {});
       if (point) await unturn(v.file, point.node.id).catch(() => {});
       send(502, { error: '没发给对话，请稍后再试' }); return;
@@ -569,7 +627,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
     try {
       if (p.startsWith('/edit/cut/web/')) {
         // 圈画和语音是跟电脑剪辑页共用的那份：手机网页的入口进不了 /vibecut/，从这里给
-        const file = rel === 'web/cue-kit.js' ? CUE_KIT : rel === 'web/cut-tree.js' ? CUT_TREE : inside(webDir, rel.slice(4));
+        const file = rel === 'web/cue-kit.js' ? CUE_KIT : rel === 'web/cut-tree.js' ? CUT_TREE : rel === 'web/functions.js' ? FUNCTIONS_JS : inside(webDir, rel.slice(4));
         if (!file || !/\.(js|css)$/.test(file)) { send(404, { error: '没有这个文件' }); return true; }
         await sendFile(req, res, file, TYPES[path.extname(file)]);
         return true;
@@ -646,7 +704,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       if (p === '/edit/cut/sheet' && req.method === 'GET') {
         const id = url.searchParams.get('id') || '', m = (await manifest(id)) || { covers: [], copy: [], tags: [] };
         res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP });
-        res.end(sheet(id, m, url.searchParams.get('tone')));
+        res.end(sheet(id, m));
         return true;
       }
       // 右栏「工具」里的录像机（开成一个标签）：本机有目录的项目才有；手机端只留纯录音（不调摄像头、不跳 64979），桌面端照旧跳录音室页面
@@ -660,10 +718,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         }
         const rawLang = url.searchParams.get('lang');
         const lang = rawLang === 'en' ? 'en' : rawLang === 'zh' ? 'zh' : '';
-        const rawTone = url.searchParams.get('tone');
-        const initTone = rawTone === 'dark' || rawTone === 'light' ? ` data-tone="${rawTone}"` : '';
-        const bgCss = 'color-scheme:light dark;background:#fff;color:#6c7080}@media(prefers-color-scheme:dark){html:not([data-tone=light]),html:not([data-tone=light]) body{background:#16171c;color:#9a9cab}}html[data-tone=dark],html[data-tone=dark] body{background:#16171c;color:#9a9cab}html[data-tone=light],html[data-tone=light] body{background:#fff;color:#6c7080';
-        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"${initTone}><meta charset="utf-8"><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;${bgCss}}</style><p>${esc(text)}</p><script>addEventListener('message',e=>{if(e.data&&e.data.catbox==='tone'&&(e.data.tone==='dark'||e.data.tone==='light'))document.documentElement.dataset.tone=e.data.tone;});</script></html>`); };
+        const page = (code, text) => { res.writeHead(code, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP }); res.end(`<!doctype html><html lang="${lang === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8"><script src="/tone.js"></script><style>html,body{margin:0;height:100%;display:grid;place-items:center;font:15px -apple-system,sans-serif;background:#fff;color:#6c7080}html[data-mode=dark],html[data-mode=dark] body{background:#16171c;color:#9a9cab}</style></head><body><p>${esc(text)}</p></body></html>`); };
         if (!where) { page(404, lang === 'en' ? 'No local project directory for this item' : '这一条本机没有项目目录'); return true; }
         if (isMobileReq(req, url)) {
           res.writeHead(200, {
@@ -673,7 +728,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
             'Permissions-Policy': 'microphone=(self)',
             'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
           });
-          res.end(mobileAudio(url.searchParams.get('tone'), lang));
+          res.end(mobileAudio(lang));
           return true;
         }
         let to;
@@ -774,7 +829,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
       if (p === '/edit/cut/film' && req.method === 'GET') {
         res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
           'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'self' http://127.0.0.1:* http://localhost:*" });
-        res.end(film(url.searchParams.get('tone')));
+        res.end(film());
         return true;
       }
       // 提词稿：优先读项目里的文案文件，没有则用字幕轨兜底；已存在的空稿也保留文件来源。
@@ -791,7 +846,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         // 剪辑工程里字幕轨（role: captions）的字
         let text = '';
         const vs = await versions(id), v = vs.find(x => x.id === '') || vs[0];
-        try { if (v) text = captionText(fromOtio(JSON.parse(await readFile(v.file, 'utf8')))); } catch { text = ''; }
+        if (v) text = await captionScript(v.file);
         if (!text) {
           const hit = await vibecutFor(id);
           if (hit) {
@@ -882,7 +937,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         try { ({ node } = await (got.pick ? pickOption : goTo)(v.file, String(got.node || ''), { byUser: true })); } catch (e) { send(e instanceof LockedError ? 423 : 409, { error: e instanceof LockedError ? 'Agent 正在改，改完再换版本' : /选过了|没留下来/.test(e.message) ? e.message : '没换成，刷新再试' }); return true; }
         const note = String(got.note || '').trim().slice(0, CUE_NOTE_MAX), doc = `project/${path.basename(v.file)}`;
         let told = true;
-        if (sendToChat && (got.pick || note)) told = await sendToChat({ dir: where.dir, force: true, ms: 60000, text: `${got.pick ? `用户选了「${node.label}」（${node.ask}）` : `用户把版本换到了「${node.label}」`}，${doc} 已经换成这一版。${note ? `还要改：${note}` : '没有别的要求：手上还有没做完的就在这一版上接着做，没有就不用做什么。'}` }).catch(() => false);
+        if (sendToChat && (got.pick || note)) told = await sendToChat({ dir: where.dir, force: true, ms: 60000, page: '剪辑', text: `选了「${node.label}」${note ? `\n${note}` : ''}`, note: `${got.pick ? `用户选了「${node.label}」（${node.ask}）` : `用户把版本换到了「${node.label}」`}，${doc} 已经换成这一版。${note ? `还要改：${note}` : '没有别的要求：手上还有没做完的就在这一版上接着做，没有就不用做什么。'}` }).catch(() => false);
         send(200, { ok: true, node: node.id, told });
         return true;
       }
@@ -1039,7 +1094,7 @@ document.addEventListener('click', e => { const b = e.target.closest('.cp'); if 
         const id = url.searchParams.get('id') || '';
         if (!(await vibecutFor(id))) {
           res.writeHead(200, { 'Content-Type': TYPES['.html'], 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': FRAME_CSP });
-          res.end(`<!doctype html><meta charset="utf-8"><body style="margin:0;background:${url.searchParams.get('tone') === 'dark' ? '#16171c' : '#fff'}"></body>`);
+          res.end(`<!doctype html><html><head><meta charset="utf-8">${toneBg}</head><body></body></html>`);
           return true;
         }
         await page(res, id);

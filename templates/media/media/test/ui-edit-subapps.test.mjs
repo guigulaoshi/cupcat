@@ -1,4 +1,4 @@
-// 剪辑页右栏：定死的几个标签（剪辑、录像、文件，剪辑标签换版本）和「文件」（目录树加小图、双击查看）。真的在浏览器里开。
+// 剪辑页右栏：定死的几个标签（剪辑、稿子、文件，剪辑标签换版本）和「文件」（目录树加小图、双击查看）。真的在浏览器里开。
 import './isolate.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -22,7 +22,7 @@ const FAKE = `(() => {
   };
 })()`;
 
-test('剪辑页右栏：剪辑、录像、文件三个定死的标签，Agent 加的预览页不进来；不能关、不能拖；剪辑有几个版本时标签上点版本换；看哪个记在本机', { skip: !existsSync(CHROME) }, async () => {
+test('剪辑页右栏：剪辑、稿子、文件三个定死的标签，Agent 加的预览页不进来；不能关、不能拖；剪辑有几个版本时标签上点版本换；看哪个记在本机', { skip: !existsSync(CHROME) }, async () => {
   const site = await serve(), b = await browser();
   try {
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: FAKE });
@@ -31,7 +31,7 @@ test('剪辑页右栏：剪辑、录像、文件三个定死的标签，Agent �
     const tabs = () => b.run(`[...document.querySelectorAll('#vtabs .vtab')].map(t => [t.querySelector('.vlabel').textContent, t.querySelector('.vver')?.textContent || '', t.getAttribute('aria-selected') === 'true'])`);
     const shown = () => b.run(`(() => { const m = window.__pane.filter(x => x.op === 'show' || x.op === 'none').at(-1); return m.op === 'none' ? 'none' : m.id + ' ' + new URL(m.url).pathname + new URL(m.url).search; })()`);
     // 头一回看剪辑（第一个版本）；没有「工具」、没有 ×、拖不动
-    assert.deepEqual(await tabs(), [['剪辑', '中文版', true], ['录像', '', false], ['文件', '', false]]);
+    assert.deepEqual(await tabs(), [['剪辑', '中文版', true], ['稿子', '', false], ['文件', '', false]]);
     assert.deepEqual(await b.run(`[!!document.querySelector('.vclose, .toolgrid, .vtab[data-key=tools]'), [...document.querySelectorAll('.vtab')].some(t => t.draggable)]`), [false, false]);
     assert.equal(await shown(), 'p:樱花|bee:剪辑.otio /vibecut/?f=zh&tone=light');
     // 点版本：出菜单（框先收下去），点双语版就换。右栏大小一变就异步发 rect，可能排在 lift 后面，所以只看最后一条 lift
@@ -46,9 +46,9 @@ test('剪辑页右栏：剪辑、录像、文件三个定死的标签，Agent �
     await b.run(`document.querySelector('.vtab[data-key=files] .vlabel').click()`);
     await until(async () => (await shown()).includes('|files '), '点文件，文件露出来');
     assert.equal(await shown(), 'p:樱花|files /files?id=p%3A%E6%A8%B1%E8%8A%B1&tone=light');
-    // 录像：每次换回来要重开；在录亮红点
+    // 稿子：每次换回来要重开；在录亮红点
     await b.run(`document.querySelector('.vtab[data-key=rec] .vlabel').click()`);
-    await until(() => b.run(`window.__pane.filter(m => m.op === 'show').at(-1).id.endsWith('|rec')`), '点录像，录像露出来');
+    await until(() => b.run(`window.__pane.filter(m => m.op === 'show').at(-1).id.endsWith('|rec')`), '点稿子，稿子露出来');
     assert.equal(await b.run(`window.__pane.filter(m => m.op === 'show').at(-1).reopen`), true);
     await b.run(`window.cupcatPaneBusy(['p:樱花|rec'])`);
     assert.equal(await b.run(`document.querySelector('.vtab[data-key=rec]').hasAttribute('data-busy')`), true);
@@ -59,7 +59,7 @@ test('剪辑页右栏：剪辑、录像、文件三个定死的标签，Agent �
     assert.deepEqual((await tabs()).map(t => t[2]), [false, false, true]);
     // 重开页面：看的哪个、哪个版本都还在
     await b.open(edit, 1400, 860, `document.querySelectorAll('#vtabs .vtab').length >= 3`);
-    assert.deepEqual(await tabs(), [['剪辑', '双语版', false], ['录像', '', false], ['文件', '', true]]);
+    assert.deepEqual(await tabs(), [['剪辑', '双语版', false], ['稿子', '', false], ['文件', '', true]]);
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); await site.done(); }
 });

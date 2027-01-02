@@ -28,6 +28,7 @@ export const ICONS = {
   play: svg('<path d="M6 4l9 5-9 5z" fill="currentColor"/>'),
   pause: svg('<path d="M6 4v10M12 4v10" stroke-width="2.5"/>'),
   keys: svg('<rect x="2" y="5" width="14" height="9" rx="1.5"/><path d="M5 8h.01M8 8h.01M11 8h.01M13 8h.01M5 11h8"/>'),
+  features: svg('<g transform="scale(.75)" stroke-width="2"><path d="M6 6.5H9.4a2.3 2.3 0 1 1 3.2 0H16a1.5 1.5 0 0 1 1.5 1.5v3.4a2.3 2.3 0 1 1 0 3.2V18a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18v-3.4a2.3 2.3 0 1 0 0-3.2V8A1.5 1.5 0 0 1 6 6.5z"/></g>'),
   tracks: svg('<rect x="2" y="3" width="14" height="12" rx="1.5"/><path d="M6.5 3v12"/>'),
   layoutTwo: svg('<rect x="2" y="3" width="14" height="12" rx="1.5"/><path d="M10.5 3v12"/>'),
   layoutThree: svg('<rect x="2" y="3" width="14" height="12" rx="1.5"/><path d="M6.5 3v12M11.5 3v12"/>'),

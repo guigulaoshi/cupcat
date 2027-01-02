@@ -3,12 +3,13 @@
 
 只做“修复后人声母版”，不做响度/压缩；项目自己的音量链在其后单独执行。
 首次使用由负责人运行 --setup（联网安装 clearvoice 并下载约 211MB 模型），之后处理全程离线、只读共享模型。
-详见 templates/vibecut/SKILL.md 的「降噪工具」。
+详见 templates/vibecut/docs/audio.md 的「降噪工具」。
 """
 import argparse
 import contextlib
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,7 @@ for _stream in (sys.stdout, sys.stderr):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from file_lock import file_lock  # noqa: E402
 from tool_dirs import tool_path, mark_tool, use_venv  # noqa: E402
+from voice_level import measure, model_lift  # noqa: E402
 
 # CatBox 里在总目录 tools/clearvoice/，脱离 CatBox 在工作区 .local/audio-tools/clearvoice/（规则见 tool_dirs.py）
 TOOL = tool_path('clearvoice')
@@ -154,6 +156,10 @@ def process(a):
     out.parent.mkdir(parents=True, exist_ok=True)
     src48 = work / 'input-48k-mono.wav'
     run(['ffmpeg', '-v', 'error', '-y', '-i', str(inp), '-map', '0:a:0', '-ar', str(SR), '-ac', '1', '-c:a', 'pcm_f32le', str(src48)])
+    lift = model_lift(measure(src48))   # 太小声的先抬到正常口播的音量，交出去前再降回来
+    if lift:
+        quiet = src48.with_name('input-48k-mono-raw.wav'); os.replace(src48, quiet)
+        run(['ffmpeg', '-v', 'error', '-y', '-i', str(quiet), '-af', f'volume={lift}dB', '-c:a', 'pcm_f32le', str(src48)])
     raw = load(src48); n0 = len(raw)
     if a.skip_model:
         se = raw.copy(); model = 'none (input already denoised)'
@@ -170,8 +176,8 @@ def process(a):
     hp_filter = f'highpass=f={a.highpass}:poles=2,highpass=f={a.highpass}:poles=2' if a.highpass > 0 else 'anull'
     hp = ff(se, hp_filter)
     y = lookahead_gate(hp, a.threshold, a.ratio, a.range, a.release, a.lookahead_ms) if not a.no_breath else hp
-    peak = float(np.max(np.abs(y)))
-    run(['ffmpeg', '-v', 'error', '-n', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'pcm_s24le', str(out)], input=y.astype('<f4').tobytes())
+    down = 10 ** (-lift / 20); peak = float(np.max(np.abs(y))) * down
+    run(['ffmpeg', '-v', 'error', '-n', '-f', 'f32le', '-ar', str(SR), '-ac', '1', '-i', '-', '-c:a', 'pcm_s24le', str(out)], input=(y * down).astype('<f4').tobytes())
     hd, ed = frames_db(hp), frames_db(y); cut = hd - ed
     onset = np.zeros(len(hd), bool)
     for i in range(10, len(hd)):
@@ -180,7 +186,7 @@ def process(a):
     report = {
         'tool': 'templates/vibecut/scripts/fix_wind_breath.py', 'input': str(inp), 'inputSha256': digest(inp), 'output': str(out), 'outputSha256': digest(out),
         'model': model, 'sampleRate': SR, 'samples': n0, 'durationSeconds': n0 / SR, 'alignmentLagSamples': lags,
-        'params': {'highpassHz': a.highpass, 'highpassOrder': 4, 'breathExpander': None if a.no_breath else {
+        'modelInputLiftDb': lift, 'params': {'highpassHz': a.highpass, 'highpassOrder': 4, 'breathExpander': None if a.no_breath else {
             'thresholdDb': a.threshold, 'ratio': a.ratio, 'rangeDb': a.range, 'attackMs': 3, 'releaseMs': a.release, 'kneeDb': 3, 'lookaheadMs': a.lookahead_ms, 'detection': 'rms'}},
         'measurements': {
             'lowFreqDominantFrames_before_after': [low_freq_frames(raw), low_freq_frames(y)],

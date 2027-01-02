@@ -1,4 +1,5 @@
-// 剪辑的插件在哪、有哪些、怎么跑：插件目录是 engine/plugins/ 和环境变量 VIBECUT_PLUGINS 里的几个目录（冒号隔开）。
+// 剪辑的插件在哪、有哪些、怎么跑：插件目录是 engine/plugins/、用户自己的（core/root.mjs 的 userDir 下面 plugins/）和环境变量 VIBECUT_PLUGINS 里的几个目录（冒号隔开）。
+// 排在前面的先算数：用户自己的跟自带的同名时，自带的照用，那一个列进用不了的。
 // 目录里每个带 plugin.json 的文件夹是一个插件；没有 plugin.json 的文件夹当成一包，里面每个带 plugin.json 的文件夹各是一个。
 // 每次都现扫（放进一个新文件夹，不用重启、不用改别的代码就认得）。plugin.json 写错的、编号重了的、入口文件不在的不算数，另列出来说哪里不对。
 // 处理插件（kind: process）是子进程：runProcess 把一个 JSON 写进它的标准输入，读它标准输出最后一行的 JSON（规矩见 core/plugins.mjs）。
@@ -8,10 +9,14 @@ import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { checkManifest, safeRel, PluginError } from '../core/plugins.mjs';
+import { userDir } from '../core/root.mjs';
 import { python } from './portable.mjs';
 
 const BUILTIN = fileURLToPath(new URL('../plugins/', import.meta.url));
-export const pluginRoots = () => [BUILTIN, ...(process.env.VIBECUT_PLUGINS || '').split(path.delimiter).filter(Boolean).map(d => path.resolve(d))];
+// 放在别处的插件也要用 plugins/lib.mjs（读输入、跑命令、找 Python 环境）：地址从环境变量给，import(process.env.VIBECUT_PLUGIN_LIB)
+const LIB = new URL('../plugins/lib.mjs', import.meta.url).href;
+export const ownPlugins = () => path.join(userDir(), 'plugins');
+export const pluginRoots = () => [BUILTIN, ownPlugins(), ...(process.env.VIBECUT_PLUGINS || '').split(path.delimiter).filter(Boolean).map(d => path.resolve(d))];
 
 const dirs = async d => (await readdir(d, { withFileTypes: true }).catch(() => [])).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => path.join(d, e.name)).sort();
 const isFile = f => stat(f).then(s => s.isFile(), () => false);
@@ -39,7 +44,7 @@ export async function scanPlugins(roots = pluginRoots()) {
 export async function findPlugin(id, kind) {
   const { plugins } = await scanPlugins(), m = plugins.find(x => x.id === id);
   if (!m) throw new Error(`没有这个插件：${id}`);
-  if (kind && m.kind !== kind) throw new Error(`${id} 不是处理插件`);
+  if (kind && m.kind !== kind) throw new Error(`${id} 不是处理插件${m.usage ? `，照它写的命令跑：${m.usage}` : ''}`);
   return m;
 }
 
@@ -73,7 +78,7 @@ export function runProcess(plugin, payload, { timeout = (plugin.timeout || 0) * 
   const entry = path.join(plugin.dir, plugin.entry), ext = path.extname(entry).toLowerCase();
   const [cmd, args] = ext === '.mjs' || ext === '.js' ? [process.execPath, [entry]] : ext === '.py' ? (([py, ...pre]) => [py, [...pre, entry]])(python({ override: process.env.VIBECUT_PYTHON })) : [entry, []];
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd: plugin.dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { cwd: plugin.dir, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, VIBECUT_PLUGIN_LIB: LIB } });
     children.add(child);
     let out = '', err = '', timer = null, late = false;
     if (timeout > 0) timer = setTimeout(() => { late = true; child.kill('SIGKILL'); }, timeout);

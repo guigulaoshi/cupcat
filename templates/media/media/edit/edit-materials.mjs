@@ -19,9 +19,9 @@ const PDF = /\.pdf$/i;
 const DOC_MAX = 2 << 20;   // 一篇文本文档最多给 2MB
 const SKIP_DIRS = new Set(['剪辑.made', 'recordings', 'node_modules', '__pycache__', 'dist', 'build']);
 const SKIP_ROOT_FILES = new Set(['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'package.json', 'package-lock.json']);
-// 剪辑自己存的：清单、版本、批注、素材分析、工程的历史，插件做出来的文件夹
-const SKIP_PATHS = new Set(['project/deliverables.json', 'project/剪辑版本.json', 'project/cues.json', 'project/素材分析.json']);
-const SKIP_UNDER = /^project\/(历史|剪辑[^/]*\.made)(\/|$)/;
+// 剪辑自己存的：清单、版本、批注和它的画面、素材分析和名字、工程的历史、工程用的动画副本，插件做出来的文件夹
+const SKIP_PATHS = new Set(['project/deliverables.json', 'project/剪辑版本.json', 'project/cues.json', 'project/素材分析.json', 'project/素材名字.json']);
+const SKIP_UNDER = /^project\/(历史|批注画面|graphics|剪辑[^/]*\.made)(\/|$)/;
 const byName = (a, b) => a.localeCompare(b, 'zh-Hans-CN', { numeric: true });
 const posix = p => p.split(path.sep).join('/');
 

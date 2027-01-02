@@ -26,6 +26,7 @@ import { createInstagramApi } from './common/instagram-api.mjs';
 import { createAgents } from './platform/agent/agents.mjs';
 import { createPlatformChats } from './common/platform-chat.mjs';
 import { createPlatforms } from './common/platforms.mjs';
+import { setPlanDefault } from '../../vibecut/engine/serve.mjs';
 import { storeDb } from './common/db.mjs';
 import { setting } from './common/settings.mjs';
 import { importProfile, loadProfile, normalizeProfile } from './common/profile.mjs';
@@ -38,14 +39,17 @@ import { createDevices } from './platform/devices.mjs';
 import { createPlatform } from './platform/server.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const pages = { '/m/edit': 'web/m-edit.html', '/m-edit.js': 'web/m-edit.js', '/m-edit.css': 'web/m-edit.css', '/m-edit.webmanifest': 'web/m-edit.manifest.json', '/icon.svg': 'web/icon.svg', '/loading.css': 'web/loading.css', '/loading.svg': 'web/loading.svg', '/places.js': 'web/places.js', '/': 'web/panel.html', '/panel': 'web/panel.html', '/panel.js': 'web/panel.js', '/panel.css': 'web/panel.css', '/gift.js': 'web/gift.js', '/gift.css': 'web/gift.css', '/wall': 'web/wall.html', '/wall.js': 'web/wall.js', '/wall.css': 'web/wall.css', '/stage-extras.js': 'web/stage-extras.js', '/live': 'web/live.html', '/live.js': 'web/live.js', '/live.css': 'web/live.css', '/studio': 'web/studio.html', '/accounts': 'web/accounts.html', '/settings': 'web/settings-page.html', '/settings-page.js': 'web/settings-page.js', '/settings-page.css': 'web/settings-page.css', '/lives': 'web/lives.html', '/calendar.js': 'web/calendar.js', '/calendar.css': 'web/calendar.css', '/lives.js': 'web/lives.js', '/lives.css': 'web/lives.css', '/edit': 'web/edit.html', '/subapps.js': 'web/subapps.js', '/files': 'web/files.html', '/materials': 'web/materials.html', '/materials.js': 'web/materials.js', '/md.js': 'web/md.js', '/persona': 'web/persona.html', '/persona.js': 'web/persona.js', '/files.js': 'web/files.js', '/pane.css': 'web/pane.css', '/edit.js': 'web/edit.js', '/edit.css': 'web/edit.css', '/topbar.js': 'web/topbar.js', '/settings.js': 'web/settings.js', '/lang.js': 'web/lang.js', '/lang-en.js': 'web/lang-en.js', '/settings.css': 'web/settings.css', '/accounts.js': 'web/accounts.js', '/cards.js': 'web/cards.js', '/accounts.css': 'web/accounts.css', '/studio.js': 'web/studio.js', '/studio.css': 'web/studio.css', '/mic': 'web/mic.html', '/mic.js': 'web/mic.js', '/ink.js': 'web/ink.js', '/crowd.js': 'web/crowd.js', '/segmenter.js': 'extension/segmenter.js' };
+const pages = { '/m/edit': 'web/m-edit.html', '/m-edit.js': 'web/m-edit.js', '/m-edit.css': 'web/m-edit.css', '/m-edit.webmanifest': 'web/m-edit.manifest.json', '/icon.svg': 'web/icon.svg', '/loading.css': 'web/loading.css', '/loading.svg': 'web/loading.svg', '/places.js': 'web/places.js', '/': 'web/panel.html', '/panel': 'web/panel.html', '/panel.js': 'web/panel.js', '/panel.css': 'web/panel.css', '/gift.js': 'web/gift.js', '/gift.css': 'web/gift.css', '/wall': 'web/wall.html', '/wall.js': 'web/wall.js', '/wall.css': 'web/wall.css', '/stage-extras.js': 'web/stage-extras.js', '/live': 'web/live.html', '/live.js': 'web/live.js', '/live.css': 'web/live.css', '/studio': 'web/studio.html', '/accounts': 'web/accounts.html', '/engage': 'web/engage.html', '/engage.js': 'web/engage.js', '/engage.css': 'web/engage.css', '/income': 'web/income.html', '/income.js': 'web/income.js', '/income.css': 'web/income.css', '/settings': 'web/settings-page.html', '/settings-page.js': 'web/settings-page.js', '/settings-page.css': 'web/settings-page.css', '/lives': 'web/lives.html', '/calendar.js': 'web/calendar.js', '/calendar.css': 'web/calendar.css', '/lives.js': 'web/lives.js', '/lives.css': 'web/lives.css', '/edit': 'web/edit.html', '/subapps.js': 'web/subapps.js', '/files': 'web/files.html', '/materials': 'web/materials.html', '/materials.js': 'web/materials.js', '/series': 'web/series.html', '/series.js': 'web/series.js', '/md.js': 'web/md.js', '/files.js': 'web/files.js', '/pane.css': 'web/pane.css', '/edit.js': 'web/edit.js', '/edit.css': 'web/edit.css', '/topbar.js': 'web/topbar.js', '/settings.js': 'web/settings.js', '/tone.js': 'web/tone.js', '/keep.js': 'web/keep.js', '/lang.js': 'web/lang.js', '/lang-en.js': 'web/lang-en.js', '/settings.css': 'web/settings.css', '/accounts.js': 'web/accounts.js', '/cards.js': 'web/cards.js', '/accounts.css': 'web/accounts.css', '/studio.js': 'web/studio.js', '/studio.css': 'web/studio.css', '/mic': 'web/mic.html', '/mic.js': 'web/mic.js', '/ink.js': 'web/ink.js', '/crowd.js': 'web/crowd.js', '/segmenter.js': 'extension/segmenter.js' };
+
+// 谁能把这里的页面嵌进框里：自己、本机别的服务、直播台的浏览器扩展
+const FRAME = "frame-ancestors 'self' chrome-extension: http://127.0.0.1:* http://localhost:*";
 
 // 公共部分的登记表：Agent、平台、YouTube 接口、顶栏和设置页共用的几样；主播资料、应用设置是公共的
 export const registry = {
   name: 'common',
   label: '公共',
   api: ['/api/agents', '/api/agents/preview', '/api/agents/test', '/api/agents/try', '/api/instagram/', '/api/lan', '/api/platforms', '/api/prefs', '/api/services', '/api/youtube/'],
-  pages: ['/icon.svg', '/loading.css', '/loading.svg', '/places.js', '/topbar.js', '/lang.js', '/lang-en.js', '/platforms.js', '/settings', '/settings-page.js', '/settings-page.css'],
+  pages: ['/icon.svg', '/loading.css', '/loading.svg', '/places.js', '/topbar.js', '/tone.js', '/keep.js', '/lang.js', '/lang-en.js', '/platforms.js', '/settings', '/settings-page.js', '/settings-page.css'],
   settings: ['agents', 'profile', 'app', 'lan'],
   state: ['own'],
   tables: ['schema_meta', 'app_state', 'app_logs'],
@@ -77,7 +81,10 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   const apis = {};
   // 设置清单（各部分登记表的 prefs）：设置页画各 Tab 自己的那几段
   const prefs = createPrefs({ registries, store: part => setting(part, { db: accountsDb }) });
-  const platforms = createPlatforms({ store: profileStore || setting('profile', { db: accountsDb }), apis });
+  // 还没排过的视频默认发到开着「发布」的平台
+  const planOn = s => setPlanDefault(s.publish);
+  const platforms = createPlatforms({ store: profileStore || setting('profile', { db: accountsDb }), apis, changed: planOn });
+  await platforms.state().then(planOn, () => {});
   // YouTube、Drive 走官方接口：凭据和钥匙放仓库主目录的 .local（在工作树里跑也一样，工作树清掉了不用重新授权）
   // 测试里换了 dataFile 的，凭据和钥匙也放那个临时目录（不碰真的钥匙、不去问谷歌）
   const youtubeDir = process.env.CUPCAT_YOUTUBE_DIR || (path.resolve(dataFile) === path.resolve(runtime, 'studio-session.json') ? secretsFor('youtube-client.json', 'youtube-token.json', 'drive-token.json', 'instagram-token.json') : localDir);
@@ -175,8 +182,8 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   const tabletPage = ({ res, url }) => {
     if (url.pathname !== '/tablet') return false;
     const links = tabletLinks(), esc = text => text.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'self'" });
-    return res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>哈基杯 · 平板</title><link rel="stylesheet" href="/panel.css"></head><body><header><b>哈基杯</b></header><main class="help">${links.length
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; " + FRAME });
+    return res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>哈基杯 · 平板</title><script src="/tone.js"></script><link rel="stylesheet" href="/panel.css"></head><body><header><b>哈基杯</b></header><main class="help">${links.length
       ? `<p>平板和这台电脑连同一个 Wi-Fi，在平板的浏览器里打开下面的地址（任选一个，打不开换另一个）：</p>${links.map(link => `<p class="link">${esc(link)}</p>`).join('')}<p>打开以后是同一个面板，显示屏幕上现在的话题，可以开「镜像」。地址里最后那一串是钥匙，别发给别人。</p>`
       : '<p>平板入口没有打开。</p>'}</main></body></html>`);
   };
@@ -205,9 +212,9 @@ export async function createApp({ matcher = null, accountsDb = storeDb(), dataFi
   const { server, site } = createPlatform({
     registries, devices, term: editPart.term, gates: [phoneGate, tabletGate], apps, files: [mobileRedirect, tabletPage, topbar, ctx => live.files({ ...ctx, ...more })], pages, root,
     landing: ua => (/iPhone|Android.*Mobile/.test(ua) ? '/m/edit' : '/edit'), tls: phone ? phoneCert : null, sitePort: phone?.sitePort, lanOpen: () => lan.set(true),
-    pageHeaders: p => { const url = { pathname: p }; return { 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${url.pathname === '/m/edit' ? ' blob:; media-src \'self\' blob:' : url.pathname === '/files' ? '; media-src \'self\'' : ''}; connect-src 'self'; frame-src ${url.pathname === '/edit' ? "'self' http://127.0.0.1:* http://localhost:*" : url.pathname === '/m/edit' ? "'self'" : "'self' https://www.youtube-nocookie.com"}; object-src 'none'; frame-ancestors 'self' chrome-extension: http://127.0.0.1:* http://localhost:*` }; },
+    pageHeaders: p => { const url = { pathname: p }; return { 'Content-Security-Policy': `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:${url.pathname === '/m/edit' ? ' blob:; media-src \'self\' blob:' : url.pathname === '/files' ? '; media-src \'self\'' : ''}; connect-src 'self'; frame-src ${url.pathname === '/edit' ? "'self' http://127.0.0.1:* http://localhost:*" : url.pathname === '/m/edit' ? "'self'" : "'self' https://www.youtube-nocookie.com"}; object-src 'none'; ${FRAME}` }; },
   });
-  for (const s of [server, site]) s?.prependListener('request', (_req, res) => tagResponse(res));
+  for (const s of [server, site]) s?.prependListener('request', (_req, res) => { tagResponse(res); if (process.env.CATBOX_CODE) res.setHeader('Content-Security-Policy', FRAME); });   // 在 CatBox 里跑：没写自己那份的回应也不许别的网站嵌
   return { server, site, lan, tabletLinks, phone, obs: live.obs, outputs: live.outputs, state: live.state, snapshot: live.snapshot,
     close: async () => { await live.close(); managePart.close(); await editPart.close(); if (site?.listening) await new Promise(resolve => site.close(resolve)); await new Promise(resolve => server.close(resolve)); } };
 }

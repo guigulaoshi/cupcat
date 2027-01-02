@@ -9,7 +9,7 @@ description: 成片传 Google Photos、原片与录屏传 Google Drive、核验�
 
 ## 存在哪
 
-- **CatBox 每小时快照**（增量备份，平台自动执行）：每条视频的工程、稿件、封面、图片、音频、发布文案和 `.catbox`，以及自媒体对话的文档和上下文。快照不收视频文件，也不收对话的 `.local/`。不另打包、不另传网盘。
+- **CatBox 定时快照**（增量备份，平台自动执行）：每条视频的工程、稿件、封面、图片、音频、发布文案和 `.catbox`，以及自媒体对话的文档和上下文。快照不收视频文件，也不收对话的 `.local/`。不另打包、不另传网盘。
 - **Google Photos 备份相册**（应用通过接口创建的相册，具体相册名见对话文档或自媒体设置）：**只备份成片**（`final/` 和 `drafts/**/final/` 里的成片视频）；其他任何录屏、原片、动效或剪辑素材均不上传 Google Photos。
 - **Google Drive**（视频素材目录，具体目录名见对话文档或自媒体设置）：录屏素材、原片与剪辑中间视频素材（除成片、草稿渲染和 `project/*.made/` 之外的视频文件，含 `drafts/**/sources/` 里别的版本的原片），按 MD5 与文件大小核验。
 - **不备**：草稿渲染（`drafts/` 里不在 `sources/`、`final/` 下的视频）、预览、剪辑插件做出来的视频（`project/剪辑.made/`）和缓存，都能重新生成。
@@ -29,7 +29,7 @@ description: 成片传 Google Photos、原片与录屏传 Google Drive、核验�
 
 ## 记录
 
-- 备份记录由命令写进自媒体数据库；补记、改记用 `node templates/media/media/bin/video-record.mjs add <项目> backup photos <状态> --url 相册链接 --note 一句话 --data @清单.json`（写法见 [publish](../publish/SKILL.md#发布记录)）。
+- 备份记录由命令写进自媒体数据库；补记、改记用 `node templates/media/media/bin/video-record.mjs add <项目> backup photos <状态> --url 相册链接 --note 一句话 --data @清单.json`（写法见 [发布记录](../publish/docs/records.md)）。
 - 状态：核验完 `verified`，传了没核验完 `uploaded`，没要求的 `not_requested`。不截图当证据。
 - 自媒体设置里的「文件」页按备份记录标「视频已云端备份，其余随快照」或「视频只在本机，其余随快照」。私人链接只在库里，不进 Git，不放进 `final/`，不写进公开账号和主页清单。
 
@@ -39,7 +39,7 @@ description: 成片传 Google Photos、原片与录屏传 Google Drive、核验�
 - 用户只要求「上传删除」时，跑 `node templates/media/media/bin/archive-video.mjs <视频目录>` 备份并清理单条视频的本地素材：
   1. **只有 `final/` 和 `drafts/**/final/` 里的成片**传到 Google Photos 备份相册（相册里的名字是「视频名-原来的相对路径」，说明带 SHA-256，传过的不重传）；
   2. `drafts/**/sources/` 里的原片，以及 `final/`、`drafts/` 和 `project/*.made/` 之外的视频素材（录屏、原片、动效等）一律传到 **Google Drive** 视频素材目录（按 MD5 与大小核验，内容一致的不重传；同名不同内容的新建一份、名字带短哈希，不覆盖旧文件），绝不上传 Google Photos；
-  3. 有没保存的录音草稿就停下，让用户先去「录像」页保存或删掉；下级视频对话不动，各自归档；
+  3. 有没保存的录音草稿就停下，让用户先去「稿子」页保存或删掉；下级视频对话不动，各自归档；
   4. 全部核验完，删本地所有视频文件（原片、成片、草稿渲染、插件版本）和缓存，工程、文稿、图片、音频和 `.catbox` 留着随快照走，记一行 `cleanup local deleted`。
 - 没核验完一个文件都不删，命令退出码是 2，把原因告诉用户。先看会传什么、删什么：命令后面加 `--dry`，缓存目录里会一起删掉的视频也列出来。
 - 仍在制作的项目不归档；用户要求为以后补发保留时暂停清理，等用户明确解除。删除只限本项目，不碰共享素材和别的项目。

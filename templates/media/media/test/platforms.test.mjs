@@ -95,3 +95,17 @@ test('平台图标：标了 logo 的都有图，有图的都标了 logo（没图
   const files = new Set(readdirSync(new URL('../assets/logos/', import.meta.url)).filter(f => f.endsWith('.png')).map(f => f.slice(0, -4)));
   for (const p of ALL) assert.equal(Boolean(p.logo), files.has(p.id), `${p.id} 的 logo 标记和 assets/logos 对不上`);
 });
+
+test('没排过的视频默认发到设置里开着「发布」的平台：改了开关跟着变；排过的不动', async () => {
+  const { cleanPlan, setPlanDefault } = await import('../../../vibecut/engine/serve.mjs');
+  let saved = { platforms: { live: [], publish: ['douyin', 'weixin'] } };
+  const platforms = createPlatforms({ store: { read: async () => saved, write: async v => { saved = v; } }, changed: s => setPlanDefault(s.publish) });
+  try {
+    setPlanDefault((await platforms.state()).publish);
+    assert.deepEqual(cleanPlan(null).platforms, ['douyin', 'wechat']);
+    await platforms.handle({ req: { method: 'POST' }, url: new URL('http://x/api/platforms'), send: () => {}, body: async () => ({ publish: ['douyin', 'youtube'] }) });
+    assert.deepEqual(cleanPlan({ at: '' }).platforms, ['douyin', 'youtube']);
+    assert.deepEqual(cleanPlan({ platforms: ['tiktok'] }).platforms, ['tiktok']);
+  } finally { setPlanDefault(null); }
+  assert.ok(cleanPlan(null).platforms.includes('tiktok'));
+});

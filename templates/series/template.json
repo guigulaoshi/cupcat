@@ -1,0 +1,49 @@
+{
+  "name": "视频合集",
+  "os": [
+    "mac",
+    "win"
+  ],
+  "description": "多集系列视频的合集容器：集中查看各集封面、进度与各平台定时/已发状态，放整个系列共用的大纲和素材（挂在哈基杯对话下，下面直接建每集创作视频）。",
+  "welcome": "这是一个视频合集。可以：\n· 在「合集」页面看本系列所有分集的封面、进度与各平台定时/已发状态，点任意一集直达对应对话\n· 在「资料」页面放整个系列共用的大纲、参考文档与公共素材\n· 在「合集」页面点「新建一集」加下一集（每集拥有独立的剪辑工程、交付清单和发布记录）",
+  "en": {
+    "name": "Video Series",
+    "description": "A container for multi-episode video series: track every episode's cover, progress and per-platform publishing status in one place, and keep shared outlines and assets (lives under CupCat, with each episode as a Create chat underneath).",
+    "tabs": {
+      "series": {
+        "name": "Series",
+        "description": "All episodes in this series: cover, status and per-platform publishing progress"
+      },
+      "materials": {
+        "name": "Materials",
+        "description": "Shared outlines, drafts, reference list, documents and images for this series"
+      }
+    },
+    "welcome": "A video series:\n· Track every episode's cover, status and per-platform schedule in Series, and click an episode to jump straight to its chat\n· Keep shared outlines, references and assets in Materials\n· Click “New episode” in Series to add the next one (each episode has its own timeline, deliverables and publish records)"
+  },
+  "icon": "icon.svg",
+  "requires": "media",
+  "requiresTemplates": [
+    "media"
+  ],
+  "suggests": [
+    "vibecut"
+  ],
+  "dirs": [
+    "sources"
+  ],
+  "tabs": [
+    {
+      "id": "series",
+      "name": "合集",
+      "description": "本合集下所有分集的封面、状态与各平台定时/已发进度",
+      "url": "http://127.0.0.1:4319/series?dir={dir}"
+    },
+    {
+      "id": "materials",
+      "name": "资料",
+      "description": "整个系列共用的文稿、参考清单、文档和图片",
+      "url": "http://127.0.0.1:4319/materials?dir={dir}"
+    }
+  ]
+}

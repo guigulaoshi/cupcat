@@ -19,8 +19,8 @@ const near = (a, b) => Math.abs(a - b) <= 1, at = h => 0.3 * (h - 26) + 2;
 for (const [name, w, h] of [['电脑', 1280, 860], ['手机', 390, 780]]) test(`${name}宽度：接口没回来时，各页的圈都落在规定的那一点`, { skip }, async () => {
   const site = await serve(), b = await browser(), base = site.url.replace(/\/studio$/, ''), narrow = w < 900;
   // 哪一页、等着的是哪几块；手机上叠成一栏的，第一块就在整页那一点
-  const pages = { '/accounts': ['sumright'], '/materials?id=p%3Ax': ['list'], '/persona': ['doc'], '/': ['stage'], '/m/edit': ['list'], '/lives': narrow ? ['livelist'] : ['livelist', 'livedetail', 'livefeed'], '/edit': ['editlist'], '/files?id=p%3Ax': ['tree', 'grid'], '/studio': ['stream-list'] };
-  const whole = new Set(['/accounts', '/materials?id=p%3Ax', '/persona', '/', '/m/edit', ...(narrow ? ['/lives', '/edit'] : [])]);
+  const pages = { '/accounts': ['sumright'], '/materials?id=p%3Ax': ['list'], '/': ['stage'], '/m/edit': ['list'], '/lives': narrow ? ['livelist'] : ['livelist', 'livedetail', 'livefeed'], '/edit': ['editlist'], '/files?id=p%3Ax': ['tree', 'grid'], '/studio': ['stream-list'] };
+  const whole = new Set(['/accounts', '/materials?id=p%3Ax', '/', '/m/edit', ...(narrow ? ['/lives', '/edit'] : [])]);
   try {
     await b.send('Page.addScriptToEvaluateOnNewDocument', { source: DEAF });
     for (const [p, boxes] of Object.entries(pages)) {
@@ -37,6 +37,11 @@ for (const [name, w, h] of [['电脑', 1280, 860], ['手机', 390, 780]]) test(`
       }
       assert.ok(got.every(x => near(x.y, got[0].y)), `${p} 几栏齐平：${JSON.stringify(got)}`);
     }
+    // 手机剪辑点开一条：素材还没读到，圈跟清单那一页落在同一点
+    await b.open(`${base}/m/edit`, w, h, `typeof openItem === 'function'`);
+    await b.run(`localStorage.setItem('cupcat-m-tab', '"files"'); tab = 'files'; void openItem('p:x')`); await waitFor(() => b.run(`!!document.querySelector('#filelist > .cb-loading')?.checkVisibility()`), '素材在等');
+    const [mine] = await b.run(SPOTS); assert.ok(mine.in === 'filelist' && near(mine.y, at(h)) && Math.abs(mine.x - w / 2) <= 8, JSON.stringify(mine));
+    assert.ok(await b.run(`document.querySelector('.actions').getBoundingClientRect().bottom`) < mine.y, '不压着上传那排'); await b.run(`localStorage.removeItem('cupcat-m-tab')`);
     // 设置：左边那栏在，右边这一栏等着；圈在右栏正中，不跟着正文的窄宽度偏到左边
     await b.open(`${base}/lives`, w, h, `typeof window.cupcatOpenSettings === 'function'`);
     await b.run(`void window.cupcatOpenSettings('platforms')`); await waitFor(() => b.run(`document.querySelectorAll('.setnav button').length > 3`), '设置打开，左栏齐了');

@@ -12,7 +12,8 @@ const web = path.join(here, '..', 'engine', 'web'), langEn = path.join(here, '..
 const HAN = /[㐀-鿿]/;
 // 不是整句的：拼句子用的半截
 // 「定在 …」那句的年份、时刻填成 1 对不上句式，整句的句式另外对过（见对照表「剪辑器「发布」的排期那一行」）
-const SKIP = new Set(['日一二三四五六', '1 年', '定在 11 月 1 日 周1 1 · 1']);
+// 最后一句旁边就写着英文，按页面语言挑着发
+const SKIP = new Set(['日一二三四五六', '1 年', '定在 11 月 1 日 周1 1 · 1', '用 sources/ 里的素材剪一条视频：']);
 
 test('剪辑页的中文界面字都有英文', { skip: !existsSync(langEn) && '旁边没有自媒体的对照表' }, () => {
   const ctx = { window: {} }; vm.runInNewContext(readFileSync(langEn, 'utf8'), ctx);
@@ -25,7 +26,8 @@ test('剪辑页的中文界面字都有英文', { skip: !existsSync(langEn) && '
     return false;
   };
   const miss = [];
-  for (const f of readdirSync(web).filter(f => /\.(js|html)$/.test(f))) {
+  // tone.js 是同步过来的共用件，英文自己带着（对照表没载上时也要说得出）
+  for (const f of readdirSync(web).filter(f => /\.(js|html)$/.test(f) && f !== 'tone.js')) {
     let src = readFileSync(path.join(web, f), 'utf8');
     src = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1').replace(/<!--[\s\S]*?-->/g, '');
     const lits = [];

@@ -67,8 +67,10 @@ def catbox_root(start=HERE):
 
 def whisper_model(name='ggml-large-v3-turbo-q5_0.bin'):
     """Whisper 模型：CatBox 里在总目录 tools/whisper-ggml/，没有再看主目录 .local/media/models/（和剪辑模板的 tool-dirs.json 同一规则）。"""
+    told = os.environ.get('CATBOX_TOOLS_DIR') or ''   # 平台给的这一套的 tools/；没有再往上找
     root = catbox_root()
-    fresh = os.path.join(root, 'tools', 'whisper-ggml', name) if root else None
+    tools = told if os.path.isabs(told) else os.path.join(root, 'tools') if root else ''
+    fresh = os.path.join(tools, 'whisper-ggml', name) if tools else None
     if fresh and os.path.exists(fresh):
         return fresh
     return os.path.join(main_root(), '.local/media/models', name)

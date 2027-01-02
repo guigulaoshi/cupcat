@@ -100,5 +100,19 @@ test('普通图片跨平台统一走 ffmpeg 出缩略图、ffprobe 探测宽高'
     const s = JSON.parse(out).streams[0];
     assert.equal(s.width, 320);
     assert.equal(s.height, 180);
+
+    // 带 EXIF Orientation=6 的竖拍 JPEG：详情宽高与缩略图都应为转正后的竖屏尺寸
+    const baseJpg = path.join(dir, 'base.jpg');
+    execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=green:s=320x240:d=0.1', '-frames:v', '1', baseJpg]);
+    const raw = (await import('node:fs')).readFileSync(baseJpg);
+    const exif6 = Buffer.from([0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00, 0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]);
+    await writeFile(path.join(dir, 'portrait.jpg'), Buffer.concat([raw.subarray(0, 2), exif6, raw.subarray(2)]));
+    const pInfo = await files.info('p1', 'portrait.jpg');
+    assert.equal(pInfo.width, 240);
+    assert.equal(pInfo.height, 320);
+    const pThumb = await files.thumb('p1', 'portrait.jpg', 160);
+    const ps = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', pThumb], { encoding: 'utf8' })).streams[0];
+    assert.equal(ps.width, 120);
+    assert.equal(ps.height, 160);
   } finally { await rm(top, { recursive: true, force: true }); }
 });

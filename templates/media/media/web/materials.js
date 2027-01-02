@@ -4,9 +4,6 @@
   const q = new URLSearchParams(location.search);
   const project = q.has('dir') ? { dir: q.get('dir') } : { id: q.get('id') || '' };
   let id = project.id || '';
-  const tone = t => { document.documentElement.dataset.mode = t === 'dark' ? 'dark' : 'light'; };
-  tone(q.get('tone') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
-  addEventListener('message', e => { if (e.data?.catbox === 'tone') tone(e.data.tone); });
   const $ = s => document.getElementById(s);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
   const files = (what, rel, extra = {}) => `/edit/files/${what}?${new URLSearchParams({ id, path: rel, ...extra })}`;

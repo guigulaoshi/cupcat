@@ -917,7 +917,8 @@ if (shell) {
   for (const op of ['back', 'home', 'reload']) $(`room${op}`).onclick = () => { if (tab.startsWith('room:')) shell.postMessage({ op, platform: tab.slice(5) }); };
 }
 function paintRooms() { for (const b of $('roomtabs').children) b.classList.toggle('live', !!joined[b.dataset.tab.slice(5)]?.connected); }
-for (const button of document.querySelectorAll('#tabs button[data-tab]')) button.onclick = () => { tab = button.dataset.tab; for (const b of document.querySelectorAll('#tabs button[data-tab]')) b.classList.toggle('on', b === button); draw(true); };
+for (const button of document.querySelectorAll('#tabs button[data-tab]')) button.onclick = () => { tab = button.dataset.tab; window.catboxKeep?.set('tab', tab); for (const b of document.querySelectorAll('#tabs button[data-tab]')) b.classList.toggle('on', b === button); draw(true); };
+{ const was = window.catboxKeep?.get('tab'); if (was && was !== tab) [...document.querySelectorAll('#tabs button[data-tab]')].find(b => b.dataset.tab === was)?.click(); }   // 刷新前看的那一栏
 $('where').onchange = $('find').oninput = () => draw(true);
 // 上屏不写用户名：记在服务的设置里，直播画面（wall.js）照它只写“网友：”。点了就发，没成功就退回服务说的样子。
 // 总音量（朗读、DJ 视频、特效声，不含麦克风）：拖着改，隔 150 毫秒送一次，松手再送一次

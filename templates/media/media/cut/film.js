@@ -171,8 +171,10 @@ v.addEventListener('click', () => {
 });
 playBtn.onclick = () => v.play().catch(() => {});
 for (const [t, on] of [['play', true], ['pause', false], ['ended', false], ['emptied', false]]) v.addEventListener(t, () => stage.classList.toggle('playing', on));
+// iPhone、iPad 没有元素全屏，只能让视频自己全屏；视频信息还没读到时它会抛错
+function videoFull() { try { v.webkitEnterFullscreen?.(); } catch { showCueToast('视频还没准备好，先播放再点全屏'); } }
 // 有现画的那层时连它一起全屏（只让视频全屏的话那层就看不见了）
-fullBtn.onclick = () => { if (window.cupcatLive?.on() && stage.requestFullscreen) { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen().catch(() => {}); } else if (v.requestFullscreen) v.requestFullscreen().catch(() => {}); else v.webkitEnterFullscreen?.(); };
+fullBtn.onclick = () => { if (window.cupcatLive?.on() && stage.requestFullscreen) { if (document.fullscreenElement) document.exitFullscreen(); else stage.requestFullscreen().catch(() => {}); } else if (v.requestFullscreen) v.requestFullscreen().catch(() => {}); else videoFull(); };
 document.addEventListener('fullscreenchange', () => { v.controls = document.fullscreenElement === v; });
 v.addEventListener('ended', () => { want = false; stalled = false; showBuf(); });
 // 只有 waiting 才是画面停下来等数据；stalled 只说下载暂时没动静（缓存够了、安卓 WebView 暂停拉流都会发），画面照放，不能当缓冲
@@ -189,7 +191,6 @@ for (const t of ['seeked', 'emptied']) v.addEventListener(t, () => { clearTimeou
 
 // 不在前台就暂停：外壳发 { catbox: 'shown', on: false }（切到别的页、手机划到别的栏），App 退到后台、页面滚出屏幕也算
 const away = () => { want = false; mending = false; stalled = false; if (!v.paused) v.pause(); showBuf(); };
-window.addEventListener('message', e => { if (e.data?.catbox === 'tone' && ['dark', 'light'].includes(e.data.tone)) document.documentElement.dataset.tone = e.data.tone; });
 window.addEventListener('message', e => { if (e.data?.catbox === 'shown' && e.data.on === false) away(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) away(); });
 window.addEventListener('pagehide', away);
@@ -420,13 +421,14 @@ async function take(s, at, seen, old = '') {
 // —— 三张卡片：预览、素材、发布 ——
 const cards = document.getElementById('cards');
 function showCard(which) {
+  window.catboxKeep?.set('card', which);
   document.body.classList.toggle('assets', which === 'assets');
   document.body.classList.toggle('publish', which === 'publish');
-  for (const b of cards.querySelectorAll('button')) b.setAttribute('aria-selected', String(b.dataset.card === which));
+  for (const b of cards.querySelectorAll('[data-card]')) b.setAttribute('aria-selected', String(b.dataset.card === which));
   if (which === 'assets') { away(); void loadAssets(); }
   if (which === 'publish') { away(); void loadPublish(); }
 }
-for (const b of cards.querySelectorAll('button')) b.onclick = () => showCard(b.dataset.card);
+for (const b of cards.querySelectorAll('[data-card]')) b.onclick = () => showCard(b.dataset.card);
 
 // —— 素材：工程素材表里的，新传进来的在最上面；能从手机挑文件传进这条视频的 sources/，再加进素材表 ——
 const aList = document.getElementById('a-list'), aSum = document.getElementById('a-sum'), aUp = document.getElementById('a-up');
@@ -1758,3 +1760,6 @@ async function loadPublish() {
   void loadPublishStatus(statusBox);
   if (Object.keys(unsaved).length) void saveAgain();
 }
+// 设置（functions.js）：各个功能用什么做的、换一种
+{ const mine = { where: () => ({ id }) }; document.getElementById('features-open').onclick = () => { away(); window.cutFunctions.open(mine); }; window.cutFunctions?.reopen(mine); }
+{ const was = window.catboxKeep?.get('card', [...cards.querySelectorAll('[data-card]')].map(b => b.dataset.card)); if (was && was !== 'film') showCard(was); }   // 刷新前看的那张卡片

@@ -40,7 +40,7 @@ export const runtime = process.env.CUPCAT_RUNTIME || localData();
 // 钥匙和登录态（令牌、应用凭据、推流码、配对钥匙、证书私钥、本机服务口令）只放 CatBox 运行目录的 secrets/media（不进 Git、不导出、不进快照），
 // 在那里保持原来在 .local/media 里的子路径。找法：CUPCAT_SECRETS；测试和试用版给了 CUPCAT_RUNTIME 就放那里；
 // 平台运行目录 CATBOX_HOME 的 secrets/media；从对话主目录往上找 CatBox 根（有 platform/ 和 runtime/）的 runtime/secrets/media；都没有（脱离 CatBox 单独跑）就是本机数据目录。
-export const SECRETS = ['youtube-client.json', 'youtube-token.json', 'drive-token.json', 'instagram-token.json', 'bili-live-open.json', 'tablet-key', 'phone-key', 'phone-tls.key', 'phone-tls.crt', 'term.json', 'push'];
+export const SECRETS = ['youtube-client.json', 'youtube-token.json', 'youtube-api-key.txt', 'drive-token.json', 'instagram-token.json', 'bili-live-open.json', 'tablet-key', 'phone-key', 'phone-tls.key', 'phone-tls.crt', 'term.json', 'push'];
 function findSecrets() {
   if (process.env.CUPCAT_SECRETS) return { dir: process.env.CUPCAT_SECRETS, real: false };
   if (process.env.CUPCAT_RUNTIME) return { dir: process.env.CUPCAT_RUNTIME, real: false };
@@ -99,7 +99,9 @@ export async function nestedVideoDirs(root, depth = 4) {
       if (!e.isDirectory() || !nameOk(e.name) || ['sources', 'drafts', 'project', 'final'].includes(e.name)) continue;
       const sub = path.join(dir, e.name);
       let chat = null;
-      try { chat = JSON.parse(await readFile(path.join(sub, '.catbox', 'chat.json'), 'utf8')); } catch { continue; }
+      const text = await readFile(path.join(sub, '.catbox', 'chat.json'), 'utf8').catch(() => null);
+      if (text == null) continue;
+      try { chat = JSON.parse(text); } catch { /* 写坏了：还是一段对话，照目录名列着 */ }
       if (!(await isDir(path.join(sub, 'project')))) continue;
       out.push({ name: e.name, dir: sub, rel: path.relative(root, sub), chatName: String(chat?.name || '').trim(), chatId: String(chat?.id || '') });
       await walk(sub, level + 1);

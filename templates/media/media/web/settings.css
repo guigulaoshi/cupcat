@@ -266,3 +266,5 @@
   .platfields .platwide { grid-column: auto; }
   .platfields .platwide, .platfields .platinput { overflow-wrap: anywhere; }
 }
+/* 「剪辑」下面接着列的功能（vibecut/engine/web/functions.js） */
+.setfns { margin-top: 26px; }

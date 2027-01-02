@@ -10,5 +10,27 @@
   "params": { "lang": { "type": "string", "default": "zh", "name": "语言" } },
   "models": ["whisper-large-v3-turbo-q5_0"],
   "license": "MIT",
-  "about": "把成片的声音识别成字幕（whisper.cpp），放进一条新文字轨"
+  "about": "把成片的声音识别成字幕（whisper.cpp），放进一条新文字轨",
+  "functions": ["captions"],
+  "by": "whisper.cpp（large-v3-turbo）",
+  "feature": "speech.transcribe-whisper",
+  "how": [
+    "把成片的声音混成一条",
+    "whisper.cpp 听成字，每个字对出开口的时间",
+    "按标点断句，开头结尾往真正出声的地方靠",
+    "放进一条新字幕轨；字幕重新对时间也用它听"
+  ],
+  "speed": "有显卡时比放一遍快",
+  "en": {
+    "name": "Auto captions",
+    "by": "whisper.cpp (large-v3-turbo)",
+    "about": "Transcribes the finished audio into captions on a new captions track",
+    "how": [
+      "Mix the finished audio into one track",
+      "whisper.cpp turns it into words and finds when each one starts",
+      "Break lines at punctuation and snap the ends to where the voice really starts and stops",
+      "Put them on a new captions track; re-timing captions listens with it too"
+    ],
+    "speed": "Faster than real time with a GPU"
+  }
 }

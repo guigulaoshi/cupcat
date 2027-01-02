@@ -72,7 +72,8 @@ test('电脑剪辑页：动画按先后叠在画面和字中间，跳到哪画�
 });
 
 test('手机预览页：底下放视频流，动画和字现画；停在哪、拖到哪都对；改参数和动画不重出视频流；画不了的手机改放整条的', { skip }, async t => {
-  const { doc, ids, src } = await project(t), streams = createEditStream(), asked = []; let texts = 0, most = 0, lost = 1;
+  // 整条的这里只看换没换、从哪接着放，画面不看：按底下那层出，不真把动画一帧帧画出来（机器忙时要二十多秒；动画出进成片由导出的测试看）
+  const { doc, ids, src } = await project(t), streams = createEditStream({ run: o => render({ ...o, under: true }) }), asked = []; let texts = 0, most = 0, lost = 1;
   const cut = createEditCut({ vibecutFor: async () => null, sendFile: async () => {}, dirFor: async () => ({ dir: path.dirname(path.dirname(doc)) }), versions: async () => [{ id: '', label: '', file: doc }], streams });
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x'), json = (c, b) => { if (res.headersSent) return; res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
@@ -186,7 +187,7 @@ test('手机选版：Agent 端出几版自己弹出来，点哪版画面当场�
   await ed.run(`(() => { const i = document.querySelector('.vt .say textarea'); i.value = '再大一点'; i.dispatchEvent(new Event('input')); document.querySelector('.vt .sendbtn').click(); })()`);
   await until(`document.querySelector('.vt').hidden && !document.body.classList.contains('peek') && document.getElementById('cue-toast').textContent === '选好了，Agent 接着改'`, '选好了');
   assert.deepEqual([(await readTree(doc)).head, (await readTree(doc)).ask, sent.length, sent[0].force], [green, undefined, 1, true]);
-  assert.match(sent[0].text, /用户选了「A 绿」（方块用什么颜色？），project\/剪辑\.otio 已经换成这一版。还要改：再大一点/);
+  assert.match(sent[0].note, /用户选了「A 绿」（方块用什么颜色？），project\/剪辑\.otio 已经换成这一版。还要改：再大一点/); assert.equal(sent[0].text, "选了「A 绿」\n再大一点");
   assert.equal(await block('g'), 'g', '换过去以后画面就是它');
   // 版本树
   await ed.run(`document.getElementById('versions').click()`);
@@ -235,7 +236,7 @@ test('电脑选版和版本树：弹窗里点哪版播放器和时间轴就换�
   await page.run(`document.querySelector('.vt .vt-use').click()`);
   await until(`document.querySelector('.vt').hidden && !document.body.hasAttribute('data-viewing')`, '选好了');
   await until(`vibecut.project.tracks.flatMap(t => t.items).find(c => c.id === '${ids[0]}').props.data.color === '#00ff00'`, '工程换过去了');
-  assert.deepEqual([(await readTree(doc)).head, sent.length], [green, 1]); assert.match(sent[0].text, /没有别的要求/);
+  assert.deepEqual([(await readTree(doc)).head, sent.length], [green, 1]); assert.match(sent[0].note, /没有别的要求/);
   await page.run(`vibecut.act({ type: 'text', id: vibecut.project.tracks[0].items[0].id, value: '能改了' })`); await page.run('vibecut.saved()');
   assert.equal((await readDoc(doc)).project.tracks[0].items[0].props.text, '能改了');
   // 树：看一眼以前的，返回，刚才改的还在

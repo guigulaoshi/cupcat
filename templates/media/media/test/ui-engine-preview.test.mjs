@@ -105,7 +105,7 @@ test('白色、深色跟着自媒体：应用设的 __cupcatTone 和 cupcatTone(
   assert.equal(await bg(), 'rgb(255, 255, 255)');
   await page.run(`window.cupcatTone('dark')`);
   assert.equal(await bg(), 'rgb(22, 23, 28)');
-  await page.run(`window.cupcatTone('light'); window.dispatchEvent(new StorageEvent('storage', { key: 'cupcat-studio-mode', newValue: 'dark' }))`);
+  await page.run(`window.cupcatTone('light'); window.dispatchEvent(new StorageEvent('storage', { key: 'catbox.tone', newValue: 'dark' }))`);
   assert.equal(await bg(), 'rgb(22, 23, 28)');
 });
 

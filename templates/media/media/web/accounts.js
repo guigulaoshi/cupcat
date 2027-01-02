@@ -114,6 +114,20 @@ function cluster(items) {
   for (const v of items) if (!used.has(v.id)) groups.push({ ...make([v]), pending: !JUDGED.has(v.id) });
   return groups;
 }
+// 一个平台都没登录、也还没有数据：说先登录，给去「设置 › 连接」的钮（只在猫窝里；单独跑的没有这一页）
+async function signInHint(box) {
+  if (window.parent === window || !box) return;
+  const got = await fetch('/api/connections').then(r => (r.ok ? r.json() : null), () => null);
+  const mine = (got?.list || []).filter(c => ['douyin', 'bilibili', 'xiaohongshu', 'weixin', 'youtube-studio', 'tiktok', 'instagram'].includes(c.id));
+  if (!got || !box.isConnected) return;
+  box.querySelector('.signin-hint')?.remove();
+  if (got.standalone || !mine.length || mine.some(c => c.connected)) return;
+  const tip = el('p', 'signin-hint'), go = el('button', '', '去登录');
+  go.type = 'button';
+  go.onclick = () => window.parent.postMessage({ catbox: 'open-settings', tab: 'conn' }, '*');
+  tip.append(el('span', '', '还没有登录任何平台，登录后让 Agent 刷新数据就有粉丝和播放'), go);
+  box.prepend(tip);
+}
 const sum = (list, f) => list.reduce((n, v) => n + (Number(v[f]) || 0), 0);
 
 
@@ -134,7 +148,7 @@ async function loadSummary(force = false) {
   sumSeen = n;
   // 只有数据真的变了才重画，页面不会一直跳、截不了屏；重画时右栏保持原来的滚动位置
   const sig = JSON.stringify([data.groups, (data.judged || []).length, Object.values(data.latest || {}).map(x => [x.at, (x.videos || []).length]), VIEW, ONLY, lives.map(l => [l.id, l.live, l.minutes, l.comments])]);
-  if (sig === lastSig && !force) return;
+  if (sig === lastSig && !force) { void signInHint(document.querySelector('#sumright .col.right')); return; }   // 可能刚登录好回来
   lastSig = sig; const keep = document.querySelector('#sumright .col.right')?.scrollTop || 0;
   GROUPS = data.groups || []; JUDGED = new Set(data.judged || []);
   const L = data.latest, stamp = Math.max(0, ...PLATS.map(p => L[p]?.at || 0));
@@ -174,7 +188,8 @@ async function loadSummary(force = false) {
     const body = el('div', 'vbody'), head = el('div', 'vhead');
     // 名字、热度和日期放一行
     if (g.scheduled) card.classList.add('scheduled');
-    head.append(el('b', '', g.title), g.scheduled ? el('em', 'schedtag', '定时发布') : heatTag(g), el('small', 'vdate', g.scheduled ? whenAt(schedAt(g)) : day(g.at)));   // 热度紧跟名字，定时的写“定时”和几点；后面不写几个平台
+    const titleEl = el('b', '', g.title); titleEl.setAttribute('translate', 'no');
+    head.append(titleEl, g.scheduled ? el('em', 'schedtag', '定时发布') : heatTag(g), el('small', 'vdate', g.scheduled ? whenAt(schedAt(g)) : day(g.at)));   // 热度紧跟名字，定时的写“定时”和几点；后面不写几个平台
     if (g.pending) { const tag = el('em', 'pending', '待认'); tag.title = 'Agent 还没看过这条，不知道它和别的平台哪条是同一个视频'; head.firstChild.after(tag); }
     body.append(head);
     // 播放、点赞、收藏、转发、评论五个小图并排，每个图里一个平台一根条
@@ -188,6 +203,7 @@ async function loadSummary(force = false) {
   const right = el('div', 'col right');
   right.append(cardBoard(), s3);
   $('sumright').replaceChildren(right);
+  void signInHint(right);
   right.scrollTop = keep;
   fitNums(right);
   scrollDate(right);
@@ -362,12 +378,12 @@ function trend(box, name, series, { badge = '', tip: tipText, gapless = false, j
   const first = series[0].d, last = series.at(-1).d;
   const at = d => series[d - first];
   const W = 260, H = 132, pad = { l: 34, r: 6, t: 8, b: 20 }, span = 30, svgNS = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'heatsvg'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `${name}，前 10 天移动窗口的曲线`);
+  const svg = document.createElementNS(svgNS, 'svg'); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('class', 'heatsvg'); svg.setAttribute('data-swipe', ''); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', `${name}，前 10 天移动窗口的曲线`);
   const tip = el('div', 'heattip'); tip.hidden = true;
   const head = el('div', 'card-head');
   head.append(el('h2', '', name));
   if (badge) head.append(badge instanceof Node ? badge : el('span', 'card-sub', badge));
-  const wrap = el('div', 'heatwrap'); wrap.append(svg, tip);
+  const wrap = el('div', 'heatwrap'); wrap.setAttribute('data-swipe', ''); wrap.append(svg, tip);
   if (heatEnd == null || heatEnd > last) heatEnd = last;
   const mk = (tag, attrs) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
   function draw() {

@@ -24,3 +24,6 @@ function findHeadlessShell() {
 }
 
 export const CHROME = process.env.CUPCAT_CHROME || findHeadlessShell();
+if (!CHROME && process.env.CATBOX_NEED_BROWSER === '1') {
+  throw new Error('CATBOX_NEED_BROWSER=1 但未找到 chrome-headless-shell（推送档不允许静默跳过浏览器测试）');
+}

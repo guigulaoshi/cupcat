@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -94,4 +94,15 @@ test('桌面免安装版（dmg / zip）：程序在应用里面，外面的目�
     assert.notEqual(r.code, 0); assert.match(r.out, /先装 CatBox/);
     assert.equal(existsSync(path.join(empty, 'chats')), false);
   } finally { await rm(top, { recursive: true, force: true }); }
+});
+
+test('导出的模板和技能，安装脚本都链进去（Windows 不装直播）', async () => {
+  // 私有仓库里看导出清单；导出的仓库里没有清单，看仓库里实际有哪些
+  const oss = path.join(here, '..', '..', 'oss.json'), text = await readFile(script, 'utf8'), top = path.dirname(script);
+  const listed = existsSync(oss) ? JSON.parse(await readFile(oss, 'utf8')).include.map(x => x.to).filter(x => /^(templates|skills)\//.test(x))
+    : (await Promise.all(['templates', 'skills'].map(async d => (await readdir(path.join(top, d), { withFileTypes: true })).filter(e => e.isDirectory()).map(e => `${d}/${e.name}`)))).flat();
+  assert.ok(listed.length > 3);
+  const parts = win => Function('WIN', `return ${/^const parts = (.+);$/m.exec(text)[1]}`)(win);
+  assert.deepEqual(parts(false).sort(), [...listed].sort());
+  assert.deepEqual(parts(true).sort(), listed.filter(x => x !== 'templates/live').sort());
 });

@@ -16,6 +16,7 @@ import { evenSize, exportProject, mediaFile, STAMP_KEY, tmpFor } from './export.
 import { mixSounds, RATE } from './mix.mjs';
 import { renameRetry } from './portable.mjs';
 import { CAPTIONS_OFF, checkCaptions } from './captions.mjs';
+import { swapsSize } from './orient.mjs';
 
 export const DOC = /^剪辑(\.[A-Za-z0-9-]{1,32})?\.otio$/, LABELS = '剪辑版本.json', DELIVERABLES = 'deliverables.json';
 // 文件名里不能有的字换成减号
@@ -78,10 +79,13 @@ export async function readFinal(mp4) {
 // 帧数对得上工程（差一帧以内）
 export const whole = (p, frames) => Math.abs(frames - totalFrames(p)) <= 1;
 
-// 查找与当前工程版本及画幅匹配的成品封面：{ file, rel }；项目尚无成品封面时返回 null
+// 要跟第 0 帧比的成品封面：{ file, rel }。交付清单写了 "coverFrame0": true 才比；没写、或还没有跟这一版和画幅对得上的封面，回 null
 export async function findCover(doc, project) {
   const file = path.resolve(doc), projectDir = path.dirname(file), home = path.dirname(projectDir);
   if (path.basename(projectDir) !== 'project' || !DOC.test(path.basename(file))) return null;
+  let manifest = null;
+  try { manifest = JSON.parse(await readFile(path.join(projectDir, DELIVERABLES), 'utf8')); } catch { /* 没写清单 */ }
+  if (manifest?.coverFrame0 !== true) return null;
   const variant = path.basename(file).slice(3, -5).replace(/^\./, '');
   const portrait = (project?.height || 0) >= (project?.width || 0);
   const ratio = (project?.width && project?.height) ? project.width / project.height : 0;
@@ -95,8 +99,6 @@ export async function findCover(doc, project) {
     if (!candidates.some(c => c.file === abs)) candidates.push({ file: abs, rel: clean });
   };
   // 1. 优先读 project/deliverables.json 里登记的封面（按版本语言与画幅比例排序）
-  let manifest = null;
-  try { manifest = JSON.parse(await readFile(path.join(projectDir, DELIVERABLES), 'utf8')); } catch { /* 没写清单 */ }
   const listed = Array.isArray(manifest?.covers) ? manifest.covers.filter(c => c && typeof c.path === 'string') : [];
   if (listed.length) {
     const score = c => {
@@ -125,12 +127,14 @@ export async function findCover(doc, project) {
 
   for (const cand of candidates) {
     if (!(await exists(cand.file))) continue;
-    // 核对候选封面确为可读图片，且当工程有明确画幅时比例一致（避免拿横版封面或占位假文件去比竖屏成片）
-    const dim = await run(ffprobe(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'json', cand.file])
-      .then(r => JSON.parse(r.stdout)?.streams?.[0], () => null);
+    // 核对候选封面确为可读图片，且当工程有明确画幅时比例一致（避免拿横版封面或占位假文件去比竖屏成片；图片含 EXIF 方向时按转正后宽高算比例）
+    const parsed = await run(ffprobe(), ['-v', 'error', '-select_streams', 'v:0', '-read_intervals', '%+#1', '-show_streams', '-show_frames', '-of', 'json', cand.file])
+      .then(r => JSON.parse(r.stdout), () => null);
+    const dim = parsed?.streams?.[0];
     if (!(dim?.width > 0 && dim?.height > 0)) continue;
     if (ratio > 0) {
-      const cRatio = dim.width / dim.height;
+      const swap = await swapsSize(cand.file, dim, parsed?.frames?.[0]);
+      const cRatio = (swap ? dim.height : dim.width) / (swap ? dim.width : dim.height);
       if (Math.abs(cRatio - ratio) / ratio > 0.2) continue;
     }
     return cand;
@@ -189,9 +193,9 @@ export async function loudnessTarget(doc, p) {
     return { lufs, tp, tolerance, from: '交付清单' };
   }
   const used = new Set(allItems(p).flatMap(c => [c.media, c.props?.sound]).filter(Boolean));
-  const made = [...used].map(id => p.media[id]).filter(m => m?.made === 'loudness');
-  if (!made.length) throw new Error('工程里没做响度，交付清单也没写响度目标：先在工程里做响度（cli.mjs run <工程> loudness <片段>… --lufs <目标> --tp <上限>），或在 project/deliverables.json 写 loudness');
-  if (made.some(m => !Number.isFinite(Number(m.params?.lufs)))) throw new Error('工程里的响度是没记目标的旧做法：重做一遍响度（cli.mjs run <工程> loudness <片段>… --lufs <目标> --tp <上限>），或在 project/deliverables.json 写 loudness');
+  const made = [...used].map(id => p.media[id]).filter(m => m?.made === 'loudness' || m?.params?.lufs != null);   // 换了别的实现做的也记着 lufs
+  if (!made.length) throw new Error('工程里没做响度，交付清单也没写响度目标：先在工程里做响度（cli.mjs loudness <工程> <片段>… --lufs <目标> --tp <上限>），或在 project/deliverables.json 写 loudness');
+  if (made.some(m => !Number.isFinite(Number(m.params?.lufs)))) throw new Error('工程里的响度是没记目标的旧做法：重做一遍响度（cli.mjs loudness <工程> <片段>… --lufs <目标> --tp <上限>），或在 project/deliverables.json 写 loudness');
   const targets = new Set(made.map(m => `${Number(m.params.lufs)}/${Number(m.params.tp ?? -1)}`));
   if (targets.size > 1) throw new Error(`工程里几段响度的目标不一样（${[...targets].join('、')} LUFS/dBTP）：统一成一个，或在 project/deliverables.json 写 loudness`);
   const [lufs, tp] = [...targets][0].split('/').map(Number);
@@ -314,7 +318,7 @@ export async function deliver(doc, { force = false, log = () => {}, progress = (
       const c = await checkCoverFrame0(tmp, cover.file, { rel: cover.rel });
       checks.push({ name: '第 0 帧封面', ok: c.ok, detail: c.detail });
     } else {
-      checks.push({ name: '第 0 帧封面', ok: true, detail: '项目尚无对应成品封面，跳过' });
+      checks.push({ name: '第 0 帧封面', ok: true, detail: '交付清单没要求第 0 帧放封面，或还没有对应的封面，跳过' });
     }
     const now = (await readDoc(file).catch(() => ({ rev: '' }))).rev;
     if (now !== rev) checks.push({ name: '导出期间没改工程', ok: false, detail: `导出时是 ${rev} 版，现在是 ${now || '读不了'}` });

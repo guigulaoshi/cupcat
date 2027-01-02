@@ -1,15 +1,6 @@
 // 单页设置（/settings）：自媒体对话的是备份 + 平台（只读账号信息、发布开关）；带 ?scope=live 的是「直播」对话的：能直播的平台各自的直播方式、直播间、B站弹幕长连。
 (() => {
-  const TONE_KEY = 'cupcat-studio-mode';
-  const applyTone = t => {
-    if (t === 'dark') document.documentElement.dataset.mode = 'dark';
-    else if (t === 'light') document.documentElement.dataset.mode = 'light';
-    else delete document.documentElement.dataset.mode;
-  };
-  window.cupcatTone = window.catboxTone = t => applyTone(t);
-  addEventListener('message', e => { if (e.data?.catbox === 'tone') applyTone(e.data.tone); });
-  try { const saved = localStorage.getItem(TONE_KEY); if (saved) applyTone(saved); } catch { /* 忽略 */ }
-  addEventListener('storage', e => { if (e.key === TONE_KEY && e.newValue) applyTone(e.newValue); });
+  window.cupcatTone = t => window.catboxTone(t);   // 应用叫的老名字；深浅色归 tone.js
 
   const LIVE = new URLSearchParams(location.search).get('scope') === 'live';
   if (LIVE) document.title = window.cupcatT ? window.cupcatT('直播 · 设置') : '直播 · 设置';
@@ -63,6 +54,9 @@
     return svg;
   };
   const api = (url, body) => fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Cupcat': '1' }, body: JSON.stringify(body) } : {}).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || `状态 ${r.status}`); return d; });
+  // 手机上经 CatBox 打开：授权页、本机地址在手机上打不开，改去平台的「设置 › 连接」
+  const away = window.parent !== window && location.pathname.startsWith('/svc/');
+  const openConn = () => window.parent.postMessage({ catbox: 'open-settings', tab: 'conn' }, '*');
   const seg = (items, on, pick) => {
     const box = el('div', 'seg');
     for (const [k, text] of items) {
@@ -126,7 +120,7 @@
     const linked = google ? !!gPhotos?.connected && !gPhotos.error : d.authorized && !d.error;
     const connect = el('button', 'btn', backupBusy === 'connect' ? '去浏览器里授权' : linked && (gPhotos ? gPhotos.connected : d.photos) ? '重新连接' : '连接 Google');
     connect.type = 'button';
-    connect.onclick = async () => { backupBusy = 'connect'; draw(); try { await api('/api/backup/connect', {}); } catch { backupBusy = 'fail'; draw(); } };
+    connect.onclick = async () => { if (away) return openConn(); backupBusy = 'connect'; draw(); try { await api('/api/backup/connect', {}); } catch { backupBusy = 'fail'; draw(); } };
     sec.append(
       row('Google Photos', backupBusy === 'fail' ? '没连上' : google ? linked ? '已连接' : gPhotos?.error || '没连接' : !d.client ? '没有谷歌应用凭据' : linked && d.photos ? '已连接' : linked ? '没连接' : d.error || '没连接', connect),
       row('数据库和资料', backup.standalone ? '只在本机，请自己备份' : '随 CatBox 每小时快照'),
@@ -153,11 +147,15 @@
       name.append(img, el('b', '', p.name));
       const connectionId = p.id === 'youtube' ? 'youtube-studio' : p.id;
       const conn = connections?.list?.find(x => x.id === connectionId);
-      if (conn && p.id !== 'instagram') name.append(el('span', 'conn-state', conn.connected ? '已登录' : '未登录'));
+      if (conn && p.id !== 'instagram') {
+        name.append(el('span', 'conn-state', conn.connected ? '已登录' : '未登录'));
+        if (!conn.connected && window.parent !== window) { const go = el('button', 'conn-go', '去登录'); go.type = 'button'; go.onclick = openConn; name.append(go); }
+      }
       // Instagram 只走官方接口：没有登录这回事，CatBox 里去「设置 › 连接」粘贴钥匙，独立运行时去本机的贴钥匙页面（都从 /api/instagram/auth 进）
       if (!LIVE && p.id === 'instagram') {
         const linked = conn ? !!conn.connected : !!plats.api?.includes(p.id), go = el('a', 'conn-go', linked ? '换钥匙' : '贴钥匙');
         go.href = `/api/instagram/auth?lang=${window.cupcatLang?.() || 'zh'}`; go.target = '_blank'; go.rel = 'noopener';
+        if (away) go.onclick = e => { e.preventDefault(); openConn(); };
         name.append(el('span', 'conn-state', linked ? '已连接' : '没连接'), go);
       }
       const live = el('span', 'pcol plive');

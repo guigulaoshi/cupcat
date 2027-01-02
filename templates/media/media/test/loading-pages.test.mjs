@@ -15,7 +15,7 @@ const phone = { 'user-agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Mobile' 
 
 test('手机预览、手机录音：等电脑回话、读录音列表时转圈（样式嵌在页面里），不写「正在问电脑」「正在读取」', async () => {
   const film = await page('/edit/cut/film?id=p1');
-  assert.match(film.html, /<div id="note"[^>]*><span class="cb-loading inline"/);
+  assert.match(film.html, /<div id="note"[^>]*><div class="cb-loading cb-page"/);
   assert.doesNotMatch(film.html, /正在问电脑/);
   assert.match(film.html, /\.cb-loading::before \{[^}]*width: 22px[^}]*animation: cb-spin/); assert.doesNotMatch(film.html, /#buf \.cb-loading::before/, '预览上的圈跟别处一样大');
   assert.match(film.headers['Content-Security-Policy'], /img-src 'self' data:/);
@@ -26,6 +26,7 @@ test('手机预览、手机录音：等电脑回话、读录音列表时转圈�
     assert.match(rec.headers['Content-Security-Policy'], /img-src 'self' data:/);
   }
   assert.doesNotMatch(await readFile(new URL('../cut/film.js', import.meta.url), 'utf8'), /正在问电脑/);
+  assert.doesNotMatch(await readFile(new URL('../cut/mobile-audio.js', import.meta.url), 'utf8'), /正在读取|Loading…/, '稿子在读时只转圈，不另写字');
 });
 
 test('对话页、终端的遮罩：正在打开、正在恢复时只转圈（终端服务给 loading.svg），不再是一闪一闪的字', async () => {

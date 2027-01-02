@@ -1,0 +1,35 @@
+{
+  "id": "denoise-mossformer2",
+  "name": "降噪",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "kind": "process",
+  "entry": "run.mjs",
+  "input": "clip",
+  "audio": { "rate": 48000 },
+  "apply": "sound",
+  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs", "breaths-funasr", "loudness"],
+  "models": ["mossformer2-se-48k"],
+  "license": "Apache-2.0",
+  "about": "跟「去风声和换气」同一个模型，只降噪、不动换气；要用没处理过的原声",
+  "functions": ["denoise"],
+  "by": "MossFormer2（ClearerVoice）",
+  "feature": "audio.wind-breath-repair",
+  "how": [
+    "把整条原片的声音解成 48 kHz 的 wav，太小声的先抬到正常音量",
+    "ClearerVoice 的 MossFormer2_SE_48K 降噪，做完把音量还回去",
+    "存成一份新素材，片段换上它；原片不动"
+  ],
+  "speed": "比 DeepFilterNet3 慢，有显卡会快些",
+  "en": {
+    "name": "Denoise",
+    "by": "MossFormer2 (ClearerVoice)",
+    "about": "The same model as wind & breath repair, denoise only, breaths untouched; needs the untouched original sound",
+    "how": [
+      "Decode the whole source to 48 kHz wav, lifting quiet recordings to a normal level first",
+      "Denoise with MossFormer2_SE_48K from ClearerVoice, then bring the level back",
+      "Save it as new media and switch the clip to it; the source stays untouched"
+    ],
+    "speed": "Slower than DeepFilterNet3; a GPU helps"
+  }
+}

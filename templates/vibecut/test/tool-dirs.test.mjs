@@ -117,7 +117,7 @@ test('降噪脚本在 CatBox 的工作树里认主目录 tools/deepfilternet3，
     const vc = path.join(wt, 'templates', 'vibecut');
     cpSync(path.join(tpl, 'scripts'), path.join(vc, 'scripts'), { recursive: true });
     for (const f of ['tool-dirs.json', 'models.json']) cpSync(path.join(tpl, 'engine', f), path.join(vc, 'engine', f));
-    const run = name => spawnSync(cmd, [...pre, path.join(vc, 'scripts', name), '--check'], { encoding: 'utf8', cwd: dir, env: { ...process.env, VIBECUT_WORKSPACE: '' } });
+    const run = name => spawnSync(cmd, [...pre, path.join(vc, 'scripts', name), '--check'], { encoding: 'utf8', cwd: dir, env: { ...process.env, VIBECUT_WORKSPACE: '', CATBOX_TOOLS_DIR: '' } });
     const df = run('denoise_speech.py');
     assert.notEqual(df.status, 0);
     assert.match(df.stderr, new RegExp(`${path.join(cb, 'tools', 'deepfilternet3').replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}`), '假的 deep-filter 哈希不对，报出的是主目录 tools/ 那份');
@@ -221,7 +221,7 @@ test('直接用系统 python3 跑脚本：缺包时换到工具环境里重跑�
     const vc = path.join(wt, 'templates', 'vibecut'), scripts = path.join(vc, 'scripts');
     cpSync(path.join(tpl, 'scripts'), scripts, { recursive: true }); cpSync(path.join(tpl, 'engine', 'tool-dirs.json'), path.join(vc, 'engine', 'tool-dirs.json'));
     put(path.join(scripts, 'probe.py'), "import sys\nfrom tool_dirs import use_venv\nuse_venv('clearvoice/venv', 'no_such_pkg', must='soft' not in sys.argv)\nprint('went on')\n");
-    const go = (...args) => spawnSync(cmd, [...pre, path.join(scripts, 'probe.py'), ...args], { encoding: 'utf8', cwd: dir, env: { ...process.env, VIBECUT_WORKSPACE: '', VIBECUT_VENV_TRIED: '' } });
+    const go = (...args) => spawnSync(cmd, [...pre, path.join(scripts, 'probe.py'), ...args], { encoding: 'utf8', cwd: dir, env: { ...process.env, VIBECUT_WORKSPACE: '', VIBECUT_VENV_TRIED: '', CATBOX_TOOLS_DIR: '' } });
     const none = go('a'); assert.equal(none.status, 1); assert.match(none.stderr, /没装 no_such_pkg/); assert.doesNotMatch(none.stderr, /Traceback/);
     assert.equal(go('soft').stdout.trim(), 'went on');
     const py = path.join(cb, 'tools', 'clearvoice', 'venv', 'bin', 'python'); rmSync(py, { force: true });
@@ -230,4 +230,18 @@ test('直接用系统 python3 跑脚本：缺包时换到工具环境里重跑�
     rmSync(py); put(py, `#!/bin/sh\nexec ${[cmd, ...pre].join(' ')} "$@"\n`); chmodSync(py, 0o755);
     const twice = go('a'); assert.equal(twice.status, 1); assert.match(twice.stderr, /没装 no_such_pkg/, '那里也没有：不来回换');
   } finally { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+});
+
+test('平台给了 CATBOX_TOOLS_DIR：JS 和 Python 都先认它（模板是软链进来的也装到这一套）；明说了总目录的照说的', () => {
+  const { dir, cb, ws } = fake(), had = process.env.CATBOX_TOOLS_DIR, given = path.join(dir, 'Other', 'tools');
+  try {
+    process.env.CATBOX_TOOLS_DIR = given;
+    assert.equal(toolPath('fish-s2/model', { workspaces: [ws] }), path.join(given, 'fish-s2', 'model'));
+    assert.equal(toolPath('fish-s2/model', { root: cb, workspaces: [ws] }), path.join(cb, 'tools', 'fish-s2', 'model'));
+    markTool(path.join(given, 'fish-s2', 'model'));
+    assert.equal(existsSync(path.join(given, 'fish-s2', 'tool.json')), true);
+    const [cmd, ...pre] = python();
+    const r = spawnSync(cmd, [...pre, '-c', `import sys; sys.path.insert(0, ${JSON.stringify(path.join(tpl, 'scripts'))})\nimport tool_dirs as t\nprint(t.tool_path('fish-s2/model'))`], { encoding: 'utf8' });
+    assert.equal(r.stdout.trim(), path.join(given, 'fish-s2', 'model'), r.stderr);
+  } finally { if (had === undefined) delete process.env.CATBOX_TOOLS_DIR; else process.env.CATBOX_TOOLS_DIR = had; rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
 });

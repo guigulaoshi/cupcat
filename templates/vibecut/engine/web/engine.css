@@ -7,7 +7,7 @@ html, body { height: 100%; margin: 0; }
 /* 全屏铺进屏幕挖孔区时让开（--safe-* 由脚本照外壳发来的写，不全屏时是 0） */
 body.vibecut {
   padding: var(--safe-top, 0px) var(--safe-right, 0px) var(--safe-bottom, 0px) var(--safe-left, 0px);
-  display: grid; grid-template-rows: minmax(0, 1fr) 5px 40px var(--bottom, minmax(200px, 42%)); overflow: hidden; user-select: none;
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 5px 40px var(--bottom, minmax(200px, 42%)); overflow: hidden; user-select: none;
   background: var(--bg); color: var(--text); font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased;
   --panel: color-mix(in srgb, var(--line) 50%, var(--bg));
   --clip-video: #3e6fa8; --clip-audio: #2f8f7d; --clip-text: #b0742f; --clip-sticker: #a0558f; --clip-effect: #6d5bb3;
@@ -218,8 +218,11 @@ body.noting .cue-list { pointer-events: none; opacity: .55; }
 
 
 /* 工具条 */
-#toolbar { display: flex; justify-content: space-between; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--line); }
-.tb-group { display: flex; align-items: center; gap: 2px; }
+/* 放不下就横着滑；菜单用 fixed（toggleMenu 摆位置），不被滑动框裁掉 */
+#toolbar { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+#toolbar::-webkit-scrollbar { display: none; }
+#toolbar .tb-menu { position: fixed; }
+.tb-group { flex: none; display: flex; align-items: center; gap: 2px; }
 .tb { position: relative; height: 28px; min-width: 28px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; gap: 1px; border: 0; border-radius: 5px; background: none; color: var(--text); cursor: pointer; }
 .tb:hover:not(:disabled) { background: var(--panel); }
 .tb:disabled { color: var(--faint); cursor: default; }
@@ -232,7 +235,6 @@ body.noting .cue-list { pointer-events: none; opacity: .55; }
 .tb-zoom { width: 96px; accent-color: var(--honey); }
 .tb-menu-wrap { position: relative; display: flex; }
 .tb-menu { position: absolute; left: 0; bottom: calc(100% + 4px); z-index: 40; min-width: 168px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); box-shadow: 0 6px 24px rgb(0 0 0 / .35); }
-.tb-group:last-child .tb-menu { left: auto; right: 0; }
 .tb-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
 .tb-item:hover { background: var(--panel); }
 .tb-item[aria-checked="true"] { color: var(--honey-ink); }
@@ -383,9 +385,13 @@ body[data-locked] .tb:is([data-action=undo], [data-action=redo], [data-action=sp
 @keyframes agent-sweep { from { background-position: 0 0; } to { background-position: 100% 0; } }
 @media (prefers-reduced-motion: reduce) { #agent-doing, #agent-doing .sweep, #agent-doing.nudge .card { animation: none; } }
 
-/* 还没有视频：整页只有一行字，居中 */
+/* 还没有视频：说一句、给下一步，居中 */
 #no-video { margin: 0; min-height: calc(100vh - var(--safe-top, 0px) - var(--safe-bottom, 0px)); min-height: calc(100dvh - var(--safe-top, 0px) - var(--safe-bottom, 0px)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; color: var(--dim); font-size: 15px; text-align: center; }
 #no-video > p { margin: 0; }
+#no-video .nv-title { color: var(--text); font-size: 17px; font-weight: 600; }
+#no-video .nv-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+#no-video .cue-btn { min-height: 36px; padding: 6px 18px; font-size: 14px; }
+#no-video .nv-say:empty { display: none; }
 #no-video .pub-status { width: min(360px, 100%); margin: 0; text-align: left; color: var(--text); }
 
 /* 窄屏（手机或未带 Mobile UA 的窄窗口）：预览在上、侧栏在下，不把右侧栏裁切出视口 */
@@ -398,9 +404,6 @@ body[data-locked] .tb:is([data-action=undo], [data-action=redo], [data-action=sp
   #side { border-top: 1px solid var(--line); }
   #left-pane { border-bottom: 1px solid var(--line); }
   #transport .end { width: auto; }
-  #toolbar { overflow-x: auto; scrollbar-width: none; gap: 4px; }
-  #toolbar::-webkit-scrollbar { display: none; }
-  .tb-group { flex: none; }
 }
 .cue-btn { position: relative; }
 .cue-btn[data-new]::after { content: ''; position: absolute; top: -2px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: #e5342b; }

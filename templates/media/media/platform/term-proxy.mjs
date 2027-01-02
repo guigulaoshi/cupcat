@@ -15,13 +15,12 @@ export function createTermProxy({ termInfo }) {
       if (out['content-security-policy']) out['content-security-policy'] = String(out['content-security-policy']).replace(/frame-ancestors [^;]*/, "frame-ancestors 'self'");
       delete out['set-cookie'];
       res.writeHead(r.statusCode || 502, out);
-      const end = () => { if (!res.writableEnded) res.end(); };
-      r.on('error', end);
-      r.on('aborted', end);
-      r.on('close', () => { if (!r.complete) end(); });
+      // 上游半路断了：把对方也断开，不补正常结尾，页面才知道没发完、会重连
+      r.on('error', () => {});
+      r.on('close', () => { if (!r.complete) res.destroy(); });
       r.pipe(res);
     });
-    up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+    up.on('error', () => { if (!res.headersSent) { res.writeHead(502); res.end(); } });
     req.pipe(up);
     // 上游先回了话（拒收、出错）而对方还在发：上游已经断开，没人读的话对方会一直卡在半路。接着读掉一小会儿让它收到回话，还没发完就断开。
     res.on('close', () => {

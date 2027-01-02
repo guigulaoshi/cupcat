@@ -274,7 +274,7 @@ class MigrationTests(Base):
         old_database(self.db)
         store.connect(self.db).close()
 
-        self.assertEqual(rows(self.db, "SELECT value FROM schema_meta WHERE key = 'schema_version'")[0]["value"], "2")
+        self.assertEqual(rows(self.db, "SELECT value FROM schema_meta WHERE key = 'schema_version'")[0]["value"], "3")
         posts = rows(self.db, "SELECT p.external_id, p.title, a.platform, w.name work FROM posts p JOIN accounts a ON a.id = p.account_id LEFT JOIN works w ON w.id = p.work_id ORDER BY a.platform")
         self.assertEqual([(p["platform"], p["external_id"], p["title"], p["work"]) for p in posts],
                          [("bilibili", "b1", "旧物怎么改", "旧物改造"), ("douyin", "d1", "旧物怎么改", "旧物改造")],
@@ -510,6 +510,163 @@ class DefaultPathTests(unittest.TestCase):
         self.assertEqual(store.default_db_path(), Path("/tmp/x.sqlite3"))
         del os.environ["INTERACTION_STORE_DB"]
         del os.environ["CUPCAT_MAIN_ROOT"]
+
+
+class V3WarehouseTests(Base):
+    """第 0 期与第 1 期上线前必须通过的数据库核心行为测试。"""
+
+    def cli(self, *args, stdin_text=None):
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPT), "--db", str(self.db), *args],
+            input=stdin_text,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+        )
+
+    def test_recent_never_leaks_private_messages_and_safe_query_blocks_private_tables(self):
+        private_dm = "仅私信可见测试正文"
+        private_note = "仅内部备注测试内容"
+        ingest(self.db, [
+            POST,
+            comment("c1", "公开评论"),
+            {"record_type": "content", "source": "douyin", "account_key": "me", "kind": "private_conversation",
+             "external_id": "conv1", "title": "某合作方", "metadata": {"messages": [{"direction": "in", "body": private_dm, "occurred_at": AT}]}},
+        ])
+        cid = rows(self.db, "SELECT id FROM comments WHERE external_id = 'c1'")[0]["id"]
+        ingest(self.db, [{"record_type": "comment_action", "comment_id": cid, "action": "engage", "operation_id": "op-1", "note": private_note}])
+
+        # 默认 recent 绝不带出私信
+        r_default = self.cli("recent", "--days", "9999", "--include-private")
+        self.assertEqual(r_default.returncode, 0, r_default.stderr)
+        self.assertIn("公开评论", r_default.stdout)
+        self.assertNotIn(private_dm, r_default.stdout)
+
+        # 未显式传 --allow-private-messages 查 private_message 必须拒绝
+        r_deny = self.cli("recent", "--days", "9999", "--kind", "private_message")
+        self.assertNotEqual(r_deny.returncode, 0)
+
+        # 显式授权才允许读私信
+        r_allow = self.cli("recent", "--days", "9999", "--kind", "private_message", "--allow-private-messages")
+        self.assertEqual(r_allow.returncode, 0, r_allow.stderr)
+        self.assertIn(private_dm, r_allow.stdout)
+
+        # safe-query 在 SQLite authorizer 层彻底阻断私信与备注字段
+        r_ok = self.cli("safe-query", "SELECT body FROM comments")
+        self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+        self.assertIn("公开评论", r_ok.stdout)
+        for bad_sql in (
+            "SELECT body FROM messages",
+            "SELECT ocr_text FROM conversations",
+            "SELECT note FROM comment_actions",
+            "SELECT value_json FROM app_state",
+            "SELECT gross_amount FROM income_entries",
+        ):
+            r_bad = self.cli("safe-query", bad_sql)
+            self.assertNotEqual(r_bad.returncode, 0, f"safe-query 必须拒绝：{bad_sql}")
+
+    def test_same_author_same_time_different_external_ids_keep_both(self):
+        ingest(self.db, [
+            POST,
+            comment("c-a", "一模一样的话", author={"external_id": "u1", "display_name": "同一个人"}),
+            comment("c-b", "一模一样的话", author={"external_id": "u1", "display_name": "同一个人"}),
+        ])
+        self.assertEqual(count(self.db, "comments"), 2)
+
+    def test_idless_comment_merges_with_id_keeps_action_and_never_revives_from_old_source(self):
+        idless = {k: v for k, v in comment("c-real", "先抓到的无编号评论").items() if k != "external_id"}
+        ingest(self.db, [POST, idless])
+        cid = rows(self.db, "SELECT id FROM comments")[0]["id"]
+        ingest(self.db, [{"record_type": "comment_action", "comment_id": cid, "action": "ignore", "operation_id": "op-keep-1"}])
+
+        # 后来带编号进来：唯一候选合并进原记录，保留原 id 和原决定
+        with_id = comment("c-real", "先抓到的无编号评论", author=idless["author"])
+        ingest(self.db, [with_id])
+        self.assertEqual(count(self.db, "comments"), 1)
+        cur = rows(self.db, "SELECT id, external_id FROM comments")[0]
+        self.assertEqual(cur["id"], cid)
+        self.assertEqual(cur["external_id"], "c-real")
+        self.assertEqual(count(self.db, "comment_actions"), 1)
+
+        # 旧来源再次导入无编号版：通过 comment_aliases 识别，绝不复活第二条
+        ingest(self.db, [idless])
+        self.assertEqual(count(self.db, "comments"), 1)
+
+    def test_thread_coverage_resets_when_partial_fetch_follows_complete_fetch(self):
+        ingest(self.db, [POST, comment("c1", "顶层评论", metrics={"reply_count": 3})])
+        cid = rows(self.db, "SELECT id FROM comments WHERE external_id = 'c1'")[0]["id"]
+        ingest(self.db, [{"record_type": "thread_coverage", "comment_id": cid, "is_complete": True, "reply_count_at_complete": 3, "fetched_replies": 3}])
+        self.assertEqual(rows(self.db, "SELECT is_complete FROM thread_coverage WHERE comment_id = ?", cid)[0]["is_complete"], 1)
+        # 今天只抓到一半：is_complete 必须改成 0，不沿用昨天的结论
+        ingest(self.db, [{"record_type": "thread_coverage", "comment_id": cid, "is_complete": False, "fetched_replies": 1}])
+        self.assertEqual(rows(self.db, "SELECT is_complete FROM thread_coverage WHERE comment_id = ?", cid)[0]["is_complete"], 0)
+
+    def test_action_idempotency_conflict_detection_and_stale_verdict_rejection(self):
+        ingest(self.db, [POST, comment("c1", "问一个技术问题")])
+        cid = rows(self.db, "SELECT id FROM comments WHERE external_id = 'c1'")[0]["id"]
+
+        # 记成功了但回话丢了重发：同一 operation_id 只记一次
+        act = {"record_type": "comment_action", "comment_id": cid, "action": "engage", "operation_id": "op-dup-1", "seen_action_id": 0}
+        self.assertEqual(ingest(self.db, [act])["new"], 1)
+        self.assertEqual(ingest(self.db, [act])["unchanged"], 1)
+        self.assertEqual(count(self.db, "comment_actions"), 1)
+
+        # 另一台设备基于旧 seen_action_id=0 写忽略：必须报 conflict，不动前一次决定
+        r_conflict = ingest(self.db, [{"record_type": "comment_action", "comment_id": cid, "action": "ignore", "operation_id": "op-stale-2", "seen_action_id": 0}], expect_ok=False)
+        self.assertNotEqual(r_conflict.returncode, 0)
+        self.assertIn("conflict:", r_conflict.stderr)
+        self.assertEqual(count(self.db, "comment_actions"), 1)
+
+        # 晚到的旧判断（错误 input_hash）：被丢弃，不覆盖新判断
+        c = store.connect(self.db)
+        real_hash = store.comment_input_hash(c, cid, "1")
+        c.close()
+        ingest(self.db, [{
+            "record_type": "comment_verdict", "comment_id": cid, "verdict": "reply", "priority": 80,
+            "why": "好问题", "angle": "分享经验", "rule_version": "1", "judged_by": "isolated:claude", "input_hash": real_hash,
+        }])
+        res_stale = ingest(self.db, [{
+            "record_type": "comment_verdict", "comment_id": cid, "verdict": "skip", "priority": 0,
+            "why": "旧判断", "rule_version": "1", "judged_by": "isolated:claude", "input_hash": "deadbeef0000",
+        }])
+        self.assertEqual(res_stale["unchanged"], 1)
+        self.assertEqual(count(self.db, "comment_verdicts"), 1)
+
+    def test_explicit_v2_to_v3_migration_backups_reconciles_and_blocks_implicit_write(self):
+        # 构造一个纯 v2 库：先把库建到 v3，再退化表结构模拟真实 v2 库
+        ingest(self.db, [POST, comment("c1", "老评论"), {"record_type": "metric", "source": "douyin", "account_key": "me", "subject_kind": "account", "subject_external_id": "self", "metric_name": "follower_count", "value": 500, "observed_at": AT}])
+        c = sqlite3.connect(self.db)
+        c.execute("UPDATE schema_meta SET value = '2' WHERE key = 'schema_version'")
+        for tbl in ("comment_verdicts", "comment_actions", "comment_replies", "thread_coverage", "comment_aliases", "fans", "source_runs", "metric_defs", "unknown_metrics", "post_versions", "work_texts"):
+            c.execute(f"DROP TABLE IF EXISTS {tbl}")
+        c.commit()
+        c.close()
+
+        # 普通写入遇到 v2 必须拒绝悄悄自动升级
+        r_block = ingest(self.db, [comment("c2", "新评论")], expect_ok=False)
+        self.assertNotEqual(r_block.returncode, 0)
+        self.assertIn("migrate-v3", r_block.stderr)
+
+        # 独立命令 migrate-v3 完成备份、副本迁移、对账与切换
+        bak = Path(self.dir.name) / "backup-v2.sqlite3"
+        r_mig = self.cli("migrate-v3", "--backup", str(bak))
+        self.assertEqual(r_mig.returncode, 0, r_mig.stderr)
+        out = json.loads(r_mig.stdout)
+        self.assertEqual(out["status"], "migrated")
+        self.assertTrue(bak.exists())
+        self.assertEqual(rows(self.db, "SELECT value FROM schema_meta WHERE key = 'schema_version'")[0]["value"], "3")
+        self.assertEqual(count(self.db, "comments"), 1)
+        self.assertGreater(count(self.db, "metric_defs"), 5)
+
+    def test_post_versions_work_texts_and_unknown_metrics_isolation(self):
+        ingest(self.db, [
+            POST,
+            {**POST, "title": "第二版标题", "metadata": {"cover": "https://img/2.jpg", "cover_hash": "hash-v2"}},
+            {"record_type": "work_text", "project": "测试视频", "kind": "script", "content": "这是定稿口播文案"},
+            {"record_type": "metric", "source": "douyin", "account_key": "me", "subject_kind": "video", "subject_external_id": "v1", "metric_name": "brand_new_platform_metric", "value": 42, "observed_at": AT},
+        ])
+        versions = rows(self.db, "SELECT field, value FROM post_versions ORDER BY id")
+        self.assertGreaterEqual(len(versions), 2)
+        self.assertEqual(count(self.db, "work_texts"), 1)
+        self.assertEqual(count(self.db, "unknown_metrics"), 1)
 
 
 if __name__ == "__main__":

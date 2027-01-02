@@ -1,4 +1,4 @@
-// 自媒体页面共用的 Markdown 排版：先整段转义，再认标题、列表、表格、代码块、引用和行内的粗体、代码、链接。
+// 自媒体页面共用的 Markdown 排版：先整段转义，再认换行和几个不带属性的行内标签、标题、列表、表格、代码块、引用和行内的粗体、代码、链接。
 // window.cupcatMarkdown(text, { img }) 回 HTML；img(alt, src) 由调用的页面决定文档里的图怎么取（不给就只留说明文字）。
 (() => {
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -12,6 +12,10 @@
       const plainAlt = a => a.replace(/\u0000(\d+)\u0000/g, (_, n) => held[n].replace(/<[^>]+>/g, ''));
       let out = esc(s.replaceAll('\u0000', ''))
         .replace(/`([^`]+)`/g, (_, code) => hold(`<code>${code}</code>`))
+        .replace(/&lt;br\s*\/?&gt;/gi, () => hold('<br>'));
+      // 只放行不带属性、配得上对的；带属性的、没关上的、别的标签照样当字
+      for (let was = ''; was !== out;) { was = out; out = out.replace(/&lt;(sup|sub|kbd|del|s|mark)&gt;((?:(?!&lt;\1&gt;)[\s\S])*?)&lt;\/\1&gt;/gi, (_, tag, t) => `${hold(`<${tag.toLowerCase()}>`)}${t}${hold(`</${tag.toLowerCase()}>`)}`); }
+      out = out
         .replace(/!\[([^\]]*)\]\(([^)\s\u0000]+)\)/g, (_, alt, src) => hold(img(plainAlt(alt), src)))
         .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s\u0000]+)\)/g, (_, t, href) => hold(`<a href="${safeHref(href)}" target="_blank" rel="noopener">${t}</a>`))
         .replace(/(^|[\s(（])(https?:\/\/[^\s\u0000<)），。、；：！？》】」』“”‘’]+)/g, (_, lead, href) => lead + hold(`<a href="${safeHref(href)}" target="_blank" rel="noopener">${href}</a>`))

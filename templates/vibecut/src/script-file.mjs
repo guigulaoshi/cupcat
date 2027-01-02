@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fromOtio } from '../engine/core/otio.mjs';
 import { renameRetry, withFileLock } from '../engine/tools/portable.mjs';
 
 // 稿子可能放的几处，按先后；都没有时存成第一个
@@ -15,6 +16,17 @@ export async function findScript(dir) {
   }
   return null;
 }
+
+// 字幕轨（role: captions）上的字，按时间排，带起止秒数
+export function captionSegments(p) {
+  const fps = Number(p?.fps) > 0 ? Number(p.fps) : 30, sec = f => Math.max(0, Math.round(((Number(f) || 0) / fps) * 100) / 100);
+  return (p?.tracks || []).filter(t => t.role === 'captions' && !t.hidden)
+    .flatMap(t => t.items.filter(c => c.enabled !== false && c.kind === 'text'))
+    .sort((a, b) => a.start - b.start)
+    .map(c => ({ start: sec(c.start), end: sec(Number(c.start) + Number(c.duration || 0)), text: String(c.props?.text || '').trim() })).filter(s => s.text);
+}
+// 一份工程的口播字幕连成稿子，一句一行；没有工程、读不懂都是 ''
+export const captionScript = async file => { try { return captionSegments(fromOtio(JSON.parse(await readFile(file, 'utf8')))).map(s => s.text).join('\n'); } catch { return ''; } };
 
 // 稿子的版本；没有文件、只有空白都是 ''
 export const scriptRev = text => (String(text || '').trim() ? createHash('sha1').update(text).digest('hex').slice(0, 16) : '');

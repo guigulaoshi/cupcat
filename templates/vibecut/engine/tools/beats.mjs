@@ -8,7 +8,7 @@ const SR = 22050, N = 1024, HOP = 512, FPS = SR / HOP;
 const START_BPM = 120, STD_OCT = 1, MIN_BPM = 40, MAX_BPM = 240, TIGHTNESS = 100;
 
 // 原地基 2 FFT（re、im 长度 N）
-function fft(re, im) {
+export function fft(re, im) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;

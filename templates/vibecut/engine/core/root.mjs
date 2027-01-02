@@ -41,6 +41,14 @@ export function pickRoot(cwd, repo) {
   return chat || repo || cwd;
 }
 
+// 用户自己的剪辑数据（选了哪种实现 functions.json、自己做的实现 plugins/、它们要的模型 models.json）放哪：
+// 工作区是一段对话的放它的 .catbox/edit/（跟着快照走），别的放 .local/vibecut/；升级模板都不动它。VIBECUT_USER_DIR 可以换（测试用）
+export function userDir() {
+  if (process.env.VIBECUT_USER_DIR) return path.resolve(process.env.VIBECUT_USER_DIR);
+  const root = findMainRoot();
+  return existsSync(path.join(root, '.catbox')) ? path.join(root, '.catbox', 'edit') : path.join(root, '.local', 'vibecut');
+}
+
 export function findMainRoot() {
   const envRoot = process.env.VIBECUT_WORKSPACE || process.env.CUPCAT_MAIN_ROOT;
   if (envRoot) return envRoot;

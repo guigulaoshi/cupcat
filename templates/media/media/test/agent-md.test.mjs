@@ -35,3 +35,16 @@ test('对话页 Markdown：嵌套占位符完整展开，原始 NUL 不串位，
     '<p><img class="pic" src="api/agent/image?id=x&path=%2Ftmp%2Fshot.png" alt="shot.png" loading="lazy"></p>',
   );
 });
+
+// 资料、画像页（web/md.js）和对话页是两份渲染，规矩一样
+const win = {}; vm.runInNewContext(await readFile(new URL('../web/md.js', import.meta.url), 'utf8'), { window: win });
+for (const [name, draw, b] of [['对话页', md, 'strong'], ['资料和画像页', t => win.cupcatMarkdown(t), 'b']]) test(`${name}：<br> 换行、几个不带属性的行内标签照画；代码里的原样；带属性的、没关上的、别的标签都当字`, () => {
+  assert.match(draw('|a|b|\n|---|---|\n|一<br>二<br/>三<BR />四|`<br>`|'), /<td>一<br>二<br>三<br>四<\/td><td><code>&lt;br&gt;<\/code><\/td>/);
+  assert.equal(draw('水 H<sub>2</sub>O，按 <kbd>K</kbd>，<mark>**重点** `<s>`</mark>'), `<p>水 H<sub>2</sub>O，按 <kbd>K</kbd>，<mark><${b}>重点</${b}> <code>&lt;s&gt;</code></mark></p>`);
+  assert.equal(draw('```\n<br>\n```'), '<pre><code>&lt;br&gt;</code></pre>');
+  for (const t of ['<br onclick=x()>', '<br/onclick=x()>', '<mark style=x>a</mark>', '<img src=x onerror=x()>', '<script>x()</script>', '<s>没关上', '没开</kbd>', '&lt;br&gt;']) assert.equal(draw(t), `<p>${t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`, t);
+  assert.match(draw('看 [说明](https://example.com/a)<br>下一行'), /href="https:\/\/example\.com\/a"[^>]*>说明<\/a><br>下一行/);
+});
+test('资料和画像页：网址后面紧跟 <br>，不并进链接里', () => {
+  assert.equal(win.cupcatMarkdown('https://example.com/a<br>下一行'), '<p><a href="https://example.com/a" target="_blank" rel="noopener">https://example.com/a</a><br>下一行</p>');
+});

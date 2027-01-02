@@ -2,23 +2,17 @@
 // 日历上排好还没发的问剪辑部分要（edit.plans）。
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createCards } from '../lib/cards.mjs';
 import { createAccounts } from './accounts.mjs';
+import { createEngage } from './engage.mjs';
+import { createIncome } from './income.mjs';
 import { tables as dbTables, query as dbQuery } from './db-browse.mjs';
 import { createTools } from './tools.mjs';
 import { createSkills } from './skills.mjs';
 import { createDrive } from '../common/google-drive.mjs';
 import { catboxConnections, usesCatboxConnections } from '../common/catbox-connections.mjs';
-
-// 「人设画像」页读的文件：这段对话的人设与语气画像（Agent 按往期文案总结、长期维护）
-export const PERSONA_DOC = path.join('.catbox', 'docs', '人设与语气画像.md');
-export async function readPersona(mainRoot) {
-  const file = path.join(mainRoot, PERSONA_DOC);
-  const [text, info] = await Promise.all([readFile(file, 'utf8').catch(() => ''), stat(file).catch(() => null)]);
-  return { text, at: info?.isFile() ? Math.round(info.mtimeMs) : 0 };
-}
 
 // 「数据」页的可选卡片和功能包：一个一个目录（约定见 CatBox 的 platform/docs/cards.md）
 export const CARDS_DIR = path.join(import.meta.dirname, '..', 'cards');
@@ -29,11 +23,11 @@ const CARD_TYPES = { js: 'text/javascript; charset=utf-8', json: 'application/js
 export const registry = {
   name: 'manage',
   label: '管理',
-  api: ['/api/accounts/', '/api/calendar', '/api/problems', '/api/problems/dismiss', '/api/db/tables', '/api/db/query', '/api/backup', '/api/backup/connect', '/api/connections', '/api/drive/', '/api/tools', '/api/skills', '/api/skills/doc', '/api/persona'],
-  pages: ['/accounts', '/accounts.js', '/accounts.css', '/cards.js', '/accounts/cards/', '/calendar.js', '/calendar.css', '/settings.js', '/settings.css', '/persona', '/persona.js'],
+  api: ['/api/accounts/', '/api/engage/', '/api/income/', '/api/calendar', '/api/problems', '/api/problems/dismiss', '/api/db/tables', '/api/db/query', '/api/backup', '/api/backup/connect', '/api/connections', '/api/drive/', '/api/tools', '/api/skills', '/api/skills/doc'],
+  pages: ['/accounts', '/accounts.js', '/accounts.css', '/engage', '/engage.js', '/engage.css', '/income', '/income.js', '/income.css', '/cards.js', '/accounts/cards/', '/calendar.js', '/calendar.css', '/settings.js', '/settings.css'],
   settings: ['manage'],
   state: ['video_groups'],
-  tables: ['accounts', 'works', 'posts', 'work_log', 'app_records', 'people', 'comments', 'conversations', 'messages', 'metrics', 'platform_reads', 'crawl_checkpoints'],
+  tables: ['accounts', 'works', 'posts', 'work_log', 'app_records', 'fans', 'people', 'source_runs', 'comments', 'comment_aliases', 'thread_coverage', 'comment_verdicts', 'comment_actions', 'comment_replies', 'reply_drafts', 'conversations', 'messages', 'metric_defs', 'metrics', 'unknown_metrics', 'post_versions', 'work_texts', 'income_entries', 'platform_reads', 'crawl_checkpoints'],
   timers: ['后台「文件」页的占用隔一阵重算一次'],
 };
 
@@ -68,6 +62,10 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
   };
   // 发布记录（accounts.mjs）：各平台视频和粉丝的数、哪几条是同一个视频、日历（日历上的直播问直播部分要）
   const accounts = createAccounts({ db, cacheDir: localDir, ask, agentName: async () => (await agents.current()).name, lives: { list: () => bus.call('live.lives') }, plans: at => bus.call('edit.plans', at), account: me.account, hints: me.matchHints, apis, collectHours });
+  // 互动页（engage.mjs）：待处理评论、评论库、粉丝卡
+  const engage = createEngage({ db, ask, mainRoot });
+  // 收入页（income.mjs）：商单、分成与直播收入台账
+  const income = createIncome({ db });
   // 用户挑的卡片和顺序：在对话里跟着对话走（进快照、换设备一致），独立运行、测试、试用版放本机数据目录
   const inChat = path.resolve(localDir) === path.resolve(mainRoot, '.local', 'media') && existsSync(path.join(mainRoot, '.catbox', 'chat.json'));
   process.env.CUPCAT_PACK_DB = db;   // 功能包在自己的进程里读库（pack-shared.mjs），照这里用的这一份
@@ -83,11 +81,6 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
     // 后台的「数据库」：自媒体数据库的表和只读 SQL（只在本机入口给，平板、手机入口不给）
     if (url.pathname === '/api/db/tables' && req.method === 'GET' && !remote) { send(200, await dbTables(db)); return true; }
     if (url.pathname === '/api/db/query' && req.method === 'POST' && !remote) { send(200, await dbQuery(db, (await body()).sql)); return true; }
-    // 「人设画像」页：没有这份文件回空文本（页面显示空白默认态）
-    if (req.method === 'GET' && url.pathname === '/api/persona') {
-      send(200, await readPersona(mainRoot));
-      return true;
-    }
     if (url.pathname === '/api/accounts/cards') { const r = await cards.handle(req.method, req.method === 'POST' ? await body() : null); send(r.status, r.body); return true; }
     // 功能包自己的接口：各跑各的进程，坏了只坏自己（写的请求进来时已经查过请求标记）
     const pack = PACK_API.exec(url.pathname);
@@ -107,6 +100,8 @@ export function createManagePart({ db, localDir, ask, agents, bus, me, youtube, 
     }
     if (await tools.handle({ req, url, send })) return true;
     if (await skills.handle({ req, url, send })) return true;
+    if (await engage.handle({ req, url, send, body })) return true;
+    if (await income.handle({ req, res, url, send, body, remote })) return true;
     if (await accounts.handle({ req, res, url, send, body })) return true;
     if (!remote && await drive.handle({ req, res, url, send })) return true;
     // 设置里的备份：谷歌（原片进 Photos 用）连上没有；连接在默认浏览器里打开谷歌授权页

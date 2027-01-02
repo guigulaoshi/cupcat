@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// 发布上传前的兜底：Claude Code 的 PreToolUse 钩子（Bash）。命令里调了前台操控脚本 human、参数路径指向某个视频项目的 final/（目录或其中的 mp4），
+// 发布上传前的兜底：Claude Code 的 PreToolUse 钩子（Bash）。命令里调了前台操控脚本的 paste / type、参数路径指向某个视频项目的 final/（目录或其中的 mp4），
 // 就对要传的成片跑剪辑命令行的核对（vibecut/engine/tools/deliver.mjs 的 verifyExport）：成片里记的工程版本要等于工程现在的版本。
 // 给的是 final/ 目录就查里面每个 mp4；成片按交付规则（finalPath）对上是哪一版工程就跟那一版比，对不上名字的跟项目里任一版工程比。
 // 命令里先赋的变量（F=…）、通配符会展开；final/ 路径里还有展不开的变量、命令替换，拦下要求写全路径。
 // 没过以退出码 2 拦下，原因写到标准错误回给 Agent；项目没有剪辑工程、命令不相干的一律放行。
 // 用法：在 Claude Code 设置的 hooks.PreToolUse 里登记 { matcher: "Bash", hooks: [{ type: "command", command: "node <本文件>" }] }；
-//   自己试：echo '{"tool_name":"Bash","tool_input":{"command":"human paste <路径>"},"cwd":"<目录>"}' | node <本文件>
+//   自己试：echo '{"tool_name":"Bash","tool_input":{"command":"mac-input paste <路径>"},"cwd":"<目录>"}' | node <本文件>
 import { glob, readdir, stat, realpath } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -45,7 +45,7 @@ function toPath(word, cwd) {
 // 命令里要上传的成片：[{ file, home }]（home 是视频项目目录）；cwd 是命令开始时所在的目录
 export async function targets(cmd, cwd) {
   const list = words(cmd);
-  if (!list.some(w => path.basename(w) === 'human')) return [];
+  if (!list.some((w, i) => i && /^(?:paste|type)$/.test(w))) return [];
   const out = new Map(), vars = new Map();
   const fill = w => w.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => vars.get(a || b) ?? all);
   for (let i = 0; i < list.length; i++) {
@@ -102,7 +102,7 @@ async function main() {
   try { input = JSON.parse(text || '{}'); } catch { return 0; }
   const cmd = String(input?.tool_input?.command || '');
   if (input?.tool_name && input.tool_name !== 'Bash') return 0;
-  if (!cmd.includes('human') || (!cmd.includes('final') && !/(^|[\\/])final([\\/]|$)/.test(input.cwd || ''))) return 0;
+  if (!/\s(?:paste|type)\s/.test(cmd) || (!cmd.includes('final') && !/(^|[\\/])final([\\/]|$)/.test(input.cwd || ''))) return 0;
   const list = await targets(cmd, input.cwd || process.cwd()).catch(() => []);
   const bad = [];
   for (const t of list) {

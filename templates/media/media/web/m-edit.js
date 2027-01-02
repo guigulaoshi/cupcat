@@ -9,11 +9,12 @@ const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Typ
 const getJson = url => fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null);
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 存不了就只管这一次 */ } } };
 
-// 白色 / 深色：设置里换（settings.js 调 window.setTone），记在这部手机上；没选过跟手机系统走
-const applyTone = t => { document.documentElement.dataset.mode = t; document.querySelector('meta[name="theme-color"]').content = t === 'dark' ? '#16171c' : '#ffffff'; };
-window.setTone = t => { store.set('cupcat-m-tone', t); applyTone(t); reframe(); };
-window.addEventListener('message', e => { if (e.data?.catbox === 'tone' && (e.data.tone === 'dark' || e.data.tone === 'light')) { applyTone(e.data.tone); reframe(); } });
-applyTone(store.get('cupcat-m-tone', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+// 白色 / 深色归 tone.js；设置里换（settings.js 调 window.setTone），记在这部手机上，以前记的键换成共用的
+const paintBar = () => { document.querySelector('meta[name="theme-color"]').content = window.catboxGetTone() === 'dark' ? '#16171c' : '#ffffff'; };
+{ const old = store.get('cupcat-m-tone', ''); try { localStorage.removeItem('cupcat-m-tone'); if (old && !localStorage.getItem('catbox.tone')) window.catboxSetTone(old); } catch { /* 读不了就算了 */ } }
+window.setTone = t => window.catboxSetTone(t);
+addEventListener('catboxtone', () => { paintBar(); reframe(); });
+paintBar();
 const tone = () => document.documentElement.dataset.mode;
 
 let items = [], next = 0, loading = false, naming = false, pick = '', tab = store.get('cupcat-m-tab', 'talk');
@@ -58,7 +59,7 @@ function row(s) {
 let sig = '', showPub = false;
 // listed：清单读到过一次；还没读到时清单位置转圈，头一次就读失败写「没连上」加「重试」（不先画成空清单）
 let listed = false, listFailed = false;
-const spinner = (kind = '') => { const d = el('div', `cb-loading ${kind}`.trim()); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
+const spinner = kind => { const d = el('div', `cb-loading ${kind}`); d.setAttribute('role', 'status'); d.setAttribute('aria-label', '正在读'); return d; };
 const failBox = retry => { const d = el('div', 'cb-fail'), b = el('button', '', '重试'); b.type = 'button'; b.onclick = retry; d.append(el('span', '', '没连上'), b); return d; };
 function section(text, fold) {
   const b = el(fold ? 'button' : 'div', 'msec');
@@ -273,11 +274,11 @@ const fileThumb = url => `${url}${url.includes('?') ? '&' : '?'}thumb=1`;
 async function files() {
   const box = $('filelist');
   // 先转圈；读失败写「没连上」加「重试」，不说「已经没有项目目录」
-  if (box.dataset.id !== pick) { box.dataset.id = pick; box.replaceChildren(spinner()); }
+  if (box.dataset.id !== pick) { box.dataset.id = pick; box.replaceChildren(spinner('cb-page')); }
   const n = ++fileSent, id = pick, j = await getJson(`/api/edit/files?id=${encodeURIComponent(id)}`);
   if (id !== pick || n < fileSeen) return;
   if (j) fileSeen = n;
-  if (!j) { box.replaceChildren(failBox(() => { box.replaceChildren(spinner()); files(); })); return; }
+  if (!j) { box.replaceChildren(failBox(() => { box.replaceChildren(spinner('cb-page')); files(); })); return; }
   const local = !!j.local;
   for (const a of document.querySelectorAll('.actions .act')) a.toggleAttribute('hidden', !local);
   if (!local) { box.replaceChildren(el('p', 'empty', '这一条在电脑上已经没有项目目录')); return; }
@@ -404,5 +405,5 @@ recBtn.onclick = async () => {
   await refresh();
   const id = decodeURIComponent(location.hash.slice(1));
   if (id && /^[pv]:/.test(id)) { history.replaceState({ id }, '', location.hash); openItem(id); }
-  else history.replaceState({}, '', location.pathname);
+  else history.replaceState({}, '', location.pathname + location.search);   // 只去掉 #，外壳给的深浅色、语言留着，刷新照旧
 })();

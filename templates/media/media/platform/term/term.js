@@ -1,8 +1,7 @@
 // 终端页（剪辑页中间那一栏）：把左栏选中那一条的会话显示出来，按键送回去。会话在终端服务里跑（term-server.mjs），这一页只是窗口。
 const params = new URLSearchParams(location.search), q = `?id=${encodeURIComponent(params.get('id') ?? '')}`;
-const dark = params.get('tone') === 'dark', phone = params.get('phone') === '1';
+const dark = window.catboxGetTone() === 'dark', phone = params.get('phone') === '1';
 if (phone) document.documentElement.dataset.phone = '1';
-if (dark) document.documentElement.dataset.mode = 'dark';
 // 地址都写相对的：电脑上这一页在终端服务的根下面，手机上在局域网入口的 /term/ 下面
 const post = (path, body, type) => fetch(path + q, { method: 'POST', body, headers: type ? { 'Content-Type': type } : {} });
 
@@ -12,6 +11,7 @@ const THEMES = {
   dark: { background: '#16171c', foreground: '#eceef3', cursor: '#eceef3', cursorAccent: '#16171c', selectionBackground: '#5b4a1c' },
 };
 const term = new Terminal({ fontFamily: 'Menlo, "PingFang SC", monospace', fontSize: phone ? 12 : 14, cursorBlink: !phone, scrollback: 8000, allowProposedApi: true, macOptionIsMeta: true, theme: dark ? THEMES.dark : THEMES.light });
+addEventListener('catboxtone', e => { term.options.theme = THEMES[e.detail]; });
 const box = document.getElementById('screen');
 term.open(box); term.element.translate = false;   // 终端里的内容不跟着界面语言换
 // 补屏的时候不往回送：重放的内容里有程序当时问终端的话，终端会再答一遍，送回去就成了多打出来的字

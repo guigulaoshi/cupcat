@@ -1,7 +1,7 @@
 // 手机拍的视频自动归到对应的那条视频：
-// 1. 记「看过」：手机上某条视频的「录像」页（/edit/cut/recorder）每次真显示到屏幕上（切到这一页、从别的 App 切回来），就报一次（POST /edit/cut/shoot），
+// 1. 记「看过」：手机上某条视频的「稿子」页（/edit/cut/recorder）每次真显示到屏幕上（切到这一页、从别的 App 切回来），就报一次（POST /edit/cut/shoot），
 //    记进那条视频的 .catbox/shoots.json。藏在后面的页面（App 里切走了但没关的）不报。
-// 2. 认领：一段视频的开拍时刻 = 录完时刻（文件修改时间）− 时长；开拍前最后一次显示过「录像」页的那条视频（不超过 WINDOW 以前）就是它的。
+// 2. 认领：一段视频的开拍时刻 = 录完时刻（文件修改时间）− 时长；开拍前最后一次显示过「稿子」页的那条视频（不超过 WINDOW 以前）就是它的。
 // 3. 拷：服务每隔一会儿问 adb 插着哪些手机，一直插着也照样每次看相机目录；录完一分钟以上、大小不再变的才拷（还在录的不碰）。
 //    时间对得上某条视频的才拉回来：先拉进收件目录、读出时长认领，认上了挪进那条视频的 sources/手机/，认不上就删掉；
 //    同名的素材按内容去重，不同素材分别保存，手机上的原文件留在原处。
@@ -20,7 +20,7 @@ const shootsFile = dir => path.join(dir, '.catbox', 'shoots.json');
 
 const run = (file, args, timeout = 30000) => new Promise((done, fail) => execFile(file, args, { timeout, maxBuffer: 16 * 1024 * 1024 }, (e, out) => (e ? fail(e) : done(String(out)))));
 
-// 这条视频的「录像」页哪些时刻显示过（从早到晚）
+// 这条视频的「稿子」页哪些时刻显示过（从早到晚）
 export async function readShows(dir) {
   try { const j = JSON.parse(await readFile(shootsFile(dir), 'utf8')); return (Array.isArray(j.shows) ? j.shows : []).filter(Number.isFinite).sort((a, b) => a - b); } catch { return []; }
 }
@@ -133,7 +133,8 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
     await load();
     const all = await projects();
     if (!all.length) return [];
-    const listing = await exec(adb, ['-s', serial, 'shell', `for d in ${CAMERA_DIRS.join(' ')}; do stat -c '%Y %s %n' "$d"/* 2>/dev/null; done`]);
+    // 相机目录为空或不存在时 stat 会返回非 0；加上 `; true` 避免空目录被当成读手机失败反复刷屏日志
+    const listing = await exec(adb, ['-s', serial, 'shell', `for d in ${CAMERA_DIRS.join(' ')}; do stat -c '%Y %s %n' "$d"/* 2>/dev/null || true; done`]);
     const got = [];
     for (const f of parseListing(listing)) {
       const key = `${serial}|${f.path}|${f.size}|${f.time}`;
@@ -162,12 +163,14 @@ export function createPhoneShoot({ dirFor, videosDir, inboxDir, adb = 'adb', ffp
     for (const g of got) log(`手机素材：${g.file} → ${g.project}/sources/手机/`);
     return got;
   }
-  // 看插着哪些手机，每台都看有没有新录好的；adb 没装、没手机都安静跳过
+  // 看插着哪些手机，每台都看有没有新录好的；adb 没装、没手机、或安卓模拟器（emulator-*）都安静跳过
   async function poll() {
     if (busy) return;
     busy = true;
     try {
-      const plugged = (await exec(adb, ['devices'], 10000).catch(() => '')).split('\n').map(l => /^(\S+)\tdevice$/.exec(l.trim())?.[1]).filter(Boolean);
+      const plugged = (await exec(adb, ['devices'], 10000).catch(() => '')).split('\n')
+        .map(l => /^(\S+)\tdevice$/.exec(l.trim())?.[1])
+        .filter(s => s && !/^emulator-\d+$/.test(s));
       for (const serial of plugged) await importFrom(serial).catch(e => log(`手机素材：读手机失败（${e.message.split('\n')[0]}）`));
     } finally { busy = false; }
   }

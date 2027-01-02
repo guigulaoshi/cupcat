@@ -347,11 +347,21 @@ test('录音页选麦克风：没有「自动」，框里一直是正在用的�
     assert.deepEqual(await options(), ['手机自带', 'Wireless receiver with a very long product name USB Audio']);
     assert.equal(await ed.run(`${$('mic')}.value`), 'wireless', '头一回：接着外面的就用它');
     await choose('phone'); await record(); assert.equal(await ed.run('asked.at(-1)'), 'builtin'); await finish(); assert.equal(await ed.run(`${$('mic')}.value`), 'phone', '自己挑了手机自带的，接着别的也不换');
-    assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth && ${$('mic')}.getBoundingClientRect().right <= innerWidth`), true, '名字再长也不挤出屏幕');
-    await choose('wireless');
+    assert.equal(await ed.run(`document.documentElement.scrollWidth <= innerWidth && ${$('mic-pick')}.getBoundingClientRect().right <= innerWidth`), true, '名字再长也不挤出屏幕');
+    // 自绘选麦抽屉：点击自绘按钮弹出底部抽屉（不用系统原生 select 弹窗），可选麦克风、点遮罩或 Esc 关闭
+    await ed.run(`${$('mic-pick')}.click()`);
+    await until(`!${$('mic-menu')}.hidden && !${$('mic-back')}.hidden && ${$('mic-menu')}.querySelectorAll('.item').length >= 2`, '自绘选麦抽屉弹出');
+    const sheetCheck = await ed.run(`(() => {
+      const items = [...${$('mic-menu')}.querySelectorAll('.item')];
+      const cur = items.find(i => i.getAttribute('aria-selected') === 'true');
+      return { selected: cur?.dataset.value || '', count: items.length, text: ${$('mic-text')}.textContent };
+    })()`);
+    assert.ok(sheetCheck.count >= 2 && sheetCheck.selected, '抽屉列出麦克风并标出当前选中项');
+    await ed.run(`${$('mic-menu')}.querySelector('.item[data-value="wireless"]').click()`);
+    await until(`${$('mic-menu')}.hidden && ${$('mic')}.value === 'wireless'`, '点选后关闭抽屉并切到无线麦');
     await record();
     assert.equal(await ed.run('asked.at(-1)'), 'wireless');
-    assert.equal(await ed.run(`${$('mic')}.disabled`), true, '录着不能换');
+    assert.equal(await ed.run(`${$('mic')}.disabled && ${$('mic-pick')}.disabled`), true, '录着不能换');
     if (process.env.SHOT) await writeFile(process.env.SHOT, Buffer.from((await ed.send('Page.captureScreenshot', {})).result.data, 'base64'));
     await finish();
     assert.equal(await ed.run(`${$('mic')}.disabled`), false);
@@ -406,5 +416,143 @@ test('录音页选麦克风：没有「自动」，框里一直是正在用的�
     await say([own, buds]); await until(`${$('mic')}.value === 'headset'`, '拔掉了换到还接着的'); assert.deepEqual(await options(), ['手机自带', '示例耳机']);
     await say([own, usb], own); await until(`${$('mic')}.value === 'wire:示例无线麦'`, '又插上'); await record(); await until(`${$('mic')}.value === 'phone'`, '没用上的不说用了'); await finish();
     await ed.run(`localStorage.removeItem('granted'); localStorage.removeItem('mobile-audio-mic')`); await ed.open(at('en'), 360, 700, ready); await say([own, { kind: 'wire', name: '' }]); await until(`!${$('mic')}.hidden && [...${$('mic')}.options].map(o => o.textContent).join() === 'Phone microphone (unplug the external mic to use),External microphone'`, '没名字的写外接麦克风');
+  } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
+});
+
+test('手机稿子页：下部布局紧凑（麦克风小胶囊不占整行），按住说话松手转写、上滑取消、轻点持续听写并同步存稿', { skip: !CHROME && '这台机器上没有 chrome-headless-shell' }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'audio-dict-'));
+  await mkdir(path.join(dir, 'project'), { recursive: true });
+  await writeFile(path.join(dir, 'project', '文案.txt'), '开场白。');
+  const voiceCalls = [];
+  let nextReply = '第一句语音';
+  const cut = createEditCut({
+    dirFor: async () => ({ dir }),
+    vibecutFor: async () => null,
+    sendFile: () => {},
+    voice: async ({ partial }) => {
+      voiceCalls.push({ partial });
+      return { status: 200, body: { text: nextReply } };
+    },
+  });
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://x'), json = (b, c = 200) => { res.writeHead(c, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(b)); };
+    if (/^\/edit\/cut\/web\/[\w-]+\.js$/.test(url.pathname)) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(await readFile(path.join(cutDir, path.basename(url.pathname)))); }
+    if (url.pathname === '/edit/cut/recorder' || url.pathname === '/edit/cut/script' || url.pathname === '/edit/cut/voice') {
+      if (req.method === 'POST' && req.headers['x-cupcat'] !== '1') { req.resume(); return json({ error: '缺少本机请求标记' }, 403); }
+      req.headers['user-agent'] = 'Android Mobile';
+      const body = async () => { let s = ''; for await (const d of req) s += d; return s ? JSON.parse(s) : {}; };
+      return cut.handle({ req, res, url, send: (c, b) => json(b, c), body });
+    }
+    req.resume(); json({});
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const ed = await browser();
+  const until = (cond, what) => waitFor(() => ed.run(cond), async () => `${what}；页面上是 ${await ed.run('document.body.innerText')}`);
+  try {
+    await ed.send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'audioinput', deviceId: 'own1', label: 'Phone microphone' }];
+      navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {}, getSettings: () => ({ deviceId: 'own1' }) }], getAudioTracks: () => [{ stop() {}, getSettings: () => ({ deviceId: 'own1' }) }] });
+      window.MediaRecorder = class {
+        static isTypeSupported() { return true; }
+        constructor() { this.state = 'inactive'; this.mimeType = 'audio/webm'; }
+        start() { this.state = 'recording'; }
+        stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob([new Uint8Array(512)], { type: 'audio/webm' }) }); this.onstop?.(); }
+      };
+      window.CatboxAndroid = { capabilities: () => JSON.stringify({ methods: ['overlay.show'] }) };
+    })()` });
+    await ed.open(`http://127.0.0.1:${server.address().port}/edit/cut/recorder?id=${encodeURIComponent('p:x')}&lang=zh`, 390, 700, `document.readyState === 'complete'`);
+    await until(`!document.getElementById('script-body').hidden && document.getElementById('script-body').value === '开场白。'`, '提词稿读出来');
+    await until(`!document.getElementById('mic').hidden && !document.getElementById('float').hidden`, '麦克风胶囊和浮窗按钮都显示');
+
+    // 1. 布局核验：底栏左侧为 .rec-group（红键内置麦克风图标 + 麦克风选择）紧挨带摄像机图标的浮窗按钮，右侧为 36×36 语音输入圆钮（对齐对话页右下角布局）
+    const layout = await ed.run(`(() => {
+      const flEl = document.getElementById('float');
+      const fl = flEl.getBoundingClientRect();
+      const micEl = document.querySelector('.rec-group .mic');
+      const mic = micEl.getBoundingClientRect();
+      const dict = document.getElementById('dictate').getBoundingClientRect();
+      const togEl = document.getElementById('toggle');
+      const tog = togEl.getBoundingClientRect();
+      const group = document.querySelector('.rec-group');
+      const groupRect = group.getBoundingClientRect();
+      const time = getComputedStyle(document.getElementById('time')).display;
+      const meter = getComputedStyle(document.getElementById('meter')).display;
+      const recIcon = getComputedStyle(togEl, '::before');
+      const floatIcon = getComputedStyle(flEl, '::before');
+      return {
+        floatNextToMic: !!flEl.closest('.deck-row') && fl.left >= groupRect.right - 1 && (fl.left - groupRect.right) <= 20 && fl.right <= dict.left,
+        recGrouped: !!group && group.contains(micEl) && group.contains(togEl),
+        micNextToRec: mic.left >= tog.right - 1 && (mic.left - tog.right) <= 24,
+        deckSameRow: Math.abs(dict.top + dict.height / 2 - (tog.top + tog.height / 2)) < 4 && Math.abs(mic.top + mic.height / 2 - (tog.top + tog.height / 2)) < 4 && Math.abs(fl.top + fl.height / 2 - (tog.top + tog.height / 2)) < 4,
+        recLeftOfDict: fl.right <= dict.left,
+        recHasMicIcon: /svg/.test(recIcon.maskImage || recIcon.webkitMaskImage || '') && recIcon.opacity !== '0',
+        recRing: getComputedStyle(togEl).borderTopWidth,
+        floatHasCamIcon: /svg/.test(floatIcon.maskImage || floatIcon.webkitMaskImage || ''),
+        dictW: Math.round(dict.width),
+        dictH: Math.round(dict.height),
+        time,
+        meter,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    })()`);
+    assert.equal(layout.floatNextToMic, true, '浮窗按钮应紧挨在底栏麦克风选择右侧、语音输入左侧');
+    assert.equal(layout.recRing, '0px', '录音红键外面不描圈');
+    assert.equal(layout.recGrouped, true, '麦克风选择与录口播圆键应在同一个 .rec-group 分组胶囊内');
+    assert.equal(layout.micNextToRec, true, '麦克风选择应紧挨在录口播圆键右侧');
+    assert.equal(layout.deckSameRow, true, '底栏红键、麦克风选择、浮窗按钮与语音听写钮应在单行对齐');
+    assert.equal(layout.recLeftOfDict, true, '录音组与浮窗按钮应在底栏左侧，语音听写圆钮在右侧对齐对话页布局');
+    assert.equal(layout.recHasMicIcon, true, '红键空闲态内部应显示麦克风图标表示纯录音');
+    assert.equal(layout.floatHasCamIcon, true, '浮窗按钮应带摄像机图标表示录像入口');
+    assert.deepEqual([layout.dictW, layout.dictH], [36, 36], '语音输入按钮应与对话页一致为 36×36 圆形图标钮');
+    assert.equal(layout.time, 'none', '平时隐藏计时');
+    assert.equal(layout.meter, 'none', '平时隐藏音量条');
+    assert.equal(layout.overflow, false, '窄屏不应横向溢出');
+
+    // 2. 按住说话（>= 300ms）：右侧录音组收起、展开蜂蜜黄波形与计时，松手自动转文字并插入光标处
+    await ed.run(`(() => {
+      const b = document.getElementById('script-body');
+      b.setSelectionRange(b.value.length, b.value.length);
+      const d = document.getElementById('dictate'), r = d.getBoundingClientRect();
+      d.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 1, button: 0, clientX: r.left + 18, clientY: r.top + 18 }));
+    })()`);
+    await until(`document.getElementById('dictate').dataset.rec === '1' && !document.getElementById('dict-wave').hidden && !document.getElementById('dict-time').hidden && getComputedStyle(document.querySelector('.deck-left')).display === 'none'`, '按住开始听写，展开波形计时并收起左侧录音组与浮窗按钮');
+    const heldAt = Date.now();
+    await untilTrue(() => Date.now() - heldAt >= 350, '按住满 350ms');
+    await ed.run(`(() => {
+      const d = document.getElementById('dictate'), r = d.getBoundingClientRect();
+      d.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1, button: 0, clientX: r.left + 18, clientY: r.top + 18 }));
+    })()`);
+    await until(`document.getElementById('script-body').value === '开场白。第一句语音'`, '松手后文字插入提词稿');
+    assert.equal(voiceCalls.length, 1);
+
+    // 3. 按住上滑超过 48px 松手取消：显示取消态、不发语音转写、稿子不变
+    await ed.run(`(() => {
+      const d = document.getElementById('dictate'), r = d.getBoundingClientRect();
+      d.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 2, button: 0, clientX: r.left + 18, clientY: r.top + 18 }));
+      d.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: r.left + 18, clientY: r.top - 50 }));
+    })()`);
+    await until(`document.getElementById('dictate').dataset.cancel === '1' && document.getElementById('dict-time').textContent.includes('取消')`, '上滑显示取消态');
+    await ed.run(`(() => {
+      const d = document.getElementById('dictate'), r = d.getBoundingClientRect();
+      d.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, button: 0, clientX: r.left + 18, clientY: r.top - 50 }));
+    })()`);
+    await until(`!document.getElementById('dictate').dataset.rec`, '松手取消后回到空闲');
+    assert.equal(voiceCalls.length, 1, '取消不应调用转写');
+    assert.equal(await ed.run(`document.getElementById('script-body').value`), '开场白。第一句语音');
+
+    // 4. 轻点（< 300ms）进入持续听写模式，再点一次停止并插入第二句
+    nextReply = '第二句听写';
+    await ed.run(`(() => {
+      const d = document.getElementById('dictate'), r = d.getBoundingClientRect();
+      d.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 3, button: 0, clientX: r.left + 18, clientY: r.top + 18 }));
+      d.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3, button: 0, clientX: r.left + 18, clientY: r.top + 18 }));
+    })()`);
+    await until(`document.getElementById('dictate').dataset.rec === '1' && document.getElementById('dictate').getAttribute('aria-label').includes('再点停止')`, '轻点进入持续听写');
+    await ed.run(`(() => {
+      const d = document.getElementById('dictate'), r = d.getBoundingClientRect();
+      d.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerId: 4, button: 0, clientX: r.left + 18, clientY: r.top + 18 }));
+    })()`);
+    await until(`document.getElementById('script-body').value === '开场白。第一句语音第二句听写'`, '再点停止后文字插入');
+    assert.equal(voiceCalls.length, 2);
   } finally { await ed.close(); server.closeAllConnections(); server.close(); await rm(dir, { recursive: true, force: true }); }
 });

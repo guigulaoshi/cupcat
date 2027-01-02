@@ -1,15 +1,39 @@
 {
   "id": "denoise-df3",
   "name": "降噪",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "apiVersion": 1,
   "kind": "process",
   "entry": "run.mjs",
   "input": "clip",
   "audio": { "rate": 48000 },
   "apply": "sound",
-  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs"],
+  "refuse": ["denoise-df3", "repair-clearvoice", "separate-demucs", "breaths-funasr", "loudness"],
+  "params": {
+    "limit": { "type": "float", "default": 100, "min": 6, "max": 100, "name": "最多压多少 dB：100 全力，30 中等，12 轻（留着环境声）" }
+  },
   "models": ["deepfilternet3"],
   "license": "MIT OR Apache-2.0",
-  "about": "口播降噪（DeepFilterNet3）：室内口播平常用这个；要用没处理过的原声"
+  "about": "室内口播平常用这个；要用没处理过的原声",
+  "functions": ["denoise"],
+  "by": "DeepFilterNet3",
+  "feature": "audio.speech-denoise-df3",
+  "how": [
+    "把整条原片的声音解成 48 kHz 的 wav",
+    "太小声的先抬到正常口播的音量（约 −23 LUFS，峰值留 3 dB），免得字间被切成静音",
+    "交给 DeepFilterNet3 降噪，做完把音量还回原来那么响",
+    "核对长度和位置没有错开，存成一份新素材，片段换上它；原片不动"
+  ],
+  "speed": "很快，比放一遍快得多；不用显卡",
+  "en": {
+    "name": "Denoise",
+    "about": "The default for indoor talking; needs the untouched original sound",
+    "how": [
+      "Decode the whole source to 48 kHz wav",
+      "Lift quiet recordings to a normal speaking level first (about −23 LUFS, 3 dB of headroom) so gaps between words are not cut to silence",
+      "Run DeepFilterNet3, then bring the level back to where it was",
+      "Check that length and timing still line up, save it as new media and switch the clip to it; the source stays untouched"
+    ],
+    "speed": "Fast, far quicker than real time; no GPU needed"
+  }
 }

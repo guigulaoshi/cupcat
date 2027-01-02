@@ -56,9 +56,3 @@ test('设置清单：同一个部分同时改两项，两项都留下', async ()
   await both;
   assert.deepEqual(saved, { a: 2, b: 2 });
 });
-
-test('插件和模型清单：模型清单读不了，插件照样列出来，另说哪里不对', async () => {
-  const { createPluginsList } = await import('../edit/plugins-list.mjs');
-  const r = await createPluginsList({ scan: async () => ({ plugins: [{ id: 'x', name: '某插件', version: '1' }], broken: [] }), models: async () => { throw new Error('模型清单不对'); } }).list();
-  assert.deepEqual([r.plugins.map(p => p.name), r.models, r.error], [['某插件'], [], '模型清单不对']);
-});
